@@ -1,0 +1,83 @@
+namespace target_fs
+
+priv fn resolved(target: str, path: str) -> str {
+    provide { std.sys.Fs.Empty } {
+        let curated = Curated.dry_run(target, "/none", "", true)
+        match (try curated.resolve(path, "open")) {
+            .Ok(full) => full.clone()
+            .Err(bad) => "${bad.code} ${bad.path}"
+        }
+    }
+}
+
+test "paths are from the target, or absolute ones below it" {
+    assert resolved("/app", "/app/src/foo.ts") == "/app/src/foo.ts"
+    assert resolved("/app", "src/foo.ts") == "/app/src/foo.ts"
+    assert resolved("/app", "/etc/passwd") == "EACCES /etc/passwd"
+    assert resolved("/app", "/app/../etc/passwd") == "EACCES /etc/passwd"
+    assert resolved("/app", "/apple") == "EACCES /apple"
+}
+
+test "a path is clean from the root on" {
+    assert absolute("/app/src/./foo.ts") == "/app/src/foo.ts"
+    assert absolute("/app/src/../src/foo.ts") == "/app/src/foo.ts"
+    assert absolute("/app/../etc/passwd") == "/etc/passwd"
+    assert absolute("/app//src///foo.ts") == "/app/src/foo.ts"
+    assert absolute("c:\\repo\\src\\..\\foo.cs") == "/C:/repo/foo.cs"
+    assert absolute("C:/repo//src/./foo.cs") == "/C:/repo/src/foo.cs"
+}
+
+test "a target on a Windows drive takes paths in either spelling" {
+    for path in ["C:\\repo\\src\\foo.cs", "src\\foo.cs", "c:/repo/src/foo.cs"] { assert resolved("C:\\repo", path) == "/C:/repo/src/foo.cs" }
+    for path in ["C:\\outside\\secret.txt", "C:\\repo\\..\\outside\\secret.txt"] { assert resolved("C:\\repo", path) == "EACCES /C:/outside/secret.txt" }
+}
+
+test "a real run goes through no link" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("curated") { made =>
+            let dir = std.sys.Fs.resolve(made)?
+            let repo = "${dir}/repo"
+            std.sys.Fs.make_dir_all(repo)?
+            std.sys.Fs.make_dir_all("${dir}/outside")?
+            std.sys.Fs.write("${dir}/outside/secret", std.bytes.of_str("leaked"))?
+            std.sys.Fs.symlink("${dir}/outside", "${repo}/link")?
+            std.sys.Fs.write("${repo}/ok.ts", std.bytes.of_str("ok"))?
+            let real = Curated.on_disk(repo, true)
+            assert (try real.read("${repo}/link/secret")) is .Err(bad) && bad.code == "EACCES" && bad.path == "${repo}/link/secret"
+            assert real.read("${repo}/ok.ts")? == std.bytes.of_str("ok")
+            real.write("fresh/a.ts", "new")?
+            assert std.sys.Fs.read_text("${repo}/fresh/a.ts")? == "new"
+            // A dry run does not look.
+            let dry = Curated.dry_run(repo, "${repo}/ok.ts", "ok", true)
+            assert dry.exists("${repo}/link/secret")
+        }?
+    }
+}
+
+test "what a dry run writes stays in memory" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("curated") { made =>
+            let dir = std.sys.Fs.resolve(made)?
+            std.sys.Fs.write("${dir}/a.ts", std.bytes.of_str("old"))?
+            std.sys.Fs.write("${dir}/b.ts", std.bytes.of_str("b"))?
+            let dry = Curated.dry_run(dir, "${dir}/a.ts", "changed", true)
+            assert dry.read("a.ts")? == std.bytes.of_str("changed")
+            dry.write("new/c.ts", "c")?
+            dry.remove("b.ts")?
+            assert dry.list(".")?.names == ["a.ts", "new"]
+            assert !dry.exists("b.ts")
+            assert (try dry.read("b.ts")) is .Err(bad) && bad.message == "ENOENT: no such file or directory, open '${dir}/b.ts'"
+            assert std.sys.Fs.exists("${dir}/b.ts")? && !std.sys.Fs.exists("${dir}/new")?
+        }?
+    }
+}
+
+test "without the capability fs only reads" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("curated") { dir =>
+            let curated = Curated.on_disk(std.sys.Fs.resolve(dir)?, false)
+            assert (try curated.write("a.ts", "")) is .Err(bad) && bad.code == "EROFS" && bad.syscall == "writeFileSync" && bad.path == "a.ts" && bad.message.starts_with("fs.writeFileSync needs the fs capability")
+            assert curated.list(".")?.names.is_empty()
+        }?
+    }
+}

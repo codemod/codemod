@@ -1,0 +1,59 @@
+namespace each_file
+
+priv shareable service Heard { fn lines() -> Vec<str>; }
+
+/// Notes what it hears.
+priv layer Notebook: Report, Heard {
+    let notes: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
+    defer close(move notes)
+    fn file(index: u64, done: Done) {
+        let what = match done {
+            .Skipped => "skipped"
+            .NotText => "not text"
+            .Failed(why) => "failed: ${why}"
+            .Ran { outcome, original } => "ran, output ${outcome.output.is_some()}, original ${original ?? "none"}"
+        }
+        notes.with_mutex { mut all => all.push("${index} ${what}") }
+    }
+    fn lines() -> Vec<str> { notes.with_mutex { mut all => all.clone() } }
+}
+
+priv fn close(move lines: Shared<Mutex<Vec<str>>>) { Shared.release_mutex(move lines) }
+
+/// Four files as an earlier step of a dry run left them; `gone.ts` it removed.
+priv fn four_files(folded: bool) -> Files {
+    let earlier: Map<str, Option<str>> = Map.new()
+    let _ = earlier.insert("a.ts", .Some("find a"))
+    let _ = earlier.insert("b.ts", .Some("b"))
+    let _ = earlier.insert("gone.ts", .None)
+    let _ = earlier.insert("d.ts", .Some("find d"))
+    Files { target: "/t", files: [File { path: path.clone(), file: "/t/${path}" } for path in ["a.ts", "b.ts", "gone.ts", "d.ts"]], containing: .Some("find"), concurrency: 2, earlier, folded }
+}
+
+test "isolates get the files that are the step's, a batch at a time" {
+    provide { std.sys.Fs.Empty, Notebook, InOrder(1024) } {
+        provide { OfFiles(four_files(true)) } {
+            let first = Step.next(never) ?? Batch {}
+            assert first.indices == [0] && first.texts == ["find a"]
+            let second = Step.next(never) ?? Batch {}
+            assert second.indices == [3]
+            assert Step.next(never).is_none()
+            Step.done(second, [.Err("no")])
+            Step.done(first, [.Ok(Outcome { output: .Some(.Null), effects: [.Delete] })])
+            Fold.finish()
+            assert folded() == ["a.ts"]
+            assert Heard.lines() == ["1 skipped", "2 not text", "3 failed: no", "0 ran, output false, original find a"]
+        }
+    }
+}
+
+test "without a reducer the output is the file's, and a canceled step gives none" {
+    provide { std.sys.Fs.Empty, Notebook, InOrder(1024) } {
+        provide { OfFiles(four_files(false)) } {
+            assert Step.next(always).is_none()
+            let first = Step.next(never) ?? Batch {}
+            Step.done(first, [.Ok(Outcome { output: .Some(.Null) })])
+            assert Heard.lines() == ["1 skipped", "0 ran, output true, original none"]
+        }
+    }
+}

@@ -1,0 +1,123 @@
+/// Who may ask the report server for what.
+namespace report_server
+
+/// The request header that carries the report's access token.
+priv const TOKEN_HEADER: str = "x-codemod-report-token"
+
+/// Who may use one report server: requests addressed to this loopback port
+/// that carry this server's token. The token is made fresh for each server
+/// and reaches the browser only in the fragment of the address that the CLI
+/// opens, which browsers never send in requests or referrers.
+struct Access { port: u16, token: str }
+
+fn new_access(port: u16) -> Access needs { std.sys.Random } fails { std.os.Errno } {
+    Access { port, token: std.enc.base64_str(std.sys.Random.bytes(32)?, .UrlNoPad) }
+}
+
+/// The address the CLI opens: the token is in the fragment, for the page.
+fn Access.launch_url(a: Access) -> str { "${a.display_url()}/#token=${a.token}" }
+
+/// The address shown in the terminal, without the token.
+fn Access.display_url(a: Access) -> str { "http://127.0.0.1:${a.port}" }
+
+/// What the report server serves.
+@derive(Copy, Eq)
+enum Route { Index, Report, AuthStatus, Share, FeedbackStatus, Feedback, DraftStream, Draft, Login, Shutdown }
+
+priv fn route_of(method: str, path: str) -> Option<Route> {
+    .Some(match "${method} ${path}" {
+        "GET /" => Route.Index
+        "GET /api/report" => Route.Report
+        "GET /api/auth-status" => Route.AuthStatus
+        "POST /api/share" => Route.Share
+        "GET /api/feedback/status" => Route.FeedbackStatus
+        "POST /api/feedback" => Route.Feedback
+        "POST /api/feedback/agent/stream" => Route.DraftStream
+        "POST /api/feedback/agent" => Route.Draft
+        "POST /api/login" => Route.Login
+        "POST /api/shutdown" => Route.Shutdown
+        _ => return .None
+    })
+}
+
+/// Routes that act: upload, submit feedback, start an agent, sign in, shut
+/// down. They take JSON from the report's own page only.
+fn Route.acts(r: Route) -> bool {
+    match r { .Share | .Feedback | .DraftStream | .Draft | .Login | .Shutdown => true, _ => false }
+}
+
+/// Why a request was refused before reaching its route.
+struct Refusal { status: u16, why: str }
+
+priv const FOREIGN: str = "Requests must come from the report UI."
+
+/// Decide whether a request may reach its route, before its body is read.
+///
+/// In order: the Host must be this server's loopback address and port; the
+/// route must exist; an Origin, when sent, must be this server; everything but
+/// the page itself, which is the same for every run, needs the token and is
+/// refused when the browser says the request came from another site; routes
+/// that act also need an Origin and a JSON body.
+fn Access.admit(a: Access, request: local_server.Request) -> Route fails { Refusal } {
+    let host = a.host_of(request) ?? fail Refusal { status: 421, why: "This report server only answers requests to its own loopback address." }
+    let route = route_of(request.method, request.path()) ?? fail Refusal { status: 404, why: "Not Found" }
+
+    let origins = request.all("origin")
+    if origins.len() > 1 || (origins.len() == 1 && !is_visible(origins[0])) { fail Refusal { status: 403, why: "Invalid Origin header." } }
+    if origins.len() == 1 && std.text.lower(origins[0]) != "http://${host}" { fail Refusal { status: 403, why: FOREIGN } }
+
+    if route != .Index {
+        let sites = request.all("sec-fetch-site")
+        if !(sites.is_empty() || sites == ["same-origin"]) { fail Refusal { status: 403, why: FOREIGN } }
+        let tokens = request.all(TOKEN_HEADER)
+        if tokens.len() != 1 || !std.crypto.ct_eq(tokens[0], a.token) {
+            fail Refusal { status: 401, why: "Missing or invalid report token. Open the report from the link the codemod CLI opened." }
+        }
+    }
+    if route.acts() {
+        if origins.is_empty() { fail Refusal { status: 403, why: FOREIGN } }
+        if !has_json(request) { fail Refusal { status: 415, why: "Requests must use application/json." } }
+    }
+    route
+}
+
+/// The request's Host in lower case, when it names this server's port on
+/// 127.0.0.1 or localhost exactly. A whole address in the request must name
+/// the same server.
+priv fn Access.host_of(a: Access, request: local_server.Request) -> Option<str> {
+    let hosts = request.all("host")
+    if hosts.len() != 1 { return .None }
+    let host = std.text.ascii_lower_str(hosts[0])
+    if host != "127.0.0.1:${a.port}" && host != "localhost:${a.port}" { return .None }
+    if request.authority() is .Some(named) && std.text.ascii_lower_str(named) != host { return .None }
+    .Some(host.clone())
+}
+
+priv fn has_json(request: local_server.Request) -> bool {
+    let types = request.all("content-type")
+    types.len() == 1 && is_visible(types[0]) && std.text.ascii_lower_str(((types[0].split(";"))[0]).trim()) == "application/json"
+}
+
+priv fn is_visible(value: str) -> bool {
+    for i in 0..value.len() { if value.byte(i) != '\t' && (value.byte(i) < 0x20 || value.byte(i) >= 0x7F) { return false } }
+    true
+}
+
+/// On every answer: nothing is cached, no referrer is sent, the page cannot be
+/// framed, and content types are taken as given.
+fn hardened(kind: str, route: Option<Route>) -> Vec<(str, str)> {
+    // The page is one file with inline script and style; it talks only to this
+    // server.
+    let policy = if route is .Some(.Index) {
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    } else { "default-src 'none'; frame-ancestors 'none'" }
+    [
+        ("content-type", kind.clone())
+        ("cache-control", "no-store")
+        ("referrer-policy", "no-referrer")
+        ("x-content-type-options", "nosniff")
+        ("x-frame-options", "DENY")
+        ("cross-origin-resource-policy", "same-origin")
+        ("content-security-policy", policy)
+    ]
+}

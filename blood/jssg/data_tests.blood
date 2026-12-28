@@ -1,0 +1,79 @@
+/// `data.json` without a transform: how it is written, and when it is checked.
+namespace jssg
+
+priv fn value(text: str) -> std.json.Value { std.json.Value.parse(text) ?? .Null }
+
+test "line endings do not count" { assert unix_lines("[\r\n]\r\n") == "[\n]\n" }
+
+test "a data mismatch shows the lines that changed" {
+    assert changed_lines("{\n  \"count\": 1\n}\n", "{\n  \"count\": 2\n}\n") == " {\n-  \"count\": 1\n+  \"count\": 2\n }\n"
+}
+
+test "the snapshot lists files in the order of their paths, and keys in theirs" {
+    let written = snapshot_of([("b.ts", value(r#"{ "z": 1, "a": 2 }"#)), ("a.ts", value("[1]"))])
+    assert value(written) == value(r#"[{ "data": [1], "file": "a.ts" }, { "data": { "a": 2, "z": 1 }, "file": "b.ts" }]"#)
+}
+
+test "numbers and keys are written as JavaScript orders and shortens them" {
+    let written = snapshot_of([("a", value("{ \"\u{fb33}\": 1.0, \"\u{1f600}\": -0.0, \"n\": [1e21, 0.30000000000000004, 1e-7, 123456789012345680000, 9223372036854775808, -9223372036854775808, -5.0, 1.5] }"))])
+    let lines = [layout.trimmed(line) for line in layout.lines_of(written)]
+    assert lines.slice(3, 11) == ["\"n\": [", "1e21,", "0.30000000000000004,", "1e-7,", "1.2345678901234568e20,", "9223372036854776000,", "-9.223372036854776e18,", "-5,"]
+    assert lines.slice(11, lines.len()) == ["1.5", "],", "\"\u{1f600}\": 0,", "\"\u{fb33}\": 1", "},", "\"file\": \"a\"", "}", "]"]
+}
+
+test "a file's data is named by its path from the target" { assert data_file_name("/tmp/workspace/src/a.ts", "/tmp/workspace") == "src/a.ts" }
+
+test "errors are sent without what they quote" {
+    assert what_to_send("Data mismatch:\n--- expected\n+++ actual\n-{\"code\":\"secret\"}") == ("data_mismatch", "Data snapshot mismatch")
+    assert what_to_send("failed to read /Users/someone/private/repo/src/a.ts") == ("command_error", "Command error")
+    assert what_to_send("Codemod file '/Users/someone/x.ts' does not exist") == ("codemod_not_found", "Codemod file does not exist")
+    assert what_to_send("Data snapshot exists at /Users/someone/data.json but") == ("stale_data_snapshot", "Stale data snapshot")
+}
+
+priv fn case_end(f: Folder, stopped_early: bool) -> testing_utils.CaseEnd { testing_utils.CaseEnd { name: "case", root: f.root.clone(), stopped_early } }
+
+/// How a case fails that ends whole: "" when it passes.
+priv fn data_failure(data: CaseData, f: Folder, update: bool) -> str needs { std.sys.Fs } {
+    let .Some(check) = data.check(case_end(f, false), update) else { return "there was no check" }
+    check.error.clone() ?? ""
+}
+
+test "a case's data is written once it ends, and compared from then on" {
+    provide { std.sys.Host } {
+        in_folder([], { f =>
+            let data = CaseData { path: f.path("data.json"), entries: [("b.ts", value("2")), ("a.ts", value("1"))] }
+            let .Some(check) = data.check(case_end(f, false), false) else { assert false; return }
+            assert check.name == "case: data.json" && check.error is .None
+            assert f.json("data.json")? == value(r#"[{ "data": 1, "file": "a.ts" }, { "data": 2, "file": "b.ts" }]"#)
+            let other = CaseData { path: f.path("data.json"), entries: [("a.ts", value("3"))] }
+            assert data_failure(other, f, false).contains("Data mismatch")
+            // Other line endings are no other data.
+            f.put("data.json", f.read("data.json").replace("\n", "\r\n"))?
+            assert data_failure(data, f, false) == ""
+        })?
+    }
+}
+
+test "a case that was cut short is not checked" {
+    provide { std.sys.Host } {
+        in_folder([], { f =>
+            let entries: Vec<(str, std.json.Value)> = [("a.ts", value("1"))]
+            assert CaseData { path: f.path("data.json"), entries: entries.clone(), unfinished: 1 }.check(case_end(f, false), false) is .None
+            assert CaseData { path: f.path("data.json"), entries }.check(case_end(f, true), false) is .None
+            assert !f.has("data.json")
+        })?
+    }
+}
+
+test "without data there is nothing to check, unless data was expected" {
+    provide { std.sys.Host } {
+        in_folder([], { f =>
+            let data = CaseData { path: f.path("data.json") }
+            assert data.check(case_end(f, false), false) is .None
+            f.put("data.json", "[]")?
+            assert data_failure(data, f, false).starts_with("Data snapshot exists at ${f.path("data.json")} but the codemod returned no data.")
+            assert data_failure(data, f, true) == ""
+            assert !f.has("data.json")
+        })?
+    }
+}

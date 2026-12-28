@@ -1,0 +1,202 @@
+/// What `Loose` ignores and what it does not, for each language. The names
+/// say what a pair is about.
+namespace strictness
+
+priv fn check_pairs(language: str, same: bool, pairs: Vec<(str, str, str)>) needs { std.sys.Fs, std.test.Asserts } {
+    provide { Trees.Recorded } {
+        for pair in pairs {
+            let verdict = compare(.Loose, pair.1, pair.2, language)
+            if verdict.same != same || !verdict.warnings.is_empty() { std.test.fail_msg("${pair.0}: same is ${verdict.same}") }
+        }
+    }
+}
+
+test "JavaScript: the same" {
+    provide { std.sys.SystemFs } {
+        check_pairs("javascript", true, [
+            ("object property order", "const obj = { a: 1, b: 2 };", "const obj = { b: 2, a: 1 };"),
+            ("nested object property order", "const obj = { a: { x: 1, y: 2 }, b: 3 };", "const obj = { b: 3, a: { y: 2, x: 1 } };"),
+            ("named imports order", "import { useState, useEffect, Component } from 'react';", "import { Component, useEffect, useState } from 'react';"),
+            ("named exports order", "export { foo, bar, baz };", "export { baz, bar, foo };"),
+            ("object method definition order", "const obj = { foo() {}, bar() {}, baz: 1 };", "const obj = { bar() {}, baz: 1, foo() {} };"),
+            ("object methods only order", "const obj = { alpha() {}, beta() {}, gamma() {} };", "const obj = { gamma() {}, alpha() {}, beta() {} };"),
+            ("getter setter order", "const obj = { get foo() {}, set foo(v) {}, get bar() {} };", "const obj = { get bar() {}, get foo() {}, set foo(v) {} };"),
+            ("shorthand property order", "const obj = { b, a, c };", "const obj = { a, b, c };"),
+            ("computed property order", "const obj = { [b]: 2, [a]: 1 };", "const obj = { [a]: 1, [b]: 2 };"),
+            ("mixed property types", "const obj = { c, b: 1, a() {} };", "const obj = { a() {}, b: 1, c };"),
+            ("comment order", "// First comment\n// Second comment\nfunction foo() {}", "// Second comment\n// First comment\nfunction foo() {}"),
+            ("comment order in function body", "function foo() {\n  // Comment A\n  // Comment B\n  const x = 1;\n}", "function foo() {\n  // Comment B\n  // Comment A\n  const x = 1;\n}"),
+            ("consecutive comments order insensitive", "// B\n// A\nfunction foo() {}\n// D\n// C", "// A\n// B\nfunction foo() {}\n// C\n// D"),
+            ("different indentation matches", "function foo() {\n    const x = 1;\n    const y = 2;\n}", "function foo() {\n        const x = 1;\n        const y = 2;\n}"),
+        ])
+    }
+}
+
+test "JavaScript: not the same" {
+    provide { std.sys.SystemFs } {
+        check_pairs("javascript", false, [
+            ("different values", "const obj = { a: 1, b: 2 };", "const obj = { a: 1, b: 3 };"),
+            ("array order", "const arr = [1, 2, 3];", "const arr = [3, 2, 1];"),
+            ("import different names", "import { foo, bar } from 'module';", "import { foo, baz } from 'module';"),
+            ("object method different body", "const obj = { foo() { return 1; } };", "const obj = { foo() { return 2; } };"),
+            ("object spread position", "const obj = { a: 1, ...x, b: 2 };", "const obj = { ...x, a: 1, b: 2 };"),
+            ("comment order interleaved preserves position", "// A\nfunction foo() {}\n// B", "// B\nfunction foo() {}\n// A"),
+            ("different comment content", "// Comment A\nfunction foo() {}", "// Comment B\nfunction foo() {}"),
+            ("missing comment", "// Comment\nfunction foo() {}", "function foo() {}"),
+            ("template literal indentation is semantic", "const text = `line1\n  line2`;", "const text = `line1\n    line2`;"),
+        ])
+    }
+}
+
+test "TypeScript: the same" {
+    provide { std.sys.SystemFs } {
+        check_pairs("typescript", true, [
+            ("object property order", "const obj: { a: number, b: string } = { a: 1, b: \"x\" };", "const obj: { b: string, a: number } = { b: \"x\", a: 1 };"),
+            ("named imports order", "import { TypeA, TypeB, TypeC } from 'types';", "import { TypeC, TypeA, TypeB } from 'types';"),
+            ("union type order", "type T = A | B | C;", "type T = C | A | B;"),
+            ("intersection type order", "type T = A & B & C;", "type T = C & B & A;"),
+            ("complex union type", "type Result = Success | Error | Pending | Loading;", "type Result = Loading | Pending | Error | Success;"),
+            ("implements clause order", "class Foo implements A, B, C {}", "class Foo implements C, A, B {}"),
+            ("interface extends order", "interface Foo extends A, B, C {}", "interface Foo extends C, B, A {}"),
+            ("interface method order", "interface I { a(): void; b(): void; c(): void; }", "interface I { c(): void; a(): void; b(): void; }"),
+            ("comment order", "// Original comment\n// TODO: Added comment\nfunction useHook() {}", "// TODO: Added comment\n// Original comment\nfunction useHook() {}"),
+            ("different indentation matches", "function foo(): number {\n    const x = 1;\n    return x;\n}", "function foo(): number {\n        const x = 1;\n        return x;\n}"),
+        ])
+    }
+}
+
+test "TypeScript: not the same" {
+    provide { std.sys.SystemFs } {
+        check_pairs("typescript", false, [
+            ("union type different types", "type T = A | B | C;", "type T = A | B | D;"),
+            ("intersection type different types", "type T = A & B & C;", "type T = A & B & D;"),
+            ("implements different interfaces", "class Foo implements A, B {}", "class Foo implements A, C {}"),
+            ("interface different methods", "interface I { a(): void; b(): void; }", "interface I { a(): void; c(): void; }"),
+        ])
+    }
+}
+
+test "TSX: the same" {
+    provide { std.sys.SystemFs } {
+        check_pairs("tsx", true, [
+            ("union type order", "type Props = A | B | C;", "type Props = C | B | A;"),
+            ("jsx attribute order", "const x = <Button disabled size=\"lg\" variant=\"primary\" />;", "const x = <Button variant=\"primary\" disabled size=\"lg\" />;"),
+            ("comment order", "// First comment\n// Second comment\nconst Component = () => <div />;", "// Second comment\n// First comment\nconst Component = () => <div />;"),
+            ("different indentation matches", "const Component = () => {\n    return <div>Hello</div>;\n};", "const Component = () => {\n        return <div>Hello</div>;\n};"),
+        ])
+    }
+}
+
+test "TSX: not the same" {
+    provide { std.sys.SystemFs } {
+        check_pairs("tsx", false, [
+            ("jsx attribute different values", "const x = <Button size=\"lg\" />;", "const x = <Button size=\"sm\" />;"),
+            ("jsx spread position", "const x = <Button disabled {...props} />;", "const x = <Button {...props} disabled />;"),
+        ])
+    }
+}
+
+test "Python: the same" {
+    provide { std.sys.SystemFs } {
+        check_pairs("python", true, [
+            ("keyword arg order", "func(a=1, b=2)", "func(b=2, a=1)"),
+            ("mixed positional and keyword", "func(x, a=1, b=2)", "func(x, b=2, a=1)"),
+            ("multiple positional then keyword", "func(1, 2, 3, a=1, b=2, c=3)", "func(1, 2, 3, c=3, a=1, b=2)"),
+            ("dict key order", "d = {\"a\": 1, \"b\": 2}", "d = {\"b\": 2, \"a\": 1}"),
+            ("from import order", "from typing import Dict, List, Optional", "from typing import Optional, List, Dict"),
+            ("import statement order", "import os, sys, json", "import json, os, sys"),
+            ("global statement order", "global a, b, c", "global c, a, b"),
+            ("except tuple order", "try:\n    pass\nexcept (TypeError, ValueError, KeyError):\n    pass", "try:\n    pass\nexcept (KeyError, TypeError, ValueError):\n    pass"),
+            ("except single type unchanged", "try:\n    pass\nexcept TypeError:\n    pass", "try:\n    pass\nexcept TypeError:\n    pass"),
+            ("type union order", "def foo(x: int | str | None): pass", "def foo(x: None | str | int): pass"),
+            ("type union return type", "def foo() -> int | str | None: pass", "def foo() -> None | str | int: pass"),
+            ("type union variable annotation", "x: int | str = value", "x: str | int = value"),
+            ("class metaclass kwargs order", "class C(metaclass=M, kw1=v1, kw2=v2): pass", "class C(kw2=v2, metaclass=M, kw1=v1): pass"),
+            ("comment order", "# First comment\n# Second comment\ndef foo():\n    pass", "# Second comment\n# First comment\ndef foo():\n    pass"),
+            ("comment in function body", "def foo():\n    # Comment A\n    # Comment B\n    x = 1", "def foo():\n    # Comment B\n    # Comment A\n    x = 1"),
+            ("same indentation matches", "def foo():\n    x = 1\n    y = 2", "def foo():\n    x = 1\n    y = 2"),
+        ])
+    }
+}
+
+test "Python: not the same" {
+    provide { std.sys.SystemFs } {
+        check_pairs("python", false, [
+            ("positional order", "func(1, 2)", "func(2, 1)"),
+            ("from import different names", "from typing import Dict, List", "from typing import Dict, Set"),
+            ("import different modules", "import os, sys", "import os, json"),
+            ("except tuple different types", "try:\n    pass\nexcept (TypeError, ValueError):\n    pass", "try:\n    pass\nexcept (TypeError, KeyError):\n    pass"),
+            ("type union different types", "def foo(x: int | str): pass", "def foo(x: int | float): pass"),
+            ("class bases order", "class C(A, B): pass", "class C(B, A): pass"),
+            ("dict splat position", "d = {'a': 1, **x, 'b': 2}", "d = {**x, 'a': 1, 'b': 2}"),
+            ("indentation preserved in strings", "x = \"\"\"\n    indented content\n    more content\n\"\"\"", "x = \"\"\"\n        differently indented\n        content\n\"\"\""),
+            ("structural indentation", "def foo():\n    if True:\n        x = 1", "def foo():\n    if True:\n    x = 1"),
+        ])
+    }
+}
+
+test "Go: the same" {
+    provide { std.sys.SystemFs } {
+        check_pairs("go", true, [
+            ("interface method order", "type I interface { A(); B() }", "type I interface { B(); A() }"),
+            ("import spec list order", "import (\n    \"fmt\"\n    \"os\"\n    \"io\"\n)", "import (\n    \"io\"\n    \"fmt\"\n    \"os\"\n)"),
+            ("type constraint union order", "type Number interface { int | int64 | float64 }", "type Number interface { float64 | int | int64 }"),
+            ("embedded interface order", "type I interface { Reader; Writer; Close() error }", "type I interface { Close() error; Writer; Reader }"),
+            ("import by path not alias", "import (\n    z \"fmt\"\n    a \"os\"\n)", "import (\n    a \"os\"\n    z \"fmt\"\n)"),
+            ("comment order", "// First comment\n// Second comment\npackage main", "// Second comment\n// First comment\npackage main"),
+            ("comment in function body", "package main\n\nfunc foo() {\n    // Comment A\n    // Comment B\n    x := 1\n}", "package main\n\nfunc foo() {\n    // Comment B\n    // Comment A\n    x := 1\n}"),
+            ("different indentation matches", "func foo() {\n    x := 1\n    y := 2\n}", "func foo() {\n        x := 1\n        y := 2\n}"),
+        ])
+    }
+}
+
+test "Go: not the same" {
+    provide { std.sys.SystemFs } {
+        check_pairs("go", false, [
+            ("interface different methods", "type I interface { A(); B() }", "type I interface { A(); C() }"),
+            ("import different packages", "import (\n    \"fmt\"\n    \"os\"\n)", "import (\n    \"fmt\"\n    \"io\"\n)"),
+            ("type constraint different types", "type Number interface { int | int64 }", "type Number interface { int | float64 }"),
+            ("embedded interface different", "type I interface { Reader; Writer }", "type I interface { Reader; Closer }"),
+            ("unkeyed struct order", "var p = Point{1, 2, 3}", "var p = Point{3, 2, 1}"),
+        ])
+    }
+}
+
+test "Rust: the same" {
+    provide { std.sys.SystemFs } {
+        check_pairs("rust", true, [
+            ("trait bounds order", "fn foo<T: Clone + Debug + Send>(x: T) {}", "fn foo<T: Send + Clone + Debug>(x: T) {}"),
+            ("where clause order", "fn foo<T, U>() where T: Clone, U: Debug {}", "fn foo<T, U>() where U: Debug, T: Clone {}"),
+            ("use list order", "use std::{fs, io, path};", "use std::{path, fs, io};"),
+            ("derive order", "#[derive(Debug, Clone, PartialEq)]\nstruct S;", "#[derive(PartialEq, Debug, Clone)]\nstruct S;"),
+            ("non derive attribute unchanged", "#[cfg(feature = \"a\")]\nfn foo() {}", "#[cfg(feature = \"a\")]\nfn foo() {}"),
+            ("or pattern order", "match x { A | B | C => {} }", "match x { C | A | B => {} }"),
+            ("or pattern with struct patterns", "match x { Some(1) | Some(2) | None => {} }", "match x { None | Some(1) | Some(2) => {} }"),
+            ("struct base must be last", "let x = Foo { z: 1, a: 2, ..base };", "let x = Foo { a: 2, z: 1, ..base };"),
+            ("comment order", "// First comment\n// Second comment\nfn main() {}", "// Second comment\n// First comment\nfn main() {}"),
+            ("comment in function body", "fn foo() {\n    // Comment A\n    // Comment B\n    let x = 1;\n}", "fn foo() {\n    // Comment B\n    // Comment A\n    let x = 1;\n}"),
+            ("different indentation matches", "fn foo() {\n    let x = 1;\n    let y = 2;\n}", "fn foo() {\n        let x = 1;\n        let y = 2;\n}"),
+        ])
+    }
+}
+
+test "Rust: not the same" {
+    provide { std.sys.SystemFs } {
+        check_pairs("rust", false, [
+            ("different bounds", "fn foo<T: Clone + Debug>(x: T) {}", "fn foo<T: Clone + Send>(x: T) {}"),
+            ("use list different items", "use std::{fs, io};", "use std::{fs, path};"),
+            ("derive different traits", "#[derive(Debug, Clone)]\nstruct S;", "#[derive(Debug, Copy)]\nstruct S;"),
+            ("or pattern different patterns", "match x { A | B => {} }", "match x { A | C => {} }"),
+            ("struct base different", "let x = Foo { a: 1, ..base1 };", "let x = Foo { a: 1, ..base2 };"),
+        ])
+    }
+}
+
+test "JSON: the same" {
+    provide { std.sys.SystemFs } {
+        check_pairs("json", true, [
+            ("object property order", "{\"a\": 1, \"b\": 2}", "{\"b\": 2, \"a\": 1}"),
+            ("different indentation matches", "{\n    \"key\": \"value\"\n}", "{\n        \"key\": \"value\"\n}"),
+        ])
+    }
+}

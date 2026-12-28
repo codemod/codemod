@@ -1,0 +1,87 @@
+/// Tables about the whole workspace. The first question that needs one makes
+/// it, while others that need it wait.
+namespace flow
+
+struct Tables {
+    incoming: Shared<Mutex<Table<Incoming>>>
+    projected: Shared<Mutex<Table<ProjectedReads>>>
+    callers: Shared<Mutex<Table<Callers>>>
+    /// What was found out about the calls that `callers` left open.
+    typed: Shared<Mutex<TypedCalls>>
+    fields: Shared<Mutex<Table<FieldSites>>>
+    summaries: Shared<Mutex<Map<FunctionId, KnownSummary>>>
+}
+
+/// A table, when it is made. Whoever reads it holds a share, so clearing it
+/// does not disturb them.
+linear struct Table<T: std.Portable + std.Shareable> { made: Option<Shared<T>> = .None }
+
+fn Tables.new() -> Tables {
+    Tables {
+        incoming: Shared.new_mutex(Table {}),
+        projected: Shared.new_mutex(Table {}),
+        callers: Shared.new_mutex(Table {}),
+        typed: Shared.new_mutex(TypedCalls {}),
+        fields: Shared.new_mutex(Table {}),
+        summaries: Shared.new_mutex(Map.new()),
+    }
+}
+
+fn Tables.release(move tables: Tables) {
+    let Tables { incoming, projected, callers, typed, fields, summaries } = move tables
+    release_slot(move incoming)
+    release_slot(move projected)
+    release_slot(move callers)
+    release_slot(move fields)
+    Shared.release_mutex(move typed)
+    Shared.release_mutex(move summaries)
+}
+
+/// Whether the table of callers has the calls of a file at this revision.
+fn Tables.has_calls_of(tables: Tables, file: File, revision: u64) -> bool {
+    tables.callers.with_mutex({ table =>
+        if table.made is .Some(made) { Shared.with(made, { callers => callers.has_revision(file, revision) }) } else { false }
+    })
+}
+
+/// Forget the tables: the next question that needs one makes it again.
+fn Tables.clear(tables: Tables) {
+    clear_slot(tables.incoming)
+    clear_slot(tables.projected)
+    clear_slot(tables.callers)
+    clear_slot(tables.fields)
+    tables.typed.with_mutex({ mut typed => typed = TypedCalls {} })
+    tables.summaries.with_mutex({ mut summaries => summaries.clear() })
+}
+
+priv fn clear_slot<T: std.Portable + std.Shareable>(slot: view Shared<Mutex<Table<T>>>) {
+    slot.with_mutex({ mut table => drop_made(std.mem.replace(mut table.made, .None)) })
+}
+
+priv fn release_slot<T: std.Portable + std.Shareable>(move slot: Shared<Mutex<Table<T>>>) {
+    Shared.release_mutex_with(move slot, { move table => drop_table(move table) })
+}
+
+priv fn drop_table<T: std.Portable + std.Shareable>(move table: Table<T>) {
+    let Table { made } = move table
+    drop_made(move made)
+}
+
+fn drop_made<T: std.Portable + std.Shareable>(move made: Option<Shared<T>>) {
+    if move made is .Some(made) { Shared.release(move made) }
+}
+
+/// The table in a slot, made if need be. Consumes a share of the slot.
+fn table_of<T: std.Portable + std.Shareable>(move slot: Shared<Mutex<Table<T>>>, make: () -> T) -> Shared<T> {
+    let table = slot.with_mutex({ mut table =>
+        if table.made is .Some(made) {
+            made.share()
+        } else {
+            let made = Shared.new(make())
+            drop_made(std.mem.replace(mut table.made, .Some(made.share())))
+            made
+        }
+    })
+    release_slot(move slot)
+    table
+}

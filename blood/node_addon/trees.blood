@@ -1,0 +1,183 @@
+/// The engine library's trees for Node.js: `crates/engines/src/trees.rs`.
+namespace node_addon
+
+shareable extern service Trees {
+    fn tree(language: [u8], source: [u8], names: [u8]) -> u64 = "codemod_tree";
+    fn kind(language: [u8], kind: [u8]) -> u64 = "codemod_tree_kind";
+    fn free(node: u64) = "codemod_node_free";
+    fn look(node: u64, @ptr mut out: [u64]) = "codemod_node_look";
+    fn text(node: u64, what: u32, @ptr mut size: [u64]) -> u64 = "codemod_node_text";
+    fn note(node: u64, text: [u8]) = "codemod_tree_note";
+    fn transformed(node: u64, name: [u8], @ptr mut size: [u64]) -> u64 = "codemod_node_transformed";
+    fn go(node: u64, step: u32, nth: u64, name: [u8]) -> u64 = "codemod_node_go";
+    fn list(node: u64, which: u32, name: [u8]) -> u64 = "codemod_node_list";
+    fn left(nodes: u64) -> u64 = "codemod_nodes_left";
+    fn next(nodes: u64) -> u64 = "codemod_nodes_next";
+    fn free_list(nodes: u64) = "codemod_nodes_free";
+    fn matcher(node: u64, given: [u8]) -> u64 = "codemod_matcher";
+    fn matcher_error(matcher: u64, @ptr mut size: [u64]) -> u64 = "codemod_matcher_error";
+    fn free_matcher(matcher: u64) = "codemod_matcher_free";
+    fn is(node: u64, matcher: u64, how: u32) -> u32 = "codemod_node_is";
+    fn find(node: u64, matcher: u64) -> u64 = "codemod_node_find";
+    fn find_all(node: u64, matcher: u64) -> u64 = "codemod_node_find_all";
+    /// Copy the text that is at an address.
+    fn copy(at: u64, size: u64, @ptr mut out: [u8]) = "codemod_copy";
+}
+
+/// The texts of a node.
+const OWN: u32 = 0
+const KIND: u32 = 1
+const SOURCE: u32 = 2
+const LANGUAGE: u32 = 3
+/// Its file, a line break, and the file from the target.
+const FILES: u32 = 4
+/// The real path of its file, once that was asked for.
+const REAL_FILE: u32 = 5
+
+/// Where `Trees.go` leads.
+const ROOT: u32 = 0
+const PARENT: u32 = 1
+const CHILD: u32 = 2
+const NEXT: u32 = 3
+const BEFORE: u32 = 4
+const FIELD: u32 = 5
+const MATCHED: u32 = 6
+
+/// What `Trees.list` lists.
+const CHILDREN: u32 = 0
+const ANCESTORS: u32 = 1
+const ALL_NEXT: u32 = 2
+const ALL_BEFORE: u32 = 3
+const FIELDS: u32 = 4
+const ALL_MATCHED: u32 = 5
+
+/// What a node is like.
+struct Look {
+    start: u64
+    end: u64
+    start_line: u64
+    start_column: u64
+    end_line: u64
+    end_column: u64
+    id: u64
+    bits: u64
+}
+
+const LEAF: u64 = 1
+const NAMED: u64 = 2
+const NAMED_LEAF: u64 = 4
+const IS_ROOT: u64 = 8
+const HAS_ERROR: u64 = 16
+
+fn look(node: u64) -> Look needs { Trees } {
+    let all = [0u64, 0, 0, 0, 0, 0, 0, 0]
+    Trees.look(node, mut all)
+    Look { start: all[0], end: all[1], start_line: all[2], start_column: all[3], end_line: all[4], end_column: all[5], id: all[6], bits: all[7] }
+}
+
+fn text_of(node: u64, what: u32) -> str needs { Trees } {
+    let size = [0u64]
+    let at = Trees.text(node, what, mut size)
+    copied(at, size[0])
+}
+
+fn copied(at: u64, size: u64) -> str needs { Trees } {
+    let bytes = std.bytes.Bytes.zeroed(size)
+    if size > 0 { Trees.copy(at, size, mut bytes.slice_mut(0, size)) }
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+/// The nodes of a list, which is freed. They are the caller's to free.
+fn taken(list: u64) -> Vec<u64> needs { Trees } {
+    let nodes: Vec<u64> = []
+    while true {
+        let node = Trees.next(list)
+        if node == 0 { break }
+        nodes.push(node)
+    }
+    Trees.free_list(list)
+    nodes
+}
+
+/// `file:start-end:kind`, which names a node across trees.
+fn key_of(node: u64) -> str needs { Trees, std.sys.Fs } {
+    let at = look(node)
+    "${canonical_file(node)}:${at.start}-${at.end}:${text_of(node, KIND)}"
+}
+
+/// The real path of a node's file, so that two trees of one file agree; "" for
+/// a text by itself.
+fn canonical_file(node: u64) -> str needs { Trees, std.sys.Fs } {
+    let size = [0u64]
+    let known = Trees.text(node, REAL_FILE, mut size)
+    if known != 0 { return copied(known, size[0]) }
+    let file = files_of(node).0
+    let real = if file.is_empty() { file } else { (try layout.canonical(file)).ok() ?? file }
+    Trees.note(node, std.bytes.of_str(real))
+    real
+}
+
+/// The file of a node, and that file from the target.
+fn files_of(node: u64) -> (str, str) needs { Trees } {
+    let names = text_of(node, FILES).split("\n")
+    (names[0].clone(), if names.len() > 1 { names[1].clone() } else { names[0].clone() })
+}
+
+/// The node with this range and kind: the innermost one with the range, then
+/// outward through those that have it too. 0 when there is none.
+fn exactly(root: u64, start: u64, end: u64, kind: str) -> u64 needs { Trees } {
+    let current = Trees.go(root, ROOT, 0, [])
+    while true {
+        let inner = 0u64
+        for child in taken(Trees.list(current, CHILDREN, [])) {
+            let at = look(child)
+            if inner == 0 && at.start <= start && at.end >= end { inner = child } else { Trees.free(child) }
+        }
+        if inner == 0 { break }
+        Trees.free(current)
+        current = inner
+    }
+    while current != 0 {
+        let at = look(current)
+        let same = at.start == start && at.end == end
+        if same && text_of(current, KIND) == kind { return current }
+        let outer = if same { Trees.go(current, PARENT, 0, []) } else { 0 }
+        Trees.free(current)
+        current = outer
+    }
+    0
+}
+
+/// How much of a leaf's text `debug()` shows, in characters.
+priv const SHOWN: u64 = 40
+
+/// The tree below a node, a line for each.
+fn describe(node: u64, indent: u64, mut out: str) needs { Trees } {
+    let margin = "  ".repeat(indent)
+    if look(node).bits & NAMED == 0 {
+        out.push("${margin}[${wire.quoted(text_of(node, OWN))}]\n")
+        return
+    }
+    let kind = text_of(node, KIND)
+    let children = taken(Trees.list(node, CHILDREN, []))
+    if children.is_empty() {
+        out.push("${margin}${kind}: ${wire.quoted(shortened(text_of(node, OWN)))}\n")
+        return
+    }
+    out.push("${margin}${kind}:\n")
+    for child in children {
+        describe(child, indent + 1, mut out)
+        Trees.free(child)
+    }
+}
+
+priv fn shortened(text: str) -> str {
+    let kept = ""
+    let count: u64 = 0
+    for c in text.chars() {
+        if count == SHOWN { return "${kept}..." }
+        kept.push_scalar(c)
+        count += 1
+    }
+    kept
+}

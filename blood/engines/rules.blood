@@ -1,0 +1,64 @@
+/// ast-grep rules over texts.
+namespace engines
+
+pub struct RuleSet {
+    pub id: u64
+    /// Of each rule, in the order they were given; those with `severity: off`
+    /// are left out.
+    pub languages: Vec<str>
+}
+
+pub struct RuleMatch {
+    pub rule: str
+    pub start: u64
+    pub end: u64
+    /// None for a rule without a fix.
+    pub fix: Option<Fix>
+}
+
+/// What a rule's fix puts in the place of `deleted` bytes.
+pub struct Fix { pub at: u64, pub deleted: u64, pub text: str }
+
+pub struct RulesError { pub message: str }
+
+pub shareable service Rules {
+    /// Rules as ast-grep's YAML has them. `close` them.
+    fn open(rules: Vec<std.json.Value>) -> RuleSet fails { RulesError };
+    /// Every match of the rules for a language in the text of a file, of
+    /// nested ones the outer first. The rules are only for texts parsed as
+    /// their language, whatever the file's extension says.
+    fn matches(rules: u64, language: str, file: str, text: str) -> Vec<RuleMatch> fails { RulesError };
+    fn close(rules: u64);
+}
+
+pub layer Rules.Live: Rules needs { C, std.sys.Clock, std.sys.Fs } {
+    fn open(rules: Vec<std.json.Value>) -> RuleSet fails { RulesError } {
+        // One that there is no parser for is told when the rules are read.
+        for rule in rules { if maybe_text(rule, "language") is .Some(language) { let _ = try ready(language) } }
+        let head = std.json.object()
+        head.push("rules", list([rule.clone() for rule in rules]))
+        let opened = found(C.rules_open(message(head.finish(), [])))?
+        RuleSet { id: count(opened.head, "id"), languages: texts(opened.head, "languages") }
+    }
+
+    fn matches(rules: u64, language: str, file: str, text: str) -> Vec<RuleMatch> fails { RulesError } {
+        let head = std.json.object()
+        head.push("language", string(language))
+        head.push("file", string(file))
+        let answer = found(C.rules_scan(rules, message(head.finish(), std.bytes.of_str(text).view_of())))?
+        [RuleMatch {
+            rule: text_at(one, 0) ?? ""
+            start: number_at(one, 1)
+            end: number_at(one, 2)
+            fix: if text_at(one, 5) is .Some(text) { .Some(Fix { at: number_at(one, 3), deleted: number_at(one, 4), text }) } else { .None }
+        } for one in elements(answer.head, "matches")]
+    }
+
+    fn close(rules: u64) { C.rules_close(rules) }
+}
+
+priv fn found(handle: u64) -> Message needs { C } fails { RulesError } {
+    let answer = answer(handle)
+    if maybe_text(answer.head, "error") is .Some(message) { fail RulesError { message } }
+    answer
+}

@@ -1,0 +1,89 @@
+namespace workflow
+
+test "codemod steps run a local package and detect cycles" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.txt", "a")?
+            h.bundle_file("child/workflow.ts", r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main({ params }: any) {
+  await step(forEachFile("*.txt", (file) => { file.write(file.text + "!"); }));
+  return params.from;
+}
+"#)?
+            let report = h.start(r#"
+import { step, codemod } from "codemod/workflow";
+export default async function main() {
+  return step(codemod("./child", { params: { from: "parent" } }));
+}
+"#, .Null)?
+            assert output(report)? == json(r#"{ "output": "parent" }"#)
+            assert h.read("a.txt")? == "a!"
+
+            h.bundle_file("loop/workflow.ts", r#"
+import { step, codemod } from "codemod/workflow";
+export default async function main() { return step(codemod("./")); }
+"#)?
+            let report = h.start(r#"
+import { step, codemod } from "codemod/workflow";
+export default async function main() { return step(codemod("./loop")); }
+"#, .Null)?
+            assert error_of(report).contains("codemod dependency cycle")
+        })?
+    }
+}
+
+test "files that failed in a nested codemod are failed files of its step" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "a\n")?
+            h.write("b.ts", "b\n")?
+            h.bundle_file("child/workflow.ts", r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Child", forEachFile("*.ts", (file) => {
+    if (file.path === "a.ts") throw new Error("cannot handle a");
+    file.write("bx\n");
+  }));
+}
+"#)?
+            let report = h.start(r#"
+import { step, codemod } from "codemod/workflow";
+export default async function main() {
+  await step("Nested", codemod("./child"));
+}
+"#, .Null)?
+            let _ = output(report)?
+            assert h.read("b.ts")? == "bx\n"
+            assert report.steps[0].status == .Partial
+            assert report.steps[0].error == .Some("1 of 2 files failed")
+            assert report.failed_files() == 1
+        })?
+    }
+}
+
+test "a nested codemod's steps are part of the step that runs it" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.bundle_file("child/workflow.ts", r#"
+import { step, shell } from "codemod/workflow";
+export default async function main({ params }) {
+  const { stdout } = await step("Say", shell("echo nested"));
+  return stdout.trim() + params.by;
+}
+"#)?
+            let report = h.start(r#"
+import { step, codemod } from "codemod/workflow";
+export default async function main() {
+  return step("Nested", codemod("./child"));
+}
+"#, json(r#"{ "by": " by me" }"#))?
+            assert output(report)? == json(r#"{ "output": "nested by me" }"#)
+            assert [step.label.clone() for step in report.steps] == ["Nested"]
+            assert [step.label.clone() for step in state.RunStore.load_steps("${report.run.id}~0")?] == ["Say"]
+            let said = Said.take()
+            assert said.any({ event => event is .StepStarted { at, label, .. } && label == "Say" && at.parent.is_some() })
+            assert [true for event in said if event is .RunStarted { .. }].len() == 1
+        })?
+    }
+}

@@ -1,0 +1,133 @@
+/// Runs kept in memory: for tests, and runs that must not persist.
+namespace state
+
+/// What a memory store holds. One mutex guards all of it.
+struct MemoryStore {
+    runs: Map<str, MemoryRun> = Map.new()
+    /// The run holding each target.
+    targets: Map<str, str> = Map.new()
+    /// The runs whose state is locked.
+    states: Map<str, bool> = Map.new()
+    key: Vec<u8> = []
+}
+
+struct MemoryRun {
+    record: Option<RunRecord> = .None
+    steps: Vec<StepRecord> = []
+    cancel: bool = false
+    held: bool = false
+    events: Vec<MemoryEvent> = []
+    journal: Vec<str> = []
+}
+
+struct MemoryEvent { name: str, data: std.json.Value }
+
+/// Change run `run_id`, which has to exist.
+priv fn MemoryStore.change(mut s: MemoryStore, run_id: str, how: (mut MemoryRun) -> ()) fails { StoreError } {
+    if !s.runs.modify(run_id, { mut run => how(mut run) }) { fail StoreError.NotFound(run_id.clone()) }
+}
+
+fn MemoryStore.put_run(mut s: MemoryStore, run: RunRecord) {
+    let at = s.runs.ensure(run.id.clone(), MemoryRun {})
+    s.runs.with_value_mut(at) { mut kept => kept.record = .Some(run.clone()) }
+}
+
+fn MemoryStore.get_run(s: MemoryStore, run_id: str) -> Option<RunRecord> {
+    if s.runs.get_view(run_id) is .Some(run) { run.record.clone() } else { .None }
+}
+
+fn MemoryStore.list_runs(s: MemoryStore, limit: u64) -> Vec<RunRecord> {
+    // By id where runs started at the same moment.
+    let ids = s.runs.keys()
+    ids.sort()
+    let records: Vec<RunRecord> = []
+    for id in ids { if s.get_run(id) is .Some(run) { records.push(run) } }
+    newest_first(mut records, limit)
+    records
+}
+
+fn MemoryStore.put_step(mut s: MemoryStore, run_id: str, step: StepRecord) {
+    let at = s.runs.ensure(run_id.clone(), MemoryRun {})
+    s.runs.with_value_mut(at) { mut kept => upsert(mut kept.steps, step) }
+}
+
+fn MemoryStore.load_steps(s: MemoryStore, run_id: str) -> Vec<StepRecord> {
+    if s.runs.get_view(run_id) is .Some(run) { run.steps.clone() } else { [] }
+}
+
+fn MemoryStore.acquire(mut s: MemoryStore, run_id: str) -> Option<RunLease> fails { StoreError } {
+    let free = false
+    s.change(run_id, { mut run =>
+        free = !run.held
+        run.held = true
+    })?
+    if free { .Some(RunLease { hold: .MemoryRun { run_id: run_id.clone() } }) } else { .None }
+}
+
+fn MemoryStore.is_held(s: MemoryStore, run_id: str) -> bool {
+    if s.runs.get_view(run_id) is .Some(run) { run.held } else { false }
+}
+
+/// The lease on the run's state, unless something holds it.
+fn MemoryStore.lock_state(mut s: MemoryStore, run_id: str) -> Option<RunLease> {
+    if s.states.contains(run_id) { return .None }
+    s.states.insert(run_id.clone(), true)
+    .Some(RunLease { hold: .MemoryState { run_id: run_id.clone() } })
+}
+
+fn MemoryStore.lock_target(mut s: MemoryStore, target: str, run_id: str, pid: u32) -> Result<RunLease, TargetHolder> {
+    if s.targets.lookup(target) is .Some(holder) {
+        return .Err(TargetHolder { run_id: holder, pid: .Some(pid), target: target.clone() })
+    }
+    s.targets.insert(target.clone(), run_id.clone())
+    .Ok(RunLease { hold: .MemoryTarget { target: target.clone() } })
+}
+
+fn MemoryStore.set_cancel(mut s: MemoryStore, run_id: str, cancel: bool) fails { StoreError } {
+    s.change(run_id, { mut run => run.cancel = cancel })?
+}
+
+fn MemoryStore.cancel_requested(s: MemoryStore, run_id: str) -> bool {
+    if s.runs.get_view(run_id) is .Some(run) { run.cancel } else { false }
+}
+
+fn MemoryStore.send_event(mut s: MemoryStore, run_id: str, name: str, data: std.json.Value) fails { StoreError } {
+    s.change(run_id, { mut run => run.events.push(MemoryEvent { name: name.clone(), data: data.clone() }) })?
+}
+
+fn MemoryStore.take_event(mut s: MemoryStore, run_id: str, name: str) -> Option<std.json.Value> {
+    let taken: Option<std.json.Value> = .None
+    let _ = s.runs.modify(run_id) { mut run =>
+        for i in 0..run.events.len() {
+            if run.events[i].name == name {
+                if (try run.events.remove(i)).ok() is .Some(event) { taken = .Some(event.data) }
+                break
+            }
+        }
+    }
+    taken
+}
+
+fn MemoryStore.append_journal(mut s: MemoryStore, run_id: str, line: str) fails { StoreError } {
+    s.change(run_id, { mut run => run.journal.push(line.clone()) })?
+}
+
+fn MemoryStore.read_journal(s: MemoryStore, run_id: str, cursor: u64) -> JournalPart {
+    let .Some(run) = s.runs.get_view(run_id) else { return JournalPart { lines: [], cursor: cursor } }
+    let lines: Vec<str> = []
+    for i in cursor..run.journal.len() { lines.push(run.journal[i].clone()) }
+    JournalPart { lines: lines, cursor: run.journal.len() }
+}
+
+/// Give back a lease on something in memory.
+fn MemoryStore.release(mut s: MemoryStore, move lease: RunLease) needs { std.sys.Fs } {
+    let RunLease { hold } = move lease
+    match move hold {
+        .MemoryRun { run_id } => { let _ = s.runs.modify(run_id, { mut run => run.held = false }) }
+        .MemoryState { run_id } => { let _ = s.states.remove(run_id) }
+        .MemoryTarget { target } => { let _ = s.targets.remove(target) }
+        .File { fd } => std.sys.Fs.close_quiet(move fd)
+        .Target { fd, .. } => std.sys.Fs.close_quiet(move fd)
+        .Pid { .. } => {}
+    }
+}

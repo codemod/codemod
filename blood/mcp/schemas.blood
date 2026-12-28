@@ -1,0 +1,124 @@
+/// The arguments of the tools as JSON schemas. A server's clients get the long
+/// ones, `codemod ai tool` shows the short ones.
+namespace mcp
+
+const ARGUMENTS_OF_GUIDES: str = r#"{"$schema": "http://json-schema.org/draft-07/schema#", "title": "GetInstructionsRequest", "type": "object"}"#
+
+const SHORT_OF_GUIDES: str = r#"{"type": "object", "additionalProperties": false}"#
+
+const ARGUMENTS_OF_AST: str = r#"{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "DumpAstRequest",
+    "type": "object",
+    "properties": {
+        "source_code": {"description": "The source code to analyze", "type": "string"},
+        "language": {"description": "The programming language (e.g., \"javascript\", \"typescript\", \"python\", \"rust\", etc.)", "type": "string"}
+    },
+    "required": ["source_code", "language"]
+}"#
+
+const SHORT_OF_AST: str = r#"{
+    "type": "object",
+    "required": ["source_code", "language"],
+    "properties": {
+        "source_code": {"type": "string", "description": "The source code to analyze"},
+        "language": {"type": "string", "description": "The programming language, such as tsx, typescript, javascript, python, or rust"}
+    },
+    "additionalProperties": false
+}"#
+
+const ARGUMENTS_OF_NODE_TYPES: str = r#"{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "GetNodeTypesRequest",
+    "type": "object",
+    "properties": {
+        "language": {
+            "description": "The programming language to get node types for (e.g., \"javascript\", \"typescript\", \"python\", \"rust\", etc.)",
+            "type": "string"
+        }
+    },
+    "required": ["language"]
+}"#
+
+const SHORT_OF_NODE_TYPES: str = r#"{
+    "type": "object",
+    "required": ["language"],
+    "properties": {"language": {"type": "string", "description": "The programming language, such as tsx, typescript, javascript, python, or rust"}},
+    "additionalProperties": false
+}"#
+
+const ARGUMENTS_OF_TESTS: str = r##"{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "RunJssgTestRequest",
+    "type": "object",
+    "properties": {
+        "language": {"description": "The programming language for the codemod", "type": "string"},
+        "codemod_file": {"description": "Path to the JSSG codemod file", "type": "string"},
+        "tests": {"description": "Test cases to run", "type": "array", "items": {"$ref": "#/definitions/TestCase"}},
+        "timeout_seconds": {"description": "Timeout for each test in seconds (default: 30)", "type": "integer", "format": "uint64", "minimum": 0, "default": 30},
+        "strictness": {
+            "description": "Comparison strictness level (default: \"strict\"):\n- \"strict\": Exact string equality\n- \"cst\": Compare Concrete Syntax Trees (includes all tokens, preserves ordering)\n- \"ast\": Compare Abstract Syntax Trees (ignores formatting, preserves ordering)\n- \"loose\": Loose AST comparison (ignores formatting and ordering of unordered nodes)",
+            "type": "string",
+            "default": null,
+            "nullable": true
+        }
+    },
+    "required": ["language", "codemod_file", "tests"],
+    "definitions": {
+        "TestCase": {
+            "oneOf": [
+                {
+                    "type": "object",
+                    "properties": {"input_code": {"type": "string"}, "expected_output_code": {"type": "string"}, "type": {"type": "string", "const": "adhoc"}},
+                    "required": ["type", "input_code", "expected_output_code"]
+                },
+                {
+                    "type": "object",
+                    "properties": {"input_file": {"type": "string"}, "expected_output_file": {"type": "string"}, "type": {"type": "string", "const": "file-system"}},
+                    "required": ["type", "input_file", "expected_output_file"]
+                }
+            ]
+        }
+    }
+}"##
+
+const SHORT_OF_TESTS: str = r#"{
+    "type": "object",
+    "required": ["language", "codemod_file", "tests"],
+    "properties": {
+        "language": {"type": "string"},
+        "codemod_file": {"type": "string"},
+        "tests": {"type": "array"},
+        "timeout_seconds": {"type": "integer", "minimum": 1},
+        "strictness": {"type": "string"}
+    },
+    "additionalProperties": true
+}"#
+
+const ARGUMENTS_OF_PACKAGE: str = r#"{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "ValidateCodemodPackageRequest",
+    "type": "object",
+    "properties": {
+        "package_path": {
+            "description": "Package directory to inspect. Defaults to the current working directory.",
+            "type": "string",
+            "default": null,
+            "nullable": true
+        },
+        "run_default_test": {"description": "Run the package's default `test` script if present.", "type": "boolean", "default": false},
+        "run_check_types": {"description": "Run the package's `check-types` script if present.", "type": "boolean", "default": false},
+        "command_timeout_seconds": {"description": "Timeout for spawned package commands, in seconds.", "type": "integer", "format": "uint64", "minimum": 0, "default": 120}
+    }
+}"#
+
+const SHORT_OF_PACKAGE: str = r#"{
+    "type": "object",
+    "properties": {
+        "package_path": {"type": "string"},
+        "run_default_test": {"type": "boolean"},
+        "run_check_types": {"type": "boolean"},
+        "command_timeout_seconds": {"type": "integer", "minimum": 1}
+    },
+    "additionalProperties": false
+}"#

@@ -1,0 +1,8 @@
+Package {
+    name: "command_line",
+    deps: [
+        Dep { name: "args", source: .Path { path: "../args" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+        Dep { name: "settings", source: .Path { path: "../settings" } }
+    ],
+}

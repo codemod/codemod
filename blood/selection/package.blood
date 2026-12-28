@@ -1,0 +1,7 @@
+Package {
+    name: "selection",
+    deps: [
+        Dep { name: "wire", source: .Path { path: "../wire" } },
+        Dep { name: "yaml", source: .Blood },
+    ],
+}

@@ -30,7 +30,7 @@ enum AnalyzerKind {
 ///
 /// The provider uses a virtual filesystem abstraction, allowing it to work with
 /// either real filesystems or in-memory filesystems (useful for testing or
-/// environments like pg_ast_grep).
+/// environments like Grepkon).
 pub struct RuffSemanticProvider {
     /// The analyzer implementation
     analyzer: AnalyzerKind,
@@ -70,7 +70,7 @@ impl RuffSemanticProvider {
     ///
     /// This is useful for:
     /// - Testing with in-memory filesystems
-    /// - Running in environments without real filesystem access (e.g., pg_ast_grep)
+    /// - Running in environments without real filesystem access (e.g., Grepkon)
     ///
     /// # Arguments
     ///

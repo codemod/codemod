@@ -1,0 +1,1 @@
+Package { name: "templates", deps: [Dep { name: "layout", source: .Path { path: "../layout" } }] }

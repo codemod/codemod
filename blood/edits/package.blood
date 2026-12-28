@@ -1,0 +1,9 @@
+Package {
+    name: "edits",
+    deps: [
+        Dep { name: "layout", source: .Path { path: "../layout" } },
+        Dep { name: "paths", source: .Path { path: "../paths" } },
+        Dep { name: "target", source: .Path { path: "../target" } },
+        Dep { name: "wire", source: .Path { path: "../wire" } },
+    ],
+}

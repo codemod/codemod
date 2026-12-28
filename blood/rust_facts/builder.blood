@@ -1,0 +1,122 @@
+/// The facts of a file while they are found.
+namespace rust_facts
+
+struct Builder {
+    file: engines.ra.File
+    /// Which of `file.files` the facts are about.
+    here: Option<u32>
+    /// Whether each of `file.files` is one of the workspace's.
+    own: Vec<bool>
+    facts: flow.Facts = flow.Facts {}
+    graph: flow.Graph = flow.Graph.new()
+    names: Map<str, ()> = Map.new()
+    spans: Map<language_core.ByteRange, u32> = Map.new()
+    /// The nodes of bindings by the range of the pattern (or `self`) that
+    /// binds them.
+    bindings: Map<language_core.ByteRange, u32> = Map.new()
+    /// The innermost function around.
+    function: Option<u32> = .None
+    /// Reads of a function of this file by its name, which has no node yet if
+    /// it is written further down.
+    function_reads: Vec<(u32, language_core.ByteRange)> = []
+    object_members: Map<u32, Vec<flow.Named>> = Map.new()
+    array_elements: Map<u32, Vec<Option<u32>>> = Map.new()
+    decorators: Map<u32, Vec<flow.Name>> = Map.new()
+    field_accesses: Map<u32, Vec<flow.FieldAccess>> = Map.new()
+    /// By call: the element that it is.
+    calls: Vec<u32> = []
+    /// Functions that rust-analyzer knows, as the place in `facts.functions`
+    /// and in `file.declared`.
+    declared: Vec<(u32, u32)> = []
+}
+
+fn Builder.finish(move b: Builder, callees: Callees) -> FileFacts {
+    for (read, range) in b.function_reads {
+        let node = b.spans.lookup(range) ?? continue
+        if b.facts.function_by_node.contains(node) { let _ = b.graph.add(node, read, .Read) }
+    }
+    let resolved = callees.resolve(b.file, b.calls)
+    for (function, number) in b.declared {
+        let attributes: Vec<str> = []
+        for name in b.decorators.lookup(function) ?? [] { attributes.push(b.names.keys_view()[name.id].clone()) }
+        let found = entry_points(b.file, b.file.declared.view_of()[number], attributes)
+        if !found.is_empty() { resolved.entry_points.insert(function, found) }
+    }
+    let Builder { file, facts, graph, names, object_members, array_elements, decorators, field_accesses, .. } = move b
+    let (out_edges, in_edges) = graph.edges()
+    facts.out_edges = out_edges
+    facts.in_edges = in_edges
+    facts.object_members = flow.Lists.from_map(move object_members)
+    facts.array_elements = flow.Lists.from_map(move array_elements)
+    facts.decorators = flow.Lists.from_map(move decorators)
+    facts.field_accesses = flow.Lists.from_map(move field_accesses)
+    let engines.ra.File { tree, files, .. } = move file
+    FileFacts { source: flow.Source { facts, names: names.keys(), files, text: tree.text }, resolved }
+}
+
+fn Builder.name(mut b: Builder, text: view str) -> flow.Name { flow.Name { id: b.names.ensure_str(text, ()).to_u32() } }
+
+/// The text of an element as a name.
+fn Builder.written(mut b: Builder, at: u32) -> flow.Name { flow.Name { id: b.names.ensure_str(b.file.tree.written(at), ()).to_u32() } }
+
+/// The name of a field, if one of these elements says it.
+fn Builder.key(mut b: Builder, name: Option<u32>, otherwise: Option<u32>) -> flow.Name { b.name_of(if name.is_some() { name } else { otherwise }) ?? b.name("") }
+
+/// The text of a name as a name.
+fn Builder.name_of(mut b: Builder, name: Option<u32>) -> Option<flow.Name> {
+    let at = name ?? return .None
+    .Some(flow.Name { id: b.names.ensure_str(b.file.tree.name_text(at), ()).to_u32() })
+}
+
+fn Builder.node(mut b: Builder, range: language_core.ByteRange) -> u32 {
+    if b.spans.lookup(range) is .Some(known) { return known }
+    let node = b.facts.nodes.len().to_u32()
+    b.facts.nodes.push(flow.Node { range, kind: .Expression, name: .None, index: .None, function: b.function, binding: false })
+    b.graph.add_node()
+    b.spans.insert(range, node)
+    node
+}
+
+/// The node of a range, which the first description that says more than
+/// "expression" describes.
+fn Builder.describe(mut b: Builder, range: language_core.ByteRange, kind: language_core.FlowNodeKind, name: Option<flow.Name>) -> u32 {
+    let node = b.node(range)
+    if b.facts.nodes[node].kind is .Expression { b.facts.nodes[node].kind = kind }
+    if b.facts.nodes[node].name.is_none() { b.facts.nodes[node].name = name }
+    node
+}
+
+fn Builder.edge(mut b: Builder, from: u32, to: u32, kind: language_core.FlowEdgeKind) { let _ = b.graph.add(from, to, kind) }
+
+/// Make a node the binding that the pattern at `range` is.
+fn Builder.bind(mut b: Builder, node: u32, range: language_core.ByteRange) {
+    b.facts.nodes[node].binding = true
+    b.bindings.insert(range, node)
+}
+
+fn Builder.mutation(
+    mut b: Builder, binding: Option<u32>, range: language_core.ByteRange, kind: language_core.MutationKind, confidence: language_core.MutationConfidence,
+    name: Option<flow.Name>,
+) {
+    let binding = binding ?? return
+    b.facts.mutations.push(flow.MutationSite { binding, range, kind, confidence, name, function: b.function })
+}
+
+/// Note that a node reads or stores the field that the element at `access`
+/// means. Those of libraries are left out, so nobody guesses by their name.
+fn Builder.field_access(mut b: Builder, node: u32, access: u32, store: bool) {
+    let .Field(number) = b.file.tree.meaning(access) else { return }
+    let place = b.file.fields[number] ?? return
+    if !b.own[place.file] { return }
+    let key = flow.FieldKey { file: flow.File { id: place.file }, range: place.range }
+    let known = b.field_accesses.lookup(node) ?? []
+    if known.any({ one => one.key == key && one.store == store }) { return }
+    b.field_accesses.push_entry(node, flow.FieldAccess { key, store })
+}
+
+/// The binding that a name is a read of.
+fn Builder.local(b: Builder, name: u32) -> Option<u32> {
+    let .Local(number) = b.file.tree.meaning(name) else { return .None }
+    for range in b.file.locals.view_of()[number] { if b.bindings.lookup(range) is .Some(binding) { return .Some(binding) } }
+    .None
+}

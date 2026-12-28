@@ -1,0 +1,84 @@
+/// One request to a model, without tools: the crate's `generate`.
+namespace ai
+
+pub struct GenerateRequest {
+    pub endpoint: str
+    pub api_key: str
+    pub model: str
+    pub provider: str
+    pub system_prompt: Option<str> = .None
+    pub prompt: str
+    pub output_schema: Option<std.json.Value> = .None
+    pub max_tokens: Option<u64> = .None
+}
+
+/// What a provider says it charged for. A count it did not give is absent, not
+/// zero.
+@derive(Eq)
+pub struct TokenUsage {
+    pub uncached_input_tokens: Option<u64> = .None
+    pub cache_read_input_tokens: Option<u64> = .None
+    pub cache_write_input_tokens: Option<u64> = .None
+    pub output_tokens: Option<u64> = .None
+    pub reasoning_tokens: Option<u64> = .None
+    pub total_tokens: Option<u64> = .None
+}
+
+pub struct GenerateResponse {
+    pub output: str
+    pub provider: str
+    pub model: str
+    pub usage: Option<TokenUsage>
+}
+
+pub enum GenerateError {
+    UnsupportedProvider(str)
+    Configuration(str)
+    Request(str)
+    MissingText
+    InvalidSchema(str)
+}
+
+pub fn GenerateError.message(e: GenerateError) -> str {
+    match e {
+        .UnsupportedProvider(name) => "Unsupported LLM provider: $name"
+        .Configuration(reason) => "Failed to configure LLM provider: $reason"
+        .Request(reason) => "LLM request failed: $reason"
+        .MissingText => "LLM response did not contain text"
+        .InvalidSchema(reason) => "Invalid output schema: $reason"
+    }
+}
+
+/// The text of a message, without its tool calls and reasoning.
+priv fn answer_text(content: Vec<AssistantContent>) -> str {
+    let texts: Vec<str> = []
+    for part in content { if part is .Text(text) { texts.push(text.clone()) } }
+    std.text.join(texts, "\n")
+}
+
+pub fn generate(request: GenerateRequest) -> GenerateResponse needs { web.Web } fails { GenerateError } {
+    let name = std.text.ascii_lower_str(trimmed(request.provider))
+    let provider = match name {
+        "openai" => Provider.OpenAi
+        "openai_compatible" => Provider.OpenAi
+        "anthropic" => Provider.Anthropic
+        _ => fail GenerateError.UnsupportedProvider(name)
+    }
+    if request.output_schema is .Some(schema) && !schema.is_object() && !schema.is_bool() {
+        fail GenerateError.InvalidSchema("Error(\"invalid type: ${unexpected(schema)}, expected object or boolean\", line: 0, column: 0)")
+    }
+    let max_tokens: Option<u64> = if provider is .Anthropic { .Some(request.max_tokens ?? 4096) } else { request.max_tokens }
+    let client = Client { provider, endpoint: request.endpoint.clone(), api_key: request.api_key.clone() }
+    let completion = try {
+        client.complete(CompletionRequest {
+            model: request.model.clone()
+            preamble: request.system_prompt.clone()
+            history: [user_message(request.prompt)]
+            max_tokens
+            output_schema: request.output_schema.clone()
+        })?
+    } catch { error => fail GenerateError.Request(error.message()) }
+    let output = answer_text(completion.content)
+    if output.is_empty() { fail GenerateError.MissingText }
+    GenerateResponse { output, provider: name, model: completion.model.clone(), usage: completion.usage }
+}

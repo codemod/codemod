@@ -1,0 +1,166 @@
+/// Versions and ranges as npm's node-semver reads them, loose spellings
+/// included: `v1.2.3`, `1.2.3beta`, `>= 1.2`, `1.x || 2 - 3`.
+namespace deps.npm
+
+/// The largest number JavaScript holds exactly, as the range parser bounds it.
+priv const MAX_SAFE_INTEGER: u64 = 900_719_925_474_099
+priv const MAX_LENGTH: u64 = 256
+
+@derive(Eq)
+pub enum Identifier { Numeric { value: u64 }, Text { value: str } }
+
+pub fn Identifier.cmp(a: Identifier, b: Identifier) -> Ordering {
+    match (a, b) {
+        (.Numeric { value: x }, .Numeric { value: y }) => x.cmp(y),
+        (.Numeric { .. }, .Text { .. }) => .Less,
+        (.Text { .. }, .Numeric { .. }) => .Greater,
+        (.Text { value: x }, .Text { value: y }) => x.cmp(y),
+    }
+}
+
+pub fn Identifier.to_str(i: Identifier) -> str {
+    match i {
+        .Numeric { value } => "${value}",
+        .Text { value } => value.clone(),
+    }
+}
+
+pub struct Version {
+    pub major: u64
+    pub minor: u64
+    pub patch: u64
+    pub pre: Vec<Identifier> = []
+    pub build: Vec<Identifier> = []
+}
+
+pub fn Version.is_prerelease(v: Version) -> bool { !v.pre.is_empty() }
+
+/// The order of two versions; build metadata does not count.
+pub fn Version.cmp(a: Version, b: Version) -> Ordering {
+    let core = a.major.cmp(b.major)
+    if core == .Equal { core = a.minor.cmp(b.minor) }
+    if core == .Equal { core = a.patch.cmp(b.patch) }
+    if core != .Equal { return core }
+    if a.pre.is_empty() && b.pre.is_empty() { return .Equal }
+    if a.pre.is_empty() { return .Greater }
+    if b.pre.is_empty() { return .Less }
+    let shared = if a.pre.len() < b.pre.len() { a.pre.len() } else { b.pre.len() }
+    for i in 0..shared {
+        let order = a.pre[i].cmp(b.pre[i])
+        if order != .Equal { return order }
+    }
+    a.pre.len().cmp(b.pre.len())
+}
+
+pub fn Version.to_str(v: Version) -> str {
+    let out = "${v.major}.${v.minor}.${v.patch}"
+    push_identifiers(mut out, "-", v.pre)
+    push_identifiers(mut out, "+", v.build)
+    out
+}
+
+priv fn push_identifiers(mut out: str, lead: str, identifiers: Vec<Identifier>) {
+    let before = lead
+    for identifier in identifiers {
+        out.push(before)
+        out.push(identifier.to_str())
+        before = "."
+    }
+}
+
+pub fn Version.parse(text: str) -> Option<Version> {
+    if text.len() > MAX_LENGTH { return .None }
+    let at: u64 = 0
+    if text.starts_with("v") || text.starts_with("V") { at = 1 }
+    at = skip_space(text, at)
+    let .Some(major) = number(text, mut at) else { return .None }
+    if !eat(text, mut at, ".") { return .None }
+    let .Some(minor) = number(text, mut at) else { return .None }
+    if !eat(text, mut at, ".") { return .None }
+    let .Some(patch) = number(text, mut at) else { return .None }
+    let (pre, build) = extras(text, mut at)
+    if at != text.len() { return .None }
+    .Some(Version { major, minor, patch, pre: move pre, build: move build })
+}
+
+/// Spaces and tabs only: a newline is not a separator to the range parser.
+priv fn skip_space(text: str, from: u64) -> u64 {
+    let at = from
+    while at < text.len() && (text.byte(at) == ' ' || text.byte(at) == '\t') { at += 1 }
+    at
+}
+
+priv fn eat(text: str, mut at: u64, token: str) -> bool {
+    if !text.matches_at(at, token) { return false }
+    at += token.len()
+    true
+}
+
+priv fn number(text: str, mut at: u64) -> Option<u64> {
+    let end = at
+    let value: u64 = 0
+    while end < text.len() && is_digit(text.byte(end)) {
+        let digit: u64 = (text.byte(end) - '0').to_u64()
+        value = value * 10 + digit
+        if value > MAX_SAFE_INTEGER { return .None }
+        end += 1
+    }
+    if end == at { return .None }
+    at = end
+    .Some(value)
+}
+
+/// `-pre.1+build.2`, either part optional, and the hyphen too.
+priv fn extras(text: str, mut at: u64) -> (Vec<Identifier>, Vec<Identifier>) {
+    let start = at
+    let _ = eat(text, mut at, "-")
+    let pre = identifiers(text, mut at)
+    if pre.is_empty() { at = start }
+    let after = at
+    let build: Vec<Identifier> = []
+    if eat(text, mut at, "+") { build = identifiers(text, mut at) }
+    if build.is_empty() { at = after }
+    (move pre, move build)
+}
+
+/// Identifiers joined by dots, leaving a trailing dot unread.
+priv fn identifiers(text: str, mut at: u64) -> Vec<Identifier> {
+    let out: Vec<Identifier> = []
+    let next = at
+    loop {
+        let start = next
+        next = skip_identifier(text, next)
+        if next == start { break }
+        let word: str = text[start..next]
+        out.push(if as_u64(word) is .Some(value) { .Numeric { value } } else { .Text { value: word.clone() } })
+        at = next
+        if next >= text.len() || text.byte(next) != '.' { break }
+        next += 1
+    }
+    out
+}
+
+/// The end of a run of letters, digits and hyphens. A character outside
+/// ASCII counts by its lowest byte, so `ı` (U+0131) reads as the digit 1:
+/// an oddity of the parser npm ranges were read with so far, kept so that
+/// the same text stays readable.
+priv fn skip_identifier(text: str, from: u64) -> u64 {
+    let at = from
+    while at < text.len() {
+        let decoded = text.decode_char(at)
+        let low: u8 = (text.scalar_at(at) & 0xff).to_u8()
+        if !std.text.is_ascii_alnum(low) && text.byte(at) != '-' { break }
+        at += decoded.len
+    }
+    at
+}
+
+priv fn is_digit(b: u8) -> bool { std.text.is_ascii_digit(b) }
+
+/// Digits as a number; none when anything else is in there or the number
+/// does not fit.
+priv fn as_u64(word: str) -> Option<u64> {
+    if word.is_empty() { return .None }
+    for i in 0..word.len() { if !is_digit(word.byte(i)) { return .None } }
+    (try word.parse_u64()).ok()
+}

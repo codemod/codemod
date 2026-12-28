@@ -1,0 +1,115 @@
+/// `forEachFile(selector, callback, reducer, initial)`: each file's output is
+/// folded into one value as the file finishes, in an isolate of its own, so
+/// the step never holds every output at once.
+///
+/// Files finish in any order, and the reducer sees them in the order of the
+/// step's files: outputs that arrive early are held, and workers do not get
+/// more than a window of files ahead of the reducer.
+namespace each_file
+
+/// One output to fold: what a file's callback returned, as JSON.
+pub struct Output { pub path: str, pub json: str }
+
+pub shareable service Fold {
+    /// Wait until file `index` is within the window. False when the fold is
+    /// over or the step is canceled: process no more.
+    fn wait_turn(index: u64, canceled: || -> bool) -> bool;
+    /// File `index` is done; `None` when it has no output (it returned
+    /// nothing, failed, or was not one of the step's files).
+    fn put(index: u64, output: Option<Output>);
+    /// The next output for the reducer: `None` when there are no more, or the
+    /// step is canceled.
+    fn next(canceled: || -> bool) -> Option<Output>;
+    /// Every file is done: the reducer gets what is left.
+    fn finish();
+    /// The reducer failed, or a worker did: nothing more is folded, and nobody
+    /// waits any longer.
+    fn stop();
+}
+
+/// How many files workers may get ahead of the fold: enough that they never
+/// wait while it keeps up, few enough that what it holds stays small.
+pub fn window(workers: u64, concurrency: u64) -> u64 { std.num.max(workers * concurrency * 4, 1024) }
+
+priv linear struct State {
+    /// The first file the reducer has not had yet.
+    next: u64
+    /// Files from `next` on that are done, with their outputs, if any.
+    early: Map<u64, Option<Output>>
+    finished: bool
+    stopped: bool
+    /// Rung whenever any of it changes.
+    bell: bell.Bell
+}
+
+/// How often someone who waits looks whether the step is canceled.
+const LOOK: u64 = 50_000_000
+
+pub layer InOrder(window: u64): Fold {
+    let state: Shared<Mutex<State>> = Shared.new_mutex(State { next: 0, early: Map.new(), finished: false, stopped: false, bell: bell.Bell.new() })
+    defer release_state(move state)
+
+    fn wait_turn(index: u64, canceled: || -> bool) -> bool {
+        loop {
+            if canceled() { return false }
+            match state.with_mutex({ mut all => turn(all, index, window) }) {
+                .Now(turn) => return turn
+                .Later(listener) => listener.wait(LOOK)
+            }
+        }
+    }
+    fn put(index: u64, output: Option<Output>) {
+        state.with_mutex { mut all =>
+            if !all.stopped {
+                let _ = all.early.insert(index, output.clone())
+                skip_empty(mut all)
+                all.bell.ring()
+            }
+        }
+    }
+    fn next(canceled: || -> bool) -> Option<Output> {
+        loop {
+            if canceled() { return .None }
+            match state.with_mutex({ mut all => following(mut all) }) {
+                .Now(output) => return output
+                .Later(listener) => listener.wait(LOOK)
+            }
+        }
+    }
+    fn finish() { state.with_mutex { mut all => all.finished = true; all.bell.ring() } }
+    fn stop() { state.with_mutex { mut all => all.stopped = true; all.early.clear(); all.bell.ring() } }
+}
+
+priv fn release_state(move state: Shared<Mutex<State>>) {
+    Shared.release_mutex_with(move state) { move all =>
+        let State { bell: rung, .. } = all
+        rung.close()
+    }
+}
+
+/// An answer, or what to wait for before asking again.
+priv linear enum Answer<T> { Now(T), Later(bell.Listener) }
+
+priv fn turn(state: State, index: u64, window: u64) -> Answer<bool> {
+    if state.stopped || state.finished { return .Now(false) }
+    if index < state.next + window { .Now(true) } else { .Later(state.bell.listen()) }
+}
+
+priv fn following(mut state: State) -> Answer<Option<Output>> {
+    if state.stopped { return .Now(.None) }
+    if state.early.remove(state.next) is .Some(output) {
+        state.next += 1
+        skip_empty(mut state)
+        state.bell.ring()
+        return .Now(output)
+    }
+    if state.finished { .Now(.None) } else { .Later(state.bell.listen()) }
+}
+
+/// The reducer has nothing to do for files without output.
+priv fn skip_empty(mut state: State) {
+    while state.early.get_view(state.next) is .Some(output) && output.is_none() {
+        let _ = state.early.remove(state.next)
+        state.next += 1
+    }
+}

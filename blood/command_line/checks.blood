@@ -1,0 +1,105 @@
+namespace command_line
+
+/// The kinds of values that `codemod`'s options take.
+pub layer Checked: args.Checks {
+    fn check(kind: str, text: str) fails { args.Refused } {
+        let fault = match kind {
+            "u32" => u32_fault(text)
+            "u64" => number_fault(text)
+            "version" => version_fault(text)
+            "format" => format_fault(text)
+            "model" => model_fault(text)
+            _ => ""
+        }
+        if !fault.is_empty() { fail args.Refused { why: fault } }
+    }
+}
+
+priv fn format_fault(text: str) -> str {
+    let lower = std.text.lower(text)
+    if lower == "text" || lower == "jsonl" { "" } else { "unknown output format: ${lower}" }
+}
+
+priv fn model_fault(text: str) -> str {
+    let _model = settings.DecisionModel.parse(text) catch { settings.BadModel { message } => return message }
+    ""
+}
+
+priv fn number_fault(text: str) -> str {
+    if text.is_empty() { return "cannot parse integer from empty string" }
+    let digits = if text.starts_with("+") { text[1..].clone() } else { text.clone() }
+    if digits.is_empty() { return NO_DIGIT }
+    let _number = std.num.parse_u64(digits) catch {
+        std.Malformed { .. } => return NO_DIGIT
+        std.Overflow { .. } => return "number too large to fit in target type"
+    }
+    ""
+}
+
+priv const NO_DIGIT: str = "invalid digit found in string"
+
+priv fn u32_fault(text: str) -> str {
+    if text.is_empty() { return "cannot parse integer from empty string" }
+    let digits = if text.starts_with("+") { text[1..].clone() } else { text.clone() }
+    let number = std.num.parse_i64(digits) catch {
+        std.Malformed { .. } => return NO_DIGIT
+        std.Overflow { .. } => return if text.starts_with("-") { "number too small to fit in target type" } else { "number too large to fit in target type" }
+    }
+    if number < 0 || number > 4294967295 { "${number} is not in 0..=4294967295" } else { "" }
+}
+
+/// What keeps `text` from being a version such as `1.2.3-rc.1`.
+priv fn version_fault(text: str) -> str {
+    if text.is_empty() { return "empty string, expected a semver version" }
+    let at: u64 = 0
+    for part in ["major version number", "minor version number", "patch version number"] {
+        let start = at
+        while at < text.len() && is_digit(text, at) { at += 1 }
+        if at == start { return if at == text.len() { "unexpected end of input while parsing ${part}" } else { "unexpected character ${shown(text, at)} while parsing ${part}" } }
+        if at > start + 1 && byte_at(text, start) == 48 { return "invalid leading zero in ${part}" }
+        if number_fault(text[start..at]) != "" { return "value of ${part} exceeds u64::MAX" }
+        if part.starts_with("patch") { break }
+        if at == text.len() { return "unexpected end of input while parsing ${part}" }
+        if byte_at(text, at) != 46 { return "unexpected character ${shown(text, at)} after ${part}" }
+        at += 1
+    }
+    let last = "patch version number"
+    for mark in ["-", "+"] {
+        let part = if mark == "-" { "pre-release identifier" } else { "build metadata" }
+        if at == text.len() || !text[at..].starts_with(mark) { continue }
+        last = part.clone()
+        at += 1
+        loop {
+            let start = at
+            let letters = false
+            while at < text.len() && (is_digit(text, at) || is_letter(text, at)) {
+                if !is_digit(text, at) { letters = true }
+                at += 1
+            }
+            if at == start { return "empty identifier segment in ${part}" }
+            if mark == "-" && !letters && at > start + 1 && byte_at(text, start) == 48 { return "invalid leading zero in ${part}" }
+            if at == text.len() || !text[at..].starts_with(".") { break }
+            at += 1
+        }
+    }
+    if at < text.len() { "unexpected character ${shown(text, at)} after ${last}" } else { "" }
+}
+
+priv fn is_digit(text: str, at: u64) -> bool { let c = byte_at(text, at); c >= 48 && c <= 57 }
+
+priv fn is_letter(text: str, at: u64) -> bool {
+    let c = byte_at(text, at)
+    c == 45 || c >= 65 && c <= 90 || c >= 97 && c <= 122
+}
+
+priv fn byte_at(text: str, at: u64) -> u8 { std.bytes.of_str(text)[at] }
+
+/// The character at `at`, in quotes.
+priv fn shown(text: str, at: u64) -> str {
+    let c = ""
+    for char in text[at..].chars() {
+        std.text.push_char(mut c, char)
+        break
+    }
+    "'${c}'"
+}

@@ -1,0 +1,194 @@
+/// Turns a grep or ripgrep pattern into a regex for the index.
+///
+/// The index only picks candidate files; the real tool matches them again.
+/// The regex may therefore match more than the tool would, but never less.
+/// `None` means no such regex could be built, and the caller fetches every
+/// file instead.
+namespace grep_proxy
+
+@derive(Copy, Eq)
+pub enum Syntax {
+    /// ripgrep's default, and close enough for PCRE patterns that compile as
+    /// Rust regexes.
+    Rust
+    /// POSIX extended (`grep -E`).
+    Extended
+    /// POSIX basic (`grep`).
+    Basic
+    Fixed
+}
+
+priv const MAX_LENGTH: u64 = 10_000
+
+pub fn candidate_regex(patterns: Vec<str>, syntax: Syntax, ignore_case: bool) -> Option<str> {
+    let alternatives: Vec<str> = []
+    for pattern in patterns {
+        let alternative: Option<str> = match syntax {
+            .Rust => rust(pattern)
+            .Fixed => .Some(regex_escape(pattern))
+            .Extended => posix(pattern, false)
+            .Basic => posix(pattern, true)
+        }
+        let .Some(text) = alternative else { return .None }
+        alternatives.push(text)
+    }
+    if alternatives.is_empty() { return .None }
+    let body = if alternatives.len() == 1 { alternatives[0].clone() } else { "(?:${std.text.join(alternatives, ")|(?:")})" }
+    // The tools match line by line, so `^` and `$` are line anchors.
+    let candidate = "${if ignore_case { "(?mi)" } else { "(?m)" }}${body}"
+    if candidate.len() <= MAX_LENGTH && compiles(candidate) { .Some(candidate) } else { .None }
+}
+
+/// Whether the index, which uses Rust's `regex`, can run this pattern. Blood's
+/// engine reads the same syntax, except that it also takes `(?!x)`.
+priv fn compiles(pattern: str) -> bool {
+    try {
+        let parsed = regex.parse_runtime(pattern)?
+        if parsed.info().has_lookaround { return false }
+        let _ = regex.Matcher.from_parsed(parsed, regex.CompileOptions { budget: .Runtime })?
+        true
+    } catch {
+        regex.Refused { .. } => false
+    }
+}
+
+/// `text` as a regex that matches only it.
+priv fn regex_escape(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        if has_char(r"\.+*?()|[]{}^$#&-~", c) { out.push("\\") }
+        out.push_scalar(c)
+    }
+    out
+}
+
+/// The tools match each line on its own, so text anchors are line anchors. A
+/// pattern that turns off line mode itself cannot be read that way.
+priv fn rust(pattern: str) -> Option<str> {
+    let out = ""
+    let escaped = false
+    for c in pattern.chars() {
+        if !escaped {
+            if c == '\\' { escaped = true } else { out.push_scalar(c) }
+            continue
+        }
+        escaped = false
+        if c == 'A' {
+            out.push("^")
+        } else if c == 'z' || c == 'Z' {
+            out.push("$")
+        } else if c >= '0' && c <= '9' {
+            // Rust's `regex` has no back-references, nor `\0` for NUL.
+            return .None
+        } else {
+            out.push("\\")
+            out.push_scalar(c)
+        }
+    }
+    if escaped || out.contains("(?-") { .None } else { .Some(out) }
+}
+
+priv fn posix(pattern: str, basic: bool) -> Option<str> {
+    let chars = scalars(pattern)
+    let out = ""
+    let i: u64 = 0
+    // Where a basic regex reads `^` as an anchor and `*` as a literal.
+    let at_start = true
+    while i < chars.len() {
+        let c = chars[i]
+        let was_start = at_start
+        at_start = false
+        if c == '\\' {
+            if i + 1 >= chars.len() { return .None }
+            let next = chars[i + 1]
+            if basic && has_char("(){}|+?", next) {
+                out.push_scalar(next)
+                at_start = next == '(' || next == '|'
+            } else if has_char("wWsSbB", next) {
+                // GNU's word and space classes and word boundaries.
+                out.push("\\")
+                out.push_scalar(next)
+            } else if next == '<' || next == '>' {
+                out.push("\\b")
+            } else if next == '`' {
+                out.push("^")
+            } else if next == '\'' {
+                out.push("$")
+            } else if next >= '1' && next <= '9' {
+                // A back-reference has no counterpart in the index's regexes.
+                return .None
+            } else {
+                // Any other escaped character stands for itself: `\d` is `d`,
+                // not a digit.
+                out.push(regex_escape(std.text.from_scalar(next)))
+            }
+            i += 2
+            continue
+        }
+        if c == '[' {
+            let .Some(after) = bracket(chars, i, mut out) else { return .None }
+            i = after
+            continue
+        }
+        if basic && has_char("(){}|+?", c) {
+            out.push("\\")
+            out.push_scalar(c)
+        } else if c == '*' && basic && was_start {
+            out.push("\\*")
+        } else if c == '^' && basic {
+            out.push(if was_start { "^" } else { "\\^" })
+            at_start = was_start
+        } else if c == '$' && basic && !ends_basic_branch(chars, i + 1) {
+            out.push("\\$")
+        } else {
+            out.push_scalar(c)
+        }
+        i += 1
+    }
+    .Some(out)
+}
+
+/// Whether a branch of a basic regex ends at `chars[at]`.
+priv fn ends_basic_branch(chars: Vec<u32>, at: u64) -> bool {
+    if at >= chars.len() { return true }
+    chars[at] == '\\' && at + 1 < chars.len() && (chars[at + 1] == ')' || chars[at + 1] == '|')
+}
+
+/// Copies the bracket expression that starts at `chars[start]` and returns
+/// the index after it. POSIX reads `\`, `&`, `~` and `[` inside brackets
+/// literally; Rust regexes do not.
+priv fn bracket(chars: Vec<u32>, start: u64, mut out: str) -> Option<u64> {
+    let i = start + 1
+    let size = chars.len()
+    out.push("[")
+    if i < size && chars[i] == '^' {
+        out.push("^")
+        i += 1
+    }
+    if i < size && chars[i] == ']' {
+        out.push("\\]")
+        i += 1
+    }
+    while i < size {
+        let c = chars[i]
+        let next: u32 = if i + 1 < size { chars[i + 1] } else { 0 }
+        if c == ']' {
+            out.push("]")
+            return .Some(i + 1)
+        }
+        if c == '[' && next == ':' {
+            let end = i + 2
+            while end + 1 < size && !(chars[end] == ':' && chars[end + 1] == ']') { end += 1 }
+            if end + 1 >= size { return .None }
+            for j in i..end + 2 { out.push_scalar(chars[j]) }
+            i = end + 2
+            continue
+        }
+        // Collating symbols and equivalence classes have no Rust counterpart.
+        if c == '[' && (next == '.' || next == '=') { return .None }
+        if has_char(r"[\&~", c) { out.push("\\") }
+        out.push_scalar(c)
+        i += 1
+    }
+    .None
+}

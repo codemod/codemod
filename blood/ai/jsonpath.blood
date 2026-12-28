@@ -1,0 +1,652 @@
+/// JSONPath queries: reading one, and finding what it matches.
+///
+/// The language is the one of the `jsonpath-rust` crate 0.7, which models have
+/// been told about, with its quirks. So are the messages: `expected` lists the
+/// rules of its grammar that could have gone on where a query stops making
+/// sense.
+namespace ai
+
+/// The rules of the grammar, in the order messages name them.
+@derive(Eq, Copy)
+priv enum Rule {
+    Eoi, Boolean, Null, Number, StringQt, Inner, Root, Sign, Not, KeyLim, KeyUnlim, Key, Descent, DescentW, Wildcard
+    Current, Field, Function, Unsigned, Signed, StartSlice, EndSlice, StepSlice, Slice, UnitKeys, UnitIndexes, Filter
+    LogicOr, LogicAnd, LogicNot, LogicAtom, Atom, Index, Chain, Path
+}
+
+/// Their names, in the same order.
+priv const RULES: [(Rule, str); 35] = [
+    (Rule.Eoi, "EOI"), (Rule.Boolean, "boolean"), (Rule.Null, "null"), (Rule.Number, "number"), (Rule.StringQt, "string_qt"), (Rule.Inner, "inner"),
+    (Rule.Root, "root"), (Rule.Sign, "sign"), (Rule.Not, "not"), (Rule.KeyLim, "key_lim"), (Rule.KeyUnlim, "key_unlim"), (Rule.Key, "key"),
+    (Rule.Descent, "descent"), (Rule.DescentW, "descent_w"), (Rule.Wildcard, "wildcard"), (Rule.Current, "current"), (Rule.Field, "field"),
+    (Rule.Function, "function"), (Rule.Unsigned, "unsigned"), (Rule.Signed, "signed"), (Rule.StartSlice, "start_slice"), (Rule.EndSlice, "end_slice"),
+    (Rule.StepSlice, "step_slice"), (Rule.Slice, "slice"), (Rule.UnitKeys, "unit_keys"), (Rule.UnitIndexes, "unit_indexes"), (Rule.Filter, "filter"),
+    (Rule.LogicOr, "logic_or"), (Rule.LogicAnd, "logic_and"), (Rule.LogicNot, "logic_not"), (Rule.LogicAtom, "logic_atom"), (Rule.Atom, "atom"),
+    (Rule.Index, "index"), (Rule.Chain, "chain"), (Rule.Path, "path"),
+]
+
+priv const SIGNS: [str; 13] = ["==", "!=", "~=", ">=", ">", "<=", "<", "in", "nin", "size", "noneOf", "anyOf", "subsetOf"]
+priv const CHAIN_LINKS: [Rule; 8] = [Rule.Root, Rule.Descent, Rule.DescentW, Rule.Wildcard, Rule.Current, Rule.Field, Rule.Index, Rule.Function]
+
+/// A piece of the query that a rule matched, and the pieces in it.
+priv struct Piece {
+    rule: Rule
+    text: str
+    parts: Vec<Piece>
+}
+
+/// A query that can be asked of any value.
+struct JsonPath { priv path: Piece }
+
+// --- Reading
+
+priv struct Reader {
+    text: str
+    at: u64 = 0
+    /// Whether spaces are allowed between the parts of the current rule.
+    loose: bool = true
+    /// What matched and is not yet part of a larger piece.
+    done: Vec<Piece> = []
+    /// The rules that failed the furthest into the query, and where that is.
+    tried: Vec<Rule> = []
+    tried_at: u64 = 0
+}
+
+fn JsonPath.parse(text: str) -> JsonPath fails { ToolFailure } {
+    let r = Reader { text: text.clone() }
+    if !r.rule(.Path) { fail failure("Failed to parse rule: ${r.complaint()}") }
+    let path = r.done[0].clone()
+    check_numbers(path)?
+    JsonPath { path }
+}
+
+/// ```text
+///  --> 1:3
+///   |
+/// 1 | $$.é
+///   |   ^---
+///   |
+///   = expected key_lim or key_unlim
+/// ```
+priv fn Reader.complaint(r: Reader) -> str {
+    let names: Vec<str> = []
+    for (rule, name) in RULES { if r.tried.contains(rule) { names.push(name.clone()) } }
+    let expected = match names.len() {
+        0 => ""
+        1 => names[0].clone()
+        2 => "${names[0]} or ${names[1]}"
+        n => "${std.text.join(names[..n - 1].to_vec(), ", ")}, or ${names[n - 1]}"
+    }
+    let column = count_chars(r.text[..r.tried_at].clone())
+    " --> 1:${column + 1}\n  |\n1 | ${r.text}\n  | ${std.text.repeat(" ", column)}^---\n  |\n  = expected $expected"
+}
+
+/// Match `rule` here, or stay where we are and remember what was missed.
+priv fn Reader.rule(mut r: Reader, rule: Rule) -> bool {
+    let from = r.at
+    let done = r.done.len()
+    let tried_before = if from == r.tried_at { r.tried.len() } else { 0 }
+    let loose = r.loose
+    if rule is .StringQt | .Key | .Field | .Number | .Inner { r.loose = false }
+    let matched = r.body(rule)
+    r.loose = loose
+    if matched {
+        let parts: Vec<Piece> = []
+        for i in done..r.done.len() { parts.push(r.done[i].clone()) }
+        r.done.truncate(done)
+        r.done.push(Piece { rule, text: r.text[from..r.at].clone(), parts })
+        return true
+    }
+    r.back(from, done)
+    // A single rule inside this one that failed says more than this one.
+    let tried_now = if from == r.tried_at { r.tried.len() } else { 0 }
+    if tried_now == tried_before + 1 { return false }
+    if from > r.tried_at {
+        r.tried.clear()
+        r.tried_at = from
+    }
+    if from == r.tried_at {
+        r.tried.truncate(tried_before)
+        r.tried.push(rule)
+    }
+    false
+}
+
+/// Go back to try something else.
+priv fn Reader.back(mut r: Reader, at: u64, done: u64) {
+    r.at = at
+    r.done.truncate(done)
+}
+
+/// Skip spaces where they are allowed.
+priv fn Reader.space(mut r: Reader) {
+    if !r.loose { return }
+    while r.at < r.text.len() {
+        let c = r.text.byte(r.at)
+        if c == ' ' || c == '\t' || c == '\n' { r.at += 1 }
+        else if c == '\r' && r.at + 1 < r.text.len() && r.text.byte(r.at + 1) == '\n' { r.at += 2 }
+        else { return }
+    }
+}
+
+priv fn Reader.literal(mut r: Reader, text: str) -> bool {
+    if !r.text[r.at..].starts_with(text) { return false }
+    r.at += text.len()
+    true
+}
+
+/// The next part of a sequence.
+priv fn Reader.then(mut r: Reader, text: str) -> bool { r.space(); r.literal(text) }
+priv fn Reader.next(mut r: Reader, rule: Rule) -> bool { r.space(); r.rule(rule) }
+
+priv fn Reader.one_of(mut r: Reader, rules: Vec<Rule>) -> bool {
+    for rule in rules { if r.rule(rule) { return true } }
+    false
+}
+
+/// `, rule` as often as it comes; how often it did.
+priv fn Reader.more(mut r: Reader, separator: str, rule: Rule) -> u64 {
+    let count: u64 = 0
+    loop {
+        let at = r.at
+        let done = r.done.len()
+        if !(r.then(separator) && r.next(rule)) {
+            r.back(at, done)
+            return count
+        }
+        count += 1
+    }
+}
+
+priv fn Reader.digits(mut r: Reader) -> u64 {
+    let count: u64 = 0
+    loop {
+        let at = r.at
+        if count > 0 { r.space() }
+        if r.at >= r.text.len() || r.text.byte(r.at) < '0' || r.text.byte(r.at) > '9' {
+            r.at = at
+            return count
+        }
+        r.at += 1
+        count += 1
+    }
+}
+
+/// `0`, or digits that do not start with one.
+priv fn Reader.whole(mut r: Reader) -> bool { r.literal("0") || r.digits() > 0 }
+
+priv fn Reader.body(mut r: Reader, rule: Rule) -> bool {
+    let from = r.at
+    let done = r.done.len()
+    match rule {
+        .Path => r.next(.Chain) && r.next(.Eoi)
+        .Eoi => r.at == r.text.len()
+        .Chain => {
+            let count: u64 = 0
+            loop {
+                let at = r.at
+                if count > 0 { r.space() }
+                if !r.one_of([link for link in CHAIN_LINKS]) {
+                    r.at = at
+                    break
+                }
+                count += 1
+            }
+            count > 0
+        }
+        .Root => r.literal("$$")
+        .Boolean => r.literal("true") || r.literal("false")
+        .Null => r.literal("null")
+        .Not => r.literal("!")
+        .Sign => {
+            for sign in SIGNS { if r.literal(sign) { return true } }
+            false
+        }
+        .Number => r.number()
+        .StringQt => {
+            if r.literal("'") && r.rule(.Inner) && r.literal("'") { return true }
+            r.back(from, done)
+            r.literal("\"") && r.rule(.Inner) && r.literal("\"")
+        }
+        .Inner => {
+            while r.character() {}
+            true
+        }
+        .KeyLim => {
+            if r.text[r.at..].starts_with("length()") { return false }
+            while r.at < r.text.len() && is_key_byte(r.text.byte(r.at)) { r.at += 1 }
+            r.at > from
+        }
+        .KeyUnlim => r.literal("[") && r.next(.StringQt) && r.then("]")
+        .Key => r.one_of([Rule.KeyLim, Rule.KeyUnlim])
+        .Descent => r.literal(".") && r.then(".") && r.next(.Key)
+        .DescentW => r.literal(".") && r.then(".") && r.then("*")
+        .Wildcard => {
+            let _ = r.literal(".")
+            if r.then("[") && r.then("*") && r.then("]") { return true }
+            r.at = from
+            r.literal(".") && r.then("*")
+        }
+        .Current => {
+            if !r.literal("@") { return false }
+            let _ = r.next(.Chain)
+            true
+        }
+        .Field => {
+            let _ = r.literal(".")
+            if r.rule(.KeyUnlim) { return true }
+            r.at = from
+            r.literal(".") && r.rule(.KeyLim)
+        }
+        .Function => r.literal(".") && r.then("length") && r.then("(") && r.then(")")
+        .Unsigned => r.whole()
+        .Signed => {
+            let _ = r.literal("-")
+            r.next(.Unsigned)
+        }
+        .StartSlice => r.rule(.Signed)
+        .EndSlice => r.rule(.Signed)
+        .StepSlice => r.literal(":") && r.next(.Unsigned)
+        .Slice => {
+            let _ = r.rule(.StartSlice)
+            if !r.then(":") { return false }
+            let _ = r.next(.EndSlice)
+            let _ = r.next(.StepSlice)
+            true
+        }
+        .UnitKeys => r.rule(.StringQt) && r.more(",", .StringQt) > 0
+        .UnitIndexes => r.rule(.Number) && r.more(",", .Number) > 0
+        .Filter => r.literal("?") && r.then("(") && r.next(.LogicOr) && r.then(")")
+        .LogicOr => {
+            if !r.rule(.LogicAnd) { return false }
+            let _ = r.more("||", .LogicAnd)
+            true
+        }
+        .LogicAnd => {
+            if !r.rule(.LogicNot) { return false }
+            let _ = r.more("&&", .LogicNot)
+            true
+        }
+        .LogicNot => {
+            let _ = r.rule(.Not)
+            r.next(.LogicAtom)
+        }
+        .LogicAtom => {
+            if r.rule(.Atom) {
+                let at = r.at
+                let one = r.done.len()
+                if !(r.next(.Sign) && r.next(.Atom)) { r.back(at, one) }
+                return true
+            }
+            r.back(from, done)
+            r.literal("(") && r.next(.LogicOr) && r.then(")")
+        }
+        .Atom => r.one_of([Rule.Chain, Rule.StringQt, Rule.Number, Rule.Boolean, Rule.Null])
+        .Index => {
+            let _ = r.literal(".")
+            if !r.then("[") { return false }
+            r.space()
+            r.one_of([Rule.UnitKeys, Rule.UnitIndexes, Rule.Slice, Rule.Unsigned, Rule.Filter]) && r.then("]")
+        }
+    }
+}
+
+priv fn is_key_byte(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '/' || c == '\\' || c == '#'
+}
+
+/// A JSON number, where a fraction or an exponent that is not complete is
+/// left for whatever follows.
+priv fn Reader.number(mut r: Reader) -> bool {
+    let _ = r.literal("-")
+    if !r.whole() { return false }
+    let whole = r.at
+    if !(r.literal(".") && r.digits() > 0) { r.at = whole }
+    let fraction = r.at
+    if r.literal("e") || r.literal("E") {
+        let _ = r.literal("+") || r.literal("-")
+        if r.digits() == 0 { r.at = fraction }
+    }
+    true
+}
+
+/// One character of a text, or an escape. Escapes are not undone.
+priv fn Reader.character(mut r: Reader) -> bool {
+    if r.at >= r.text.len() { return false }
+    let c = r.text.byte(r.at)
+    if c == '"' || c == '\'' { return false }
+    if c != '\\' {
+        r.at += std.text.scalar_len(c)
+        return true
+    }
+    if r.at + 1 >= r.text.len() { return false }
+    let escaped = r.text.byte(r.at + 1)
+    for known in b"\"'\\/bfnrt()" { if escaped == known { r.at += 2; return true } }
+    if escaped != 'u' || r.at + 6 > r.text.len() { return false }
+    for i in r.at + 2..r.at + 6 { if !std.text.is_ascii_hexdigit(r.text.byte(i)) { return false } }
+    r.at += 6
+    true
+}
+
+/// Spaces between digits are let through by the grammar, but make no number.
+priv fn check_numbers(piece: Piece) fails { ToolFailure } {
+    if piece.rule is .Slice {
+        for part in piece.parts { if part.rule is .StepSlice && slice_number(part.parts[0], 1) == 0 { fail failure("the step of a slice cannot be 0") } }
+        return
+    }
+    if piece.rule is .Unsigned && json_number(piece.text) is .None { fail failure("expected a `f64` or `i64`, but got ${piece.text}") }
+    if piece.rule is .UnitIndexes {
+        for part in piece.parts { if list_index(part.text) is .None { fail failure("expected an index, but got ${part.text}") } }
+    }
+    for part in piece.parts { check_numbers(part)? }
+}
+
+priv fn list_index(text: str) -> Option<u64> { json_number(text)?.as_u64() }
+
+priv fn json_number(text: str) -> Option<std.json.Value> { (try parse_json(text)).ok() }
+
+// --- Finding
+
+/// One result on the way through a query.
+priv enum Found {
+    /// A part of the data.
+    Part(std.json.Value)
+    /// Something computed from it. Filters do not see it.
+    Computed(std.json.Value)
+    Missing
+}
+
+/// Everything the query matches, as a list; null when nothing does.
+fn JsonPath.find(query: JsonPath, data: std.json.Value) -> std.json.Value {
+    let matches: Vec<std.json.Value> = []
+    for found in chain_find(query.path.parts[0], data, Found.Part(data.clone())) {
+        match found {
+            .Part(value) => matches.push(value.clone())
+            .Computed(value) => matches.push(value.clone())
+            .Missing => {}
+        }
+    }
+    if matches.is_empty() { std.json.Value.Null } else { json_list(move matches) }
+}
+
+priv fn chain_find(chain: Piece, root: std.json.Value, start: Found) -> Vec<Found> {
+    let found: Vec<Found> = [start.clone()]
+    for link in chain.parts {
+        if link.rule is .Function {
+            found = [length_of(found, counts_matches(chain))]
+            continue
+        }
+        let next: Vec<Found> = []
+        for one in found { for result in link_find(link, root, one) { next.push(result.clone()) } }
+        found = next
+    }
+    found
+}
+
+/// Whether the `length()` at the end of a chain counts the matches; it is the
+/// length of the first match otherwise.
+priv fn counts_matches(chain: Piece) -> bool {
+    if chain.parts.len() <= 2 { return false }
+    let counts = false
+    for link in chain.parts {
+        if link.rule is .Wildcard { counts = true }
+        if link.rule is .Index { counts = !(link.parts[0].rule is .Unsigned) }
+    }
+    counts && chain.parts[chain.parts.len() - 1].rule is .Function
+}
+
+priv fn length_of(found: Vec<Found>, count_them: bool) -> Found {
+    let count: u64 = 0
+    for one in found { if !(one is .Missing) { count += 1 } }
+    if count == 0 && !found.is_empty() { return Found.Missing }
+    if count_them { return Found.Computed(std.json.Value.from_u64(count)) }
+    if found.is_empty() { return Found.Missing }
+    match found[0] {
+        .Part(value) => if value.is_array() { Found.Computed(std.json.Value.from_u64(items_of(value).len())) } else { Found.Missing }
+        _ => Found.Missing
+    }
+}
+
+priv fn link_find(link: Piece, root: std.json.Value, input: Found) -> Vec<Found> {
+    if link.rule is .Root { return [Found.Part(root.clone())] }
+    if link.rule is .Current { return if link.parts.is_empty() { [input.clone()] } else { chain_find(link.parts[0], root, input) } }
+    let data = match input {
+        .Part(value) => value.clone()
+        .Computed(_) => return if link.rule is .DescentW { [] } else { [Found.Missing] }
+        .Missing => return [Found.Missing]
+    }
+    let found: Vec<std.json.Value> = []
+    match link.rule {
+        .Field => return [field_of(data, key_name(link))]
+        .Wildcard => found = children_of(data)
+        .Descent => descend(data, key_name(link), mut found)
+        .DescentW => {
+            flatten(data, mut found)
+            // Alone in finding nothing without a trace.
+            if found.is_empty() { return [] }
+        }
+        _ => {
+            let index = link.parts[0]
+            match index.rule {
+                .UnitKeys => return [field_of(data, key_name(key)) for key in index.parts]
+                .UnitIndexes => return [item_of(data, list_index(key.text) ?? 0) for key in index.parts]
+                .Unsigned => return [item_of(data, list_index(index.text) ?? 0)]
+                .Slice => found = slice_of(data, index)
+                _ => {
+                    let expression = index.parts[0]
+                    if data.is_array() { for item in items_of(data) { if holds(expression, root, item) { found.push(item.clone()) } } }
+                    else if holds(expression, root, data) { found.push(data.clone()) }
+                }
+            }
+        }
+    }
+    if found.is_empty() { [Found.Missing] } else { [Found.Part(value.clone()) for value in found] }
+}
+
+/// The key of a field, a descent or a quoted text, as it is written.
+priv fn key_name(piece: Piece) -> str { if piece.parts.is_empty() { piece.text.clone() } else { key_name(piece.parts[0]) } }
+
+priv fn field_of(data: std.json.Value, key: str) -> Found {
+    if data.is_object() && data.get_view(key) is .Some(value) { Found.Part(value.to_owned()) } else { Found.Missing }
+}
+
+priv fn item_of(data: std.json.Value, index: u64) -> Found {
+    if !data.is_array() { return Found.Missing }
+    let items = items_of(data)
+    if index < items.len() { Found.Part(items[index].clone()) } else { Found.Missing }
+}
+
+priv fn children_of(data: std.json.Value) -> Vec<std.json.Value> {
+    if data.is_array() { return items_of(data) }
+    if data.is_object() { return [value.clone() for (_, value) in fields_of(data)] }
+    []
+}
+
+priv fn descend(data: std.json.Value, key: str, mut found: Vec<std.json.Value>) {
+    if field_of(data, key) is .Part(value) { found.push(value.clone()) }
+    for child in children_of(data) { descend(child, key, mut found) }
+}
+
+priv fn flatten(data: std.json.Value, mut found: Vec<std.json.Value>) {
+    for child in children_of(data) {
+        found.push(child.clone())
+        flatten(child, mut found)
+    }
+}
+
+priv fn slice_number(piece: Piece, otherwise: i64) -> i64 {
+    let number = std.text.parse_i64(piece.text) ?? return otherwise
+    if number > 2147483647 || number < -2147483648 { otherwise } else { number }
+}
+
+/// `[start:end:step]`. An end of 0 is the end of the list, and a bound beyond
+/// the list matches nothing.
+priv fn slice_of(data: std.json.Value, slice: Piece) -> Vec<std.json.Value> {
+    if !data.is_array() { return [] }
+    let items = items_of(data)
+    let size = items.len().to_i64()
+    let start: i64 = 0
+    let end: i64 = 0
+    let step: i64 = 1
+    for part in slice.parts {
+        match part.rule {
+            .StartSlice => start = slice_number(part, 0)
+            .EndSlice => end = slice_number(part, 0)
+            _ => step = slice_number(part.parts[0], 1)
+        }
+    }
+    if start > size || start < 0 - size || end > size || end < 0 - size { return [] }
+    if start < 0 { start += size }
+    if end < 0 { end += size }
+    if end == 0 { end = size }
+    let found: Vec<std.json.Value> = []
+    while start < end {
+        found.push(items[start.to_u64()].clone())
+        start += step
+    }
+    found
+}
+
+// --- Filters
+
+/// Whether the filter is true for `data`.
+priv fn holds(expression: Piece, root: std.json.Value, data: std.json.Value) -> bool {
+    let parts = expression.parts
+    match expression.rule {
+        .LogicAtom => {
+            if parts[0].rule is .LogicOr { return holds(parts[0], root, data) }
+            let left = operand(parts[0], root, data)
+            if parts.len() == 1 { return !left.is_empty() }
+            compare(parts[1].text, left, operand(parts[2], root, data))
+        }
+        .LogicNot => if parts.len() == 2 { !passes(parts[1], root, data) } else { holds(parts[0], root, data) }
+        _ => {
+            if parts.len() == 1 { return holds(parts[0], root, data) }
+            let any = expression.rule is .LogicOr
+            // `a || b || c` is `(a || b) || c`.
+            let last = parts.len() - 1
+            let before = Piece { rule: expression.rule, text: "", parts: parts[..last].to_vec() }
+            if passes(before, root, data) == any { any } else { passes(parts[last], root, data) }
+        }
+    }
+}
+
+/// Inside `||`, `&&` and `!`, a condition on a list is about any of its items.
+priv fn passes(expression: Piece, root: std.json.Value, data: std.json.Value) -> bool {
+    if !data.is_array() { return holds(expression, root, data) }
+    for item in items_of(data) { if holds(expression, root, item) { return true } }
+    false
+}
+
+/// The values one side of a comparison stands for.
+priv fn operand(atom: Piece, root: std.json.Value, data: std.json.Value) -> Vec<std.json.Value> {
+    let inner = atom.parts[0]
+    match inner.rule {
+        .StringQt => [json_text(key_name(inner))]
+        .Number => [json_number(inner.text) ?? std.json.Value.Null]
+        .Boolean => [json_bool(inner.text == "true")]
+        .Null => [std.json.Value.Null]
+        _ => {
+            if inner.parts.len() == 1 {
+                // Alone, brackets are a list of values.
+                let only = inner.parts[0]
+                if only.rule is .Field { return [json_list([json_text(key_name(only))])] }
+                if only.rule is .Index && only.parts[0].rule is .UnitKeys { return [json_list([json_text(key_name(key)) for key in only.parts[0].parts])] }
+                if only.rule is .Index && only.parts[0].rule is .UnitIndexes { return [json_list([json_number(key.text) ?? std.json.Value.Null for key in only.parts[0].parts])] }
+            }
+            let values: Vec<std.json.Value> = []
+            for found in chain_find(inner, root, Found.Part(data.clone())) { if found is .Part(value) { values.push(value.clone()) } }
+            values
+        }
+    }
+}
+
+priv fn compare(sign: str, left: Vec<std.json.Value>, right: Vec<std.json.Value>) -> bool {
+    match sign {
+        "==" => same_values(left, right)
+        "!=" => !same_values(left, right)
+        "<" => less(left, right)
+        "<=" => less(left, right) || same_values(left, right)
+        ">" => less(right, left)
+        ">=" => less(right, left) || same_values(left, right)
+        "in" => is_in(left, right)
+        "nin" => !is_in(left, right)
+        "anyOf" => any_of(left, right)
+        "noneOf" => !any_of(left, right)
+        "subsetOf" => subset_of(left, right)
+        "size" => has_size(left, right)
+        _ => matches_regex(left, right)
+    }
+}
+
+priv fn same_values(left: Vec<std.json.Value>, right: Vec<std.json.Value>) -> bool {
+    if left.len() != right.len() { return false }
+    for i in 0..left.len() { if !same_json(left[i], right[i]) { return false } }
+    true
+}
+
+/// Equal values. `1` and `1.0` are not, and the order of fields does not
+/// matter.
+priv fn same_json(a: std.json.Value, b: std.json.Value) -> bool {
+    if a.is_array() && b.is_array() { return same_values(items_of(a), items_of(b)) }
+    if !a.is_object() || !b.is_object() { return a.is_object() == b.is_object() && a.is_array() == b.is_array() && to_json(a) == to_json(b) }
+    if fields_of(a).len() != fields_of(b).len() { return false }
+    for (key, value) in fields_of(a) {
+        let .Some(other) = b.get_view(key) else { return false }
+        if !same_json(value, other.to_owned()) { return false }
+    }
+    true
+}
+
+priv fn has_value(list: Vec<std.json.Value>, value: std.json.Value) -> bool {
+    for item in list { if same_json(item, value) { return true } }
+    false
+}
+
+priv fn less(left: Vec<std.json.Value>, right: Vec<std.json.Value>) -> bool {
+    if left.len() != 1 || right.len() != 1 { return false }
+    if left[0].as_f64() is .Some(a) && right[0].as_f64() is .Some(b) { a < b } else { false }
+}
+
+priv fn is_in(left: Vec<std.json.Value>, right: Vec<std.json.Value>) -> bool {
+    if right.is_empty() { return false }
+    let values = children_of(right[0])
+    for value in left { if has_value(values, value) { return true } }
+    false
+}
+
+priv fn any_of(left: Vec<std.json.Value>, right: Vec<std.json.Value>) -> bool {
+    if left.is_empty() { return true }
+    if right.is_empty() || !right[0].is_array() { return false }
+    let values = items_of(right[0])
+    for value in left {
+        let candidates: Vec<std.json.Value> = if value.is_array() { items_of(value) } else { [value.clone()] }
+        for one in candidates { if has_value(values, one) { return true } }
+    }
+    false
+}
+
+priv fn subset_of(left: Vec<std.json.Value>, right: Vec<std.json.Value>) -> bool {
+    if left.is_empty() { return true }
+    if right.is_empty() || !left[0].is_array() || !right[0].is_array() || items_of(right[0]).is_empty() { return false }
+    for item in items_of(left[0]) { if !has_value(items_of(right[0]), item) { return false } }
+    true
+}
+
+priv fn has_size(left: Vec<std.json.Value>, right: Vec<std.json.Value>) -> bool {
+    if right.is_empty() { return false }
+    let .Some(number) = right[0].as_f64() else { return false }
+    for value in left {
+        let size = if value.as_str() is .Some(text) { text.len() } else if value.is_array() || value.is_object() { children_of(value).len() } else { return false }
+        if size.to_f64() != std.f64.floor(number) { return false }
+    }
+    true
+}
+
+priv fn matches_regex(left: Vec<std.json.Value>, right: Vec<std.json.Value>) -> bool {
+    if right.is_empty() { return false }
+    let .Some(pattern) = right[0].as_str() else { return false }
+    let .Some(matcher) = (try regex.Matcher.compile(pattern, regex.CompileOptions {})).ok() else { return false }
+    for value in left { if value.as_str() is .Some(text) && regex.is_match(matcher, text) { return true } }
+    false
+}

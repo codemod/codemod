@@ -1,0 +1,147 @@
+/// A small Cargo project on disk, and short ways to ask about it. It asks
+/// for the toolchain that the engines are built with, as rust-analyzer cannot
+/// read the macros of a much older standard library.
+namespace semantic_rust
+
+/// As in the repository's own `rust-toolchain.toml`.
+const TOOLCHAIN: str = "1.100.1"
+
+layer Live = { std.sys.Host, engines.C, engines.Rust.Live }
+
+struct Shop { root: str, provider: view Provider }
+
+/// The scope of a workspace, or of files on their own.
+fn with_provider(scope: Scope, look: (Provider) -> () fails E) needs { std.sys.Fs, engines.Rust } fails { E } {
+    let provider = Provider.new(scope)
+    defer provider.release()
+    look(provider)?
+}
+
+/// A crate named `shop` with these files, unless they have a `Cargo.toml`. It
+/// is what is analyzed when they are in several directories.
+fn in_shop(crate: str, files: Vec<(str, str)>, look: (Shop) -> () fails E) needs { std.sys.Fs, std.sys.Env, engines.Rust } fails { std.sys.IoError, E } {
+    std.r#test.with_temp_dir("semantic-rust", { dir =>
+        let base = layout.canonical(dir)?
+        for (path, text) in files { write(layout.join(base, path), text)? }
+        let root = if crate.is_empty() { base } else { layout.join(base, crate) }
+        if !layout.exists("$root/Cargo.toml") { write("$root/Cargo.toml", "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")? }
+        if !layout.exists("$root/rust-toolchain.toml") { write("$root/rust-toolchain.toml", "[toolchain]\nchannel = \"$TOOLCHAIN\"\n")? }
+        with_provider(Scope { workspace: .Some(root.clone()) }, { provider => look(Shop { root: root.clone(), provider })? })?
+    })?
+}
+
+fn write(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    layout.make_dirs(layout.directory_of(path) ?? "/")?
+    layout.write_text(path, text)?
+}
+
+fn Shop.path(shop: Shop, file: str) -> str { layout.join(shop.root, file) }
+
+/// The range of some text in a file; `text#2` is where it is the second time.
+fn Shop.range(shop: Shop, file: str, wanted: str) -> language_core.ByteRange needs { std.sys.Fs } fails { language_core.SemanticError } {
+    let text = std.sys.Fs.read_text(shop.path(file)) ?? ""
+    let nth: u64 = 1
+    let part = wanted.clone()
+    if wanted.len() > 2 && wanted.byte(wanted.len() - 2) == '#' {
+        nth = (wanted.byte(wanted.len() - 1) - '0').to_u64()
+        part = wanted[..wanted.len() - 2].clone()
+    }
+    let at: u64 = 0
+    while at + part.len() <= text.len() {
+        if text[at..].starts_with(part) {
+            nth -= 1
+            if nth == 0 { return language_core.ByteRange { start: at.to_u32(), end: (at + part.len()).to_u32() } }
+            at += part.len()
+        } else { at += 1 }
+    }
+    fail language_core.SemanticError.Told("$wanted is not in $file")
+}
+
+/// `file:text`, for a range of a file that an answer names.
+priv fn Shop.shown(shop: Shop, file: str, content: str, range: language_core.ByteRange) -> str {
+    let line = content[range.start.to_u64()..range.end.to_u64()].clone()
+    line = line[..line.find("\n") ?? line.len()].clone()
+    while line.ends_with("{") || line.ends_with(" ") { line = line[..line.len() - 1].clone() }
+    "${layout.below(file, shop.root) ?? file}:$line"
+}
+
+fn Shop.definition(shop: Shop, file: str, name: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    let found = shop.provider.get_definition(shop.path(file), shop.range(file, name)?, language_core.DefinitionOptions {})? ?? return .None
+    .Some(shop.shown(found.location.file_path, found.content, found.location.range))
+}
+
+fn Shop.references(shop: Shop, file: str, name: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    let found = shop.provider.find_references(shop.path(file), shop.range(file, name)?)?
+    let places: Vec<str> = []
+    for one in found.files { for location in one.locations { places.push(shop.shown(one.file_path, one.content, location.range)) } }
+    places
+}
+
+fn Shop.type_of(shop: Shop, file: str, name: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    shop.provider.get_type(shop.path(file), shop.range(file, name)?)?
+}
+
+fn Shop.graph(shop: Shop, file: str, name: str, direction: language_core.CallGraphDirection) -> language_core.CallGraphResult needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    shop.provider.get_call_graph(shop.path(file), shop.range(file, name)?, language_core.CallGraphOptions { direction })?
+}
+
+/// Functions by their first line: `file:pub fn vat(net: u32) -> u32 (via)`.
+priv fn Shop.calls(shop: Shop, file: str, name: str, direction: language_core.CallGraphDirection) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    let found: Vec<str> = []
+    for one in shop.graph(file, name, direction)?.files {
+        for entry in one.entries { found.push("${shop.shown(one.file_path, one.content, entry.range).split(" {")[0]} (${if entry.resolved { entry.via.as_str() } else { "unresolved" }})") }
+    }
+    found.sort()
+    found
+}
+
+fn Shop.callees(shop: Shop, file: str, name: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } { shop.calls(file, name, .Callees)? }
+
+fn Shop.callers(shop: Shop, file: str, name: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } { shop.calls(file, name, .Callers)? }
+
+fn Shop.flow(shop: Shop, file: str, value: str, options: language_core.FlowOptions) -> language_core.FlowResult needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    shop.provider.get_data_flow(shop.path(file), shop.range(file, value)?, options)?
+}
+
+priv fn Shop.steps(shop: Shop, file: str, value: str, direction: language_core.FlowDirection) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    let found = shop.flow(file, value, language_core.FlowOptions { direction, interprocedural: true })?
+    let places: Vec<str> = []
+    for one in found.files { for step in one.steps { places.push(shop.shown(one.file_path, one.content, step.range)) } }
+    places
+}
+
+/// Where a value comes from.
+fn Shop.sources(shop: Shop, file: str, value: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } { shop.steps(file, value, .Backward)? }
+
+/// Where a value goes.
+fn Shop.uses(shop: Shop, file: str, value: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } { shop.steps(file, value, .Forward)? }
+
+/// The steps through fields that a one-hop question answers, as
+/// `file:text via edge`. None of them crosses a call.
+fn Shop.hops(shop: Shop, file: str, value: str, direction: language_core.FlowDirection) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    let found: Vec<str> = []
+    for one in shop.flow(file, value, language_core.FlowOptions { direction, one_hop: true, call_steps: true })?.files {
+        for step in one.steps {
+            if step.via != .Store && step.via != .Property { continue }
+            assert step.crossing is .None
+            found.push("${shop.shown(one.file_path, one.content, step.range)} via ${step.via.as_str()}")
+        }
+    }
+    found
+}
+
+/// Every entry point, as `kind label`.
+fn Shop.entry_points(shop: Shop) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    let found: Vec<str> = []
+    for function in shop.provider.list_entry_points("rust")? { for one in function.entry_points { found.push("${one.kind} ${one.label}") } }
+    found.sort()
+    found
+}
+
+/// Why a question was refused.
+fn refusal<T>(answer: Result<T, language_core.SemanticError>) -> str { if answer is .Err(why) { why.message() } else { "" } }
+
+fn has_like(list: Vec<str>, wanted: str) -> bool { list.any({ item => item.contains(wanted) }) }
+
+/// The value that there should be.
+fn there<T>(move answer: Option<T>) -> T fails { language_core.SemanticError } { answer ?? fail language_core.SemanticError.Told("there is none") }

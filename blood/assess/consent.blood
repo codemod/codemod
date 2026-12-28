@@ -1,0 +1,133 @@
+/// Whether an `ask()` call may send files where it would send them.
+///
+/// Each call is sent to the provider, host and model it resolves to (its own
+/// options, the workflow's `codemod.yaml`, the user config, the environment:
+/// [[assess.resolve]]). That destination is resolved first, and files are sent
+/// only to it, once sending them there is allowed and there is a key for it:
+/// by `--allow-ai` (every destination), else by the person, asked once per
+/// destination. Nothing is asked or needed before an `ask()` call runs, so a
+/// workflow whose `ask()` a parameter turns off needs neither. With nobody to
+/// ask, a call fails, naming the destination and the flag or key it needs,
+/// before anything is sent.
+namespace assess
+
+/// How the person running the workflow is asked.
+pub shareable service ConsentPrompts {
+    /// Whether there is somebody to ask now.
+    fn present() -> bool { true }
+    /// May the run send files to the settings' provider, host and model?
+    fn allow(settings: Settings) -> bool;
+    /// A key for the settings' provider, for this run; none to stop.
+    fn key(settings: Settings) -> Option<str>;
+}
+
+pub layer ConsentPrompts.Nobody: ConsentPrompts {
+    fn present() -> bool { false }
+    fn allow(_settings: Settings) -> bool { false }
+    fn key(_settings: Settings) -> Option<str> { .None }
+}
+
+/// The decision models of a run.
+pub enum Models {
+    /// Its host set none up, or their settings could not be read when the run
+    /// started.
+    Missing
+    /// Every call fails with this.
+    Unavailable { reason: str }
+    /// Calls are sent without asking anybody, for tests of a workflow.
+    Unasked { sources: Sources }
+    /// Checks each call's destination before sending it anything. `allow_all`
+    /// is `--allow-ai`: every destination is allowed.
+    Consenting { sources: Sources, allow_all: bool }
+}
+
+priv const NO_MODEL: str = "ask() needs a decision model, and this run has none: its decision model settings (codemod.yaml's decision_model, the user config's decisionModel, DECISION_*) could not be read when it started, or the host running it gave none"
+
+/// For a run whose host set no model up.
+pub layer DecisionModel.Missing: DecisionModel {
+    fn ready() fails { Failed } { fail Failed { message: NO_MODEL } }
+    fn decide(_request: DecisionRequest) -> DecisionResponse fails { Failed } { fail Failed { message: NO_MODEL } }
+}
+
+/// The models of one run, which the codemods it runs share.
+pub layer DecisionModel.Run(move models: Models): DecisionModel needs { web.Web, ConsentPrompts, std.tasks.Tasks, std.sys.Clock } {
+    let turns: std.sync.Semaphore = turns_of(models)
+    let sent: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let agreed: std.sync.Mutex<Agreed> = std.sync.Mutex.new(Agreed {})
+
+    fn ready() fails { Failed } { if models is .Missing { fail Failed { message: NO_MODEL } } }
+
+    fn decide(request: DecisionRequest) -> DecisionResponse fails { Failed } {
+        match models {
+            .Missing => fail Failed { message: NO_MODEL }
+            .Unavailable(reason) => fail Failed { message: reason.clone() }
+            .Unasked(sources) => send(sources, turns, sent, settings_for(sources, request.call, request.workflow)?, request)?
+            .Consenting { sources, allow_all } => {
+                // Sent to exactly what was allowed, not resolved again.
+                let settings = authorize(sources, allow_all, agreed, request.call, request.workflow)?
+                send(sources, turns, sent, settings, request)?
+            }
+        }
+    }
+}
+
+/// One turn for each request that may be in flight.
+priv fn turns_of(models: Models) -> std.sync.Semaphore {
+    std.sync.Semaphore.new(match models {
+        .Unasked(sources) => sources.concurrency
+        .Consenting { sources, .. } => sources.concurrency
+        _ => 1
+    })
+}
+
+/// Where a call's files go.
+@derive(Eq, Hash)
+priv struct Destination {
+    provider: Provider
+    host: str
+    model: str
+}
+
+/// What the person said so far.
+priv struct Agreed {
+    /// Whether files may be sent there, for the destinations asked about.
+    allowed: Map<Destination, bool> = Map.new()
+    /// The key given for the run, by provider; none when they gave none.
+    keys: Map<Provider, Option<str>> = Map.new()
+}
+
+/// The settings a call is sent with, once sending files there is allowed and
+/// there is a key; else why not.
+priv fn authorize(sources: Sources, allow_all: bool, agreed: std.sync.Mutex<Agreed>, call: ModelPreference, workflow: Option<ModelPreference>) -> Settings
+    needs { ConsentPrompts } fails { Failed } {
+    let settings = settings_for(sources, call, workflow)?
+    // Held while asking, so one question is asked at a time and calls to the
+    // same destination wait for its answer.
+    let settled = agreed.with({ mut agreed => (try ask_person(sources, allow_all, mut agreed, settings)) })
+    settled?
+}
+
+priv fn ask_person(sources: Sources, allow_all: bool, mut agreed: Agreed, wanted: Settings) -> Settings needs { ConsentPrompts } fails { Failed } {
+    let settings = wanted.clone()
+    let shown = describe(settings)
+    let given = agreed.keys.lookup(settings.provider)
+    if settings.api_key.is_none() && given is .Some(key) { settings.api_key = key.clone() }
+    if !allow_all {
+        let destination = Destination { provider: settings.provider, host: settings.host.clone(), model: settings.model.clone() }
+        let known = agreed.allowed.lookup(destination)
+        if known.is_none() && !ConsentPrompts.present() {
+            fail Failed { message: "ask() from codemod/ai sends the contents of files to ${shown}, and this run was not allowed to: run it with --allow-ai to allow that. Nothing was sent" }
+        }
+        let allowed = if known is .Some(answer) { answer } else { ConsentPrompts.allow(settings) }
+        agreed.allowed.insert(destination, allowed)
+        if !allowed { fail Failed { message: "ask() from codemod/ai was not allowed to send files to ${shown}; nothing was sent" } }
+    }
+    if settings.api_key.is_some() { return settings }
+    if given.is_none() && ConsentPrompts.present() {
+        settings.api_key = ConsentPrompts.key(settings)
+        agreed.keys.insert(settings.provider, settings.api_key.clone())
+        if settings.api_key.is_some() { return settings }
+    }
+    let config = if sources.user_config is .Some(path) { " or \"decisionModel\" in ${path}" } else { "" }
+    fail Failed { message: "ask() from codemod/ai asks ${shown}, and no API key is set: set ${settings.key_vars()}, or choose another provider with --model, DECISION_PROVIDER${config}. Nothing was sent" }
+}

@@ -1,0 +1,191 @@
+/// A `Cargo.toml` as Cargo completes it: with what it takes from its
+/// workspace, and with the targets that only their files tell of. For when
+/// Cargo itself cannot say.
+namespace semantic_rust
+
+struct Manifest { directory: str, table: toml.Value }
+
+/// A library, binary or test, by its source below the package's directory.
+struct CargoTarget { kind: str, name: str, path: str, edition: str, is_proc_macro: bool }
+
+/// A dependency that is a directory: absolute, or below the package's.
+struct PathDependency { key: str, path: str, package: Option<str>, is_optional: bool }
+
+struct Package { directory: str, name: str, targets: Vec<CargoTarget>, dependencies: Vec<PathDependency> }
+
+/// The manifest in a directory. None when there is none that can be read.
+fn manifest_in(directory: str) -> Option<Manifest> needs { std.sys.Fs } {
+    let text = (try std.sys.Fs.read_text(layout.join(directory, "Cargo.toml"))).ok() ?? return .None
+    let table = (try toml.parse(text)).ok() ?? return .None
+    if is_manifest(table) { .Some(Manifest { directory: directory.clone(), table }) } else { .None }
+}
+
+fn Manifest.workspace(m: Manifest) -> Option<toml.Value> { m.table.get_table("workspace") }
+
+/// The texts of a list in the workspace's table.
+fn Manifest.workspace_list(m: Manifest, key: str) -> Vec<str> { if m.workspace() is .Some(table) { texts_of(table, key) } else { [] } }
+
+/// The package of a manifest. It inherits from `workspace`, or if that is not
+/// given from the one that Cargo would find. None without a package, or when
+/// something that it needs is missing.
+fn Manifest.package(m: Manifest, workspace: Option<Manifest>) -> Option<Package> needs { std.sys.Fs } {
+    let own = m.table.get_table("package") ?? return .None
+    let source: Option<Manifest> = if workspace.is_some() { workspace.clone() } else if m.workspace().is_some() { .Some(m.clone()) } else if m.inherits_something(own) { .Some(m.nearest_workspace(own) ?? return .None) } else { .None }
+    let shared: Option<toml.Value> = .None
+    let base = m.directory.clone()
+    if source is .Some(found) {
+        shared = found.workspace()
+        base = found.directory.clone()
+    }
+    let template: Option<toml.Value> = if shared is .Some(table) { table.get_table("package") } else { .None }
+    for key in INHERITED { if inherits(own, key) && (template is .None || !(has(template, key) || key == "readme" || key == "publish")) { return .None } }
+    let edition = own.get_str("edition") ?? "2015"
+    if inherits(own, "edition") && template is .Some(template) { edition = template.get_str("edition") ?? edition }
+    let name = own.get_str("name") ?? return .None
+    .Some(Package {
+        directory: m.directory.clone(), name: name.clone(),
+        targets: m.targets(own, name, edition) ?? return .None,
+        dependencies: m.dependencies(if shared is .Some(table) { table.get_table("dependencies") } else { .None }, base) ?? return .None,
+    })
+}
+
+/// What a package can take from its workspace.
+priv const INHERITED: [str; 16] = ["authors", "categories", "description", "documentation", "edition", "exclude", "homepage", "include", "keywords", "license", "license-file", "publish", "readme", "repository", "rust-version", "version"]
+priv const DEPENDENCIES: [str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"]
+
+priv fn has(table: Option<toml.Value>, key: str) -> bool { if table is .Some(entries) { entries.get(key).is_some() } else { false } }
+
+/// `key.workspace = true`
+priv fn inherits(table: toml.Value, key: str) -> bool { if table.get_table(key) is .Some(value) { value.get_bool("workspace") == .Some(true) } else { false } }
+
+priv fn Manifest.inherits_something(m: Manifest, package: toml.Value) -> bool {
+    for key in INHERITED { if inherits(package, key) { return true } }
+    if inherits(m.table, "lints") { return true }
+    for list in DEPENDENCIES { for (_, spec) in entries_of(m.table.get_table(list)) { if spec.get_bool("workspace").is_some() { return true } } }
+    false
+}
+
+/// The workspace that `package.workspace` names, or the first one above.
+priv fn Manifest.nearest_workspace(m: Manifest, package: toml.Value) -> Option<Manifest> needs { std.sys.Fs } {
+    if package.get_str("workspace") is .Some(path) {
+        let found = manifest_in(layout.join(m.directory, path)) ?? return .None
+        return if found.workspace().is_some() { .Some(found) } else { .None }
+    }
+    let directory = m.directory.clone()
+    while layout.directory_of(directory) is .Some(above) {
+        directory = above
+        if manifest_in(directory) is .Some(found) && found.workspace().is_some() { return .Some(found) }
+    }
+    .None
+}
+
+/// The dependencies that have a path. None when one is to be inherited that
+/// the workspace does not have.
+priv fn Manifest.dependencies(m: Manifest, shared: Option<toml.Value>, base: str) -> Option<Vec<PathDependency>> {
+    let tables: Vec<toml.Value> = [m.table.clone()]
+    for (_, target) in entries_of(m.table.get_table("target")) { tables.push(target.clone()) }
+    for table in tables {
+        for list in DEPENDENCIES {
+            for (key, spec) in entries_of(table.get_table(list)) { if spec.get_bool("workspace").is_some() && !has(shared, key) { return .None } }
+        }
+    }
+    let found: Vec<PathDependency> = []
+    for (key, own) in entries_of(m.table.get_table("dependencies")) {
+        let spec = own.clone()
+        let is_optional = own.get_bool("optional") == .Some(true)
+        let is_inherited = own.get_bool("workspace").is_some()
+        if is_inherited && shared is .Some(all) {
+            spec = all.get(key) ?? return .None
+            if spec.get_bool("optional") == .Some(true) { is_optional = true }
+        }
+        let path = spec.get_str("path") ?? continue
+        found.push(PathDependency { key: key.clone(), path: if is_inherited { layout.join(base, path) } else { path }, package: spec.get_str("package"), is_optional })
+    }
+    .Some(found)
+}
+
+/// The targets, those that are only there as files included, in the order of
+/// their kinds and then by name.
+priv fn Manifest.targets(m: Manifest, package: toml.Value, name: str, edition: str) -> Option<Vec<CargoTarget>> needs { std.sys.Fs } {
+    let source = layout.join(m.directory, "src")
+    if layout.exists(source) && !layout.is_dir(source) { return .None }
+    let found: Vec<CargoTarget> = []
+    let library = m.table.get_table("lib")
+    let library_path: Option<str> = if library is .Some(table) { table.get_str("path") } else { .None }
+    if library_path.is_none() && (library.is_some() || is_on(package, "autolib")) && layout.exists("$source/lib.rs") { library_path = .Some("src/lib.rs") }
+    if library_path is .Some(path) { found.push(target_of("lib", library ?? toml.Value.Table { entries: [] }, std.text.replace(name, "-", "_"), path, edition)) }
+    let main_name: Option<str> = if layout.exists("$source/main.rs") { .Some(name.clone()) } else { .None }
+    for (key, kind, automatic, folder) in [("bin", "bin", "autobins", "src/bin"), ("test", "test", "autotests", "tests"), ("example", "test", "autoexamples", "examples"), ("bench", "test", "autobenches", "benches")] {
+        let of_kind = m.targets_of_kind(key, kind, if is_on(package, automatic) { .Some(folder.clone()) } else { .None }, main_name, edition)
+        found.append_move(move of_kind)
+    }
+    .Some(found)
+}
+
+/// The targets of `[[key]]`, and if they are looked for in a folder also the
+/// `.rs` files and the directories with a `main.rs` there. A target without a
+/// path gets that of the file with its name; one that has none is no target.
+/// `src/main.rs` is the binary `main_name`.
+priv fn Manifest.targets_of_kind(m: Manifest, key: str, kind: str, automatic: Option<str>, main_name: Option<str>, edition: str) -> Vec<CargoTarget> needs { std.sys.Fs } {
+    let listed: Vec<toml.Value> = if m.table.get_array(key) is .Some(items) { items } else { [] }
+    let found: Vec<CargoTarget> = []
+    let without_path: Map<str, toml.Value> = Map.new()
+    let paths: Set<str> = Set.new()
+    for item in listed {
+        let name = item.get_str("name")
+        if item.get_str("path") is .Some(path) {
+            paths.insert(path.clone())
+            if name is .Some(name) { found.push(target_of(kind, item, name, path, edition)) }
+        } else if name is .Some(name) { without_path.insert(name, item.clone()) }
+    }
+    if automatic is .Some(folder) {
+        let files = m.sources_in(folder)
+        if key == "bin" && main_name is .Some(main) { files.push((main.clone(), "src/main.rs")) }
+        for (name, path) in files {
+            if paths.contains(path) { continue }
+            let table = without_path.lookup(name)
+            if table.is_some() { let _ = without_path.remove(name) }
+            found.push(target_of(kind, table ?? toml.Value.Table { entries: [] }, name, path, edition))
+        }
+    }
+    found.sort_by { a, b => if a.name == b.name { a.path.cmp(b.path) } else { a.name.cmp(b.name) } }
+    found
+}
+
+/// The files in a folder that are targets, by the name they give them.
+priv fn Manifest.sources_in(m: Manifest, folder: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let found: Vec<(str, str)> = []
+    let directory = layout.join(m.directory, folder)
+    let .Ok(entries) = (try std.sys.Fs.list(directory)) else { return found }
+    for entry in entries {
+        let name = entry.name.clone()
+        if name.ends_with(".rs") {
+            let stem = name.clone()
+            while stem.ends_with(".rs") { stem = stem[..stem.len() - 3].clone() }
+            found.push((stem, "$folder/$name"))
+        } else if layout.exists("$directory/$name/main.rs") { found.push((name, "$folder/$name/main.rs")) }
+    }
+    found
+}
+
+priv fn target_of(kind: str, table: toml.Value, name: str, path: str, edition: str) -> CargoTarget {
+    CargoTarget {
+        kind: kind.clone(), name: table.get_str("name") ?? name.clone(), path: path.clone(), edition: table.get_str("edition") ?? edition.clone(),
+        is_proc_macro: is_on_in(table, "proc-macro") || is_on_in(table, "proc_macro") || texts_of(table, "crate-type").contains("proc-macro"),
+    }
+}
+
+priv fn is_on_in(table: toml.Value, key: str) -> bool { table.get_bool(key) == .Some(true) }
+
+/// Whether something is not turned off.
+priv fn is_on(table: toml.Value, key: str) -> bool { table.get_bool(key) != .Some(false) }
+
+fn entries_of(table: Option<toml.Value>) -> Vec<(str, toml.Value)> {
+    if table is .Some(.Table { entries }) { [(entry.key.clone(), entry.value.clone()) for entry in entries] } else { [] }
+}
+
+priv fn texts_of(table: toml.Value, key: str) -> Vec<str> {
+    let found: Vec<str> = []
+    if table.get_array(key) is .Some(items) { for item in items { if item is .Str { v } { found.push(v.clone()) } } }
+    found
+}

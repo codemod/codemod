@@ -1,0 +1,65 @@
+/// Files of the target. Paths are relative to it, with `/`.
+namespace assess
+
+pub shareable service TargetFiles {
+    /// The text of the file, as earlier steps of a dry run left it; none when
+    /// it cannot be read as UTF-8 text.
+    fn read(path: str) -> Option<str>;
+}
+
+/// The files on disk, for a run that writes what it changes.
+pub layer TargetFiles.Disk(move root: str): TargetFiles needs { std.sys.Fs } {
+    fn read(path: str) -> Option<str> { try std.sys.Fs.read_text("${root}/${path}") }
+}
+
+/// `path`, which leads somewhere in the target, without needless parts; an
+/// error for one that leaves it.
+priv fn relative_path(path: str) -> str fails { Failed } {
+    let parts: Vec<str> = []
+    let inside = !path.is_empty() && !path.starts_with("/")
+    for part in path.split("/") {
+        if part == ".." { inside = false }
+        if !part.is_empty() && part != "." { parts.push(part.clone()) }
+    }
+    if !inside { fail Failed { message: "ask(): '${path}' must be a path relative to the target, inside it" } }
+    std.text.join(parts, "/")
+}
+
+/// Where `path` leads in the target at `root`, after resolving links; an error
+/// when that is outside of it, so no such file is sent to the model.
+priv fn inside(root: str, path: str) -> str needs { Modules } fails { Failed } {
+    let relative = relative_path(path)?
+    // What is not on disk is a file an earlier step of a dry run created.
+    let .Some(real) = Modules.real_path(on_disk(root, relative)) else { return relative }
+    if below(root, real) is .Some(found) { found } else { fail Failed { message: "ask(): '${path}' leads out of the target" } }
+}
+
+priv fn on_disk(root: str, path: str) -> str {
+    if path.is_empty() { root.clone() } else if root.ends_with("/") { "${root}${path}" } else { "${root}/${path}" }
+}
+
+/// `path` relative to the directory `root`, empty for the directory itself;
+/// both are absolute and without needless parts.
+priv fn below(root: str, path: str) -> Option<str> {
+    if path == root { return .Some("") }
+    let start = if root.ends_with("/") { root.clone() } else { "${root}/" }
+    if path.starts_with(start) { .Some(path[start.len()..].clone()) } else { .None }
+}
+
+/// Links are followed.
+priv fn stat_of(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } { (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok() }
+
+/// The order of paths a part at a time, so `a/b` comes before `a-b`.
+priv fn path_order(a: str, b: str) -> Ordering { a.replace("/", "\0").cmp(b.replace("/", "\0")) }
+
+/// Whether the file is JavaScript or TypeScript, by its extension.
+priv fn is_script(path: str) -> bool {
+    let from = if (try path.rfind("/")) is .Ok(slash) { slash + 1 } else { 0 }
+    let name = path[from..].clone()
+    let dot = name.rfind(".") ?? 0
+    if dot == 0 { return false }
+    match name[dot + 1..] {
+        "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => true
+        _ => false
+    }
+}

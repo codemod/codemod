@@ -1,0 +1,280 @@
+/// The functions a call calls.
+namespace flow
+
+/// How a call hands over its arguments. Known only with its target: an
+/// ordinary method named `apply` or `call` gets them as they are.
+@derive(Copy, Eq, Hash)
+enum ArgumentMode {
+    Direct
+    /// `f.call(this, …)`
+    Call
+    /// `f.apply(this, […])`
+    Apply
+}
+
+/// A function that a call calls, and with what.
+@derive(Eq, Hash)
+struct Invocation { function: FunctionId, via: language_core.CallEdgeKind, bound: BoundCall, mode: ArgumentMode }
+
+/// A function, and what it was bound to before the call.
+@derive(Eq, Hash)
+struct BoundFunction { function: FunctionId, bound: BoundCall }
+
+/// Arguments that `.bind` gave a function before it was called.
+@derive(Eq, Hash)
+struct BoundCall {
+    /// None for a bind with a spread: which function is known, positions are
+    /// not.
+    args: Option<Vec<NodeId>> = .Some([])
+    /// The receiver from the first bind, even if the function is bound again.
+    receiver: Option<NodeId> = .None
+}
+
+fn BoundCall.is_empty(bound: BoundCall) -> bool { bound.receiver is .None && bound.args == .Some([]) }
+
+/// The arguments of a call by position. None when positions are not known.
+fn ArgumentMode.args(mode: ArgumentMode, facts: Facts, call: Call) -> Option<Vec<u32>> {
+    match mode {
+        .Direct => .Some(call.args.clone())
+        .Call => if !call.arg_names.is_empty() { .None } else { .Some(rest(call.args)) }
+        .Apply => facts.apply_arguments.lookup(call.range)
+    }
+}
+
+priv fn rest(args: Vec<u32>) -> Vec<u32> { if args.is_empty() { [] } else { args.slice(1, args.len()) } }
+
+fn ArgumentMode.receiver(mode: ArgumentMode, call: Call) -> Option<u32> {
+    if mode is .Direct || !call.arg_names.is_empty() && call.arg_names[0].is_some() { return .None }
+    call.args.get_cloned(0)
+}
+
+/// What `this` is in the function that a call calls.
+fn BoundCall.receiver_at(bound: BoundCall, id: CallId, call: Call, mode: ArgumentMode) -> Option<NodeId> {
+    if call.is_new { return .None }
+    if bound.receiver.is_some() { return bound.receiver }
+    mode.receiver(call).map({ move node => NodeId { file: id.file, node } })
+}
+
+fn Program.call(p: Program, id: CallId) -> view Call from { p } { p.at(id.file).call(id.index) }
+
+fn Program.function(p: Program, id: FunctionId) -> Function { p.at(id.file).functions[id.index] }
+
+fn Program.is_function(p: Program, origin: Origin) -> bool {
+    match origin {
+        .Bound { origin, .. } => p.is_function(origin)
+        .Node(id) => p.kind(id) is .Function
+        _ => false
+    }
+}
+
+fn Program.is_class(p: Program, origin: Origin) -> bool {
+    match origin {
+        .Bound { origin, .. } => p.is_class(origin)
+        .Node(id) => p.kind(id) is .Class
+        _ => false
+    }
+}
+
+/// What the callee expression of a call may be.
+fn callee_origins(mut p: Program, call: CallId) -> Vec<Origin> needs { Files, Host } {
+    let file = call.file
+    let callee = p.call(call).callee
+    let out: Vec<Origin> = []
+    let seen: Set<NodeId> = Set.new()
+    match callee {
+        .Node(node) => origins(mut p, NodeId { file, node }, mut seen, mut out)
+        .Member { object, property } => {
+            let bases: Vec<Origin> = []
+            origins(mut p, NodeId { file, node: object }, mut seen, mut bases)
+            for base in bases { member_origins(mut p, base, property, mut seen, mut out) }
+        }
+    }
+    out
+}
+
+/// The functions an origin stands for when it is called.
+fn functions_of(mut p: Program, origin: Origin, mut out: Vec<FunctionId>) needs { Files, Host } {
+    match origin {
+        .Bound { origin, .. } => functions_of(mut p, origin, mut out)
+        .Node(id) => {
+            match p.kind(id) {
+                .Function => if p.at(id.file).function_by_node.lookup(id.node) is .Some(index) { out.push(FunctionId { file: id.file, index }) }
+                .Class => constructors(mut p, id, 0, mut out)
+                _ => ()
+            }
+        }
+        _ => ()
+    }
+}
+
+/// The workspace functions a value may be, through aliases and imports.
+pub fn functions_from(mut p: Program, id: NodeId) -> Vec<FunctionId> needs { Files, Host } {
+    let functions: Vec<FunctionId> = []
+    for origin in origins_of(mut p, id) { if p.is_function(origin) { functions_of(mut p, origin, mut functions) } }
+    functions
+}
+
+fn bound_functions(mut p: Program, origin: Origin, mut out: Vec<BoundFunction>) needs { Files, Host } {
+    let functions: Vec<FunctionId> = []
+    functions_of(mut p, origin, mut functions)
+    let bound = if origin is .Bound { call, .. } { call.clone() } else { BoundCall {} }
+    for function in functions { out.push(BoundFunction { function, bound: bound.clone() }) }
+}
+
+/// The functions `origin.property(…)` may call.
+fn member_functions(mut p: Program, origin: Origin, property: Name, mut out: Vec<BoundFunction>) needs { Files, Host } {
+    let found: Vec<Origin> = []
+    let seen: Set<NodeId> = Set.new()
+    member_origins(mut p, origin, property, mut seen, mut found)
+    for member in found { bound_functions(mut p, member, mut out) }
+}
+
+/// The workspace functions a call may call.
+pub fn call_targets(mut p: Program, call: CallId) -> Vec<CallTarget> needs { Files, Host } { targets_of(invocations(mut p, call, true)) }
+
+/// The same without asking the type checker.
+fn untyped_targets(mut p: Program, call: CallId) -> Vec<CallTarget> needs { Files, Host } { targets_of(invocations(mut p, call, false)) }
+
+priv fn targets_of(invocations: Vec<Invocation>) -> Vec<CallTarget> {
+    let found: Set<CallTarget> = Set.new()
+    [CallTarget { function, via } for Invocation { function, via, .. } in invocations if found.insert(CallTarget { function, via })]
+}
+
+/// The functions a call may call, each with what it is given. `typed` asks
+/// the type checker when the values say nothing.
+fn invocations(mut p: Program, id: CallId, typed: bool) -> Vec<Invocation> needs { Files, Host } {
+    if Host.resolve_call(mut p, id) is .Some(resolved) {
+        resolved.dedup()
+        return [Invocation { function: target.function, via: target.via, bound: BoundCall {}, mode: .Direct } for target in resolved]
+    }
+    let facts = p.at(id.file)
+    let call = facts.calls[id.index]
+    let is_jsx = call.is_jsx
+    let is_new = call.is_new
+    let functions: Vec<BoundFunction> = []
+    let registry_member = facts.registry_member_calls.lookup(call.range)
+    let callee: Callee = if registry_member is .Some(node) { .Node(node) } else { call.callee }
+    let via: language_core.CallEdgeKind = match callee {
+        .Member { object, property } => {
+            let member = MemberCall { id, object: NodeId { file: id.file, node: object }, property, typed }
+            if indirect_invocations(mut p, member, mut functions) is .Some(found) { return found }
+            if is_jsx { .Jsx } else { .Method }
+        }
+        .Node(node) => {
+            if facts.super_nodes.contains(node) {
+                super_constructors(mut p, id, mut functions)
+                .Constructor
+            } else {
+                let found = origins_of(mut p, NodeId { file: id.file, node })
+                for origin in found { bound_functions(mut p, origin, mut functions) }
+                if is_new || found.any({ origin => p.is_class(origin) }) {
+                    .Constructor
+                } else if is_jsx {
+                    .Jsx
+                } else if registry_member.is_some() {
+                    .Method
+                } else {
+                    .Direct
+                }
+            }
+        }
+    }
+    let seen: Set<BoundFunction> = Set.new()
+    [Invocation { function: target.function, via, bound: target.bound.clone(), mode: .Direct } for target in functions if seen.insert(target.clone())]
+}
+
+/// `super(...)`.
+priv fn super_constructors(mut p: Program, id: CallId, mut functions: Vec<BoundFunction>) needs { Files, Host } {
+    let facts = p.at(id.file)
+    let .Some(node) = facts.class_of(facts.calls[id.index].function) else { return }
+    let found: Vec<FunctionId> = []
+    for parent in parent_classes(mut p, NodeId { file: id.file, node }) { constructors(mut p, parent, 0, mut found) }
+    for function in found { functions.push(BoundFunction { function, bound: BoundCall {} }) }
+}
+
+/// `object.property(…)`.
+@derive(Copy)
+priv struct MemberCall { id: CallId, object: NodeId, property: Name, typed: bool }
+
+/// Adds the functions a member call calls to `functions`, or returns the
+/// ones it calls in another way: through `.call` and `.apply`, or by the
+/// type of the object.
+priv fn indirect_invocations(mut p: Program, call: MemberCall, mut functions: Vec<BoundFunction>) -> Option<Vec<Invocation>> needs { Files, Host } {
+    let MemberCall { id, object, property, typed } = call
+    let facts = p.at(id.file)
+    let is_super = facts.super_nodes.contains(object.node)
+    if is_super || p.kind(object) is .This && !facts.explicit_this.contains(object.node) {
+        own_members(mut p, call, is_super, mut functions)
+        return .None
+    }
+    let found = origins_of(mut p, object)
+    for origin in found { if !(origin is .Parameter(_)) { member_functions(mut p, origin, property, mut functions) } }
+    if functions.is_empty() {
+        for origin in found { if origin is .Parameter(_) { member_functions(mut p, origin, property, mut functions) } }
+    }
+    // `JWT.sign = fn; JWT.sign()` when JWT's value has no member of that
+    // name: an empty object, a class, or an import that the assignment is
+    // local to. The binding holds the store.
+    if binding_of_member_object(p.at(id.file), object.node) is .Some(node) {
+        let stored: Vec<Origin> = []
+        let seen: Set<NodeId> = Set.new()
+        stored_origins(mut p, NodeId { file: id.file, node }, property, mut seen, mut stored)
+        for origin in stored { bound_functions(mut p, origin, mut functions) }
+    }
+    let is_jsx = p.call(id).is_jsx
+    if !functions.is_empty() || is_jsx { return .None }
+    if property == CALL || property == APPLY {
+        let applied = applied_functions(mut p, found, if property == CALL { .Call } else { .Apply })
+        if !applied.is_empty() { return .Some(applied) }
+    }
+    if !typed || p.walk.receiver_in(id.file, p.call(id).function).is_some() { return .None }
+    let targets = Host.typed_method_targets(mut p, id)
+    targets.dedup()
+    .Some([Invocation { function, via: .Type, bound: BoundCall {}, mode: .Direct } for function in targets])
+}
+
+/// `this.m()`: a method or function-valued field of the class or its
+/// parents. `super.m()`: of its parents only.
+priv fn own_members(mut p: Program, call: MemberCall, is_super: bool, mut functions: Vec<BoundFunction>) needs { Files, Host } {
+    let MemberCall { id, object, property, .. } = call
+    let facts = p.at(id.file)
+    let .Some(class_node) = facts.class_of(facts.calls[id.index].function) else { return }
+    let class_id = NodeId { file: id.file, node: class_node }
+    let is_instance = if facts.class_receivers.lookup(object.node) is .Some(receiver) { receiver.class_node == class_node && !receiver.is_constructor } else { false }
+    let found: Vec<Origin> = []
+    let seen: Set<NodeId> = Set.new()
+    if is_super {
+        for parent in parent_classes(mut p, class_id) { class_member(mut p, parent, property, 0, mut seen, mut found) }
+    } else if known_instance(mut p, object, property) is .Some(instance) {
+        member_origins(mut p, .Instance(instance), property, mut seen, mut found)
+    } else {
+        if is_instance { described_member(mut p, class_id, property, mut seen, mut found) }
+        class_member(mut p, class_id, property, 0, mut seen, mut found)
+    }
+    for origin in found { bound_functions(mut p, origin, mut functions) }
+}
+
+/// Private members belong to the class they are written in, whatever the
+/// receiver is.
+priv fn known_instance(mut p: Program, object: NodeId, property: Name) -> Option<NodeId> needs { Files } {
+    if p.is_private(property) { .None } else { dynamic_this(mut p, object) }
+}
+
+/// `f.call(this, …)`, `f.apply(this, args)`: f.
+priv fn applied_functions(mut p: Program, found: Vec<Origin>, mode: ArgumentMode) -> Vec<Invocation> needs { Files, Host } {
+    let applied: Vec<Invocation> = []
+    let seen: Set<Invocation> = Set.new()
+    for origin in found {
+        let targets: Vec<BoundFunction> = []
+        bound_functions(mut p, origin, mut targets)
+        let takes_receiver = p.is_function(origin) && !(origin is .Bound { .. })
+        for BoundFunction { function, bound } in targets {
+            let bound = bound.clone()
+            // `.call` cannot replace the receiver of a bound function.
+            if p.rules.parameter_inputs && !takes_receiver { bound.args = .None }
+            let target = Invocation { function, via: .Method, bound, mode: if p.rules.parameter_inputs && takes_receiver { mode } else { .Direct } }
+            if seen.insert(target.clone()) { applied.push(target) }
+        }
+    }
+    applied
+}

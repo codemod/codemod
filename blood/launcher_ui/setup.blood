@@ -1,0 +1,252 @@
+/// The full-screen workflow launcher: a setup screen (target, dry run,
+/// parameters, coding agent and decision model), then a run screen with the
+/// steps, the logs and the changes, where questions are answered.
+///
+/// This file has the setup screen's state: keys in, choices out.
+namespace launcher_ui
+
+@derive(Eq)
+pub struct ParamField {
+    pub name: str
+    pub value: str
+    pub type_text: Option<str> = .None
+    pub description: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct AgentOption {
+    /// None asks when a step needs an agent.
+    pub id: Option<str>
+    pub label: str
+    pub installed: bool = true
+}
+
+@derive(Copy, Eq)
+pub enum Field { Target, DryRun, Param(u64), Agent, Model, Start }
+
+@derive(Copy, Eq)
+pub enum SetupAction { None, Start, Quit }
+
+pub struct Setup {
+    pub title: str
+    pub workflow: str
+    pub target: str
+    pub dry_run: bool
+    /// The run must be a dry run (a pro codemod).
+    pub dry_run_locked: bool
+    pub params: Vec<ParamField>
+    pub agents: Vec<AgentOption>
+    pub agent: u64 = 0
+    pub provider: str
+    pub models: Vec<str> = []
+    pub model: u64 = 0
+    /// The provider's model list is being fetched.
+    pub fetching_models: bool = false
+    pub focus: u64 = 0
+    /// The text being typed into the focused field.
+    pub editing: Option<str> = .None
+    pub error: Option<str> = .None
+}
+
+/// What the setup screen starts from.
+pub struct SetupInput {
+    pub title: str
+    pub workflow: str
+    pub target: str
+    pub params: Map<str, std.json.Value>
+    pub declared: Vec<params.DeclaredParam> = []
+    pub dry_run: bool = false
+    pub dry_run_locked: bool = false
+    pub installed_agents: Vec<agents.Agent> = []
+    /// Name of the coding agent that is chosen already.
+    pub agent: Option<str> = .None
+    pub decision_model: settings.DecisionModel = settings.DecisionModel {}
+}
+
+/// What the person chose.
+pub struct Choices {
+    pub target: str
+    pub params: Map<str, std.json.Value>
+    pub dry_run: bool
+    pub agent: Option<str>
+    pub decision_model: settings.DecisionModel
+}
+
+pub fn Setup.of(input: SetupInput) -> Setup {
+    let options: Vec<AgentOption> = [AgentOption { id: .None, label: "Ask when a step needs one" }]
+    for agent in input.installed_agents { options.push(AgentOption { id: .Some(agent.id.clone()), label: agent.label.clone() }) }
+    let state = Setup {
+        title: input.title.clone()
+        workflow: input.workflow.clone()
+        target: input.target.clone()
+        dry_run: input.dry_run || input.dry_run_locked
+        dry_run_locked: input.dry_run_locked
+        params: param_fields(input)
+        agents: options
+        provider: input.decision_model.provider.clone()
+    }
+    if input.agent is .Some(name) { state.choose_agent(name) }
+    state.set_models(settings.known_models(state.provider), input.decision_model.model)
+    state.focus = state.fields().len() - 1
+    state
+}
+
+/// Declared parameters first, in declaration order, then any others given on
+/// the command line, by name.
+priv fn param_fields(input: SetupInput) -> Vec<ParamField> {
+    let out: Vec<ParamField> = []
+    for declared in input.declared {
+        out.push(ParamField {
+            name: declared.name.clone()
+            value: if input.params.lookup(declared.name) is .Some(value) { value_text(value) } else { "" }
+            type_text: if declared.type_text.is_empty() { .None } else { .Some(declared.type_text.clone()) }
+            description: declared.description.clone()
+        })
+    }
+    let others = [name.clone() for name in input.params.keys() if !input.declared.any({ d => d.name == name })]
+    others.sort()
+    for name in others { out.push(ParamField { name: name.clone(), value: if input.params.lookup(name) is .Some(value) { value_text(value) } else { "" } }) }
+    out
+}
+
+priv fn value_text(value: std.json.Value) -> str { value.as_str() ?? wire.compact(value) }
+
+/// An agent that is not installed is added to the list.
+priv fn Setup.choose_agent(mut s: Setup, name: str) {
+    let known = agents.find(name)
+    let id = if known is .Some(agent) { agent.id.clone() } else { name.clone() }
+    for i in 0..s.agents.len() {
+        if s.agents[i].id == .Some(id.clone()) {
+            s.agent = i
+            return
+        }
+    }
+    s.agent = s.agents.len()
+    s.agents.push(AgentOption { label: if known is .Some(agent) { agent.label.clone() } else { id.clone() }, id: .Some(id), installed: false })
+}
+
+/// Replace the model list, keeping `current` chosen (and listed).
+pub fn Setup.set_models(mut s: Setup, move models: Vec<str>, current: str) {
+    s.models = models
+    if !s.models.contains(current) { s.models.insert(0, current.clone()) ?? () }
+    s.model = 0
+    while s.models[s.model] != current { s.model += 1 }
+}
+
+pub fn Setup.model_name(s: Setup) -> str { s.models[s.model].clone() }
+
+pub fn Setup.decision_model(s: Setup) -> settings.DecisionModel { settings.DecisionModel { provider: s.provider.clone(), model: s.model_name() } }
+
+pub fn Setup.fields(s: Setup) -> Vec<Field> {
+    let fields: Vec<Field> = [.Target, .DryRun]
+    for i in 0..s.params.len() { fields.push(.Param(i)) }
+    for last in [Field.Agent, Field.Model, Field.Start] { fields.push(last) }
+    fields
+}
+
+pub fn Setup.focused(s: Setup) -> Field { s.fields()[s.focus] }
+
+/// The text of a field that can be typed into.
+priv fn Setup.text_of(s: Setup, field: Field) -> Option<str> {
+    match field {
+        .Target => .Some(s.target.clone())
+        .Param(i) => .Some(s.params[i].value.clone())
+        .Model => .Some(s.decision_model().id())
+        _ => .None
+    }
+}
+
+priv fn Setup.commit_text(mut s: Setup, field: Field, text: str) {
+    match field {
+        .Target => s.target = layout.trimmed(text)
+        .Param(i) => s.params[i].value = text.clone()
+        .Model => {
+            let chosen = settings.DecisionModel.parse(text) catch {
+                settings.BadModel { message } => {
+                    s.error = .Some(message.clone())
+                    return
+                }
+            }
+            if chosen.provider != s.provider {
+                s.provider = chosen.provider.clone()
+                s.models = settings.known_models(chosen.provider)
+            }
+            s.set_models(s.models.clone(), chosen.model)
+        }
+        _ => {}
+    }
+}
+
+/// The next choice of a field, or the one before.
+priv fn Setup.cycle(mut s: Setup, field: Field, forward: bool) {
+    match field {
+        .DryRun => if !s.dry_run_locked { s.dry_run = !s.dry_run }
+        .Agent => s.agent = beside(s.agent, s.agents.len(), forward)
+        .Model => s.model = beside(s.model, s.models.len(), forward)
+        _ => {}
+    }
+}
+
+priv fn beside(index: u64, count: u64, forward: bool) -> u64 { if forward { (index + 1) % count } else { (index + count - 1) % count } }
+
+pub fn Setup.key(mut s: Setup, key: screen.Key) -> SetupAction needs { std.sys.Fs } {
+    if key.ctrl && key.code == .Char('c') { return .Quit }
+    if s.editing.clone() is .Some(text) {
+        s.edit(text, key.code)
+        return .None
+    }
+    let field = s.focused()
+    s.error = .None
+    match key.code {
+        .Char('q') | .Esc => return .Quit
+        .Up | .Char('k') | .BackTab => if s.focus > 0 { s.focus -= 1 }
+        .Down | .Char('j') | .Tab => if field != .Start { s.focus += 1 }
+        .Left | .Char('h') => s.cycle(field, false)
+        .Right | .Char('l') | .Char(' ') => s.cycle(field, true)
+        .Char('e') => s.editing = s.text_of(field)
+        .Char('s') => return s.start()
+        .Enter => match field {
+            .Start => return s.start()
+            .Target | .Param(_) | .Model => s.editing = s.text_of(field)
+            _ => s.cycle(field, true)
+        }
+        _ => {}
+    }
+    .None
+}
+
+priv fn Setup.edit(mut s: Setup, text: str, code: screen.Code) {
+    match code {
+        .Enter => {
+            s.editing = .None
+            s.commit_text(s.focused(), text)
+        }
+        .Esc => s.editing = .None
+        .Backspace => if !text.is_empty() { s.editing = .Some(text[..std.text.char_start_before(text, text.len())].clone()) }
+        .Char(c) => s.editing = .Some("${text}${std.text.from_scalar(c)}")
+        _ => {}
+    }
+}
+
+priv fn Setup.start(mut s: Setup) -> SetupAction needs { std.sys.Fs } {
+    let _ = s.choices() catch {
+        NotReady { why } => {
+            s.error = .Some(why.clone())
+            return .None
+        }
+    }
+    .Start
+}
+
+/// Why the choices cannot start a run.
+pub struct NotReady { pub why: str }
+
+pub fn Setup.choices(s: Setup) -> Choices needs { std.sys.Fs } fails { NotReady } {
+    if !layout.is_dir(s.target) { fail NotReady { why: "target '${s.target}' is not a directory" } }
+    let given = ["${p.name}=${p.value}" for p in s.params if !p.value.is_empty()]
+    let text_params = [p.name.clone() for p in s.params if params.is_string_type(p.type_text ?? "")]
+    let chosen = core.parse_params(given, { key => text_params.contains(key) }) catch {
+        error => fail NotReady { why: error.message() }
+    }
+    Choices { target: s.target.clone(), params: chosen, dry_run: s.dry_run, agent: s.agents[s.agent].id.clone(), decision_model: s.decision_model() }
+}

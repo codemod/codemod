@@ -1,0 +1,58 @@
+namespace runs
+
+/// A run as `--format json` prints it, with how many files failed in `steps`;
+/// the steps themselves only `with_steps`. Records are shown as they read, not
+/// in their stored form.
+fn run_json(stored: state.RunRecord, steps: Vec<state.StepRecord>, with_steps: bool) -> std.json.Value needs { state.RunStore } {
+    let run = redact.shown_run(stored)
+    let out = std.json.object()
+    out.push("id", wire.text_value(run.id))
+    out.push("name", wire.opt_value(run.name))
+    out.push("workflow", wire.text_value(run.workflow_path))
+    out.push("target", wire.text_value(run.target))
+    out.push("params", run.params)
+    out.push("status", wire.text_value(status_label(run)))
+    out.push("startedAt", time_value(.Some(run.started_at)))
+    out.push("endedAt", time_value(run.ended_at))
+    out.push("durationMs", if run.ended_at is .Some(ended) { std.json.Value.from_i64(std.num.max(millis_between(run.started_at, ended), 0)) } else { .Null })
+    out.push("awaiting", wire.opt_value(run.awaiting))
+    out.push("question", wire.opt_value(run.question))
+    out.push("error", wire.opt_value(run.error))
+    out.push("output", run.output ?? .Null)
+    out.push("exitCode", if run.exit_code is .Some(code) { std.json.Value.from_i64(code.to_i64()) } else { .Null })
+    out.push("codemodVersion", wire.opt_value(run.codemod_version))
+    let failed: u64 = 0
+    for step in steps { failed += step.failed_files() }
+    out.push("failedFiles", std.json.Value.from_u64(failed))
+    if with_steps {
+        let shown: Vec<std.json.Value> = [step_json(redact.shown_step(step)) for step in steps]
+        let Vec { items } = shown
+        out.push("steps", .List(items))
+    }
+    out.finish()
+}
+
+priv fn step_json(step: state.StepRecord) -> std.json.Value {
+    let out = std.json.object()
+    out.push("position", std.json.Value.from_u64(step.position))
+    out.push("label", wire.text_value(step.label))
+    out.push("kind", wire.opt_value(workflow.step_kind(step.key)))
+    out.push("status", wire.text_value(step.status.as_str()))
+    out.push("error", wire.opt_value(step.error))
+    out.push("result", step.result ?? .Null)
+    out.push("finishedAt", time_value(if step.finished_at is .Some(at) { .Some(std.time.Timestamp { ns: at * 1_000_000 }) } else { .None }))
+    out.push("durationMs", if step.duration_ms is .Some(ms) { std.json.Value.from_u64(ms) } else { .Null })
+    // Recorded only past 1, when the step was retried.
+    out.push("attempts", std.json.Value.from_u64((step.attempts ?? 1).to_u64()))
+    // Steps that work on files; for steps recorded before 2.0.0-alpha.9, only
+    // partial ones.
+    out.push("files", if step.files is .Some(files) { files_json(files) } else { .Null })
+    out.finish()
+}
+
+priv fn files_json(files: state.FileCount) -> std.json.Value {
+    let out = std.json.object()
+    out.push("failed", std.json.Value.from_u64(files.failed))
+    out.push("total", std.json.Value.from_u64(files.total))
+    out.finish()
+}

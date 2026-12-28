@@ -1,0 +1,145 @@
+/// Making the table of what callers pass.
+namespace flow
+
+/// Calls of a file that need the table itself: `this.m()` in a function that
+/// is called on something, and `f.bind(…)` of a parameter `f`.
+priv struct Deferred { receiver_calls: Vec<CallId> = [], parameter_binds: Vec<CallId> = [] }
+
+/// What the calls of one file pass.
+priv struct Contribution { file: File, sites: Vec<(FunctionId, IncomingSite)>, deferred: Deferred }
+
+/// The table of the workspace's own files.
+fn Incoming.workspace(mut p: Program) -> Incoming needs { Files, Host } {
+    let files = p.own_files()
+    files.sort_by({ a, b => p.compare_files(a, b) })
+    Incoming.build(mut p, files)
+}
+
+fn Incoming.build(mut p: Program, files: Vec<File>) -> Incoming needs { Files, Host } {
+    let paused = p.walk.pause()
+    let contributions: Vec<Contribution> = []
+    for file in files { if p.open(file) { contributions.push(contribution(mut p, file)) } }
+    let incoming = Incoming {}
+    for part in contributions {
+        incoming.revisions.insert(part.file, p.revision(part.file))
+        incoming.add(part.sites)
+    }
+    let relayed: Vec<(FunctionId, IncomingSite)> = []
+    for part in contributions { for call in part.deferred.receiver_calls { relay_receiver(mut p, incoming, call, mut relayed) } }
+    incoming.add(relayed)
+    let bound: Vec<(FunctionId, IncomingSite)> = []
+    for part in contributions { for call in part.deferred.parameter_binds { relay_bind(mut p, incoming, call, mut bound) } }
+    incoming.add(bound)
+    for part in contributions { incoming.add_object_stores(mut p, part.file) }
+    p.walk.resume(paused)
+    incoming
+}
+
+priv fn Incoming.add(mut incoming: Incoming, sites: Vec<(FunctionId, IncomingSite)>) {
+    for (function, site) in sites {
+        let at = incoming.sites.ensure(function, [])
+        let known = incoming.sites.values_view()[at]
+        if known.len() <= DEFAULT_MAX_CALLERS.to_u64() && !known.contains(site) { incoming.sites.push_at(at, site.clone()) }
+    }
+}
+
+priv fn contribution(mut p: Program, file: File) -> Contribution needs { Files, Host } {
+    let sites: Vec<(FunctionId, IncomingSite)> = []
+    let deferred = Deferred {}
+    for index in 0..p.at(file).calls.len().to_u32() {
+        let id = CallId { file, index }
+        if p.call(id).is_jsx { continue }
+        if calls_own_member(p, id) { deferred.receiver_calls.push(id) }
+        for target in invocations(mut p, id, false) {
+            if site_at(p, id, target.bound, target.mode) is .Some(site) { sites.push((target.function, site)) }
+        }
+        if !p.call(id).arg_names.is_empty() { continue }
+        if bound_parameter(p, id).is_some() { deferred.parameter_binds.push(id) }
+        for target in bind_invocations(mut p, id) { push_bind(target, .None, mut sites) }
+    }
+    Contribution { file, sites, deferred }
+}
+
+priv fn site_at(p: Program, id: CallId, bound: BoundCall, mode: ArgumentMode) -> Option<IncomingSite> {
+    let facts = p.at(id.file)
+    let call = facts.calls[id.index]
+    let receiver = bound.receiver_at(id, call, mode)
+    let args: Vec<NodeId> = []
+    if call.arg_names.is_empty() && bound.args is .Some(earlier) && mode.args(facts, call) is .Some(own) {
+        args.append_copy(earlier)
+        for node in own { args.push(NodeId { file: id.file, node }) }
+    }
+    if receiver.is_none() && args.is_empty() { .None } else { .Some(IncomingSite { args, receiver }) }
+}
+
+priv fn push_bind(target: BoundFunction, receiver: Option<NodeId>, mut sites: Vec<(FunctionId, IncomingSite)>) {
+    let args = target.bound.args.clone() ?? []
+    if !args.is_empty() || receiver.is_some() { sites.push((target.function, IncomingSite { args, receiver })) }
+}
+
+/// The function whose `this` a call `this.m()` is on.
+priv fn receiver_function(p: Program, id: CallId) -> Option<FunctionId> {
+    let facts = p.at(id.file)
+    let .Member { object, .. } = facts.calls[id.index].callee else { return .None }
+    facts.explicit_this.lookup(object).map({ move index => FunctionId { file: id.file, index } })
+}
+
+priv fn calls_own_member(p: Program, id: CallId) -> bool {
+    let call = p.call(id)
+    let .Member { property, .. } = call.callee else { return false }
+    !call.is_new && !p.is_private(property) && receiver_function(p, id).is_some()
+}
+
+/// The parameter that a `f.bind(…)` binds. The bound function has to go
+/// somewhere it may be called.
+priv fn bound_parameter(p: Program, id: CallId) -> Option<(FunctionId, u32)> {
+    let .Some(object) = bind_receiver(p, id) else { return .None }
+    let facts = p.at(id.file)
+    let .Some(call_node) = facts.exact(facts.calls[id.index].range) else { return .None }
+    if !facts.out_edges.of(call_node).any({ edge => edge.kind is .Argument }) { return .None }
+    let .Some(binding) = local_value(facts, object, MAX_COPY_DEPTH) else { return .None }
+    plain_parameter(facts, id.file, binding)
+}
+
+/// The function and position of a parameter that has neither a pattern nor
+/// collects others.
+priv fn plain_parameter(facts: Facts, file: File, node: u32) -> Option<(FunctionId, u32)> {
+    let fact = facts.nodes[node]
+    if !(fact.kind is .Parameter) || facts.parameter_properties.contains(node) || facts.variadic.contains(node) { return .None }
+    let (.Some(index), .Some(position)) = (fact.function, fact.index) else { return .None }
+    .Some((FunctionId { file, index }, position))
+}
+
+priv fn relay_receiver(mut p: Program, incoming: Incoming, id: CallId, mut sites: Vec<(FunctionId, IncomingSite)>) needs { Files, Host } {
+    let .Some(function) = receiver_function(p, id) else { return }
+    let .Member { property, .. } = p.call(id).callee else { return }
+    for receiver in incoming.arguments(mut p, function, .None) {
+        for target in receiver_member_invocations(mut p, receiver, property) {
+            if site_at(p, id, target.bound, .Direct) is .Some(site) { sites.push((target.function, site)) }
+        }
+    }
+}
+
+priv fn relay_bind(mut p: Program, incoming: Incoming, id: CallId, mut sites: Vec<(FunctionId, IncomingSite)>) needs { Files, Host } {
+    let .Some((function, position)) = bound_parameter(p, id) else { return }
+    for argument in incoming.arguments(mut p, function, .Some(position)) {
+        for target in bind_argument_invocations(mut p, id, argument) { push_bind(target, target.bound.receiver, mut sites) }
+    }
+}
+
+/// `function f(options) { options.name = value }`: the object literals that
+/// `f` is given have the property.
+priv fn Incoming.add_object_stores(mut incoming: Incoming, mut p: Program, file: File) needs { Files } {
+    for binding in p.at(file).binding_stores.keys().to_vec() {
+        let facts = p.at(file)
+        let .Some(original) = local_value(facts, binding, MAX_COPY_DEPTH) else { continue }
+        let .Some((function, position)) = plain_parameter(facts, file, original) else { continue }
+        for argument in incoming.arguments(mut p, function, .Some(position)) {
+            let .Some(object) = object_owner(mut p, argument) else { continue }
+            let at = incoming.object_stores.ensure(object, Map.new())
+            for store in p.at(file).binding_stores.of(binding) {
+                incoming.object_stores.with_value_mut(at, { mut keys => keys.push_entry(store.name, NodeId { file, node: store.at }) })
+            }
+        }
+    }
+}

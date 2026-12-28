@@ -1,0 +1,155 @@
+/// Keeping a long conversation inside a model's context: messages as text,
+/// and which of them to archive.
+namespace ai
+
+@derive(Eq, Copy, Show)
+pub enum MessageRole { User, Assistant }
+
+/// One archived message, as text.
+pub struct HistoryDocument {
+    pub id: str
+    pub index: u64
+    pub role: MessageRole
+    pub is_tool_result: bool
+    pub text: str
+}
+
+priv fn join_non_empty(parts: Vec<str>) -> str {
+    let kept: Vec<str> = []
+    for part in parts { if !is_blank(part) { kept.push(part.clone()) } }
+    std.text.join(kept, "\n")
+}
+
+pub fn message_text(message: Message) -> str {
+    let parts: Vec<str> = []
+    match message {
+        .User { content } => for part in content {
+            match part {
+                .Text(text) => parts.push(text.clone())
+                .ToolResult(result) => {
+                    let outputs: Vec<str> = []
+                    for output in result.content { outputs.push(if output is .Text(text) { text.clone() } else { "[non-text tool result]" }) }
+                    parts.push("[tool_result:${result.id}]\n${join_non_empty(outputs)}")
+                }
+                .Document(_) => parts.push("[non-text user content]")
+            }
+        }
+        .Assistant { content, .. } => for part in content {
+            match part {
+                .Text(text) => parts.push(text.clone())
+                .ToolCall(call) => parts.push("[tool_call:${call.id}]\n${call.name}(${clip_chars(to_json(call.arguments), 500)})")
+                .Reasoning(reasoning) => parts.push(reasoning.display_text())
+            }
+        }
+    }
+    join_non_empty(parts)
+}
+
+priv fn is_tool_result_message(message: Message) -> bool { !tool_result_ids(message).is_empty() }
+
+pub fn context_chars(prompt: Message, history: Vec<Message>) -> u64 {
+    let total = count_chars(message_text(prompt))
+    for message in history { total += count_chars(message_text(message)) }
+    total
+}
+
+pub fn history_documents(history: Vec<Message>, max_chars: u64) -> Vec<HistoryDocument> {
+    let documents: Vec<HistoryDocument> = []
+    for i in 0..history.len() {
+        let text = message_text(history[i])
+        if is_blank(text) { continue }
+        documents.push(HistoryDocument {
+            id: "history-$i"
+            index: i
+            role: if history[i] is .User { .. } { .User } else { .Assistant }
+            is_tool_result: is_tool_result_message(history[i])
+            text: clip_chars(text, max_chars)
+        })
+    }
+    documents
+}
+
+// --- Pruning
+
+const RECENT_MESSAGES: u64 = 16
+priv const MAX_DOCUMENT_CHARS: u64 = 1_200
+priv const MAX_PACKET_CHARS: u64 = 40_000
+
+pub struct Pruned {
+    pub kept: Vec<Message>
+    pub archived: Vec<HistoryDocument>
+    pub chars_before: u64
+}
+
+priv fn tool_call_ids(message: Message) -> Set<str> {
+    let ids: Set<str> = Set.new()
+    if message is .Assistant { content, .. } { for part in content { if part is .ToolCall(call) { ids.insert(call.id.clone()) } } }
+    ids
+}
+
+priv fn tool_result_ids(message: Message) -> Set<str> {
+    let ids: Set<str> = Set.new()
+    if message is .User { content } { for part in content { if part is .ToolResult(result) { ids.insert(result.id.clone()) } } }
+    ids
+}
+
+/// Whether `message` made every one of the calls that `results` answer.
+priv fn answers(message: Message, results: Set<str>) -> bool {
+    let calls = tool_call_ids(message)
+    !calls.is_empty() && results.is_subset(calls)
+}
+
+/// Keep the first message and the recent ones, fewer at each attempt, and
+/// archive the rest as text.
+pub fn prune(history: Vec<Message>, prompt: Message, attempt: u64) -> Pruned {
+    let total = history.len()
+    let window = std.num.max(RECENT_MESSAGES.saturating_sub(attempt * 2), 4)
+    let recent = total.saturating_sub(window)
+    let keep: Set<u64> = Set.new()
+    for i in 0..total {
+        if i > 0 && i < recent { continue }
+        keep.insert(i)
+        // A tool result needs the call it answers.
+        let results = tool_result_ids(history[i])
+        if results.is_empty() { continue }
+        let before = i
+        while before > 0 {
+            before -= 1
+            if answers(history[before], results) { keep.insert(before); break }
+        }
+    }
+    let kept: Vec<Message> = []
+    let archived: Vec<Message> = []
+    for i in 0..total { if keep.contains(i) { kept.push(history[i].clone()) } else { archived.push(history[i].clone()) } }
+    Pruned { kept, archived: history_documents(archived, MAX_DOCUMENT_CHARS), chars_before: context_chars(prompt, history) }
+}
+
+pub fn memory_packet(summary: str, snippets: Vec<str>) -> Message {
+    let packet = "[Memory Packet]\nThe following context was compacted from earlier turns to preserve tool execution continuity.\n"
+    if !is_blank(summary) { packet = "$packet\n[Summary]\n${trimmed(summary)}\n" }
+    if !snippets.is_empty() {
+        packet = "$packet\n[Retrieved Snippets]\n"
+        for snippet in snippets { packet = "$packet- ${trimmed(snippet)}\n" }
+    }
+    // The packet must not fill the context itself.
+    user_message(clip_chars(packet, MAX_PACKET_CHARS))
+}
+
+/// The kept messages as plain text, after the packet when something was
+/// archived. A tool result without its call right before it is left out:
+/// providers refuse one.
+pub fn rebuild(pruned: Pruned, packet: Message) -> Vec<Message> {
+    let ordered: Vec<Message> = []
+    if !pruned.archived.is_empty() { ordered.push(packet.clone()) }
+    for message in pruned.kept {
+        let results = tool_result_ids(message)
+        if results.is_empty() || (!ordered.is_empty() && answers(ordered[ordered.len() - 1], results)) { ordered.push(message.clone()) }
+    }
+    let rebuilt: Vec<Message> = []
+    for message in ordered {
+        let text = message_text(message)
+        if is_blank(text) { continue }
+        rebuilt.push(if message is .User { .. } { user_message(text) } else { assistant_message(text) })
+    }
+    rebuilt
+}

@@ -1,0 +1,25 @@
+/// The languages that the page can have a parser for.
+namespace playground
+
+priv const LANGUAGES: [str; 26] = [
+    "javascript", "typescript", "tsx", "bash", "c", "csharp", "css", "less", "cpp", "elixir", "go", "haskell", "html", "xml", "java",
+    "json", "kotlin", "lua", "php", "python", "ruby", "rust", "scala", "swift", "yaml", "angular",
+]
+
+/// What stands for `$` in the patterns of languages whose names cannot have
+/// one.
+fn expando(language: str) -> str {
+    match language {
+        "c" | "cpp" | "css" | "less" | "xml" => "_"
+        "html" => "z"
+        "csharp" | "elixir" | "go" | "haskell" | "kotlin" | "php" | "python" | "ruby" | "rust" | "swift" => "µ"
+        _ => "$$"
+    }
+}
+
+fn check_language(name: str) fails { Refused } {
+    if !LANGUAGES.any({ one => one == name }) { fail Refused { why: "Language ${name} is not supported." } }
+}
+
+/// `[[name, expando], ...]`, as the library takes them.
+fn all_languages() -> str { list([list([string(name), string(expando(name))]) for name in LANGUAGES]).encode() }

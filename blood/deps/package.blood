@@ -1,0 +1,10 @@
+Package {
+    name: "deps",
+    deps: [
+        Dep { name: "web" },
+        Dep { name: "toml", source: .Blood },
+        Dep { name: "yaml", source: .Blood },
+        Dep { name: "semver", source: .Blood },
+        Dep { name: "walk", source: .Blood, caps: [.Env, .Fs], allow_ffi: true },
+    ],
+}

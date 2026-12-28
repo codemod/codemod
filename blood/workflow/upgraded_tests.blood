@@ -1,0 +1,218 @@
+/// Runs of what `codemod workflow upgrade` writes, and what hand-written
+/// workflows do not get of it.
+namespace workflow
+
+/// What `codemod workflow upgrade` makes of the workflow.yaml of the bundle.
+fn Harness.upgraded(h: Harness) -> compat.Translated needs { engines.script.Oxc, std.sys.Fs } fails { compat.Refused } {
+    provide { compat.PackageFiles.Disk, compat.Scripts.Live } { compat.upgrade_file(std.path.join(h.bundle, "workflow.yaml"))? }
+}
+
+/// A `{ edit, data }` result built in a helper the upgrade cannot see is
+/// still a result: the edit is written and the data is the file's output.
+test "an upgraded transform's result built in a helper keeps its edit" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/a.ts", "const OLD = 1;\n")?
+            h.bundle_file("scripts/helper.ts", "export function make(edit: string) { return { edit, data: { n: 1 } }; }\n")?
+            h.bundle_file("scripts/codemod.ts", "import { make } from \"./helper.ts\";\nexport default function transform(root: any) {\n  const text = root.root().text();\n  if (!text.includes(\"OLD\")) return null;\n  return make(text.replace(\"OLD\", \"NEW\"));\n}\n")?
+            h.bundle_file("workflow.yaml", "version: \"1\"\nnodes:\n  - id: apply\n    name: Apply\n    steps:\n      - name: T\n        js-ast-grep:\n          js_file: scripts/codemod.ts\n          include: [\"src/**/*.ts\"]\n")?
+            let source = h.upgraded()?.source
+            assert !source.contains("codemod/compat")
+            let report = h.start(source, .Null)?
+            let _ = output(report)?
+            assert h.read("src/a.ts")? == "const NEW = 1;\n"
+            assert report.result(0, "outputs") == json(r#"[{ "n": 1 }]"#)
+        })?
+    }
+}
+
+/// What `codemod workflow upgrade` writes for a transform that changes
+/// other files with `jssgTransform` runs it through `jssgFile` from
+/// `codemod/compat`, as workflow.yaml did. A workflow upgraded before
+/// `codemod/compat` existed imports it as `codemod-internal:jssg-compat`,
+/// and runs the same.
+test "an upgraded workflow runs a cross file transform through codemod compat" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        let sources: Vec<str> = []
+        in_harness({ h =>
+            h.bundle_file("scripts/codemod.ts", CROSS_FILE)?
+            h.bundle_file("workflow.yaml", "version: \"1\"\nnodes:\n  - id: apply\n    name: Apply\n    steps:\n      - name: Transform\n        js-ast-grep:\n          js_file: scripts/codemod.ts\n          include: [\"src/**/*.ts\"]\n")?
+            let translated = h.upgraded()?
+            assert translated.files.is_empty()
+            let upgraded = translated.source
+            assert upgraded.contains("import { jssgFile } from \"codemod/compat\";")
+            sources.push(upgraded.replace("\"codemod/compat\"", "\"codemod-internal:jssg-compat\""))
+            sources.push(upgraded)
+        })?
+        for source in sources {
+            in_harness({ h =>
+                cross_file_target(h)?
+                h.bundle_file("scripts/codemod.ts", CROSS_FILE)?
+                let report = h.start(source, json(r#"{ "replacement": "NEW" }"#))?
+                let _ = output(report)?
+                assert h.read("src/b.ts")? == "// touch: shared/index.ts\nconst b = 'NEW';\n// touched by a.ts\n"
+                let index = h.read("shared/index.ts")?
+                let lines = sorted_lines(index)
+                assert lines == ["// touched by a.ts", "// touched by b.ts", "export {};"]
+                assert !h.exists("src/styles.less")
+                assert h.read("src/styles.css")? == "--color: red;\n"
+            })?
+        }
+    }
+}
+
+/// `codemod/compat` gives a TypeScript workflow's transforms nothing
+/// workflow.yaml runs have and callbacks do not: `getState` (even with
+/// `v1State`), `codemod:metrics`, and `fs` writes stay out of reach, and
+/// `jssgTransform` stays inside the target.
+test "codemod compat does not give transforms workflow yaml's access" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        let cases = [
+            ("import { getState } from \"codemod:workflow\";\nexport default function t() { return getState(\"x\") ?? null; }\n", "Could not find export 'getState'")
+            ("import { useMetricAtom } from \"codemod:metrics\";\nexport default function t() { useMetricAtom(\"m\").increment(); return null; }\n", "codemod:metrics")
+            ("import { writeFileSync } from \"fs\";\nexport default function t(root: any) { writeFileSync(root.filename(), \"x\"); return null; }\n", "fs is not available in 2.0 workflows")
+            ("import { jssgTransform } from \"codemod:ast-grep\";\nexport default async function t() { await jssgTransform((r: any) => \"x\", \"../outside.ts\", \"typescript\"); return null; }\n", "is outside the target directory")
+        ]
+        for (transform, expected) in cases {
+            in_harness({ h =>
+                h.write("a.ts", "const a = 1;\n")?
+                h.bundle_file("scripts/t.ts", transform)?
+                h.bundle_file("workflow.ts", r#"
+import { forEachFile, step } from "codemod/workflow";
+import { jssgFile } from "codemod/compat";
+import * as t from "./scripts/t.ts";
+
+export default async function main() {
+  await step("T", forEachFile({ include: "a.ts" }, (file) => jssgFile(t, file, { v1State: { x: "leaked" } })));
+}
+"#)?
+                // Refused when the workflow is built, or when the transform runs.
+                let error = match (try load(std.path.join(h.bundle, "workflow.ts"))) {
+                    .Err(why) => why.message()
+                    .Ok(workflow) => error_of(h.start_loaded(workflow, .Null, false)?)
+                }
+                assert error.contains(expected)
+                assert h.read("a.ts")? == "const a = 1;\n"
+                assert !is_there("${h.target}/../outside.ts")
+            })?
+        }
+    }
+}
+
+/// The first line `codemod workflow upgrade` writes.
+priv const UPGRADED: str = "// Generated from workflow.yaml by `codemod workflow upgrade`.\n"
+
+/// Run the transform `scripts/t.ts` on the target's a.ts, from a workflow.ts
+/// that starts with `header`, and write what it returns.
+fn Harness.start_upgraded(h: Harness, header: str, transform: str) -> Report
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { std.sys.IoError, EngineError } {
+    h.write("a.ts", "const a = 1;\n")?
+    h.write("name.txt", "const fromFile = 1;\n")?
+    h.bundle_file("scripts/t.ts", transform)?
+    let workflow = r#"
+import { parse } from "codemod/ast-grep";
+import { forEachFile, step } from "codemod/workflow";
+import t from "./scripts/t.ts";
+
+export default async function main() {
+  await step("T", forEachFile({ include: "a.ts" }, (file) => {
+    const out = t(parse(file));
+    if (typeof out === "string") file.write(out);
+  }));
+}
+"#
+    h.start("${header}${workflow}", .Null)?
+}
+
+/// 1.x transforms read files with `fs`; once upgraded they still can.
+test "an upgraded workflow's transforms read target files with fs" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start_upgraded(UPGRADED, "import { readFileSync } from \"node:fs\";\nexport default function t() { return readFileSync(\"name.txt\", \"utf8\"); }\n")?
+            let _ = output(report)?
+            assert h.read("a.ts")? == "const fromFile = 1;\n"
+        })?
+    }
+}
+
+test "a hand written workflow's transforms cannot import fs" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start_upgraded("", "import { readFileSync } from \"node:fs\";\nexport default function t() { return readFileSync(\"name.txt\", \"utf8\"); }\n")?
+            let error = error_of(report)
+            assert error.contains("fs is not available in 2.0 workflows")
+            assert h.read("a.ts")? == "const a = 1;\n"
+        })?
+    }
+}
+
+/// A license comment above the header keeps the workflow upgraded.
+test "an upgraded workflow with a license comment above the header keeps fs" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start_upgraded("// Copyright Example. SPDX-License-Identifier: MIT\n\n${UPGRADED}", "import { readFileSync } from \"node:fs\";\nexport default function t() { return readFileSync(\"name.txt\", \"utf8\"); }\n")?
+            let _ = output(report)?
+            assert h.read("a.ts")? == "const fromFile = 1;\n"
+        })?
+    }
+}
+
+/// As on 1.x, `writeFileSync` overwrites a file inside the target, and
+/// `unlinkSync` deletes one; the changes are the step's, in its diff.
+test "an upgraded workflow's fs overwrites and deletes files as 1x did" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start_upgraded(UPGRADED, "import fs from \"node:fs\";\nexport default function t() {\n  const cfg = fs.readFileSync(\"name.txt\", \"utf8\");\n  fs.writeFileSync(\"name.txt\", cfg.replace(\"1\", \"2\"));\n  fs.writeFileSync(\"gone.txt\", \"x\");\n  fs.unlinkSync(\"gone.txt\");\n  fs.writeFileSync(\"new.txt\", \"one\");\n  fs.writeFileSync(\"new.txt\", \"two\");\n  return fs.readFileSync(\"name.txt\", \"utf8\") + fs.existsSync(\"gone.txt\");\n}\n")?
+            let _ = output(report)?
+            assert h.read("name.txt")? == "const fromFile = 2;\n"
+            assert h.read("a.ts")? == "const fromFile = 2;\nfalse"
+            assert h.read("new.txt")? == "two"
+            assert !h.exists("gone.txt")
+        })?
+    }
+}
+
+test "an upgraded workflow's fs deletes a file of the target" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start_upgraded(UPGRADED, "import { unlinkSync, existsSync } from \"node:fs\";\nexport default function t() { unlinkSync(\"name.txt\"); return String(existsSync(\"name.txt\")); }\n")?
+            let _ = output(report)?
+            assert !h.exists("name.txt")
+            assert h.read("a.ts")? == "false"
+        })?
+    }
+}
+
+test "an upgraded workflow's fs cannot delete a missing file" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start_upgraded(UPGRADED, "import { unlinkSync } from \"node:fs\";\nexport default function t() { unlinkSync(\"missing.txt\"); return null; }\n")?
+            let error = error_of(report)
+            assert error.contains("ENOENT")
+            assert h.read("name.txt")? == "const fromFile = 1;\n"
+        })?
+    }
+}
+
+test "an upgraded workflow's fs cannot read outside the target" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start_upgraded(UPGRADED, "import { readFileSync } from \"node:fs\";\nexport default function t() { return readFileSync(\"../outside.txt\", \"utf8\"); }\n")?
+            let error = error_of(report)
+            assert error.contains("must stay inside the target")
+        })?
+    }
+}
+
+/// 1.x helpers import `child_process` at the top and only some calls use
+/// it: the import loads, and running a command is refused.
+test "an upgraded workflow's transforms import child process but cannot run commands" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start_upgraded(UPGRADED, "import { spawn } from \"node:child_process\";\nexport default function t() { spawn(\"echo\", [\"hi\"]); return \"ran\"; }\n")?
+            let error = error_of(report)
+            assert error.contains("child_process.spawn is not available in workflow callbacks")
+            assert h.read("a.ts")? == "const a = 1;\n"
+        })?
+    }
+}

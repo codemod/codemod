@@ -1,0 +1,221 @@
+/// What the report server answers on each route.
+namespace report_server
+
+priv const CATEGORY: str = "codemod-performance"
+/// The largest request body the page sends.
+priv const MAX_BODY: u64 = 64 * 1024
+
+/// Why a request that was let in is not answered as it wants.
+struct Problem { status: u16, why: str }
+
+priv fn problem(status: u16, why: auth.Error) -> Problem { Problem { status, why: why.message.clone() } }
+
+/// The result, or the failure as a problem with this status.
+priv fn done<T>(move result: Result<T, auth.Error>, status: u16) -> T fails { Problem } {
+    match move result { .Ok(value) => value, .Err(why) => fail problem(status, why) }
+}
+
+fn answer(mut visit: local_server.Visit, route: Route, report: core.Report, page: str)
+    needs { Desk, auth.Browser, web.Web, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.ProcSys, std.sys.Random, std.sys.Stdio, std.Log } {
+    if route == .DraftStream {
+        let began = try stream_draft(mut visit, report)
+        if began is .Err(Problem { status, why }) { visit.answer(said(status, error_json(why), .Some(route))) }
+        return
+    }
+    let answered = try body_for(mut visit, route, report, page)
+    visit.answer(match answered {
+        .Ok(body) => said(200, body, .Some(route))
+        .Err(Problem { status, why }) => said(status, error_json(why), .Some(route))
+    })
+}
+
+priv fn body_for(mut visit: local_server.Visit, route: Route, report: core.Report, page: str) -> str
+    needs { Desk, auth.Browser, web.Web, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.ProcSys, std.sys.Random, std.sys.Stdio, std.Log } fails { Problem } {
+    match route {
+        .Index => page.clone()
+        .Report => report.json()
+        .AuthStatus => done(try auth_status(), 500)?
+        .Share => {
+            let level = done(try share_level(body_of(mut visit)?), 400)?
+            share(report, level)?
+        }
+        .FeedbackStatus => done(try feedback_status(), 500)?
+        .Feedback => {
+            let opinion = done(try opinion_in(body_of(mut visit)?), 400)?
+            wire.compact(done(try submit(opinion.category, opinion.message), 400)?.finish())
+        }
+        .Draft => draft_and_submit(mut visit, report)?
+        .Login => {
+            let out = std.json.object()
+            out.push("success", .Bool(true))
+            out.push("username", wire.text_value(done(try sign_in(), 500)?))
+            wire.compact(out.finish())
+        }
+        .Shutdown => {
+            Desk.close()
+            "{}"
+        }
+        .DraftStream => ""
+    }
+}
+
+priv fn body_of(mut visit: local_server.Visit) -> Vec<u8> needs { std.sys.Net } fails { Problem } {
+    visit.body(MAX_BODY) catch {
+        local_server.NoBody.TooLarge => fail Problem { status: 400, why: "Request body is too large." }
+        local_server.NoBody.Broken => fail Problem { status: 400, why: "error reading a body from connection" }
+    }
+}
+
+// Accounts and sharing
+
+priv fn auth_status() -> str needs { std.sys.Env, std.sys.Fs } fails { auth.Error } {
+    let store = auth.open_store()?
+    let account = store.account(store.config()?.default_registry)?
+    let out = std.json.object()
+    out.push("authenticated", .Bool(account.is_some()))
+    out.push("username", if account is .Some(known) { wire.text_value(known.user.username) } else { .Null })
+    wire.compact(out.finish())
+}
+
+/// Sign in with the browser; returns the user's name.
+priv fn sign_in() -> str
+    needs { auth.Browser, web.Web, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Stdio, std.Log } fails { auth.Error } {
+    let store = auth.open_store()?
+    let config = store.config()?
+    let registry = config.default_registry.clone()
+    let account = auth.login(store, registry, config.registry(registry)?, { link =>
+        console.warn("Please open the following URL in your browser:")
+        console.warn(link)
+    })?
+    account.user.username.clone()
+}
+
+/// How much the page wants to share: a JSON object, `{}` for the default.
+fn share_level(move body: Vec<u8>) -> core.ShareLevel fails { auth.Error } {
+    let level = core.ShareLevel.WithFiles
+    wire.parse<()>(move body, { mut r =>
+        r.fields("ShareRequest", [wire.optional("level")], { mut r, _ =>
+            level = if r.variant(["metricsOnly", "withFiles"])? == 0 { .MetricsOnly } else { .WithFiles }
+        })?
+    }) catch { wire.BadJson { message } => fail auth.plain("Invalid share request JSON: ${message}") }
+    level
+}
+
+/// Upload the report; returns what the registry answers.
+priv fn share(report: core.Report, level: core.ShareLevel) -> str needs { web.Web, std.sys.Env, std.sys.Fs } fails { Problem } {
+    let store = done(try auth.open_store(), 500)?
+    let registry = done(try store.config(), 500)?.default_registry.clone()
+    let account = done(try store.account(registry), 500)?
+    let .Some(known) = account else { fail Problem { status: 401, why: "Not logged in. Run `codemod login` to authenticate." } }
+    let request = auth.authorized(web.Request {
+        method: "POST"
+        url: "${registry}/api/v1/reports"
+        headers: [("content-type", "application/json")]
+        body: std.bytes.of_str(report.shared(level).json())
+    }, known.tokens.access_token)
+    let response = web.Web.send(request) catch { web.Unreachable { reason, .. } => fail Problem { status: 500, why: reason.clone() } }
+    if response.status == 401 || response.status == 403 { fail Problem { status: 401, why: "Authentication expired or invalid. Please log in again." } }
+    if !response.ok() { fail Problem { status: 500, why: "Failed to upload report: ${web.status_text(response.status)} ${response.text()}" } }
+    response.text()
+}
+
+// Feedback
+
+priv fn feedback_status() -> str needs { std.sys.Env, std.sys.Fs } fails { auth.Error } {
+    let config = auth.open_store()?.config()?
+    let all = candidates()
+    let listed: Vec<std.json.Value> = [agent_json(c.agent, .Some(c.is_available())) for c in all]
+    let Vec { items } = listed
+    let out = std.json.object()
+    out.push("disabled", .Bool(feedback.is_disabled()))
+    out.push("enabled", .Bool(config.feedback.enabled))
+    out.push("consentedAt", wire.opt_value(config.feedback.consented_at))
+    out.push("agents", .List(items))
+    out.push("selectedAgent", match (try choose(all, .None)) { .Ok(drafter) => agent_json(drafter.agent, .Some(true)), .Err(_) => .Null })
+    wire.compact(out.finish())
+}
+
+priv fn opinion_in(move body: Vec<u8>) -> feedback.Opinion fails { auth.Error } {
+    if body.is_empty() { fail auth.plain("Feedback requests must include a JSON body.") }
+    let opinion = feedback.Opinion { category: CATEGORY, message: "" }
+    wire.parse<()>(move body, { mut r =>
+        r.fields("FeedbackSubmitRequest", [wire.optional("category"), wire.required("message")], { mut r, field =>
+            if field == 0 { opinion.category = r.text()? } else { opinion.message = r.text()? }
+        })?
+    }) catch { wire.BadJson { message } => fail auth.plain("Invalid feedback request JSON: ${message}") }
+    opinion
+}
+
+/// Submit feedback, which is also the user's agreement to send some.
+priv fn submit(category: str, message: str) -> std.json.ObjectBuilder needs { web.Web, std.sys.Clock, std.sys.Env, std.sys.Fs } fails { auth.Error } {
+    let opinion = feedback.Opinion { category: checked_category(category)?, message: checked_message(message)? }
+    let consented_at = feedback.allow()?
+    feedback.submit(opinion)?
+    let out = std.json.object()
+    out.push("submitted", .Bool(true))
+    out.push("category", wire.text_value(opinion.category))
+    out.push("message", wire.text_value(opinion.message))
+    out.push("consentedAt", wire.opt_value(consented_at))
+    out
+}
+
+/// The agent the page asks for.
+priv fn drafter_for(mut visit: local_server.Visit) -> Drafter needs { std.sys.Env, std.sys.Fs, std.sys.Net } fails { Problem } {
+    let body = body_of(mut visit)?
+    if body.is_empty() { fail Problem { status: 400, why: "Feedback agent requests must include a JSON body." } }
+    let name: Option<str> = .None
+    wire.parse<()>(move body, { mut r =>
+        r.fields("FeedbackAgentRequest", [wire.optional("agent")], { mut r, _ => name = r.opt_text()? })?
+    }) catch { wire.BadJson { message } => fail Problem { status: 400, why: "Invalid feedback agent request JSON: ${message}" } }
+    done(try choose(candidates(), name), 400)?
+}
+
+/// Let an agent draft feedback, and submit it.
+priv fn draft_and_submit(mut visit: local_server.Visit, report: core.Report) -> str
+    needs { Desk, web.Web, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.ProcSys } fails { Problem } {
+    let job = Desk.begin_job()
+    defer Desk.end_job(job)
+    let drafter = drafter_for(mut visit)?
+    let drafted = try drafter.draft(draft_prompt(report), report.target_path, { => Desk.is_stopping() || visit.is_gone() }, { move _event => () })
+    let message = done(try message_in(done(drafted, 400)?, report.target_path), 400)?
+    let sent = done(try submit(CATEGORY, message), 400)?.finish()
+    let out = std.json.object()
+    out.push("submitted", .Bool(true))
+    out.push("category", wire.text_value(CATEGORY))
+    out.push("message", wire.text_value("Codemod name: ${report.codemod_name}\nCodemod version: ${report.codemod_version ?? "N/A"}\n\n${message}"))
+    out.push("consentedAt", sent.get("consentedAt") ?? .Null)
+    out.push("agent", agent_json(drafter.agent, .None))
+    wire.compact(out.finish())
+}
+
+/// Let an agent draft feedback, telling the page what it does, line by line.
+/// The page submits the draft once the user agrees. The agent is stopped when
+/// the page is gone.
+priv fn stream_draft(mut visit: local_server.Visit, report: core.Report)
+    needs { Desk, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.ProcSys } fails { Problem } {
+    let drafter = drafter_for(mut visit)?
+    let job = Desk.begin_job()
+    defer Desk.end_job(job)
+    let head = said(200, "", .Some(.DraftStream))
+    head.headers[0] = ("content-type", "application/x-ndjson")
+    visit.begin(head)
+    let agent = agent_json(drafter.agent, .None)
+    let _ = visit.send(line_of("agent", [("agent", agent.clone())]))
+    let drafted = try drafter.draft(draft_prompt(report), report.target_path, { => Desk.is_stopping() || visit.is_gone() }, { move event =>
+        if progress_of(drafter.agent.label, event) is .Some(progress) { let _ = visit.send("${wire.compact(progress)}\n") }
+    })
+    let message = match drafted { .Ok(answer) => try message_in(answer, report.target_path), .Err(why) => Result<str, auth.Error>.Err(why) }
+    let last = match message {
+        .Ok(message) => line_of("done", [("message", wire.text_value(message)), ("agent", agent)])
+        .Err(why) => line_of("error", [("error", wire.text_value(why.message))])
+    }
+    let _ = visit.send(last)
+    visit.finish()
+}
+
+priv fn line_of(kind: str, fields: Vec<(str, std.json.Value)>) -> str {
+    let out = std.json.object()
+    out.push("type", wire.text_value(kind))
+    for (name, value) in fields { out.push(name, value) }
+    "${wire.compact(out.finish())}\n"
+}

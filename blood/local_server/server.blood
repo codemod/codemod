@@ -1,0 +1,173 @@
+/// A small web server for programs on this machine: a page that the CLI shows
+/// in the browser, or the browser's return from a sign-in. It listens on the
+/// loopback address only, and speaks as much HTTP/1.1 as browsers need: one
+/// request for each connection, with an answer that is whole or in parts.
+namespace local_server
+
+/// What the server is for.
+pub service Site {
+    /// Answer a request. Several may be answered at once.
+    fn visit(mut visit: Visit);
+    /// Whether to go on; asked about ten times a second, and at once when the
+    /// server is interrupted.
+    fn goes_on(interrupted: bool) -> bool;
+}
+
+pub linear struct Door {
+    priv fd: std.os.Fd
+    pub port: u16
+}
+
+/// Listen on the first free port of `from..to`. The listener is kept, so no
+/// other process can take the port in between. Port 0 lets the system choose.
+pub fn listen(from: u16, to: u16) -> Option<Door> needs { std.sys.Net } {
+    for port in from..to {
+        match move (try std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, std.sys.ListenOptions {})) {
+            .Ok(fd) => {
+                let bound = std.sys.Net.local_port(fd) ?? port
+                return .Some(Door { fd: move fd, port: bound })
+            }
+            .Err(_) => {}
+        }
+    }
+    .None
+}
+
+pub fn Door.close(move door: Door) needs { std.sys.Net } {
+    let Door { fd, .. } = move door
+    std.sys.Net.close_quiet(move fd)
+}
+
+/// How many requests are answered at once.
+priv const HANDS: u64 = 16
+/// How long to wait for the next request before asking whether to go on.
+priv const LOOK_NS: u64 = 100_000_000
+/// The longest head of a request that is read.
+const MAX_HEAD: u64 = 65536
+
+/// Answer requests for as long as the site goes on. It is interrupted when
+/// `interrupt` can be read. Requests that came until the end are still
+/// answered.
+pub fn Door.serve(door: Door, interrupt: Option<std.os.BorrowedFd>) needs { Site, std.sys.Net, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError } {
+    let waiting: std.sync.Channel<Visit> = std.sync.Channel.unbounded<Visit>()
+    defer waiting.close_drain({ move visit => leave(move visit) })
+    scope {
+        let hands = [fork { answer_all(waiting) } for _ in 0..HANDS]
+        let ended = try let_in(door, waiting, interrupt)
+        waiting.close()
+        for hand in move hands { std.tasks.Task.join_ok(move hand) }
+        ended?
+    }
+}
+
+priv fn answer_all(waiting: std.sync.Channel<Visit>) needs { Site, std.sys.Net } {
+    loop {
+        match move (try waiting.recv()) {
+            .Ok(visit) => {
+                Site.visit(mut visit)
+                leave(move visit)
+            }
+            .Err(_) => return
+        }
+    }
+}
+
+/// A connection whose request is still coming. Browsers open some that they
+/// never use, so all of them are waited for at once.
+priv linear struct Caller {
+    id: u64
+    fd: std.os.Fd
+    asked: std.bytes.Bytes
+}
+
+priv const DOOR: u64 = 0
+priv const INTERRUPT: u64 = 1
+
+priv fn let_in(door: Door, waiting: std.sync.Channel<Visit>, interrupt: Option<std.os.BorrowedFd>) needs { Site, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(door.fd, true)?
+    let poller = std.sys.Poll.open()?
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+    std.sys.Poll.register_fd(mut poller, door.fd.borrow(), std.sys.Token { raw: DOOR }, std.sys.Interest.of(.Readable))?
+    if interrupt is .Some(fd) { std.sys.Poll.register_fd(mut poller, fd, std.sys.Token { raw: INTERRUPT }, std.sys.Interest.of(.Readable))? }
+    let callers: Vec<Caller> = []
+    let ended = try attend(door, waiting, mut poller, mut callers)
+    callers.drain_with({ move caller => hang_up(move caller) })
+    ended?
+}
+
+priv fn attend(door: Door, waiting: std.sync.Channel<Visit>, mut poller: std.sys.Poller, mut callers: Vec<Caller>)
+    needs { Site, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let next = INTERRUPT + 1
+    let ready: Vec<std.sys.PollEvent> = []
+    while Site.goes_on(false) {
+        let _ = std.sys.Poll.wait(mut poller, mut ready, .Some(LOOK_NS))?
+        for event in ready {
+            if event.token.raw == DOOR {
+                welcome(door.fd, mut poller, mut callers, next)
+                next += 1
+                continue
+            }
+            if event.token.raw == INTERRUPT {
+                if !Site.goes_on(true) { return }
+                continue
+            }
+            let .Some(at) = callers.find_index({ caller => caller.id == event.token.raw }) else { continue }
+            if !callers[at].listen() { continue }
+            let .Some(caller) = callers.try_remove(at) else { continue }
+            std.sys.Poll.deregister_fd(mut poller, caller.fd.borrow()) ?? ()
+            pass_on(move caller, waiting)
+        }
+    }
+}
+
+/// Take in who is at the door. One that fails to come in is no reason to stop
+/// waiting for the others.
+priv fn welcome(door: std.os.Fd, mut poller: std.sys.Poller, mut callers: Vec<Caller>, id: u64) needs { std.sys.Net, std.sys.Poll } {
+    let fd = try { std.sys.Net.accept_nonblocking(door)? } catch { std.sys.IoError { .. } => return }
+    let caller = Caller { id, fd: move fd, asked: std.bytes.Bytes.new() }
+    try {
+        std.sys.Net.set_nonblocking(caller.fd, true)?
+        std.sys.Poll.register_fd(mut poller, caller.fd.borrow(), std.sys.Token { raw: id }, std.sys.Interest.of(.Readable))?
+    } catch {
+        std.sys.IoError { .. } => {
+            hang_up(move caller)
+            return
+        }
+    }
+    callers.push(move caller)
+}
+
+/// Read what has come; whether there is nothing more to wait for.
+priv fn Caller.listen(mut c: Caller) -> bool needs { std.sys.Net } {
+    loop {
+        match (try std.sys.Net.recv_upto(c.fd, mut c.asked, 16384)) {
+            .Ok(0) => return true
+            .Ok(_) => if head_length(c.asked.view_of()).is_some() || c.asked.len() > MAX_HEAD { return true }
+            .Err(why) => return !(why.kind is .WouldBlock)
+        }
+    }
+}
+
+/// Give a request that is there to who answers. A connection that sent
+/// something else ends here.
+priv fn pass_on(move c: Caller, waiting: std.sync.Channel<Visit>) needs { std.sys.Net } {
+    let length = head_length(c.asked.view_of()) ?? 0
+    let request: Option<Request> = if length > 0 { read_head(c.asked.view_of()[0..length]) } else { .None }
+    std.sys.Net.set_nonblocking(c.fd, false) ?? ()
+    let .Some(asks) = request else {
+        if !c.asked.is_empty() { put(c.fd, head_of(400, [], .Some(0))) ?? () }
+        hang_up(move c)
+        return
+    }
+    let Caller { fd, asked, .. } = move c
+    asked.consume(length)
+    match move waiting.send(Visit { request: asks, fd: move fd, more: asked }) {
+        .Ok(_) => {}
+        .Err(.Full { item } | .Closed { item }) => leave(move item)
+    }
+}
+
+priv fn hang_up(move c: Caller) needs { std.sys.Net } {
+    let Caller { fd, .. } = move c
+    std.sys.Net.close_quiet(move fd)
+}

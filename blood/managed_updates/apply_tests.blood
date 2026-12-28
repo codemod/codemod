@@ -1,0 +1,155 @@
+namespace managed_updates
+
+priv const FILE_URL: str = "https://updates.test/codemod.md"
+
+/// A project with an old skill, and a signed manifest with a newer one.
+priv struct Trial {
+    agent: harness.Harness = .Claude
+    file: str = ".claude/skills/codemod/SKILL.md"
+    new: str = "new-skill-content"
+    /// None is the right one.
+    checksum: Option<str> = .None
+    min_cli_version: Option<str> = .None
+    /// Who else holds the lock.
+    lock: Option<str> = .None
+}
+
+priv struct Tried {
+    decisions: Vec<Decision>
+    verified: bool
+    /// Whether the lock is still there.
+    locked: bool
+    applied: Applied
+    warnings: Vec<str>
+    /// What the skill says in the end.
+    text: str
+}
+
+priv fn Trial.run(t: Trial) -> Tried needs { std.sys.Host } fails { Problem, std.sys.IoError, std.Malformed, std.NotFound } {
+    let item = skill("codemod", "2.0.0")
+    item.source_url = FILE_URL.clone()
+    item.checksum_sha256 = t.checksum.clone() ?? sha256_text(std.bytes.of_str(t.new))
+    item.min_cli_version = t.min_cli_version.clone()
+    item.harnesses = .Some([t.agent.as_str()])
+    let body = wire.compact((Manifest { components: [item] }).to_json())
+    let ours = signer(7)
+    let signed = answer(200, body, [(SIGNATURES_HEADER, ours.entry("test", std.bytes.of_str(body)))])
+    provide { std.sys.Env.Test, std.sys.Clock.Test, Signatures.Std, web.Web.Canned([(PLACE, signed), (FILE_URL, answer(200, t.new, []))]) } {
+        std.r#test.with_temp_dir("updates", { dir =>
+            use_folder(dir)
+            std.sys.Env.Test.set(KEYS_ENV, "{\"test\":\"${std.enc.base64_str(ours.trusted("test").key[..], .Standard)}\"}")
+            for (name, value) in [("CODEMOD_AGENT_UPDATE_LOCK_TIMEOUT_MS", "40"), ("CODEMOD_AGENT_UPDATE_LOCK_RETRY_MS", "10"), ("CODEMOD_AGENT_UPDATE_LOCK_STALE_SECS", "600")] {
+                std.sys.Env.Test.set(name, value)
+            }
+            if t.lock is .Some(text) { paths.write("${dir}/auto-safe.lock", std.text.replace(text, "NOW", "${now_seconds()}"))? }
+            let path = "${dir}/${t.file}"
+            write_file(path, std.bytes.of_str("old-skill-content"))?
+            let updates = look_up(Wanted { policy: .AutoSafe, source: PLACE, signed: .Some(true) })?
+            let installed: Vec<harness.Component> = [harness.Component { id: "codemod", kind: .Skill, path: path.clone(), version: .Some("1.0.0") }]
+            let decisions = updates.decide(t.agent, installed)
+            let warnings: Vec<str> = []
+            let applied = updates.apply(decisions, installed, mut warnings).get()?
+            Tried { decisions, locked: std.sys.Fs.exists("${dir}/auto-safe.lock")?, verified: if updates.manifest is .Some(found) { found.verified } else { false }, applied, warnings, text: std.sys.Fs.read_text(path)? }
+        })?
+    }
+}
+
+test "a newer skill is written, for each agent" {
+    let places: [(harness.Harness, str); 4] = [
+        (.Claude, ".claude/skills/codemod/SKILL.md"), (.Goose, ".goose/skills/codemod/SKILL.md")
+        (.Opencode, ".opencode/skills/codemod/SKILL.md"), (.Cursor, ".cursor/skills/codemod/SKILL.md")
+    ]
+    for (agent, file) in places {
+        let new = "---\nname: codemod\nharness: ${agent.as_str()}\n---\n"
+        let tried = provide { std.sys.Host } { (Trial { agent, file: file.clone(), new: new.clone() }).run()? }
+        assert tried.verified && tried.decisions.len() == 1 && tried.decisions[0].verdict == .UpdateAvailable
+        assert tried.applied.count(.Applied) == 1
+        assert tried.applied.failed() == 0
+        assert !tried.applied.rolled_back
+        assert tried.text == new
+        assert !tried.locked
+    }
+}
+
+test "a file that is not what the manifest says is not written" {
+    let tried = provide { std.sys.Host } { (Trial { checksum: .Some("a".repeat(64)) }).run()? }
+    assert tried.verified && tried.decisions.len() == 1 && tried.decisions[0].verdict == .UpdateAvailable
+    assert tried.applied.count(.Applied) == 0
+    assert tried.applied.failed() >= 1
+    assert tried.text == "old-skill-content"
+}
+
+test "what this CLI is too old for is not tried" {
+    let tried = provide { std.sys.Host } { (Trial { min_cli_version: .Some("999.0.0") }).run()? }
+    assert tried.verified && tried.decisions.len() == 1 && tried.decisions[0].verdict == .Incompatible
+    assert tried.applied.attempted == 0
+    assert tried.applied.count(.Applied) == 0
+    assert tried.text == "old-skill-content"
+}
+
+test "nothing is written while another process updates" {
+    let tried = provide { std.sys.Host } { (Trial { lock: .Some("{\"pid\":4242,\"acquired_at_epoch_secs\":NOW}") }).run()? }
+    assert tried.verified && tried.decisions.len() == 1 && tried.decisions[0].verdict == .UpdateAvailable
+    assert tried.applied.count(.Applied) == 0
+    assert tried.applied.count(.Skipped) == 1
+    assert tried.applied.rollback_reason == .Some("lock_acquire_failed")
+    assert tried.warnings.any({ warning => warning.contains("timed out after 40ms") })
+    assert tried.text == "old-skill-content"
+}
+
+test "without a manifest nothing is tried" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test, web.Web.Canned([]) } {
+        let warnings: Vec<str> = []
+        assert (Updates { policy: .AutoSafe, source: .Local }).apply([], [], mut warnings).is_none()
+        assert warnings.is_empty()
+    } }
+}
+
+priv fn update_of(id: str, path: str) -> Update { Update { id: id.clone(), path: path.clone(), writes: [Write { path: path.clone(), bytes: std.bytes.of_str("after") }] } }
+
+test "when one file cannot be written, all are as before" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("updates", { dir =>
+            let (file, new, folder) = ("${dir}/component.txt", "${dir}/new/file", "${dir}/not-a-file")
+            paths.write(file, "before")?
+            std.sys.Fs.make_dir_all(folder)?
+            let result = write_all([update_of("component-a", file), update_of("component-new", new), update_of("component-b", folder)])
+            assert result.rolled_back
+            assert result.failed() == 3
+            assert result.changes[0].id == "component-a" && result.changes[0].outcome == .RolledBack
+            assert std.sys.Fs.read_text(file)? == "before"
+            assert !std.sys.Fs.exists(new)?
+        })?
+    }
+}
+
+priv fn packed(entries: Vec<(tar.Header, str)>) -> Vec<u8> fails { tar.Error } {
+    let out: Vec<u8> = []
+    let writer = tar.Writer.with_options(tar.Options.raw())
+    for (header, text) in entries { writer.write_entry(header, std.bytes.of_str(text), mut out)? }
+    writer.finish(mut out)?
+    out
+}
+
+priv fn packed_file(path: str, text: str) -> (tar.Header, str) { (tar.Header.file(path, text.len()), text.clone()) }
+
+test "the only directory at the top of an archive is left out" {
+    let archive = std.compress.gzip.compress(packed([
+        (tar.Header.dir("codemod/"), ""), packed_file("codemod/SKILL.md", "---\nname: codemod\n---\n")
+        packed_file("codemod/references/core/search-and-discovery.md", "# Recipes\n"), (tar.Header.symlink("codemod/link", "SKILL.md"), "")
+    ])?)
+    let writes = unpack_skill("/skills/codemod", archive, "https://updates.codemod.com/codemod.tar.gz")?
+    assert [write.path.clone() for write in writes] == ["/skills/codemod/SKILL.md", "/skills/codemod/references/core/search-and-discovery.md"]
+    assert std.text.from_utf8_lossy(writes[1].bytes) == "# Recipes\n"
+}
+
+priv fn unpacking(archive: Vec<u8>, url: str) -> str { fault(try unpack_skill("/s", archive, url)) }
+
+test "an archive that is no skill, or writes elsewhere, is refused" {
+    assert unpacking(packed([packed_file("a/README.md", "x")])?, "https://a.test/a.tar") == "skill_archive_missing_SKILL.md"
+    assert unpacking(packed([packed_file("a/../../SKILL.md", "x")])?, "https://a.test/a.tar") == "archive_contains_unsafe_path(a/../../SKILL.md)"
+    assert unpacking(packed([packed_file("SKILL.md", "x"), packed_file("./SKILL.md", "y")])?, "https://a.test/a.tar") == "skill_archive_contains_duplicate_file(SKILL.md)"
+    assert unpacking(packed([])?, "https://a.test/a.tar") == "archive_contains_no_files"
+    assert unpacking([1, 2], "https://a.test/a.tgz") == "failed_to_read_archive_entry(invalid gzip header)"
+    assert unpacking([], "https://a.test/a.zip") == "unsupported_skill_archive_format(source_url=https://a.test/a.zip)"
+}

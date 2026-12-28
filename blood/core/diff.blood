@@ -1,0 +1,103 @@
+/// Unified diffs, as steps report them.
+namespace core
+
+@derive(Copy)
+pub struct DiffConfig {
+    /// How many lines around a change are shown.
+    pub context_lines: u64 = 3
+    pub color: bool = false
+    /// The most lines a diff has; 0 is no limit.
+    pub max_lines: u64 = 500
+}
+
+/// Colors unless `NO_COLOR` is set.
+pub fn DiffConfig.from_env() -> DiffConfig needs { std.sys.Env } { DiffConfig { color: std.sys.Env.var("NO_COLOR").is_none() } }
+
+/// What a step did to a file.
+pub struct FileDiff {
+    pub path: str
+    pub text: str
+    pub additions: u64
+    pub deletions: u64
+    /// The step, and the step that started it, by which reports group.
+    pub step: StepLabel = StepLabel {}
+    pub parent: StepLabel = StepLabel {}
+}
+
+/// A step's id and name, as far as they are known.
+pub struct StepLabel {
+    pub id: Option<str> = .None
+    pub name: Option<str> = .None
+}
+
+priv const BOLD: str = "\x1b[1m"
+priv const CYAN: str = "\x1b[36m"
+priv const RED: str = "\x1b[31m"
+priv const GREEN: str = "\x1b[32m"
+
+/// The diff of a file's text. The step is left for the caller to fill in.
+pub fn unified_diff(path: str, original: str, modified: str, config: DiffConfig) -> FileDiff {
+    let old = line_diff.split_lines(original)
+    let new = line_diff.split_lines(modified)
+    let d = Writer { limit: config.max_lines, color: config.color }
+    d.line(BOLD, "--- [before] ${path}\n")
+    d.line(BOLD, "+++ [after]  ${path}\n")
+    for hunk in line_diff.hunks(line_diff.diff_lines(old, new), config.context_lines) {
+        let (first, last) = (hunk[0], hunk[hunk.len() - 1])
+        d.line(CYAN, "@@ -${lines_at(first.old_at, last.old_end())} +${lines_at(first.new_at, last.new_end())} @@\n")
+        d.hunk(hunk, old, new)
+    }
+    FileDiff { path: path.clone(), additions: d.additions, deletions: d.deletions, text: d.text }
+}
+
+/// Lines from `from` up to `to` in a hunk's header. No lines are placed at the
+/// line before them.
+priv fn lines_at(from: u64, to: u64) -> str {
+    let len = if to > from { to - from } else { 0 }
+    if len == 1 { "${from + 1}" } else { "${if len == 0 { from } else { from + 1 }},${len}" }
+}
+
+priv struct Writer {
+    limit: u64
+    color: bool
+    text: str = ""
+    shown: u64 = 0
+    additions: u64 = 0
+    deletions: u64 = 0
+}
+
+/// A whole line that may have a color; the color ends before the line feed.
+priv fn Writer.line(mut w: Writer, color: str, line: str) {
+    if w.color { w.text.push("${color}${line[..line.len() - 1]}\x1b[0m\n") } else { w.text.push(line) }
+}
+
+/// The lines of a hunk, up to the limit. What is cut off isn't counted as
+/// changed either.
+priv fn Writer.hunk(mut w: Writer, hunk: Vec<line_diff.Op>, old: Vec<str>, new: Vec<str>) {
+    for op in hunk {
+        if op.tag == .Equal {
+            for i in op.old_at..op.old_end() { if !w.change(" ", "", old[i]) { return } }
+            continue
+        }
+        for i in op.old_at..op.old_end() {
+            if !w.change("-", RED, old[i]) { return }
+            w.deletions += 1
+        }
+        for i in op.new_at..op.new_end() {
+            if !w.change("+", GREEN, new[i]) { return }
+            w.additions += 1
+        }
+    }
+}
+
+/// Whether there was room for the line. Its color ends after its line feed.
+priv fn Writer.change(mut w: Writer, sign: str, color: str, line: str) -> bool {
+    if w.limit > 0 && w.shown >= w.limit {
+        w.text.push("\n... (diff truncated)\n")
+        return false
+    }
+    if w.color && !color.is_empty() { w.text.push("${color}${sign}${line}\x1b[0m") } else { w.text.push("${sign}${line}") }
+    if !line.ends_with("\n") { w.text.push("\n") }
+    w.shown += 1
+    true
+}

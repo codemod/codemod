@@ -1,0 +1,67 @@
+namespace each_file
+
+fn never() -> bool { false }
+fn always() -> bool { true }
+
+priv fn output(path: str) -> Option<Output> { .Some(Output { path: path.clone(), json: "1" }) }
+
+/// The paths the reducer gets until there are no more.
+priv fn folded() -> Vec<str> needs { Fold } {
+    let paths: Vec<str> = []
+    while Fold.next(never) is .Some(one) { paths.push(one.path) }
+    paths
+}
+
+test "outputs reach the reducer in the order of the files" {
+    provide { InOrder(1024) } {
+        Fold.put(2, output("c"))
+        Fold.put(1, .None)
+        Fold.put(0, output("a"))
+        Fold.put(3, output("d"))
+        Fold.finish()
+        assert folded() == ["a", "c", "d"]
+    }
+}
+
+test "workers wait for the window, and stop with the fold" {
+    provide { std.sys.Env.Fixed(provide { std.sys.SystemEnv } { std.sys.Env.snapshot() }), std.sys.Clock.Live, std.tasks.PoolTasks } {
+        provide { InOrder(2) } {
+            assert Fold.wait_turn(1, never)
+            assert !Fold.wait_turn(2, always)
+            // File 2 is outside of the window until the reducer had file 0.
+            let went = std.tasks.par_map([0u64, 1]) { task =>
+                if task == 0 { Fold.wait_turn(2, never) } else {
+                    std.sys.Clock.sleep(std.time.millis(50))
+                    Fold.put(0, .None)
+                    true
+                }
+            }
+            assert went == [true, true]
+            Fold.stop()
+            Fold.put(1, output("b"))
+            assert !Fold.wait_turn(1, never)
+            assert folded().is_empty()
+        }
+    }
+}
+
+/// Hands in every fourth file's output.
+priv fn work(task: u64) needs { Fold } {
+    for i in 0..100u64 { if Fold.wait_turn(i * 4 + task, never) { Fold.put(i * 4 + task, output("${i * 4 + task}")) } }
+}
+
+test "every output is folded once and in order, whoever is first" {
+    provide { std.sys.Env.Fixed(provide { std.sys.SystemEnv } { std.sys.Env.snapshot() }), std.sys.Clock.Live, std.tasks.PoolTasks } {
+        provide { InOrder(4) } {
+            let paths = scope {
+                let reducer = fork { folded() }
+                let workers: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+                for task in 0..4u64 { workers.push_linear(fork { work(task) }) }
+                workers.drain_with { move task => std.tasks.Task.join_ok(move task) }
+                Fold.finish()
+                std.tasks.Task.join_ok(move reducer)
+            }
+            assert paths == ["${i}" for i in 0..400u64]
+        }
+    }
+}

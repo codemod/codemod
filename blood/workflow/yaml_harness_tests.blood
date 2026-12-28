@@ -1,0 +1,81 @@
+/// Runs of workflow.yaml files in tests, and what came of them.
+namespace workflow
+
+/// Run `source` as a workflow.yaml. The run has to succeed.
+fn Harness.run_yaml(h: Harness, source: str, params: std.json.Value) -> Report
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { std.sys.IoError, EngineError, NoOutput } {
+    let report = h.start_yaml(source, params)?
+    let _ = output(report)?
+    report
+}
+
+/// The same, however the run ends.
+fn Harness.start_yaml(h: Harness, source: str, params: std.json.Value) -> Report
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { std.sys.IoError, EngineError } {
+    h.start_loaded(h.workflow_file("workflow.yaml", source)?, params, false)?
+}
+
+/// Run `transform` in a js-ast-grep step with these options, indented as in
+/// the YAML.
+fn Harness.start_transform(h: Harness, transform: str, options: str) -> Report
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { std.sys.IoError, EngineError } {
+    h.bundle_file("scripts/codemod.ts", transform)?
+    h.start_yaml(r#"
+version: "1"
+nodes:
+  - id: apply
+    name: Apply
+    steps:
+      - name: Transform
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+@options@
+"#.replace("@options@", options), json(r#"{ "replacement": "NEW" }"#))?
+}
+
+/// The same. The run has to succeed.
+fn Harness.run_transform(h: Harness, transform: str, options: str) -> Report
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { std.sys.IoError, EngineError, NoOutput } {
+    let report = h.start_transform(transform, options)?
+    let _ = output(report)?
+    report
+}
+
+/// Run a node of these YAML steps; what the last one printed, trimmed.
+fn Harness.last_printed(h: Harness, steps: str) -> str
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { std.sys.IoError, EngineError, NoOutput } {
+    let report = h.run_yaml("version: \"1\"\nnodes:\n  - id: only\n    name: Only\n    steps:\n${steps}", .Null)?
+    report.printed(report.steps.len() - 1)
+}
+
+/// What a translated shell step printed, without the state lines added after
+/// it.
+fn Report.printed(r: Report, step: u64) -> str {
+    (r.result(step, "stdout").as_str() ?? "no stdout").split("::codemod-state-outputs::")[0].trim()
+}
+
+/// The value at `path` in the result of a step; the result itself without one.
+fn Report.result(r: Report, step: u64, path: str) -> std.json.Value {
+    let result = r.steps[step].result.clone() ?? .Null
+    if path.is_empty() { result } else { at(result, path) }
+}
+
+fn Report.labels(r: Report) -> Vec<str> { [step.label.clone() for step in r.steps] }
+
+fn sorted_lines(text: str) -> Vec<str> {
+    let lines = std.text.lines(text)
+    lines.sort()
+    lines
+}
+
+/// Numbers as file names have them, so that they sort.
+fn two_digits(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+
+/// Why `source`, as this file, does not load; empty when it does.
+fn Harness.load_error(h: Harness, name: str, source: str) -> str needs { workflow_build.Builder, std.sys.Fs } fails { std.sys.IoError } {
+    h.bundle_file(name, source)?
+    match (try load(std.path.join(h.bundle, name))) {
+        .Ok(_) => ""
+        .Err(why) => why.message()
+    }
+}

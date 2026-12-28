@@ -1,0 +1,94 @@
+/// Definitions and references in a workspace of which the run told only one
+/// file.
+namespace semantic_python
+
+/// Where the last use of `name` lands, as `file:line kind text`.
+fn Provider.lands(p: Provider, w: Workspace, file: str, name: str) -> str needs { std.sys.Fs, std.sys.Clock, engines.Python } fails { language_core.SemanticError } {
+    let path = w.path(file)
+    let text = std.sys.Fs.read_text(path) ?? ""
+    p.notify_file_processed(path, text)?
+    let start = (text.rfind(name) ?? 0).to_u32()
+    let range = language_core.ByteRange { start, end: start + name.len().to_u32() }
+    let .Some(found) = p.get_definition(path, range, language_core.DefinitionOptions {})? else { return "-" }
+    let at = found.location.range
+    "${w.shown(found.location.file_path)}:${line_of(found.content, at.start)} ${found.kind.as_str()} ${found.content[at.start.to_u64()..at.end.to_u64()]}"
+}
+
+test "a from import lands on the declaration in the imported module" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("pkg/__init__.py", "")
+            ("pkg/signals.py", "from x import Signal\norder_placed = Signal()\n")
+            ("pkg/checkout.py", "from pkg.signals import order_placed\n\ndef place():\n    order_placed.send()\n")
+        ]
+        on_disk(files, whole(), { w, p => assert p.lands(w, "pkg/checkout.py", "order_placed")? == "pkg/signals.py:2 external order_placed" })?
+    }
+}
+
+test "a name a package init re exports lands where it is declared" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("app/__init__.py", "from .pagination import paginate\n")
+            ("app/pagination.py", "def paginate(rows):\n    return rows\n")
+            ("main.py", "from app import paginate\n\npaginate([])\n")
+        ]
+        on_disk(files, whole(), { w, p => assert p.lands(w, "main.py", "paginate")? == "app/pagination.py:1 external paginate" })?
+    }
+}
+
+test "an import from a module outside the workspace stays the import" {
+    provide { Machine } {
+        on_disk([("main.py", "from django.dispatch import receiver\n\nreceiver(1)\n")], whole(), { w, p => assert p.lands(w, "main.py", "receiver")? == "main.py:1 import receiver" })?
+    }
+}
+
+const UTILS: str = "def calculate(x, y):\n    return x * y\n"
+const MAIN: str = "from utils import calculate\n\nprint(calculate(3, 4))\n"
+
+/// The references of `calculate`, as `file:line`.
+fn Provider.uses(p: Provider, w: Workspace) -> Vec<str> needs { std.sys.Fs, engines.Python } fails { language_core.SemanticError } {
+    let found: Vec<str> = []
+    for file in p.find_references(w.path("utils.py"), w.find("utils.py", "calculate"))?.files {
+        // Of a library file there is no text.
+        if file.content.is_empty() { continue }
+        for at in file.locations { found.push("${w.shown(at.file_path)}:${line_of(file.content, at.range.start)}") }
+    }
+    found.sort()
+    found
+}
+
+test "references reach a module the run did not tell the provider about" {
+    provide { Machine } {
+        on_disk([("utils.py", UTILS), ("main.py", MAIN)], whole(), { w, p =>
+            p.notify_file_processed(w.path("utils.py"), UTILS)?
+            assert p.uses(w)? == ["main.py:1", "main.py:3", "utils.py:1"]
+        })?
+    }
+}
+
+test "a text the run tells the provider about after a query is what the next query sees" {
+    provide { Machine } {
+        on_disk([("utils.py", UTILS), ("main.py", MAIN)], whole(), { w, p =>
+            assert p.uses(w)? == ["main.py:1", "main.py:3", "utils.py:1"]
+            p.notify_file_processed(w.path("main.py"), "${MAIN}calculate(5, 6)\n")?
+            assert p.uses(w)? == ["main.py:1", "main.py:3", "main.py:4", "utils.py:1"]
+        })?
+    }
+}
+
+test "references go on through imports under another name" {
+    provide { Machine } {
+        on_disk([("utils.py", UTILS), ("main.py", "from utils import calculate as times\n\nprint(times(3, 4))\n")], whole(), { w, p =>
+            assert p.uses(w)? == ["main.py:1", "main.py:1", "main.py:3", "utils.py:1"]
+        })?
+    }
+}
+
+test "references go on through a name that comes from the standard library" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [("utils.py", "from gettext import gettext as calculate\ncalculate('a')\n"), ("main.py", "from gettext import gettext\ngettext('b')\n")]
+        on_disk(files, whole(), { w, p =>
+            assert p.uses(w)? == ["main.py:1", "main.py:2", "utils.py:1", "utils.py:1", "utils.py:2"]
+        })?
+    }
+}

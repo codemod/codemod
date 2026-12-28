@@ -1,0 +1,132 @@
+/// Packages with a workflow.yaml, as 1.x had them.
+namespace e2e
+
+test "a workflow.yaml package runs" {
+    provide { Machine } {
+        let p = yaml_place()?
+        defer p.close()
+        let ran = p.run([])?
+        ran.expect_exit(0)
+        assert p.read("target/src/a.ts") == "let a = 1;\n"
+        assert p.read("target/src/b.ts") == "const b = 2;\n"
+        ran.expect_says("Replace var")
+    }
+}
+
+test "a dry run changes nothing and is not saved" {
+    provide { Machine } {
+        let p = yaml_place()?
+        defer p.close()
+        let ran = p.run(["--dry-run"])?
+        ran.expect_exit(0)
+        assert p.read("target/src/a.ts") == "var a = 1;\n"
+        ran.expect_says("Dry run (not saved)")
+        // So there is no run id to look up.
+        for line in ran.text().lines() { assert !line.starts_with("Run ") }
+    }
+}
+
+test "a transform rewrites files that have syntax errors, and the step says so once" {
+    provide { Machine } {
+        let p = place_of([
+            ("package/workflow.yaml", YAML.replace("**/*.ts", "**/*.js"))
+            ("target/src/bad.js", "var a = 1;\nfoo({;\n")
+            ("target/src/also-bad.js", "var b = 2;\nfoo({;\n")
+        ])?
+        defer p.close()
+        let ran = p.run(["--format", "jsonl"])?
+        ran.expect_exit(0)
+        let summary = [said(event, "line") for event in ran.all("step_log") if said(event, "line") == "2 files had syntax errors; transformed with error recovery"]
+        assert summary.len() == 1
+        assert p.read("target/src/bad.js") == "let a = 1;\nfoo({;\n"
+        assert p.read("target/src/also-bad.js") == "let b = 2;\nfoo({;\n"
+    }
+}
+
+test "a container runtime is refused before anything runs" {
+    provide { Machine } {
+        let p = place_of([("package/workflow.yaml", r#"
+version: "1"
+nodes:
+  - id: where
+    name: Where
+    runtime:
+      type: docker
+      image: alpine
+    steps:
+      - name: Touch
+        run: touch ran.txt
+"#)])?
+        defer p.close()
+        let ran = p.run([])?
+        ran.expect_exit(1)
+        ran.expect_says("node 'where' runs its steps in a docker container")
+        ran.expect_says_once("codemod run --v1")
+        assert !p.has("target/ran.txt")
+
+        p.put("package/codemod.yaml", MANIFEST)?
+        let packaged = p.codemod(["run", p.path("package"), "--no-interactive"])?
+        packaged.expect_exit(1)
+        packaged.expect_says_once("codemod run --v1")
+
+        p.upgrade([])?.expect_failure()
+        assert !p.has("package/workflow.ts")
+    }
+}
+
+test "a transform overwrites and deletes target files with fs, as in 1.x" {
+    provide { Machine } {
+        let p = place_of([
+            ("package/codemod.yaml", MANIFEST)
+            ("package/workflow.yaml", YAML)
+            ("package/scripts/codemod.ts", r#"
+import fs from "node:fs";
+export default function transform(root) {
+  if (!root.root().text().startsWith("var")) return null;
+  const config = JSON.parse(fs.readFileSync("config.json", "utf8"));
+  config.migrated = true;
+  fs.writeFileSync("config.json", JSON.stringify(config));
+  fs.unlinkSync("extra");
+  return null;
+}
+"#)
+            ("target/config.json", "{\"a\":1}")
+            ("target/extra", "x")
+        ])?
+        defer p.close()
+        p.run_package()?.expect_exit(0)
+        assert p.read("target/config.json") == "{\"a\":1,\"migrated\":true}"
+        assert !p.has("target/extra")
+    }
+}
+
+test "an fs operation that is not supported is not done, and points to --v1" {
+    provide { Machine } {
+        let p = place_of([
+            ("package/codemod.yaml", MANIFEST)
+            ("package/workflow.yaml", YAML)
+            ("package/scripts/codemod.ts", r#"
+import { writeFileSync } from "node:fs";
+export default function transform(root) {
+  if (root.root().text().startsWith("var")) writeFileSync("log.txt", "x", { flag: "a" });
+  return null;
+}
+"#)
+        ])?
+        defer p.close()
+        let packaged = p.run_package()?
+        packaged.expect_exit(2)
+        packaged.expect_says("the 'a' flag is not supported")
+        packaged.expect_says_once("codemod run --v1")
+        assert !p.has("target/log.txt")
+
+        // `workflow run` suggests upgrading only after a run that worked.
+        let failed = p.run([])?
+        failed.expect_exit(2)
+        failed.expect_never_says("to move this codemod to workflow.ts")
+        p.put("package/scripts/codemod.ts", "export default () => null;\n")?
+        let worked = p.run([])?
+        worked.expect_exit(0)
+        worked.expect_says("codemod workflow upgrade")
+    }
+}

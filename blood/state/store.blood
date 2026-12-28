@@ -1,0 +1,333 @@
+/// Persistence for workflow runs.
+///
+/// A run is a `RunRecord` plus its step history: one `StepRecord` per step.
+/// The engine only talks to the `RunStore` service, so storage backends are
+/// interchangeable.
+namespace state
+
+pub enum StoreError {
+    NotFound { id: str }
+    Io { path: str, reason: str }
+    Json { path: str, message: str }
+}
+
+pub fn StoreError.message(e: StoreError) -> str {
+    match e {
+        .NotFound { id } => "run '${id}' not found"
+        .Io { path, reason } => "${path}: ${reason}"
+        .Json { path, message } => "${path}: ${message}"
+    }
+}
+
+fn io_error(path: str, e: std.sys.IoError) -> StoreError { .Io { path: path.clone(), reason: wire.io_text(e.kind) } }
+
+/// Storage for runs and their step history. A service rather than an enum of
+/// stores because the engine wraps whichever store it is given (to replace
+/// secrets on their way to it), and a wrapping layer forwards the rest.
+pub shareable service RunStore {
+    /// Insert or replace a run's record.
+    fn put_run(run: RunRecord) fails { StoreError };
+    fn get_run(run_id: str) -> Option<RunRecord> fails { StoreError };
+    /// Most recent first. Entries that cannot be read are left out: see
+    /// `RunStore.list_unreadable`.
+    fn list_runs(limit: u64) -> Vec<RunRecord> fails { StoreError };
+    /// Runs whose record this version cannot read, most recent first.
+    fn list_unreadable() -> Vec<UnreadableRun> fails { StoreError } { [] }
+    /// Insert or replace the step at `step.position`. Only the executor
+    /// holding the run lease writes steps.
+    fn put_step(run_id: str, step: StepRecord) fails { StoreError };
+    /// Ordered by position.
+    fn load_steps(run_id: str) -> Vec<StepRecord> fails { StoreError };
+
+    /// Take the run for one executor until the lease is released. `None` when
+    /// something else is executing it. A lease does not outlive its process,
+    /// so a run whose record says running but that nobody holds was
+    /// interrupted.
+    fn acquire(run_id: str) -> Option<RunLease> fails { StoreError };
+    /// Whether something is executing the run now.
+    fn is_held(run_id: str) -> bool fails { StoreError };
+
+    /// Serialize the brief transitions that publish, reopen, finish or
+    /// cancel a run. Never hold this while executing steps or prompting.
+    fn lock_run_state(run_id: str) -> RunLease fails { StoreError };
+
+    /// Take a target (a repository) for run `run_id` until the lease is
+    /// released, so two runs never change one repository at once. `Err` names
+    /// the run holding it. A lease does not outlive its process: a lock a
+    /// killed process left is taken over.
+    fn lock_target(target: str, run_id: str) -> Result<RunLease, TargetHolder> fails { StoreError };
+
+    /// Give back a lease of this store.
+    fn release(move lease: RunLease);
+
+    /// Ask whatever executes the run to stop.
+    fn request_cancel(run_id: str) fails { StoreError };
+    fn cancel_requested(run_id: str) -> bool fails { StoreError };
+    /// Forget a cancel request, when the run is continued.
+    fn clear_cancel(run_id: str) fails { StoreError };
+
+    /// Leave an event for the run; a `waitForEvent(name)` step takes it.
+    /// Events of one name are taken in the order they were sent.
+    fn send_event(run_id: str, name: str, data: std.json.Value) fails { StoreError };
+    /// Take the oldest event of that name left for the run, if there is one.
+    fn take_event(run_id: str, name: str) -> Option<std.json.Value> fails { StoreError };
+
+    /// Add a line (one JSON event, without its line break) to the run's
+    /// event journal: what `workflow attach` replays.
+    fn append_journal(run_id: str, line: str) fails { StoreError };
+    /// The journal's complete lines from `cursor` on (`0`: the start), and
+    /// the cursor to read on from. Nothing when the run has no journal.
+    fn read_journal(run_id: str, cursor: u64) -> JournalPart fails { StoreError };
+
+    /// A random key kept by the store and never in a run's records, for
+    /// fingerprints of values a step key must not hold (a nested codemod's
+    /// parameters): the same for every run in the store. A store in memory
+    /// has one of its own, so a resume elsewhere sees other fingerprints
+    /// (the step runs again) rather than none.
+    fn local_key() -> Vec<u8> fails { StoreError };
+}
+
+pub struct JournalPart {
+    pub lines: Vec<str>
+    pub cursor: u64
+}
+
+/// Held while a run executes, its state changes, or it changes a target.
+/// `RunStore.release` ends it; so does the end of the process.
+pub linear struct RunLease { hold: Hold }
+
+linear enum Hold {
+    /// The open, locked file.
+    File { fd: std.os.Fd }
+    /// A target's lock file, locked, and the file beside it that names the
+    /// holder.
+    Target { holder_path: str, fd: std.os.Fd }
+    /// A target's holder file where the file system has no locks: it names
+    /// the holder's process, and goes when the lease does. One a killed
+    /// process left is taken over (its process is gone). `text` is what this
+    /// lease wrote, to tell its own file from a later holder's.
+    Pid { path: str, text: str }
+    MemoryRun { run_id: str }
+    MemoryState { run_id: str }
+    MemoryTarget { target: str }
+}
+
+/// Where a store keeps its runs.
+pub enum StorePlace {
+    /// For tests, and runs that must not persist.
+    Memory
+    Local { root: str }
+}
+
+/// `<data dir>/codemod/runs`, e.g. `~/Library/Application Support/codemod/runs`.
+pub fn StorePlace.default_location() -> StorePlace needs { std.sys.Env } {
+    let base = layout.data_folder() ?? std.sys.temp_dir()
+    .Local { root: std.path.join(std.path.join(base, "codemod"), "runs") }
+}
+
+/// Select a store from `CODEMOD_RUN_STORE` (`local`, the default, or
+/// `memory`). `CODEMOD_RUN_STORE_DIR` moves the local store.
+pub fn store_from_env() -> StorePlace needs { std.sys.Env } {
+    if (std.sys.Env.var("CODEMOD_RUN_STORE") ?? "") == "memory" { return .Memory }
+    if std.sys.Env.var("CODEMOD_RUN_STORE_DIR") is .Some(dir) { return .Local(dir) }
+    StorePlace.default_location()
+}
+
+/// 32 random bytes.
+pub fn random_key() -> Vec<u8> needs { std.sys.Random } fails { StoreError } {
+    std.sys.Random.bytes(32) catch { std.os.Errno { code } => fail io_error("random", std.sys.io_of(code, "")) }
+}
+
+/// Whether `name` can name an event: letters, digits, `.`, `_` and `-`, up
+/// to 100 characters. Names end up in file names.
+pub fn valid_event_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 100 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let valid = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
+        if !valid { return false }
+    }
+    true
+}
+
+/// Put `step` where its position is, in place of the one there. Steps mostly
+/// arrive in order, so the place is looked for from the end.
+fn upsert(mut steps: Vec<StepRecord>, step: StepRecord) {
+    let at = steps.len()
+    while at > 0 && steps[at - 1].position > step.position { at -= 1 }
+    if at > 0 && steps[at - 1].position == step.position {
+        steps[at - 1] = step.clone()
+    } else {
+        steps.insert(at, step.clone()) ?? ()
+    }
+}
+
+fn newest_first(mut records: Vec<RunRecord>, limit: u64) {
+    records.sort_by { a, b => b.started_at.ns.cmp(a.started_at.ns) }
+    records.truncate(limit)
+}
+
+priv const STATE_POLL_NS: i64 = 1_000_000
+
+/// The store at `place`. One layer for both kinds, so a program picks one
+/// while it runs (`RunStore.At(store_from_env())`).
+pub layer RunStore.At(move place: StorePlace): RunStore needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process } {
+    let memory: Shared<Mutex<MemoryStore>> = std.sync.Shared.new_mutex(MemoryStore {})
+    // One writer of records and steps at a time in this process.
+    let writes: Shared<Mutex<bool>> = std.sync.Shared.new_mutex(false)
+    let sent: Shared<std.sync.Atomic<u64>> = std.sync.Shared.new_atomic<u64>(0)
+
+    fn put_run(run: RunRecord) fails { StoreError } {
+        match place {
+            .Memory => memory.with_mutex { mut m => m.put_run(run) }
+            .Local { root } => {
+                let store = LocalStore { root: root.clone() }
+                writes.with_mutex { mut _busy => store.put_run(run)? }
+            }
+        }
+    }
+
+    fn get_run(run_id: str) -> Option<RunRecord> fails { StoreError } {
+        match place {
+            .Memory => memory.with_mutex { mut m => m.get_run(run_id) }
+            .Local { root } => LocalStore { root: root.clone() }.get_run(run_id)?
+        }
+    }
+
+    fn list_runs(limit: u64) -> Vec<RunRecord> fails { StoreError } {
+        match place {
+            .Memory => memory.with_mutex { mut m => m.list_runs(limit) }
+            .Local { root } => LocalStore { root: root.clone() }.list_runs(limit)?
+        }
+    }
+
+    fn list_unreadable() -> Vec<UnreadableRun> fails { StoreError } {
+        match place {
+            .Memory => []
+            .Local { root } => LocalStore { root: root.clone() }.list_unreadable()
+        }
+    }
+
+    fn put_step(run_id: str, step: StepRecord) fails { StoreError } {
+        match place {
+            .Memory => memory.with_mutex { mut m => m.put_step(run_id, step) }
+            .Local { root } => {
+                let store = LocalStore { root: root.clone() }
+                writes.with_mutex { mut _busy => store.put_step(run_id, step)? }
+            }
+        }
+    }
+
+    fn load_steps(run_id: str) -> Vec<StepRecord> fails { StoreError } {
+        match place {
+            .Memory => memory.with_mutex { mut m => m.load_steps(run_id) }
+            .Local { root } => LocalStore { root: root.clone() }.load_steps(run_id)?
+        }
+    }
+
+    fn acquire(run_id: str) -> Option<RunLease> fails { StoreError } {
+        match place {
+            .Memory => memory.with_mutex { mut m => m.acquire(run_id)? }
+            .Local { root } => LocalStore { root: root.clone() }.acquire(run_id)?
+        }
+    }
+
+    fn is_held(run_id: str) -> bool fails { StoreError } {
+        match place {
+            .Memory => memory.with_mutex { mut m => m.is_held(run_id) }
+            .Local { root } => LocalStore { root: root.clone() }.is_held(run_id)?
+        }
+    }
+
+    fn lock_run_state(run_id: str) -> RunLease fails { StoreError } {
+        match place {
+            .Memory => loop {
+                match move memory.with_mutex({ mut m => m.lock_state(run_id) }) {
+                    .Some(lease) => break move lease
+                    .None => std.sys.Clock.sleep(std.time.Duration { ns: STATE_POLL_NS })
+                }
+            }
+            .Local { root } => LocalStore { root: root.clone() }.lock_run_state(run_id)?
+        }
+    }
+
+    fn lock_target(target: str, run_id: str) -> Result<RunLease, TargetHolder> fails { StoreError } {
+        match place {
+            .Memory => {
+                let pid = std.sys.Process.pid()
+                memory.with_mutex { mut m => m.lock_target(target, run_id, pid) }
+            }
+            .Local { root } => LocalStore { root: root.clone() }.lock_target(target, run_id)?
+        }
+    }
+
+    fn release(move lease: RunLease) {
+        match place {
+            .Memory => memory.with_mutex { mut m => m.release(move lease) }
+            .Local { .. } => release_file(move lease)
+        }
+    }
+
+    fn request_cancel(run_id: str) fails { StoreError } {
+        match place {
+            .Memory => memory.with_mutex { mut m => m.set_cancel(run_id, true)? }
+            .Local { root } => LocalStore { root: root.clone() }.request_cancel(run_id)?
+        }
+    }
+
+    fn cancel_requested(run_id: str) -> bool fails { StoreError } {
+        match place {
+            .Memory => memory.with_mutex { mut m => m.cancel_requested(run_id) }
+            .Local { root } => LocalStore { root: root.clone() }.cancel_requested(run_id)?
+        }
+    }
+
+    fn clear_cancel(run_id: str) fails { StoreError } {
+        match place {
+            // Nothing to forget when there is no such run.
+            .Memory => memory.with_mutex { mut m => { m.set_cancel(run_id, false) ?? () } }
+            .Local { root } => LocalStore { root: root.clone() }.clear_cancel(run_id)?
+        }
+    }
+
+    fn send_event(run_id: str, name: str, data: std.json.Value) fails { StoreError } {
+        match place {
+            .Memory => memory.with_mutex { mut m => m.send_event(run_id, name, data)? }
+            .Local { root } => {
+                let count = sent.with { count => count.fetch_add(1, .SeqCst) }
+                LocalStore { root: root.clone() }.send_event(run_id, name, data, count)?
+            }
+        }
+    }
+
+    fn take_event(run_id: str, name: str) -> Option<std.json.Value> fails { StoreError } {
+        match place {
+            .Memory => memory.with_mutex { mut m => m.take_event(run_id, name) }
+            .Local { root } => LocalStore { root: root.clone() }.take_event(run_id, name)?
+        }
+    }
+
+    fn append_journal(run_id: str, line: str) fails { StoreError } {
+        match place {
+            .Memory => memory.with_mutex { mut m => m.append_journal(run_id, line)? }
+            .Local { root } => LocalStore { root: root.clone() }.append_journal(run_id, line)?
+        }
+    }
+
+    fn read_journal(run_id: str, cursor: u64) -> JournalPart fails { StoreError } {
+        match place {
+            .Memory => memory.with_mutex { mut m => m.read_journal(run_id, cursor) }
+            .Local { root } => LocalStore { root: root.clone() }.read_journal(run_id, cursor)?
+        }
+    }
+
+    fn local_key() -> Vec<u8> fails { StoreError } {
+        match place {
+            .Memory => memory.with_mutex { mut m =>
+                if m.key.is_empty() { m.key = random_key()? }
+                m.key.clone()
+            }
+            .Local { root } => LocalStore { root: root.clone() }.local_key()?
+        }
+    }
+}

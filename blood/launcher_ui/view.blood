@@ -1,0 +1,452 @@
+/// The run screen's state: engine events and the person's keys in, what to
+/// draw and to do out.
+namespace launcher_ui
+
+/// The most lines a log keeps; older ones are dropped.
+const MAX_LOG_LINES: u64 = 5_000
+
+@derive(Copy, Eq)
+pub enum StepState {
+    Running
+    /// Finished in an earlier attempt of the run; its result was reused.
+    Replayed
+    Skipped
+    Succeeded
+    Partial
+    Failed
+    Canceled
+    AwaitingApproval
+    Waiting
+}
+
+priv fn step_state(status: state.StepStatus) -> StepState {
+    match status {
+        .Started => .Running
+        .Skipped => .Skipped
+        .Succeeded => .Succeeded
+        .Partial => .Partial
+        .Failed | .Rejected => .Failed
+        .Canceled => .Canceled
+        .AwaitingApproval => .AwaitingApproval
+        .Waiting => .Waiting
+    }
+}
+
+pub struct StepView {
+    pub position: u64
+    pub label: str
+    pub state: StepState
+    pub processed: u64 = 0
+    pub total: u64 = 0
+    pub error: Option<str> = .None
+    pub duration_ms: Option<u64> = .None
+    /// The attempt that failed and how many there are, while retrying.
+    pub retry: Option<(u64, u64)> = .None
+    pub logs: Vec<str> = []
+    /// Streamed agent text not yet followed by a full line.
+    priv agent_text: str = ""
+}
+
+pub struct DiffView {
+    pub path: str
+    pub diff: str
+    pub additions: u64
+    pub deletions: u64
+    /// The step that made it; none for a dry run's whole-run diff.
+    pub step: Option<u64>
+}
+
+@derive(Copy, Eq)
+pub enum Pane { Logs, Diff }
+
+pub enum Phase {
+    Starting
+    Running
+    Finished { status: state.RunStatus, error: Option<str> }
+}
+
+/// What the person is asked.
+pub enum Question {
+    Approval(workflow.Approval)
+    /// Which coding agent to use.
+    Agent(Vec<workflow.AgentChoice>)
+    /// A `choose(...)` step's question and its options.
+    Choice(str, Vec<str>)
+}
+
+@derive(Eq)
+pub enum Answer {
+    Decision(workflow.Decision)
+    /// The option, or the agent's name; none for the built-in agent, or when
+    /// nothing was chosen.
+    Picked(Option<str>)
+}
+
+/// Which of the agents on this machine to use.
+pub fn Question.agent(choices: Vec<workflow.AgentChoice>) -> Question { .Agent([c.clone() for c in choices if c.available]) }
+
+/// What a question gets that nobody answers.
+pub fn Question.unanswered(q: Question) -> Answer {
+    match q {
+        .Approval(approval) => .Decision(approval.unanswered())
+        .Agent(_) | .Choice(_, _) => .Picked(.None)
+    }
+}
+
+/// A question on the screen.
+pub struct Asked {
+    /// Tells it from the questions before it.
+    pub number: u64
+    pub question: Question
+    /// The row of the list the person is on.
+    pub selected: u64 = 0
+}
+
+/// The rows to choose from; the built-in agent is the last one of a list of
+/// agents.
+pub fn Asked.rows(a: Asked) -> Vec<str> {
+    match a.question {
+        .Approval(_) => []
+        .Agent(choices) => {
+            let rows = [c.label.clone() for c in choices]
+            rows.push("Built-in agent")
+            rows
+        }
+        .Choice(_, options) => options.clone()
+    }
+}
+
+/// What a key asks the screen's owner to do.
+@derive(Eq)
+pub enum Action {
+    None
+    Answer { number: u64, answer: Answer }
+    /// Stop the run; it ends canceled and can be resumed.
+    Stop
+    /// Leave the screen; the run has ended.
+    Exit
+    /// Run the dry run's workflow again, for real.
+    Apply
+}
+
+pub struct RunView {
+    pub title: str
+    pub run_id: Option<str> = .None
+    pub dry_run: bool
+    pub resumed: bool = false
+    /// The coding agent and decision model the run was started with.
+    pub agent: Option<str> = .None
+    pub model: Option<str> = .None
+    pub phase: Phase = .Starting
+    pub steps: Vec<StepView> = []
+    /// Everything the run printed: its own output and every step's.
+    pub output: Vec<str> = []
+    /// Notices about experimental and deprecated APIs, to show again when the
+    /// screen closes.
+    pub notices: Vec<str> = []
+    pub diffs: Vec<DiffView> = []
+    /// Of a step that has not finished.
+    priv coming_diffs: Vec<DiffView> = []
+    /// 0 is the whole run; `i + 1` is `steps[i]`.
+    pub selected: u64 = 0
+    pub pane: Pane = .Logs
+    /// Lines scrolled up from the bottom of the pane; 0 follows new lines.
+    pub scroll: u64 = 0
+    pub asked: Option<Asked> = .None
+    /// Asking whether to stop the run. `asked` stays open until the answer.
+    pub confirming_stop: bool = false
+    /// A finished dry run may be applied for real.
+    pub can_apply: bool
+    /// The workflow is the person's own: only then can they upgrade it.
+    pub own_workflow: bool = false
+    pub stopping: bool = false
+    pub tick: u64 = 0
+}
+
+pub fn RunView.new(title: str, dry_run: bool) -> RunView { RunView { title: title.clone(), dry_run, can_apply: dry_run } }
+
+pub fn RunView.is_finished(v: RunView) -> bool { v.phase is .Finished { .. } }
+
+pub fn RunView.selected_step(v: RunView) -> Option<view StepView> { if v.selected == 0 { .None } else { .Some(v.steps[v.selected - 1]) } }
+
+priv fn RunView.index_of(v: RunView, position: u64) -> Option<u64> {
+    for i in 0..v.steps.len() { if v.steps[i].position == position { return .Some(i) } }
+    .None
+}
+
+priv fn RunView.start_step(mut v: RunView, position: u64, label: str, state: StepState) {
+    if v.index_of(position) is .Some(i) {
+        v.steps[i].state = state
+        v.steps[i].label = label.clone()
+    } else { v.steps.push(StepView { position, label: label.clone(), state }) }
+}
+
+/// One entry may hold several lines (`console.log` of a template).
+priv fn RunView.log(mut v: RunView, step: Option<u64>, text: str) {
+    for line in without_line_ends(text).split("\n") {
+        let shown = without_returns(line)
+        if step is .Some(i) { push_line(mut v.steps[i].logs, shown) }
+        push_line(mut v.output, shown)
+    }
+}
+
+priv fn without_line_ends(text: str) -> str {
+    let end = text.len()
+    while end > 0 && (text.byte(end - 1) == '\n' || text.byte(end - 1) == '\r') { end -= 1 }
+    text[..end].clone()
+}
+
+priv fn without_returns(line: str) -> str {
+    let end = line.len()
+    while end > 0 && line.byte(end - 1) == '\r' { end -= 1 }
+    line[..end].clone()
+}
+
+priv fn push_line(mut lines: Vec<str>, line: str) {
+    lines.push(line.clone())
+    if lines.len() > MAX_LOG_LINES { let _ = lines.remove(0) ?? "" }
+}
+
+/// The agent's text in the log, though its last line has no end.
+priv fn RunView.flush_agent_text(mut v: RunView, step: u64) {
+    let text = std.mem.replace(mut v.steps[step].agent_text, "")
+    for line in layout.lines_of(std.text.trim_end(text)) { v.log(.Some(step), line) }
+}
+
+priv fn RunView.agent_activity(mut v: RunView, step: u64, activity: agents.AgentEvent) {
+    let open = v.steps[step].agent_text
+    let line_open = !open.is_empty() && !open.ends_with("\n")
+    // Without colors: no terminal, no variables.
+    let shown = provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()), std.sys.Stdio.Capture } { agent_log.render_agent_activity(activity, line_open) }
+    match shown {
+        .Some(.Line(line)) => {
+            v.flush_agent_text(step)
+            for l in layout.lines_of(agents.strip_ansi(line)) { v.log(.Some(step), l) }
+        }
+        .Some(.Fragment(fragment)) => {
+            v.steps[step].agent_text.push(agents.strip_ansi(fragment))
+            // Whole lines go to the log as they complete.
+            let text = v.steps[step].agent_text.clone()
+            let last: Option<u64> = try text.rfind("\n")
+            if last is .Some(end) {
+                v.steps[step].agent_text = text[end + 1..].clone()
+                for l in layout.lines_of(text[..end + 1].clone()) { v.log(.Some(step), l) }
+            }
+        }
+        .None => {}
+    }
+}
+
+priv fn RunView.notice(mut v: RunView, text: str) {
+    v.log(.None, text)
+    v.notices.push(text.clone())
+}
+
+pub fn RunView.apply(mut v: RunView, event: workflow.Event) {
+    // A nested codemod's steps show as their parent step's.
+    let .Some(shown) = event.top_level() else { return }
+    match shown {
+        .Experimental { api } => v.notice(console.experimental_notice(api))
+        .Deprecated { api, instead } => v.notice("Deprecated: ${api} — use ${instead}")
+        .Compat { package } => if v.own_workflow { v.notice("Running ${package} in 2.1 compatibility mode. Run 'codemod workflow upgrade' to move it to the 2.2 API.") }
+        .RunStarted { run_id, resumed, .. } => {
+            v.run_id = .Some(run_id.clone())
+            v.resumed = resumed
+            v.phase = .Running
+        }
+        .StepStarted { at, label, .. } => v.start_step(at.position, label, .Running)
+        .StepReplayed { at, label, .. } => v.start_step(at.position, label, .Replayed)
+        .StepProgress { at, processed, total } => if v.index_of(at.position) is .Some(i) {
+            v.steps[i].processed = processed
+            v.steps[i].total = total
+        }
+        .StepLog { at, line } => v.log(v.index_of(at.position), line)
+        .RunLog { line, .. } => v.log(.None, line)
+        .StepAgent { at, activity, .. } => if v.index_of(at.position) is .Some(i) { v.agent_activity(i, activity) }
+        .StepRetrying { at, label, attempt, attempts, error } => {
+            let step = v.index_of(at.position)
+            if step is .Some(i) { v.steps[i].retry = .Some((attempt, attempts)) }
+            v.log(step, "${label}: attempt ${attempt} of ${attempts} failed: ${error}")
+        }
+        .StepFinished { at, label, status, error, duration_ms, .. } => v.finish_step(at.position, label, status, error, duration_ms)
+        .RunDiff { change } => v.diffs.push(diff_view(change, .None))
+        .StepDiff { at, change } => v.coming_diffs.push(diff_view(change, .Some(at.position)))
+        // Questions are asked through `workflow.Interaction`.
+        .Question { .. } | .QuestionClosed { .. } | .ControlError { .. } => {}
+        .RunFinished { status, error, .. } => {
+            for i in 0..v.steps.len() { v.flush_agent_text(i) }
+            v.finish(status, error)
+        }
+    }
+}
+
+priv fn diff_view(change: workflow.FileDiff, step: Option<u64>) -> DiffView {
+    DiffView { path: change.path.clone(), diff: change.diff.clone(), additions: change.additions, deletions: change.deletions, step }
+}
+
+priv fn RunView.finish_step(mut v: RunView, position: u64, label: str, status: state.StepStatus, error: Option<str>, duration_ms: u64) {
+    if v.index_of(position).is_none() { v.start_step(position, label, .Running) }
+    let .Some(i) = v.index_of(position) else { return }
+    v.flush_agent_text(i)
+    v.steps[i].state = step_state(status)
+    v.steps[i].error = error.clone()
+    v.steps[i].duration_ms = .Some(duration_ms)
+    v.steps[i].retry = .None
+    if status == .Succeeded && v.steps[i].total > 0 { v.steps[i].processed = v.steps[i].total }
+    v.show_coming_diffs()
+}
+
+priv fn RunView.show_coming_diffs(mut v: RunView) {
+    let coming = std.mem.replace(mut v.coming_diffs, [])
+    v.diffs.append_move(move coming)
+}
+
+/// Add what the recorded changes of a run that ended have and its events did
+/// not: texts that are too long for an event.
+pub fn RunView.add_recorded(mut v: RunView, recorded: Vec<core.FileDiff>) {
+    for diff in recorded {
+        for i in 0..v.diffs.len() {
+            let shown = v.diffs[i]
+            if shown.diff.is_empty() && shown.path == diff.path && shown.additions == diff.additions && shown.deletions == diff.deletions {
+                v.diffs[i].diff = diff.text.clone()
+                break
+            }
+        }
+    }
+}
+
+/// The run ended, or waits for an approval: nothing more happens in this
+/// process.
+pub fn RunView.finish(mut v: RunView, status: state.RunStatus, error: Option<str>) {
+    v.show_coming_diffs()
+    v.can_apply = v.can_apply && status == .Succeeded
+    v.phase = .Finished { status, error: error.clone() }
+}
+
+/// The places in `diffs` of those to show for the selection: a step's own, or
+/// every one.
+pub fn RunView.shown_diffs(v: RunView) -> Vec<u64> {
+    let of: Option<u64> = if v.selected_step() is .Some(step) { .Some(step.position) } else { .None }
+    [i for i in 0..v.diffs.len() if of.is_none() || v.diffs[i].step == of]
+}
+
+/// Put a question on the screen. Questions come one at a time.
+pub fn RunView.ask(mut v: RunView, number: u64, question: Question) {
+    v.confirming_stop = false
+    v.asked = .Some(Asked { number, question: question.clone() })
+}
+
+/// Take a question off the screen: nobody waits for its answer any more. The
+/// question whether to stop stays.
+pub fn RunView.withdraw(mut v: RunView, number: u64) {
+    if v.asked is .Some(asked) && asked.number == number { v.asked = .None }
+}
+
+/// Take the question off the screen and answer it as nobody answering would:
+/// the run is stopping.
+pub fn RunView.abandon(mut v: RunView) -> Action {
+    v.confirming_stop = false
+    let .Some(asked) = v.asked.clone() else { return .None }
+    v.asked = .None
+    .Answer { number: asked.number, answer: asked.question.unanswered() }
+}
+
+pub fn RunView.key(mut v: RunView, key: screen.Key) -> Action {
+    let ctrl_c = key.ctrl && key.code == .Char('c')
+    if v.confirming_stop { return v.confirm_key(key.code, ctrl_c) }
+    let quit = ctrl_c || key.code == .Char('q')
+    if v.asked.clone() is .Some(asked) {
+        if quit {
+            v.confirming_stop = true
+            return .None
+        }
+        return if asked.question is .Approval(approval) { v.approval_key(asked.number, approval, key.code) } else { v.list_key(asked, key.code) }
+    }
+    if quit || key.code == .Esc {
+        if v.is_finished() { return .Exit }
+        if !v.stopping { v.confirming_stop = true }
+        return .None
+    }
+    if v.is_finished() {
+        if key.code == .Char('a') && v.can_apply { return .Apply }
+        if key.code == .Enter { return .Exit }
+    }
+    v.navigate(key.code)
+    .None
+}
+
+priv fn RunView.confirm_key(mut v: RunView, code: screen.Code, ctrl_c: bool) -> Action {
+    match code {
+        .Char('y') | .Char('Y') => {}
+        _ if ctrl_c => {}
+        .Char('n') | .Char('N') | .Esc => {
+            // Back to the question, if one waits.
+            v.confirming_stop = false
+            return .None
+        }
+        _ => return .None
+    }
+    v.confirming_stop = false
+    if v.is_finished() { return .Exit }
+    v.stopping = true
+    .Stop
+}
+
+priv fn RunView.approval_key(mut v: RunView, number: u64, approval: workflow.Approval, code: screen.Code) -> Action {
+    let decision: workflow.Decision = match code {
+        .Char('y') | .Char('Y') => .Approved
+        .Char('n') | .Char('N') => .Denied
+        .Char('l') | .Char('L') if approval is .Manual { .. } => .Deferred
+        .Esc => approval.unanswered()
+        _ => {
+            // Keys that do not answer still move around.
+            v.navigate(code)
+            return .None
+        }
+    }
+    v.asked = .None
+    .Answer { number, answer: .Decision(decision) }
+}
+
+priv fn RunView.list_key(mut v: RunView, asked: Asked, code: screen.Code) -> Action {
+    let selected = asked.selected
+    let last = asked.rows().len() - 1
+    match code {
+        .Up | .Char('k') => if selected > 0 { selected -= 1 }
+        .Down | .Char('j') => if selected < last { selected += 1 }
+        .Enter | .Esc => {
+            v.asked = .None
+            let picked: Option<str> = if code == .Esc { .None } else {
+                match asked.question {
+                    .Choice(_, options) => .Some(options[selected].clone())
+                    .Agent(choices) if selected < choices.len() => .Some(choices[selected].name.clone())
+                    _ => .None
+                }
+            }
+            return .Answer { number: asked.number, answer: .Picked(picked) }
+        }
+        _ => {}
+    }
+    v.asked = .Some(Asked { selected, ..asked.clone() })
+    .None
+}
+
+priv fn RunView.navigate(mut v: RunView, code: screen.Code) {
+    match code {
+        .Up | .Char('k') => if v.selected > 0 { v.selected -= 1 }
+        .Down | .Char('j') => if v.selected < v.steps.len() { v.selected += 1 }
+        .Home | .Char('g') => v.selected = 0
+        .Tab | .Char('d') => v.pane = if v.pane == .Logs { .Diff } else { .Logs }
+        .PageUp => {
+            v.scroll += 10
+            return
+        }
+        .PageDown => {
+            v.scroll = if v.scroll > 10 { v.scroll - 10 } else { 0 }
+            return
+        }
+        .End | .Char('G') => {}
+        _ => return
+    }
+    v.scroll = 0
+}

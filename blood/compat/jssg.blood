@@ -1,0 +1,256 @@
+/// Writes jssg steps (`js-ast-grep`), and the modules and file selectors that
+/// they and the ast-grep steps share.
+///
+/// `workflow run` calls every transform through the compatibility adapter,
+/// `codemod/compat`. An upgrade calls one from a plain `forEachFile` callback
+/// where it can.
+namespace compat
+
+@derive(Copy, Eq)
+priv enum ModuleKind {
+    /// ast-grep's rules, imported by default.
+    Rules
+    /// A shard function, imported by default.
+    Shards
+    /// A transform called from plain callbacks, imported by default.
+    Transform
+    /// A transform for the adapter, which takes the whole module (its
+    /// `default` and its `getSelector`).
+    Adapted
+}
+
+/// A file of the package that the source imports.
+struct Module {
+    kind: ModuleKind
+    name: str
+    specifier: str
+    /// The local name of a transform's `getSelector`, when it is used.
+    selector: Option<str> = .None
+}
+
+/// The files of `forEachFile` calls. They are written in their place, or as a
+/// const when several steps share them.
+priv struct Selector { fields: Vec<(str, str)>, uses: u64 = 1 }
+
+/// Marks where a selector goes until the whole workflow is written.
+priv fn selector_mark(index: u64) -> str { "\u{1}selector${index}\u{1}" }
+
+/// What a jssg transform returns, for a plain callback that calls one whose
+/// type does not say: its new text, or `{ edit, data }`. (Commas, so that the
+/// printer keeps it on one line.)
+priv const RESULT_ALIAS: str = "type JssgResult = string | { edit?: unknown, data?: unknown } | null | void;\n"
+
+fn Writer.jssg(mut w: Writer, step: str, js: models.JsAstGrep, place: Place) -> str {
+    if w.shares_state && !w.mode.v1.state {
+        w.warn("step '${step}': a transform can no longer read or set workflow state; if its script calls getState or setState, give it values through `params` and return what it finds as `data`")
+    }
+    // Which files, in which language, with which capabilities, is the
+    // selector's part; the rest the callback's.
+    let selector = w.jssg_selector(js, place)
+    let callback = match w.call_of(js) {
+        .Some(.Plain(module)) => w.plain(js, module, place),
+        found => {
+            if found is .Some(.Adapter(reason)) && !w.explained.contains(js.js_file) {
+                w.explained.insert(js.js_file.clone())
+                w.warn("${js.js_file} runs through jssgFile, which runs a jssg transform as workflow.yaml did: ${reason}")
+            }
+            let options = w.jssg_options(js, place)
+            if w.mode.v1.state { options.push(("v1State", "state")) }
+            w.adapted(js, options, "jssgFile")
+        },
+    }
+    w.for_each_file(selector, callback)
+}
+
+/// How an upgrade calls a step's transform; `None` when not upgrading.
+fn Writer.call_of(w: Writer, js: models.JsAstGrep) -> Option<Call> {
+    let .Some(calls) = w.mode.calls else { return .None }
+    let .Some(call) = calls.lookup(js.js_file) else { return .None }
+    if call is .Plain(_) {
+        if js.dry_run is .Some(true) { return .Some(.Adapter("the step is a dry run")) }
+        if (js.base_path ?? "").contains(HOLE) { return .Some(.Adapter("its base_path is an expression")) }
+    }
+    .Some(call)
+}
+
+fn Writer.jssg_selector(mut w: Writer, js: models.JsAstGrep, place: Place) -> Vec<(str, str)> {
+    let fields = files_selected(js.include, js.exclude, place)
+    // The adapter parses with the selector's language.
+    if js.language is .Some(language) { fields.push(("language", js_string(language))) }
+    if js.capabilities is .Some(names) { fields.push(("capabilities", string_list(names))) }
+    if js.semantic_analysis is .Some(analysis) {
+        // A workflow.yaml runs in 2.1 compatibility mode, where analysis stays
+        // in the file unless the step asks for the workspace. `as const`: a
+        // selector kept in a `const` keeps its type.
+        if analysis.workspace { fields.push(("semanticAnalysis", "\"workspace\" as const")) }
+        // Lookups see the whole target in 2.2: only a root narrowed them, and
+        // that now lives in the transform.
+        if analysis.root is .Some(root) {
+            w.warnings.push("`semantic_analysis.root: ${root}` is gone: lookups see the whole target. Narrow them in the transform with `symbols(lang, { root: ${expr.quoted(root)} })`.")
+        }
+    }
+    // workflow.yaml's default, where forEachFile's is the package's.
+    if js.language.is_none() { fields.push(("language", js_string("typescript"))) }
+    fields
+}
+
+/// The adapter's options for a step.
+fn Writer.jssg_options(w: Writer, js: models.JsAstGrep, place: Place) -> Vec<(str, str)> {
+    let fields: Vec<(str, str)> = []
+    let base = js.base_path ?? ""
+    if !is_target(base) { fields.push(("basePath", template(base))) }
+    if js.dry_run is .Some(true) { fields.push(("dryRun", "true")) }
+    if w.pass_params { fields.push(("params", "params")) }
+    if place.matrix { fields.push(("matrix", "matrix ?? undefined")) }
+    fields
+}
+
+/// `(file) => jssgFile(module, file, { ... })`: the callback that runs a jssg
+/// transform as the YAML engine did.
+fn Writer.adapted(mut w: Writer, js: models.JsAstGrep, options: Vec<(str, str)>, adapter: str) -> str {
+    w.uses.insert(adapter.clone())
+    let module = w.module(.Adapted, js.js_file)
+    let given = options.clone()
+    // The run's params, as a jssg step got them.
+    if !w.pass_params { given.push(("params", "params")) }
+    with_options("(file) => ${adapter}(${module}, file", given)
+}
+
+/// `(file) => { const out = transform(parse(file)); ... }`: the jssg transform
+/// called as the adapter would, from a plain callback.
+fn Writer.plain(mut w: Writer, js: models.JsAstGrep, module: TransformModule, place: Place) -> str {
+    w.uses.insert("parse")
+    let name = w.module(.Transform, js.js_file)
+    let code = ""
+    let base = js.base_path ?? ""
+    if !is_target(base) {
+        // Only files under the base, as the YAML engine ran it.
+        let inner = without_trailing(without_leading(trim(base.replace("\\", "/")), "./"), "/")
+        code.push("if (!file.path.startsWith(${js_string("${inner}/")})) return; ")
+    }
+    let root = "parse(file)"
+    if module.get_selector {
+        let selector = w.selector_of(name)
+        // Typed as the transform takes it: `parse` alone does not know the language.
+        code.push("const root: Parameters<typeof ${name}>[0] = parse(file); ")
+        code.push("const matches = root.root().findAll(${selector}({ params })); ")
+        code.push("if (matches.length === 0) return; ")
+        root = "root"
+    }
+    let options: Vec<(str, str)> = []
+    if module.takes_options {
+        options.push(("params", "params"))
+        options.push(("language", js_string(js.language ?? "typescript")))
+        options.push(("targetDir", "target"))
+        if module.get_selector { options.push(("matches", "matches")) }
+        if place.matrix { options.push(("matrixValues", "matrix ?? undefined")) }
+    }
+    if module.takes_options || module.get_selector { w.params_to_transforms = true }
+    // Every transform may return `{ edit, data }`: one built in a helper the
+    // analysis cannot see is still a result. Typed as one where the
+    // transform's own type does not say so.
+    let awaited = if module.is_async { "await " } else { "" }
+    let typed = if module.returns_result { "" } else { " as JssgResult" }
+    code.push("const result = ${awaited}${with_options("${name}(${root}", options)}${typed}; ")
+    code.push("if (typeof result === \"string\") return file.write(result); ")
+    code.push("if (typeof result?.edit === \"string\") file.write(result.edit); return result?.data;")
+    "${if module.is_async { "async " } else { "" }}(file) => { ${code} }"
+}
+
+/// The local name of a file of the package (its path is relative to the
+/// workflow), imported once however often it is used.
+fn Writer.module(mut w: Writer, kind: ModuleKind, file: str) -> str {
+    let specifier = import_specifier(file)
+    for module in w.modules {
+        // Rules and shard functions are imported alike.
+        let same = module.kind == kind || (is_data(module.kind) && is_data(kind))
+        if same && module.specifier == specifier { return module.name.clone() }
+    }
+    let stem = module_stem(specifier)
+    let name = unique(mut w.taken, match kind {
+        .Rules => "${stem}Rules",
+        .Shards => "${stem}Shards",
+        .Transform if w.single_transform => "transform",
+        _ => "${stem}Transform",
+    })
+    w.modules.push(Module { kind, name: name.clone(), specifier })
+    name
+}
+
+priv fn is_data(kind: ModuleKind) -> bool { kind == .Rules || kind == .Shards }
+
+/// The local name of the `getSelector` of an imported transform.
+fn Writer.selector_of(mut w: Writer, transform: str) -> str {
+    let .Some(at) = w.modules.find_index({ module => module.name == transform }) else { return "getSelector" }
+    if w.modules[at].selector is .Some(name) { return name.clone() }
+    let name = unique(mut w.taken, if w.single_transform { "getSelector" } else { "${module_stem(w.modules[at].specifier)}Selector" })
+    w.modules[at].selector = .Some(name.clone())
+    name
+}
+
+/// A relative import specifier for a path relative to the workflow.
+priv fn import_specifier(path: str) -> str {
+    let written = trim(path).replace("\\", "/")
+    if written.starts_with("./") || written.starts_with("../") { written } else { "./${written}" }
+}
+
+/// A file's name in camel case (`renameImports` for `./rename-imports.ts`),
+/// or `imported` when that is no start of an identifier.
+priv fn module_stem(specifier: str) -> str {
+    let name = camel(without_extension(file_name(specifier)), true)
+    if name.is_empty() || std.text.is_ascii_digit(name.byte(0)) { "imported" } else { name }
+}
+
+/// `forEachFile(selector, transform)`.
+fn Writer.for_each_file(mut w: Writer, fields: Vec<(str, str)>, transform: str) -> str {
+    w.uses.insert("forEachFile")
+    if fields.is_empty() { return "forEachFile(${transform})" }
+    let index = w.selectors.len()
+    if w.selectors.find_index({ known => known.fields == fields }) is .Some(at) {
+        index = at
+        w.selectors[at].uses += 1
+    } else {
+        w.selectors.push(Selector { fields: fields.clone() })
+    }
+    "forEachFile(${selector_mark(index)}, ${transform})"
+}
+
+/// Whether several steps use a selector made of literals only, so that it is
+/// a const.
+priv fn Selector.shared(s: Selector) -> bool {
+    s.uses > 1 && s.fields.all({ field => (try std.json.Value.parse(field.1)).ok().is_some() })
+}
+
+/// The selectors in their places in `body`, and the consts of shared ones.
+fn Writer.place_selectors(mut w: Writer, body: str) -> (str, str) {
+    let placed = body.clone()
+    let consts = ""
+    let shared = w.selectors.filter({ selector => selector.shared() }).len()
+    for i in 0..w.selectors.len() {
+        let selector = w.selectors[i].clone()
+        let text = object(selector.fields)
+        if selector.shared() {
+            let name = unique(mut w.taken, if shared == 1 { "files" } else { files_name(selector.fields) })
+            // `as const` keeps capabilities and languages their literal types.
+            let keeps_literals = field(selector.fields, "capabilities").is_some() || field(selector.fields, "include").is_none()
+            consts.push("const ${name} = ${text}${if keeps_literals { " as const" } else { "" }};\n")
+            text = name
+        }
+        placed = placed.replace(selector_mark(i), text)
+    }
+    if !consts.is_empty() { consts.push("\n") }
+    (placed, consts)
+}
+
+/// `typescriptFiles` for a selector of TypeScript files.
+priv fn files_name(fields: Vec<(str, str)>) -> str {
+    let written = std.text.lower(field(fields, "language") ?? "")
+    let language = ""
+    for i in 0..written.len() { if std.text.is_ascii_alnum(written.byte(i)) { language.push(written[i..i + 1]) } }
+    if language.is_empty() { "files" } else { "${language}Files" }
+}
+
+priv fn field(fields: Vec<(str, str)>, name: str) -> Option<str> {
+    for (key, value) in fields { if key == name { return .Some(value.clone()) } }
+    .None
+}

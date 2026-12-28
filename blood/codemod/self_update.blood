@@ -1,0 +1,48 @@
+namespace codemod
+
+/// `codemod self-update`.
+fn update(typed: args.Typed, version: semver.Version) -> i32
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, web.Web } fails { console.Failure } {
+    if typed.has("background") {
+        self_update.run_background(version)
+        return 0
+    }
+    let .Some(install) = self_update.script_install(version) else { fail console.failure("Could not find your home directory") }
+    let owner = self_update.owner(install)
+    if owner != .Script { fail console.failure(self_update.update_hint(owner)) }
+    let .Some(dir) = self_update.state_dir() else { fail console.failure("Could not find your cache directory") }
+    let lock = self_update.acquire_lock(dir)
+    if lock.is_none() {
+        console.warn("Waiting for another codemod update to finish…")
+        lock = self_update.wait_for_lock(dir, self_update.LOCK_WAIT)
+    }
+    let .Some(held) = lock else { fail console.failure("Another codemod update is still running; try again later") }
+    defer held.release()
+    update_now(typed, install, dir) catch { why => fail console.failure(why.text()) }
+}
+
+priv const PAUSED: str = "Automatic updates are paused; run `codemod self-update` to resume."
+
+priv fn update_now(typed: args.Typed, install: self_update.ScriptInstall, dir: str) -> i32
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, web.Web } fails { self_update.UpdateError } {
+    if typed.has("rollback") {
+        let version = self_update.rollback(install)?
+        self_update.update_receipt(install, false, version)?
+        console.say("Rolled back to codemod ${version.to_str()}.\n${PAUSED}")
+        return 0
+    }
+    let exact: Option<semver.Version> = if typed.one("version") is .Some(text) { (try semver.Version.parse(text)).ok() } else { .None }
+    let release: self_update.Release = if exact is .Some(version) { .Version(version.clone()) } else { .Latest }
+    let manifest = self_update.fetch_manifest(install.version, release)?
+    self_update.record_manifest(dir, manifest)
+    let outcome = self_update.install(install, manifest, exact.is_some(), { line => console.warn(line) })?
+    self_update.update_receipt(install, exact.is_none(), match outcome { .UpToDate(version) => version.clone(), .Updated { to, .. } => to.clone() })?
+    match outcome {
+        .UpToDate(version) => console.say("codemod ${version.to_str()} is ${if exact.is_some() { "already installed" } else { "the latest release" }}.")
+        .Updated { from, to } => {
+            console.say("Updated codemod ${from.to_str()} -> ${to.to_str()}.")
+            if exact.is_some() { console.say(PAUSED) }
+        }
+    }
+    0
+}

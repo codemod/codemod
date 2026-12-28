@@ -1,0 +1,20 @@
+/// Tells PostHog the email of the user whose events it gets. The events
+/// themselves say nothing of the user but an identifier.
+namespace auth
+
+/// Send the user's email, unless it is what was last sent. Not for a run
+/// without telemetry, or without an account.
+pub fn sync_person(store: Store, sender: telemetry.Sender, user: User)
+    needs { web.Web, std.sys.Clock, std.sys.Random, std.sys.Fs, std.Log } {
+    let .Some(person) = telemetry.Person.new(user.email) else { return }
+    let email = layout.trimmed(user.email)
+    if store.sent_email(user.id) == .Some(email.clone()) { return }
+    sender.set_person(person) catch {
+        e => {
+            std.Log.debug("Failed to send person traits: ${e.message()}")
+            return
+        }
+    }
+    // Only what arrived, so that a failed one is sent again next time.
+    store.save_sent_email(user.id, email) catch { e => std.Log.debug("Failed to persist person traits cache: ${e.message}") }
+}

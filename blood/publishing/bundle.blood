@@ -1,0 +1,42 @@
+/// `codemod jssg bundle`.
+namespace publishing
+
+pub struct Bundle {
+    /// The script to bundle.
+    pub entry: str
+    /// Where to write; standard output without.
+    pub output: Option<str> = .None
+    /// The directory to resolve from; the script's own without.
+    pub base_dir: Option<str> = .None
+    pub source_maps: bool = false
+    pub verbose: bool = false
+}
+
+pub fn Bundle.run(args: Bundle) -> u8 needs { engines.Bundler, std.sys.Fs, std.sys.Stdio } fails { console.Failure } {
+    let file = layout.canonical(args.entry) catch {
+        why => fail console.failure("Failed to resolve entry path '${args.entry}': ${wire.io_text(why.kind)}")
+    }
+    args.tell("📦 Bundling entry point: ${file}")
+    let base_dir = layout.directory_of(file) ?? file
+    if args.base_dir is .Some(given) {
+        base_dir = layout.canonical(given) catch {
+            why => fail console.failure("Failed to resolve base directory '${given}': ${wire.io_text(why.kind)}")
+        }
+    }
+    args.tell("📁 Base directory: ${base_dir}")
+    args.tell("🗺️  Source maps: ${args.source_maps}")
+    let code = engines.Bundler.bundle(engines.Entry { file, base_dir, source_maps: args.source_maps }) catch {
+        why => fail console.failure("Rolldown bundling failed: ${why.why}")
+    }
+    if args.output is .Some(path) {
+        layout.write_text(path, code) catch {
+            why => fail console.failure("Rolldown bundling failed: Failed to write bundle to file: ${wire.io_text(why.kind)}")
+        }
+    }
+    args.tell("✅ Bundle created successfully with rolldown!")
+    args.tell("   📏 Bundle size: ${code.len()} bytes")
+    if args.output is .Some(path) { args.tell("💾 Bundle written to: ${path}") } else { console.say(code) }
+    0
+}
+
+fn Bundle.tell(args: Bundle, line: str) needs { std.sys.Stdio } { if args.verbose { console.warn(line) } }

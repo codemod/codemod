@@ -1,0 +1,166 @@
+namespace deps.edit
+
+priv const PACKAGE: str = "{\n  \"name\": \"app\",\n  \"dependencies\": {\n    \"left-pad\": \"^1.0.0\",\n    \"react\": \"^18.2.0\"\n  },\n  \"devDependencies\": {\n    \"typescript\": \"^5.0.0\"\n  }\n}\n"
+
+test "setting a value touches only the value" {
+    let edited = json_set(PACKAGE, ["dependencies"], "react", "^19.0.0", [])?
+    assert edited.old == .Some("^18.2.0")
+    assert edited.text == PACKAGE.replace("^18.2.0", "^19.0.0")
+}
+
+test "a new key goes in sorted position" {
+    let edited = json_set(PACKAGE, ["dependencies"], "moment", "^2.29.4", [])?
+    assert edited.old == .None
+    assert edited.text == PACKAGE.replace("\"react\": \"^18.2.0\"", "\"moment\": \"^2.29.4\",\n    \"react\": \"^18.2.0\"")
+    edited = json_set(PACKAGE, ["dependencies"], "zod", "^3.0.0", [])?
+    assert edited.text.contains("\"react\": \"^18.2.0\",\n    \"zod\": \"^3.0.0\"\n  },")
+    edited = json_set(PACKAGE, ["dependencies"], "a", "1", [])?
+    assert edited.text.contains("{\n    \"a\": \"1\",\n    \"left-pad\"")
+}
+
+test "an unsorted object gets new keys last" {
+    let text = "{\n  \"dependencies\": {\n    \"z\": \"1\",\n    \"a\": \"1\"\n  }\n}"
+    let edited = json_set(text, ["dependencies"], "m", "2", [])?
+    assert edited.text == "{\n  \"dependencies\": {\n    \"z\": \"1\",\n    \"a\": \"1\",\n    \"m\": \"2\"\n  }\n}"
+}
+
+test "a missing section is created after the named ones" {
+    let text = "{\n  \"name\": \"app\",\n  \"dependencies\": {\n    \"a\": \"1\"\n  },\n  \"scripts\": {}\n}\n"
+    let edited = json_set(text, ["devDependencies"], "vitest", "^3.0.0", ["dependencies"])?
+    assert edited.text == "{\n  \"name\": \"app\",\n  \"dependencies\": {\n    \"a\": \"1\"\n  },\n  \"devDependencies\": {\n    \"vitest\": \"^3.0.0\"\n  },\n  \"scripts\": {}\n}\n"
+}
+
+test "an empty section gets its first key on its own line" {
+    let edited = json_set("{\n  \"dependencies\": {}\n}\n", ["dependencies"], "a", "1", [])?
+    assert edited.text == "{\n  \"dependencies\": {\n    \"a\": \"1\"\n  }\n}\n"
+}
+
+test "removing keeps commas right" {
+    let edited = json_remove(PACKAGE, ["dependencies"], "left-pad")?
+    assert edited.old == .Some("^1.0.0")
+    assert edited.text.contains("\"dependencies\": {\n    \"react\": \"^18.2.0\"\n  },")
+    edited = json_remove(PACKAGE, ["dependencies"], "react")?
+    assert edited.text.contains("\"dependencies\": {\n    \"left-pad\": \"^1.0.0\"\n  },")
+    edited = json_remove(PACKAGE, ["devDependencies"], "typescript")?
+    assert edited.text.contains("\"devDependencies\": {}\n}")
+    assert (try std.json.Value.parse(edited.text)) is .Ok(_)
+}
+
+test "renaming keeps sorted objects sorted" {
+    let edited = json_rename(PACKAGE, ["dependencies"], "react", "preact", .Some("^10.0.0"))?
+    assert edited.old == .Some("^18.2.0")
+    assert edited.text.contains("\"left-pad\": \"^1.0.0\",\n    \"preact\": \"^10.0.0\"\n")
+    edited = json_rename(PACKAGE, ["dependencies"], "react", "a-react", .None)?
+    assert edited.text.contains("{\n    \"a-react\": \"^18.2.0\",\n    \"left-pad\": \"^1.0.0\"\n  }")
+}
+
+test "CRLF and tabs are kept" {
+    let text = "{\r\n\t\"dependencies\": {\r\n\t\t\"a\": \"1\"\r\n\t}\r\n}\r\n"
+    let edited = json_set(text, ["dependencies"], "b", "2", [])?
+    assert edited.text == "{\r\n\t\"dependencies\": {\r\n\t\t\"a\": \"1\",\r\n\t\t\"b\": \"2\"\r\n\t}\r\n}\r\n"
+}
+
+test "nested objects are found" {
+    let text = "{\n  \"workspaces\": {\n    \"packages\": [\"packages/*\"],\n    \"catalog\": {\n      \"react\": \"^18.2.0\"\n    }\n  }\n}\n"
+    let edited = json_set(text, ["workspaces", "catalog"], "react", "^19.0.0", [])?
+    assert edited.old == .Some("^18.2.0")
+    assert edited.text.contains("\"react\": \"^19.0.0\"")
+    assert json_entries(edited.text, ["workspaces", "catalog"])? == [("react", "^19.0.0")]
+}
+
+priv const WORKSPACE: str = "packages:\n  - packages/*\n  - '!packages/old'\n\ncatalog:\n  react: ^18.2.0\n  '@types/node': \"^22.0.0\" # pinned\n\ncatalogs:\n  react17:\n    react: ^17.0.2\n  legacy:\n    moment: 2.29.4\n"
+
+test "YAML catalogs and lists are read" {
+    assert yaml_list(WORKSPACE, "packages") == ["packages/*", "!packages/old"]
+    assert yaml_catalogs(WORKSPACE) == [
+        Catalog { name: "default", entries: [("react", "^18.2.0"), ("@types/node", "^22.0.0")] },
+        Catalog { name: "react17", entries: [("react", "^17.0.2")] },
+        Catalog { name: "legacy", entries: [("moment", "2.29.4")] },
+    ]
+}
+
+test "a YAML catalog entry keeps its quotes and comment" {
+    let edited = yaml_catalog_set(WORKSPACE, "default", "@types/node", "^24.0.0")?
+    assert edited.old == .Some("^22.0.0")
+    assert edited.text.contains("  '@types/node': \"^24.0.0\" # pinned\n")
+    edited = yaml_catalog_set(WORKSPACE, "react17", "react", "^17.0.3")?
+    assert edited.old == .Some("^17.0.2")
+    assert edited.text.contains("  react17:\n    react: ^17.0.3\n")
+    edited = yaml_catalog_set(WORKSPACE, "default", "react-dom", "^18.2.0")?
+    assert edited.text.contains("  '@types/node': \"^22.0.0\" # pinned\n  react-dom: ^18.2.0\n\ncatalogs:")
+    edited = yaml_catalog_set(WORKSPACE, "legacy", "x", "*")?
+    assert edited.text.ends_with("    moment: 2.29.4\n    x: '*'\n")
+    edited = yaml_catalog_remove(WORKSPACE, "default", "react")
+    assert edited.old == .Some("^18.2.0")
+    assert edited.text.contains("catalog:\n  '@types/node'")
+}
+
+test "renaming onto a declared name never writes it twice" {
+    let text = "{\n  \"dependencies\": {\n    \"react-router\": \"^6.20.0\",\n    \"react-router-dom\": \"^6.20.0\"\n  }\n}\n"
+    let edited = json_rename(text, ["dependencies"], "react-router-dom", "react-router", .Some("^7.0.0"))?
+    assert edited.old == .Some("^6.20.0")
+    assert edited.text == "{\n  \"dependencies\": {\n    \"react-router\": \"^7.0.0\"\n  }\n}\n"
+    // Without a range, the declaration already there keeps its own.
+    let newer = text.replace("\"react-router\": \"^6.20.0\"", "\"react-router\": \"^7.1.0\"")
+    edited = json_rename(newer, ["dependencies"], "react-router-dom", "react-router", .None)?
+    assert edited.text == "{\n  \"dependencies\": {\n    \"react-router\": \"^7.1.0\"\n  }\n}\n"
+}
+
+test "a byte order mark is read past and kept" {
+    let text = "${BOM}${PACKAGE}"
+    let edited = json_set(text, ["dependencies"], "react", "^19.0.0", [])?
+    assert edited.old == .Some("^18.2.0")
+    let expected = PACKAGE.replace("^18.2.0", "^19.0.0")
+    assert edited.text == "${BOM}${expected}"
+    assert json_entries(text, ["devDependencies"])?.len() == 1
+}
+
+priv const ANCHORED: str = "catalog:\n  react: &react ^18.2.0 # shared\n  react-dom: *react\n  '@types/react': \"^18.2.0\"\n"
+
+test "YAML anchors and aliases resolve" {
+    assert yaml_catalogs(ANCHORED) == [
+        Catalog { name: "default", entries: [("react", "^18.2.0"), ("react-dom", "^18.2.0"), ("@types/react", "^18.2.0")] },
+    ]
+}
+
+test "setting an anchored entry keeps the anchor, so aliases follow" {
+    let set = yaml_catalog_set(ANCHORED, "default", "react", "^19.0.0")?
+    assert set.old == .Some("^18.2.0")
+    assert set.text == ANCHORED.replace("&react ^18.2.0 # shared", "&react ^19.0.0 # shared")
+    assert yaml_catalogs(set.text)[0].entries[1].1 == "^19.0.0"
+    // The alias already has the range: nothing to change.
+    let again = yaml_catalog_set(set.text, "default", "react-dom", "^19.0.0")?
+    assert again.text == set.text
+    assert again.old == .Some("^19.0.0")
+    // Another range for the alias alone: it becomes that range.
+    let own = yaml_catalog_set(ANCHORED, "default", "react-dom", "^18.3.0")?
+    assert own.old == .Some("^18.2.0")
+    assert own.text.contains("  react: &react ^18.2.0 # shared\n  react-dom: ^18.3.0\n")
+    // Removing the anchored entry hands the anchor to its first alias.
+    let removed = yaml_catalog_remove(ANCHORED, "default", "react")
+    assert removed.old == .Some("^18.2.0")
+    assert removed.text == "catalog:\n  react-dom: &react ^18.2.0\n  '@types/react': \"^18.2.0\"\n"
+}
+
+test "an inline YAML catalog is read" {
+    let text = "packages:\n  - packages/*\ncatalog: { react: ^18.2.0 }\ncatalogs:\n  legacy: { moment: \"2.29.4\" }\n"
+    assert yaml_catalogs(text) == [
+        Catalog { name: "default", entries: [("react", "^18.2.0")] },
+        Catalog { name: "legacy", entries: [("moment", "2.29.4")] },
+    ]
+    assert (try yaml_catalog_set(text, "default", "react", "^19.0.0")) is .Err(_)
+}
+
+test "YAML mappings are set, removed and renamed in place" {
+    let text = "overrides:\n  react: ^18.2.0\n  \"foo@1>react\": 18.2.0 # pinned\nonlyBuiltDependencies:\n  - esbuild\n"
+    assert yaml_entries(text, ["overrides"]) == [("react", "^18.2.0"), ("foo@1>react", "18.2.0")]
+    let edited = yaml_set(text, ["overrides"], "react", "^19.0.0")?
+    assert edited.old == .Some("^18.2.0")
+    assert edited.text == text.replace("react: ^18.2.0", "react: ^19.0.0")
+    edited = yaml_remove(text, ["overrides"], "react")
+    assert edited.text == text.replace("  react: ^18.2.0\n", "")
+    edited = yaml_rename(text, ["overrides"], "react", "preact", .Some("^10.0.0"))
+    assert edited.text == text.replace("react: ^18.2.0", "preact: ^10.0.0")
+    edited = yaml_rename(text, ["overrides"], "react", "foo@1>react", .None)
+    assert edited.text == "overrides:\n  \"foo@1>react\": 18.2.0 # pinned\nonlyBuiltDependencies:\n  - esbuild\n"
+}

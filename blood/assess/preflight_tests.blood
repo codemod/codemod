@@ -1,0 +1,109 @@
+namespace assess
+
+/// Why the run's first `ask()` call, naming nothing, would not be sent with
+/// nobody to ask; empty when it would.
+priv fn refused(models: Models) -> str needs { ConsentPrompts } {
+    let .Consenting { sources, allow_all } = models else { return "no model" }
+    let agreed: std.sync.Mutex<Agreed> = std.sync.Mutex.new(Agreed {})
+    let settled = try authorize(sources, allow_all, agreed, prefer("", ""), .None)
+    let _ = std.sync.Mutex.into_inner(move agreed)
+    match settled {
+        .Ok(_) => ""
+        .Err(why) => why.message.clone()
+    }
+}
+
+test "a workflow without ask gets a model for the codemods it runs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work")?
+        let setup = Setup { package_dir: "/work", version: "0.0.0" }
+        // Nothing is needed before a call runs, whether or not it may ask.
+        for uses_ask in [false, true] { assert run_models(setup, false, { => uses_ask })? is .Consenting { .. } }
+        // Its settings failing to read do not fail it.
+        std.sys.write_text("/work/codemod.yaml", "name: x\ndecision_model: 3\n")?
+        assert run_models(setup, false, { => false })? is .Missing
+        assert (try run_models(setup, false, { => true })).is_err()
+        assert test_models(setup) is .Unavailable(reason) && reason.contains("decision_model must be { provider, model }")
+    }
+}
+
+test "the consent question names the key that is sent" {
+    let cases = [
+        ([("TYPESAFE_API_KEY", "secret-1")].to_vec(), "to System One (api.typesafe.ai, model jev-latest), with the API key in TYPESAFE_API_KEY.")
+        ([("DECISION_API_KEY", "secret-2")].to_vec(), "with the API key in DECISION_API_KEY.")
+        (Vec<(str, str)>.new(), "with a System One API key (none is set: TYPESAFE_API_KEY (or DECISION_API_KEY)).")
+    ]
+    for (env, expected) in cases {
+        let asked = consent_question(resolve(prefer("", ""), Layers {}, env_of(env))?)
+        assert asked.ends_with(expected)
+        assert !asked.contains("secret")
+    }
+}
+
+test "with nobody to ask, a call fails naming the flag, then the key variable" {
+    provide { std.sys.MemFs, ConsentPrompts.Nobody } {
+        std.sys.Fs.make_dir_all("/work")?
+        let setup = Setup { package_dir: "/work", version: "0.0.0" }
+        let why = refused(run_models(setup, false, { => true })?)
+        assert why.contains("--allow-ai") && why.contains("System One (api.typesafe.ai, model jev-latest)")
+        assert refused(run_models(setup, true, { => true })?).contains("set TYPESAFE_API_KEY (or DECISION_API_KEY)")
+        setup.env = env_of([("TYPESAFE_API_KEY", "k")])
+        assert refused(run_models(setup, true, { => true })?) == ""
+        // The workflow's provider decides which key is needed.
+        std.sys.write_text("/work/codemod.yaml", "name: x\ndecision_model:\n  provider: openai\n")?
+        let why = refused(run_models(setup, true, { => true })?)
+        assert why.contains("OpenAI Decisions (api.openai.com, model gpt-6-luna)") && why.contains("set OPENAI_API_KEY")
+    }
+}
+
+test "a chosen model comes before the saved one and the environment" {
+    provide { std.sys.MemFs, ConsentPrompts.Nobody } {
+        std.sys.Fs.make_dir_all("/work")?
+        std.sys.write_text("/work/config.json", r#"{ "decisionModel": { "provider": "systemone", "model": "jev-saved" } }"#)?
+        let setup = Setup {
+            package_dir: "/work", user_config: .Some("/work/config.json"), version: "0.0.0"
+            env: env_of([("DECISION_PROVIDER", "systemone"), ("DECISION_MODEL", "jev-env")])
+        }
+        assert refused(run_models(setup, true, { => true })?).contains("System One (api.typesafe.ai, model jev-saved)")
+
+        setup.chosen = .Some(prefer("openai", "gpt-flag"))
+        let why = refused(run_models(setup, true, { => true })?)
+        assert why.contains("OpenAI Decisions (api.openai.com, model gpt-flag)")
+        assert why.contains("set OPENAI_API_KEY") && why.contains("--model")
+        setup.chosen = .Some(prefer("systemone", "jev-flag"))
+        assert refused(run_models(setup, true, { => true })?).contains("System One (api.typesafe.ai, model jev-flag)")
+        // The workflow's codemod.yaml still comes first.
+        std.sys.write_text("/work/codemod.yaml", "name: x\ndecision_model:\n  model: jev-pinned\n")?
+        assert refused(run_models(setup, true, { => true })?).contains("model jev-pinned")
+    }
+}
+
+/// What the terminal showed; it answers yes, and types a key.
+layer PromptScreen.Shown(move shown: std.sync.Shared<std.sync.Mutex<Vec<(Vec<Note>, str)>>>, move typed: str): PromptScreen {
+    fn confirm(notes: Vec<Note>, question: str) -> bool {
+        std.sync.Shared.with_mutex(shown, { mut s => s.push((notes.clone(), question.clone())) })
+        true
+    }
+    fn secret(notes: Vec<Note>, label: str) -> Option<str> {
+        std.sync.Shared.with_mutex(shown, { mut s => s.push((notes.clone(), label.clone())) })
+        .Some(typed.clone())
+    }
+}
+
+test "the terminal shows where the files go before it asks" {
+    let shown = std.sync.Shared.new_mutex<Vec<(Vec<Note>, str)>>([])
+    defer std.sync.Shared.release_mutex(move shown)
+    let settings = resolve(prefer("", ""), Layers {}, env_of([]))?
+    provide { PromptScreen.Shown(shown.share(), " pasted "), ConsentPrompts.Terminal } {
+        assert ConsentPrompts.allow(settings)
+        assert ConsentPrompts.key(settings) == .Some("pasted")
+    }
+    provide { PromptScreen.Shown(shown.share(), " "), ConsentPrompts.Terminal } { assert ConsentPrompts.key(settings).is_none() }
+    let seen = std.sync.Shared.with_mutex(shown, { mut s => s.clone() })
+    assert seen[0] == ([
+        Note.Warning("AI assessment")
+        Note.Dim("ask() from codemod/ai is about to send the contents of files, and of the files they import, to System One (api.typesafe.ai, model jev-latest), with a System One API key (none is set: TYPESAFE_API_KEY (or DECISION_API_KEY)).")
+        Note.Dim("This applies to this destination for the current run only; --allow-ai allows it without asking.")
+    ].to_vec(), "Allow it?")
+    assert seen[1] == ([Note.Dim("TYPESAFE_API_KEY is not set. Paste a System One API key to use for this run; it is not saved.")].to_vec(), "System One API key:")
+}

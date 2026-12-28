@@ -1,0 +1,143 @@
+namespace init
+
+priv fn answered<T>(move answer: Result<T, console.NoAnswer>) -> T fails { console.Failure } {
+    match answer {
+        .Ok(value) => value
+        .Err(why) => fail console.failure(why.text())
+    }
+}
+
+priv fn required(value: Option<str>, message: str) -> str fails { console.Failure } {
+    if value is .Some(given) { given.clone() } else { fail console.failure(message) }
+}
+
+/// The kind for a `--project-type`.
+priv fn kind_of(project_type: ProjectType) -> Kind needs { std.sys.Stdio, std.sys.Env } {
+    match project_type {
+        .AstGrepJs => .Callback
+        .Hybrid => .Hybrid
+        .Shell | .AstGrepYaml => {
+            let mark = console.paint("ℹ", console.Look { color: .Cyan })
+            console.say("${mark} Deprecated project type selected; scaffolding a Hybrid (Shell + YAML + jssg) package")
+            .Hybrid
+        }
+    }
+}
+
+priv fn check_skill_flags(options: Options) fails { console.Failure } {
+    if options.skill && options.project_type.is_some() {
+        fail console.failure("--project-type cannot be used with --skill. Remove --project-type for skill-only scaffolding.")
+    }
+}
+
+/// The project when there is nobody to ask.
+priv fn from_flags(options: Options, name: str, cli_version: str) -> Project needs { std.sys.Stdio, std.sys.Env } fails { console.Failure } {
+    check_skill_flags(options)?
+    let kind: Kind = if options.skill {
+        .Skill
+    } else if options.project_type is .Some(chosen) {
+        kind_of(chosen)
+    } else {
+        fail console.failure("Project type is required --project-type")
+    }
+    if options.package_manager.is_none() {
+        if kind != .Skill {
+            fail console.failure("--package-manager is required for workflow packages (any --project-type, including legacy shell/ast-grep-yaml)")
+        }
+        if options.workspace { fail console.failure("--package-manager is required when --workspace is enabled") }
+    }
+    let description = required(options.description, "Description is required --description")?
+    let author = required(options.author, "Author is required --author")?
+    let license = required(options.license, "License is required --license")?
+    let language = required(options.language, "Language is required --language")?
+    Project {
+        name: name.clone(), description, author, license, kind, language
+        private: options.private
+        package_manager: if kind == .Skill && !options.workspace { .None } else { options.package_manager.clone() }
+        repository: options.git_repository_url.clone()
+        github_action: options.github_action
+        workspace: options.workspace
+        cli_version: cli_version.clone()
+    }
+}
+
+priv fn asked_text(given: Option<str>, move question: console.TextQuestion) -> str needs { console.Prompts } fails { console.Failure } {
+    if given is .Some(value) { value.clone() } else { answered(try console.Prompts.text(question))? }
+}
+
+/// A flag that is not given is asked about.
+priv fn asked_flag(given: bool, message: str, help: Option<str>) -> bool needs { console.Prompts } fails { console.Failure } {
+    given || answered(try console.Prompts.confirm(console.YesNo { message: message.clone(), help: help.clone() }))?
+}
+
+priv fn asked_choice(message: str, options: Vec<str>) -> u64 needs { console.Prompts } fails { console.Failure } {
+    answered(try console.Prompts.select(console.Choice { message: message.clone(), options: options.clone() }))?
+}
+
+/// The project after asking for all that the flags leave open.
+priv fn ask(options: Options, default_name: str, cli_version: str) -> Project
+    needs { console.Prompts, std.sys.Stdio, std.sys.Env }
+    fails { console.Failure } {
+    console.say("${console.emoji("🚀 ")} ${console.paint("Creating a new codemod project", console.Look { bold: true })}")
+    console.say("")
+    check_skill_flags(options)?
+    let kind: Kind = if options.skill {
+        .Skill
+    } else if options.project_type is .Some(chosen) {
+        kind_of(chosen)
+    } else {
+        let kinds: Vec<str> = ["jssg codemod (covers most use cases)", "multi-step workflow (shell command, YAML & jssg)", "agent skill codemod"]
+        match asked_choice("What type of codemod would you like to create?", kinds)? { 1 => .Hybrid, 2 => .Skill, _ => .Callback }
+    }
+    let language = if options.language is .Some(given) { given.clone() } else { ask_language()? }
+    let name = asked_text(options.name, console.TextQuestion {
+        message: "Codemod name:"
+        default: .Some(default_name.clone())
+        help: .Some("You can use the @scope/name format to create a scoped codemod. The scope is recommended to be your GitHub organization name.")
+    })?
+    let repository = asked_text(options.git_repository_url, console.TextQuestion {
+        message: "Git repository URL:"
+        rule: .Some(console.Rule {
+            start: "https://"
+            or_else: "Please enter a valid Git URL (must start with 'https://') or leave empty to skip."
+        })
+    })?
+    let description = asked_text(options.description, console.TextQuestion { message: "Description:", default: .Some("Transform legacy code patterns") })?
+    let author = asked_text(options.author, console.TextQuestion { message: "Author:", default: .Some("Author <author@example.com>") })?
+    let license = asked_text(options.license, console.TextQuestion { message: "License:", default: .Some("MIT") })?
+    let private = asked_flag(options.private, "Private package?", .None)?
+    let workspace = asked_flag(
+        options.workspace, "Create a monorepo workspace structure?"
+        .Some("Organizes codemods in a 'codemods/' folder with shared workspace config")
+    )?
+    let package_manager = options.package_manager.clone()
+    if package_manager.is_none() && (kind != .Skill || workspace) {
+        let managers: Vec<str> = ["npm", "pnpm", "bun", "yarn"]
+        package_manager = .Some(managers[asked_choice("Which package manager would you like to use?", managers)?].clone())
+    }
+    let trigger = if workspace { "triggered by <codemod-name>@v* tags" } else { "using codemod/publish-action" }
+    let github_action = asked_flag(
+        options.github_action, "Create GitHub Actions workflow for publishing?"
+        .Some("This creates .github/workflows/publish.yml ${trigger}")
+    )?
+    Project {
+        name, description, author, license, kind, language, private, package_manager
+        repository: if repository.is_empty() { .None } else { .Some(repository) }
+        github_action, workspace
+        cli_version: cli_version.clone()
+    }
+}
+
+priv fn ask_language() -> str needs { console.Prompts } fails { console.Failure } {
+    let labels: Vec<str> = [label.clone() for (label, _) in LANGUAGES]
+    labels.push("Other")
+    let at = asked_choice("Which language would you like to target?", labels)?
+    if at < LANGUAGES.len { return LANGUAGES[at].1.clone() }
+    answered(try console.Prompts.text(console.TextQuestion { message: "Enter language name:" }))?
+}
+
+priv const LANGUAGES: [(str, str); 18] = [
+    ("JavaScript/TypeScript", "typescript"), ("Python", "python"), ("Rust", "rust"), ("Go", "go"), ("Java", "java"), ("HTML", "html"),
+    ("XML", "xml"), ("CSS", "css"), ("Kotlin", "kotlin"), ("C#", "csharp"), ("C++", "cpp"), ("C", "c"), ("PHP", "php"), ("Ruby", "ruby"),
+    ("Elixir", "elixir"), ("Json", "json"), ("Yaml", "yaml"), ("Toml", "toml"),
+]

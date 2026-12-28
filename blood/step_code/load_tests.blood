@@ -1,0 +1,29 @@
+namespace step_code
+
+/// Load `main.ts` of `dir` as an upgraded workflow's step would.
+priv fn loading(dir: str, planned: Vec<(str, str)>) -> Played needs { Machine } {
+    let files: Map<str, str> = Map.new()
+    for (name, text) in planned { files.insert("${dir}/${name}", text.clone()) }
+    let step = step_in(dir, .Load { module: "${dir}/main.ts", planned: files }, Code { id: "load", source: "", captures: std.json.Value.Null })
+    step.legacy_fs = true
+    play(step, Map.new(), 60)
+}
+
+test "a script loads from planned files before the disk's, or says why it does not" {
+    provide { Everything } {
+        let temp = std.r#test.TempDir.with_prefix("load")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let dir = std.sys.Fs.resolve(std.r#test.TempDir.path(temp))?
+        let _ = put(dir, "main.ts", "import { made } from \"./made.ts\";\nconsole.log(\"loading\");\nexport default (x: number) => made + x;\n")?
+        let missing = loading(dir, [])
+        assert missing.done is .Err(why) && why.contains("Error resolving module './made.ts'")
+        let found = loading(dir, [("made.ts", "import fs from \"node:fs\";\nexport const made: number = 1;\n")])
+        assert found.done is .Ok(_)
+        // What it says is not the step's to log.
+        assert !found.text().contains("loading")
+        let throws = loading(dir, [("main.ts", "throw new Error(\"not today\");\n")])
+        assert throws.done is .Err(why) && why.contains("not today")
+        let broken = loading(dir, [("main.ts", "const = 1;\n")])
+        assert broken.done is .Err(why) && why == "generated module does not parse: Unexpected token"
+    }
+}

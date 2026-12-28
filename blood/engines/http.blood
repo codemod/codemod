@@ -1,0 +1,39 @@
+/// HTTP, through reqwest and rustls.
+namespace engines
+
+pub layer Http: web.Web needs { C, std.sys.Clock } {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        let .Some(answer) = awaited(C.http_send(request_message(request))) else {
+            fail web.Unreachable { url: request.url.clone(), reason: "canceled", causes: [], timed_out: false, too_large: false }
+        }
+        response(request.url, move answer)?
+    }
+}
+
+priv fn request_message(r: web.Request) -> Vec<u8> {
+    let headers: Vec<std.json.Value> = []
+    for (name, value) in r.headers { headers.push(list([std.json.Value.Str(name.clone()), std.json.Value.Str(value.clone())])) }
+    let head = std.json.object()
+    head.push("method", std.json.Value.Str(r.method.clone()))
+    head.push("url", std.json.Value.Str(r.url.clone()))
+    head.push("headers", list(move headers))
+    head.push("redirects", std.json.Value.Str(match r.redirects { .Follow => "follow", .Stop => "stop", .SameOrigin => "same_origin" }))
+    head.push("timeout_ns", std.json.Value.from_u64(r.timeout_ns))
+    head.push("connect_timeout_ns", std.json.Value.from_u64(r.connect_timeout_ns))
+    head.push("read_timeout_ns", std.json.Value.from_u64(r.read_timeout_ns))
+    head.push("max_body", std.json.Value.from_u64(r.max_body))
+    head.push("decode", .Bool(r.decode))
+    message(head.finish(), r.body.view_of())
+}
+
+priv fn response(url: str, move answer: Message) -> web.Response fails { web.Unreachable } {
+    let Message { head, body } = answer
+    if maybe_text(head, "error") is .Some(reason) {
+        fail web.Unreachable { url: url.clone(), reason, causes: texts(head, "causes"), timed_out: flag(head, "timed_out"), too_large: flag(head, "too_large") }
+    }
+    let headers: Vec<(str, str)> = []
+    for header in elements(head, "headers") {
+        if header is .List(pair) { headers.push((pair[0].as_str() ?? "", pair[1].as_str() ?? "")) }
+    }
+    web.Response { status: count(head, "status").to_u16(), headers, body, url: text(head, "url") }
+}

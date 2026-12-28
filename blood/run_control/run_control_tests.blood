@@ -1,0 +1,166 @@
+namespace run_control
+
+/// The events so far; taking them forgets them.
+shareable service Said { fn take() -> Vec<workflow.Event>; }
+
+layer Kept: workflow.Events, Said {
+    let kept: Shared<Mutex<Vec<workflow.Event>>> = Shared.new_mutex([])
+
+    fn emit(event: workflow.Event) { kept.with_mutex({ mut all => all.push(event.clone()) }) }
+    fn take() -> Vec<workflow.Event> { kept.with_mutex({ mut all => std.mem.replace(mut all, []) }) }
+}
+
+layer World = { std.sys.Host, std.tasks.PoolTasks, workflow.Stop.Live, Kept }
+
+priv fn manual() -> workflow.Approval { .Manual { message: "Ship it?" } }
+priv fn shell() -> workflow.Approval { .ShellCommand { command: "ls" } }
+priv fn ask(id: str) -> workflow.Ask { workflow.Ask { id: id.clone(), step: .Some("1") } }
+
+/// Wait until the question is out.
+priv fn await_question(id: str) needs { Control, std.sys.Clock } { while !Control.is_open(id) { std.sys.Clock.sleep(std.time.millis(2)) } }
+
+/// Ask in another task, and give these bytes on standard input once the
+/// question is out.
+priv fn asked(input: [u8]) -> workflow.Decision needs { Control, workflow.Interaction, std.sys.Clock, std.tasks.Tasks } {
+    scope {
+        let answer = fork { workflow.Interaction.ask(ask("approval:1"), manual()) }
+        await_question("approval:1")
+        let commands = CommandLines {}
+        commands.feed(input)
+        std.tasks.Task.join_ok(move answer)
+    }
+}
+
+/// The events in short.
+priv fn short(event: workflow.Event) -> str {
+    match event {
+        .Question { id, step, .. } => "question ${id} of ${step ?? "-"}"
+        .QuestionClosed { answer, by, .. } => "closed ${wire.compact(answer)} by ${match by { .Answer => "answer", .Stop => "stop", .Eof => "eof" }}"
+        .ControlError { message, .. } => message.clone()
+        _ => "other"
+    }
+}
+
+test "approvals are given by id or by kind" {
+    let some = Approvals { ids: ["shell", "http:4"] }
+    let http: workflow.Approval = .HttpRequest { method: "GET", url: "https://example.com/", env: [] }
+    assert some.gives("shell:1", shell())
+    assert some.gives("http:4", http)
+    assert !some.gives("http:5", http)
+    // Never capabilities, whatever is named.
+    assert !Approvals { all: true, ids: ["capabilities:1"] }.gives("capabilities:1", .Capabilities { modules: ["fs"] })
+}
+
+test "an approval waits for its answer" {
+    provide { World } { provide { Control.Live(Approvals {}) } {
+        assert asked("{\"command\":\"approve\",\"question_id\":\"nope\"}\nnot json\n{\"command\":\"answer\",\"questionId\":\"approval:1\",\"value\":\"approve\"}\n") == .Approved
+        assert [short(event) for event in Said.take()] == [
+            "question approval:1 of 1", "no question 'nope' is open", "not a command: expected ident at line 1 column 2", "closed \"approved\" by answer"
+        ]
+    } }
+}
+
+test "a line that is not UTF-8 is an error, and reading goes on" {
+    provide { World } { provide { Control.Live(Approvals {}) } {
+        let input = std.bytes.of_str("{\"command\":\"approve\",\"question_id\":\"a")
+        input.push(0xFF)
+        for byte in std.bytes.of_str("\"}\r\n\n{\"command\":\"approve\",\"question_id\":\"approval:1\"}\n") { input.push(byte) }
+        assert asked(input) == .Approved
+        let events = Said.take()
+        assert events[1] is .ControlError { message, line } && message.contains("not UTF-8") && line.contains("\u{fffd}")
+        assert short(events[2]) == "closed \"approved\" by answer"
+    } }
+}
+
+test "reject and later answer an approval" {
+    provide { World } { provide { Control.Live(Approvals {}) } {
+        assert asked("{\"command\":\"reject\",\"question_id\":\"approval:1\"}\n") == .Denied
+        let _ = Said.take()
+        assert asked("{\"command\":\"answer\",\"question_id\":\"approval:1\",\"value\":\"later\"}\n") == .Deferred
+        assert short(Said.take()[1]) == "closed \"later\" by answer"
+    } }
+}
+
+test "stopping closes the open question and the ones after it" {
+    provide { World } { provide { Control.Live(Approvals {}) } {
+        assert asked("{\"command\":\"stop\",\"mode\":\"cancel\"}\n") == .Deferred
+        assert short(Said.take()[1]) == "closed \"later\" by stop"
+        assert workflow.Stop.requested() == .Some(.Cancel)
+        // What comes up after the stop is not asked at all.
+        assert workflow.Interaction.ask(ask("shell:2"), shell()) == .Denied
+        assert Said.take().is_empty()
+    } }
+}
+
+test "a question stops waiting when its step is stopped" {
+    provide { World } { provide { Control.Live(Approvals {}) } {
+        let decision = scope {
+            let answer = fork { workflow.Interaction.ask(ask("approval:1"), manual()) }
+            await_question("approval:1")
+            std.tasks.CancelToken.cancel(std.tasks.scope_token())
+            std.tasks.Task.join_ok(move answer)
+        }
+        assert decision == .Deferred
+        assert !Control.is_open("approval:1")
+        assert short(Said.take()[1]) == "closed \"later\" by stop"
+    } }
+}
+
+test "given approvals are not asked" {
+    provide { World } { provide { Control.Live(Approvals { ids: ["approval:1"] }) } {
+        assert workflow.Interaction.ask(ask("approval:1"), manual()) == .Approved
+        assert Said.take().is_empty()
+    } }
+}
+
+test "an agent question takes an available agent or null" {
+    provide { World } { provide { Control.Live(Approvals {}) } {
+        let picked = scope {
+            let answer = fork {
+                workflow.Interaction.pick_agent(ask("agent:1"), [
+                    workflow.AgentChoice { name: "codex", label: "Codex", available: true }
+                    workflow.AgentChoice { name: "aider", label: "Aider", available: false }
+                ])
+            }
+            await_question("agent:1")
+            Control.follow("{\"command\":\"answer\",\"question_id\":\"agent:1\",\"value\":\"aider\"}")
+            Control.follow("{\"command\":\"approve\",\"question_id\":\"agent:1\"}")
+            Control.follow("{\"command\":\"answer\",\"question_id\":\"agent:1\",\"value\":\"codex\"}")
+            std.tasks.Task.join_ok(move answer)
+        }
+        assert picked == .Some("codex")
+        let why = "cannot answer 'agent:1': answer the id of an available agent, or null for the built-in one"
+        assert [short(event) for event in Said.take()] == ["question agent:1 of 1", why.clone(), why.clone(), "closed \"codex\" by answer"]
+    } }
+}
+
+test "the end of standard input pauses the run" {
+    provide { World } { provide { Control.Live(Approvals {}) } {
+        Control.halt(.Pause, .Eof)
+        assert workflow.Stop.requested() == .Some(.Pause)
+    } }
+}
+
+/// Why a line is no command.
+priv fn refused(line: str) -> str {
+    let read = try Command.read(line)
+    match read {
+        .Err(why) => why.message.clone()
+        .Ok(_) => "taken"
+    }
+}
+
+test "a client is told what is wrong with its command" {
+    for (line, why) in [
+        ("{\"command\":\"go\"}", "unknown variant `go`, expected one of `answer`, `approve`, `reject`, `stop` at line 1 column 15")
+        ("{\"command\":{\"stop\":1}}", "invalid type: map, expected variant identifier at line 1 column 11")
+        ("{\"value\":1}", "missing field `command` at line 1 column 11")
+        ("[]", "missing field `command` at line 1 column 2")
+        ("null", "invalid type: null, expected internally tagged enum Command at line 1 column 4")
+        ("{\"command\":\"reject\",\"value\":1}", "unknown field `value`, expected `questionId` or `question_id`")
+        ("{\"command\":\"answer\",\"questionId\":\"a\",\"questionId\":\"b\"}", "duplicate field `question_id`")
+        ("{\"command\":\"approve\",\"question_id\":null}", "invalid type: null, expected a string")
+        ("{\"command\":\"answer\",\"question_id\":\"a\"}", "missing field `value`")
+        ("[\"approve\",\"a\"]", "taken")
+    ] { assert refused(line) == why }
+}

@@ -1,0 +1,79 @@
+/// The section about Codemod in the file an agent reads first, and what to
+/// tell people after an install.
+namespace harness
+
+priv const DISCOVERY_BEGIN: str = "<!-- codemod-skill-discovery:begin -->"
+priv const DISCOVERY_END: str = "<!-- codemod-skill-discovery:end -->"
+
+/// Writes the section into the agent's guides, and gives those that changed.
+/// It names the `/codemod` command when that is installed.
+pub fn install_discovery_guides(harness: Harness, scope: Scope, has_command: bool, runtime: Runtime) -> Vec<str> needs { std.sys.Fs } fails { HarnessError } {
+    let block = ManagedBlock { begin: DISCOVERY_BEGIN, end: DISCOVERY_END, text: discovery_block(harness, skill_root_hint(harness, scope)?, has_command) }
+    let changed: Vec<str> = []
+    for path in discovery_guides(harness, scope, runtime)? {
+        let existing = read_text_if_present(path, "")? ?? ""
+        let updated = with_managed_block(existing, block)
+        if updated == existing { continue }
+        let _ = write_if_changed(path, updated)?
+        changed.push(path.clone())
+    }
+    changed
+}
+
+/// The files an agent reads first.
+pub fn discovery_guides(harness: Harness, scope: Scope, runtime: Runtime) -> Vec<str> fails { HarnessError } {
+    let base = base_dir(scope, runtime)?
+    match harness {
+        .Auto => fail unsupported("auto"),
+        .Claude => [std.path.join(base, "CLAUDE.md")],
+        .Goose => [std.path.join(if scope == .User { std.path.join(base, ".config/goose") } else { base }, "AGENTS.md"), goose_hints(scope, runtime)?],
+        _ => [std.path.join(base, "AGENTS.md")],
+    }
+}
+
+priv fn discovery_block(harness: Harness, skills: str, has_command: bool) -> str {
+    let extra = ""
+    if supports_mcp(harness) {
+        extra.push("- Codemod MCP: optional direct tool/resource integration for the same Codemod AI capabilities exposed by `npx codemod ai ...`.\n")
+    }
+    if has_command { extra.push("- Codemod creation command: `/codemod`\n") }
+    std.text.join([
+        DISCOVERY_BEGIN,
+        "## Codemod Skill Discovery",
+        "This section is managed by `codemod` CLI.",
+        "",
+        "- Core skill: `${skills}/codemod/SKILL.md`",
+        "- Package skills: `${skills}/<package-skill>/SKILL.md`",
+        "- Marker note: the core Codemod skill uses `${CORE_MARKER}`; authored package skills for workflow `install-skill` use `${PACKAGE_MARKER}`.",
+        "- Codemod AI CLI tools: `npx codemod ai docs`, `npx codemod ai dump-ast`, `npx codemod ai node-types`, `npx codemod ai tools`, `npx codemod ai resources`",
+        "${extra}- List installed Codemod skills: `npx codemod ai list --harness ${harness.as_str()} --format json`",
+        "",
+        DISCOVERY_END,
+    ], "\n")
+}
+
+pub fn restart_hint(harness: Harness) -> str {
+    let name = harness.as_str()
+    let out = "Restart or reload your ${name} session so newly installed Codemod integrations are picked up."
+    if supports_mcp(harness) { out.push(" Also make sure Codemod MCP is enabled in ${name}.") }
+    if harness == .Goose { out.push(" Goose skills also require the Summon extension to be enabled before they appear in sessions.") }
+    out
+}
+
+/// What to do after `codemod ai`, so people can see that Codemod is there and
+/// try it straight away.
+pub fn next_steps(harness: Harness, scope: Scope) -> Vec<str> {
+    let project = scope == .Project
+    let name = harness.display_name()
+    let restart = match harness {
+        .Claude => if project { "Restart Claude Code in this folder and approve the `codemod` MCP server when it asks. Check it with `/mcp`." } else { "Restart Claude Code. Check that `codemod` is connected with `/mcp`." },
+        .Cursor => "Reload Cursor, then make sure `codemod` is turned on in Cursor Settings under MCP.",
+        .Codex => if project { "Restart Codex in this folder and trust the folder when it asks; Codex ignores `.codex/config.toml` in untrusted folders. Check it with `codex mcp list`." } else { "Restart Codex. Check that `codemod` is listed with `codex mcp list`." },
+        .Goose => "Restart Goose and enable the Summon extension; Goose skills only appear once it is on.",
+        _ => "Restart ${name} so it picks up Codemod.",
+    }
+    // Antigravity has the command too, but as a workflow, without the slash.
+    let has_command = has_command(harness, scope) && harness != .Antigravity
+    let attempt = if has_command { "Then try: `/codemod find deprecated APIs in this repo and migrate them`" } else { "Then ask ${name}: \"Use the codemod skill to find deprecated APIs in this repo and migrate them\"" }
+    [restart, attempt]
+}

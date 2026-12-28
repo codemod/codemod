@@ -1,0 +1,155 @@
+namespace skill_install
+
+/// The registry's packages.
+pub service Packages {
+    /// Get a package, downloading it if need be, from the registry that the
+    /// step's environment or else the user's configuration names.
+    fn resolve(package: str, environment: Option<Map<str, str>>) -> Package fails { NotResolved };
+}
+
+/// A package on this machine.
+pub struct Package {
+    /// `scope` or `@scope`.
+    pub scope: Option<str> = .None
+    pub name: str
+    pub version: str
+    pub directory: str
+}
+
+pub enum NotResolved {
+    /// The registry has no such package or version, or the name is none.
+    Unknown
+    /// There is no registry to ask.
+    NoRegistry { why: str }
+    Failed { why: str }
+}
+
+/// A package that may be the one to install.
+struct Candidate {
+    id: str
+    /// What errors about the step's path call the package.
+    called: str
+    /// The name it has in its manifest, which its skill has too.
+    name: str
+    version: str
+    description: str
+    directory: str
+    manifest: Option<manifest.Manifest>
+}
+
+/// What a package has of a skill.
+struct Skill {
+    shape: behavior.Shape
+    /// Where the skill's file is, or should be.
+    expected: str
+    /// The skill's directory, if there is one.
+    source: Option<str>
+}
+
+priv fn cannot(reason: str) -> harness.HarnessError { harness.HarnessError.SkillPackageInstallFailed { reason: reason.clone() } }
+
+/// The package to install, and what to say about it.
+priv fn find_package(request: Request) -> (harness.SkillPackage, Option<str>)
+    needs { behavior.Workflows, Packages, std.sys.Fs }
+    fails { harness.HarnessError } {
+    let bundled: Option<(Candidate, Skill)> = .None
+    if request.bundle is .Some(directory) {
+        if from_bundle(request.package, directory) is .Some(own) { bundled = .Some((own.clone(), own.skill(request.path)?)) }
+    }
+    // The registry is asked even when its answer is not used, as it always
+    // has been: a package that is not published cannot install its own skill.
+    let published = from_registry(request)?
+    let published_skill = published.skill(request.path)?
+    let (found, skill) = bundled ?? (published, published_skill)
+    if !skill.shape.includes_skill() { fail cannot(no_skill(found.id, found.directory, skill.shape)) }
+    let .Some(source) = skill.source else {
+        fail cannot("Package `${found.id}` declares skill behavior but authored skill files were not found under `${skill.expected}`.")
+    }
+    let package = harness.SkillPackage {
+        id: found.id.clone(), version: found.version.clone(), description: found.description.clone(), source: source.clone()
+    }
+    (package, note_for(skill.shape, found.id))
+}
+
+priv fn from_registry(request: Request) -> Candidate needs { Packages, std.sys.Fs } fails { harness.HarnessError } {
+    let package = match (try Packages.resolve(request.package, request.environment)) {
+        .Ok(found) => found
+        .Err(.Unknown) => fail harness.HarnessError.SkillPackageNotFound { reason: request.package.clone() }
+        .Err(.NoRegistry { why }) => fail cannot("failed to initialize registry client: ${why}")
+        .Err(.Failed { why }) => fail cannot("failed to resolve package `${request.package}`: ${why}")
+    }
+    let id = package_id(package.scope, package.name)
+    let m = read_manifest(package.directory)
+    let name = package.name.clone()
+    let description = "Install package skill for `${name}`."
+    if m is .Some(own) {
+        name = own.name.clone()
+        description = own.description.clone()
+    }
+    Candidate { id: id.clone(), called: id, name, version: package.version.clone(), description, directory: package.directory.clone(), manifest: m }
+}
+
+/// The package in `directory`, if it is the one that `asked` names.
+priv fn from_bundle(asked: str, directory: str) -> Option<Candidate> needs { std.sys.Fs } {
+    let .Some(m) = read_manifest(directory) else { return .None }
+    let id = own_id(m)
+    if asked != m.name && asked != id { return .None }
+    .Some(Candidate {
+        id, called: asked.clone(), name: m.name.clone(), version: m.version.clone(), description: m.description.clone()
+        directory: directory.clone(), manifest: .Some(m.clone())
+    })
+}
+
+/// The skill, which is where the step says or else where the package says.
+fn Candidate.skill(c: Candidate, path: Option<str>) -> Skill needs { behavior.Workflows, std.sys.Fs } fails { harness.HarnessError } {
+    let file = c.skill_file(path)?
+    let source: Option<str> = if layout.is_file(file.path) {
+        layout.directory_of(file.path)
+    } else if !file.explicit {
+        layout.find_authored_skill(c.directory, .Some(c.name.clone()))
+    } else {
+        .None
+    }
+    Skill { shape: behavior.detect_shape(c.directory, c.manifest), expected: file.path.clone(), source }
+}
+
+fn Candidate.skill_file(c: Candidate, path: Option<str>) -> behavior.SkillFile needs { behavior.Workflows, std.sys.Fs } fails { harness.HarnessError } {
+    if path is .Some(configured) {
+        let .Some(file) = layout.configured_skill_file(c.directory, configured) else {
+            fail cannot("invalid install-skill path `${configured}` for package `${c.called}`")
+        }
+        return behavior.SkillFile { path: file, explicit: true }
+    }
+    try { behavior.skill_file(c.directory, c.manifest, c.name)? } catch { console.Failure { message, .. } => fail cannot(message) }
+}
+
+/// A manifest that cannot be read is as good as none.
+priv fn read_manifest(directory: str) -> Option<manifest.Manifest> needs { std.sys.Fs } {
+    let .Some(text) = (try layout.read_text(layout.join(directory, manifest.FILE))).ok() else { return .None }
+    (try manifest.parse(text)).ok()
+}
+
+priv fn own_id(m: manifest.Manifest) -> str {
+    package_id(if m.registry is .Some(registry) { registry.scope.clone() } else { .None }, m.name)
+}
+
+/// `@scope/name`; the scope may have its `@` already.
+priv fn package_id(scope: Option<str>, name: str) -> str {
+    let .Some(given) = scope else { return name.clone() }
+    if given.starts_with("@") { "${given}/${name}" } else { "@${given}/${name}" }
+}
+
+priv fn note_for(shape: behavior.Shape, id: str) -> Option<str> {
+    if shape != .SkillOnly { return .None }
+    .Some("Detected skill-only package behavior for `${id}`. Installing this package as a harness skill.")
+}
+
+/// Why a package without a skill cannot be installed.
+priv fn no_skill(id: str, directory: str, shape: behavior.Shape) -> str {
+    let start = "Package `${id}` at ${directory} does not provide"
+    if shape == .WorkflowOnly {
+        return "${start} skill behavior (detected `${shape.name()}`). Run it with `codemod run ${id}`."
+    }
+    let expected = layout.authored_skill_file(directory, id)
+    "${start} workflow or skill behavior (detected `${expected}`). Add `${shape.name()}` for skill installs or `workflow.yaml` for executable runs."
+}

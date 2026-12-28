@@ -1,0 +1,174 @@
+/// The drawing of an error, which is the Rust CLI's (the crate `miette`): a
+/// code, the message, an excerpt with a mark under the place, and help.
+namespace diagnostics
+
+priv struct Diagnosis { code: str, message: str, excerpt: Option<Excerpt> = .None, help: Option<str> = .None }
+
+/// `len` bytes of `source` at `at`, and what is wrong there.
+priv struct Excerpt { name: str, source: str, at: u64, len: u64, label: str }
+
+priv struct Ink { on: bool }
+
+priv fn Ink.paint(ink: Ink, text: str, codes: str) -> str { if ink.on { "\u{1b}[${codes}m${text}\u{1b}[0m" } else { text.clone() } }
+
+priv const RED: str = "31"
+priv const CYAN: str = "36"
+priv const DIM: str = "2"
+priv const LINK: str = "36;1;4"
+priv const MARK: str = "35;1"
+
+/// The width everything is wrapped at.
+priv const WIDTH: u64 = 198
+
+fn Diagnosis.text(r: Diagnosis, ink: Ink) -> str {
+    let out = "${ink.paint(r.code, RED)}\n\n"
+    out.push("${wrapped(r.message, WIDTH - 4, "  ${ink.paint("×", RED)} ", "  ${ink.paint("│", RED)} ")}\n")
+    if r.excerpt is .Some(excerpt) { out.push(excerpt.shown(ink)) }
+    if r.help is .Some(help) { out.push("${wrapped(help, WIDTH - 8, ink.paint("  help: ", CYAN), "        ")}\n") }
+    out
+}
+
+/// A line of the excerpt: `len` includes its end.
+priv struct Line { number: u64, at: u64, len: u64, text: str }
+
+priv fn Line.end(line: Line) -> u64 { line.at + line.len }
+
+priv fn Excerpt.shown(e: Excerpt, ink: Ink) -> str {
+    let lines = e.lines()
+    let end = e.at + e.len
+    let many = lines.any({ line => (line.holds(e.at) || line.holds(end - 1)) && !(line.at <= e.at && end <= line.end()) })
+    let digits = if lines.is_empty() { 1 } else { "${lines[lines.len() - 1].number}".len() }
+    let (margin, blank) = (std.text.repeat(" ", digits + 2), " ${std.text.repeat(" ", digits)} · ")
+    let (line, column) = e.position()
+    let out = "${margin}╭─[${ink.paint("${e.name}:${line}:${column}", LINK)}]\n"
+    for line in lines {
+        let number = "${line.number}"
+        out.push(" ${ink.paint("${std.text.repeat(" ", digits - number.len())}${number}", DIM)} │ ")
+        let shown = without_tabs(line.text)
+        if !many {
+            out.push("${shown}\n")
+            if line.holds(e.at) && end <= line.end() { out.push(e.underline(line, blank, ink)) }
+            continue
+        }
+        // A bar on the left joins the first and the last line.
+        if line.holds(e.at) { out.push("${ink.paint("╭", MARK)}${ink.paint("─", MARK)}${ink.paint("▶", MARK)} ") }
+        else if line.holds(end - 1) { out.push("${ink.paint("├", MARK)}${ink.paint("─", MARK)}${ink.paint("▶", MARK)} ") }
+        else if e.at < line.at && end > line.end() { out.push("${ink.paint("│", MARK)}   ") }
+        else { out.push("    ") }
+        out.push("${shown}\n")
+        if line.holds(end - 1) && !line.holds(e.at) {
+            out.push("${blank}${ink.paint("╰", MARK)}${ink.paint("───", MARK)}${ink.paint("─", MARK)} ${ink.paint(e.label, MARK)}\n")
+        }
+    }
+    out.push("${margin}╰────\n")
+    out
+}
+
+priv fn Line.holds(line: Line, at: u64) -> bool { line.at <= at && at < line.end() }
+
+/// The mark under a place within one line, with its label.
+priv fn Excerpt.underline(e: Excerpt, line: Line, blank: str, ink: Ink) -> str {
+    let start = column_of(line, e.at, false)
+    let end = std.num.max(column_of(line, e.at + e.len, true), start + 1)
+    let middle = (start + end) / 2
+    let mark = "${std.text.repeat(" ", start)}${std.text.repeat("─", middle - start)}┬${std.text.repeat("─", end - middle - 1)}"
+    "${blank}${ink.paint(mark, MARK)}\n${blank}${std.text.repeat(" ", middle)}${ink.paint("╰── ${ink.paint(e.label, MARK)}", MARK)}\n"
+}
+
+/// The column on screen of a place in a line. Within a character it is where
+/// that begins, or ends when `up`; past the text it is one after it.
+priv fn column_of(line: Line, place: u64, up: bool) -> u64 {
+    let at = place - line.at
+    if at > line.text.len() { return width_of(line.text) + 1 }
+    while !line.text.is_char_boundary(at) { if up { at += 1 } else { at -= 1 } }
+    width_of(line.text[..at])
+}
+
+priv fn width_of(text: str) -> u64 {
+    let (column, escaped): (u64, bool) = (0, false)
+    for c in text.chars() { column += cell_width(c, column, mut escaped) }
+    column
+}
+
+/// The width of a character that starts at `column`: a tab reaches the next
+/// multiple of 4, escape sequences have none.
+priv fn cell_width(c: std.text.Char, column: u64, mut escaped: bool) -> u64 {
+    if escaped { escaped = c != 'm'; return 0 }
+    if c == '\t' { return 4 - column % 4 }
+    if c == 27 { escaped = true; return 0 }
+    std.text.char_width(c)
+}
+
+priv fn without_tabs(text: str) -> str {
+    let (out, column, escaped): (str, u64, bool) = ("", 0, false)
+    for c in text.chars() {
+        let width = cell_width(c, column, mut escaped)
+        if c == '\t' { out.push(std.text.repeat(" ", width)) } else { out.push_char(c) }
+        column += width
+    }
+    out
+}
+
+/// The line and column of the place, from 1; the column in bytes.
+priv fn Excerpt.position(e: Excerpt) -> (u64, u64) {
+    let (line, start, at): (u64, u64, u64) = (1, 0, 0)
+    while at < std.num.min(e.at, e.source.len()) {
+        let next = end_of_line_end(e.source, at)
+        if next > at && next <= e.at { line += 1; start = next }
+        at = std.num.max(next, at + 1)
+    }
+    (line, e.at - start + 1)
+}
+
+/// Where the line end at `at` stops (`\n`, `\r\n` or `\r`); `at` without one.
+priv fn end_of_line_end(source: str, at: u64) -> u64 {
+    match byte(source, at) {
+        10 => at + 1
+        13 => if at + 1 < source.len() && byte(source, at + 1) == 10 { at + 2 } else { at + 1 }
+        _ => at
+    }
+}
+
+/// The lines with the place, and one before and after.
+priv fn Excerpt.lines(e: Excerpt) -> Vec<Line> {
+    let all: Vec<Line> = []
+    let (start, at): (u64, u64) = (0, 0)
+    while at < e.source.len() {
+        let next = end_of_line_end(e.source, at)
+        if next > at {
+            all.push(Line { number: all.len() + 1, at: start, len: next - start, text: e.source[start..at].clone() })
+            start = next
+            at = next
+        } else { at += 1 }
+    }
+    if start < at { all.push(Line { number: all.len() + 1, at: start, len: at - start, text: e.source[start..at].clone() }) }
+    if all.is_empty() { return all }
+    let end = e.at + e.len
+    let (first, last): (u64, u64) = (0, 0)
+    for i in 0..all.len() {
+        if all[i].at <= e.at { first = i }
+        if all[i].at < end { last = i }
+    }
+    // A place at the end of its line shows one more.
+    if end > all[last].at + all[last].text.len() { last += 1 }
+    let from = if first > 0 { first - 1 } else { 0 }
+    drawn_lines(e.source[..all[std.num.min(last + 2, all.len()) - 1].end()], all[from].at, from)
+}
+
+/// The lines of `source` from `start` on, `before` of them being above it.
+/// A `\r` without a `\n` ends no line here, though it does when lines are
+/// counted; one at the very end leaves its line the number of the one before.
+priv fn drawn_lines(source: str, start: u64, before: u64) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let (number, from, at): (u64, u64, u64) = (before, start, start)
+    while at < source.len() {
+        let next = end_of_line_end(source, at)
+        if next == at || (next == at + 1 && byte(source, at) == 13) { at += 1; continue }
+        number += 1
+        out.push(Line { number, at: from, len: next - from, text: source[from..at].clone() })
+        from = next
+        at = next
+    }
+    if from < at { out.push(Line { number: if source.ends_with("\r") { number } else { number + 1 }, at: from, len: at - from, text: source[from..at].clone() }) }
+    out
+}

@@ -1,0 +1,94 @@
+/// What a language knows about its programs beyond the facts of one file.
+namespace flow
+
+/// What an extractor says of a file. It knows no program: the names and files
+/// in the facts are places in the lists here.
+pub struct Source {
+    pub facts: Facts
+    pub names: Vec<str> = []
+    pub files: Vec<str> = []
+    pub text: str
+    /// Whether to find out which reads lead to the members of copied objects,
+    /// if the facts do not say so.
+    pub traces_copies: bool = false
+}
+
+/// A range in a file of the program.
+@derive(Copy, Eq, Hash)
+pub struct Place { pub file: File, pub range: language_core.ByteRange }
+
+/// A node of the program.
+@derive(Copy, Eq, Hash)
+pub struct NodeId { pub file: File, pub node: u32 }
+
+/// A function of the program: its place in the `functions` of its file.
+@derive(Copy, Eq, Hash)
+pub struct FunctionId { pub file: File, pub index: u32 }
+
+/// A call of the program: its place in the `calls` of its file.
+@derive(Copy, Eq, Hash)
+pub struct CallId { pub file: File, pub index: u32 }
+
+/// A function a call calls, and how.
+@derive(Copy, Eq, Hash)
+pub struct CallTarget { pub function: FunctionId, pub via: language_core.CallEdgeKind }
+
+/// Where a program gets its files. Apart from `Host`, because a host reads
+/// files itself.
+pub shareable service Files {
+    /// Read and parse a file. None when it cannot be read or parsed.
+    fn read(path: str) -> Option<Source> from {};
+    /// The path a file is known by.
+    fn canonical(path: str) -> str from {} { path.clone() }
+}
+
+/// What a language tells the queries. Operations that may need other files
+/// get the program: `open` a file there, then read it with `at`.
+pub shareable service Host {
+    /// Where the export `name` of a module, imported in `from`, is declared:
+    /// the range of the declaration's name, or of the export site when it
+    /// has no name.
+    fn resolve_import(mut program: Program, from: File, module: Name, name: Name) -> Option<Place>;
+    /// The same for a type: the module's type declarations (`foo.d.ts`
+    /// beside `foo.js`) come before JavaScript that declares no types.
+    fn resolve_type_import(mut program: Program, from: File, module: Name, name: Name) -> Option<Place> { Host.resolve_import(mut program, from, module, name) }
+    /// The file that a module is, for `require()`. None when it is not in
+    /// the workspace.
+    fn module_file(mut program: Program, from: File, module: Name) -> Option<File> { .None }
+    /// The exports of a module, when they are known without running it.
+    fn namespace_exports(mut program: Program, from: File, module: Name) -> Vec<Place> { [] }
+    /// When `name` is not declared in the module but is a module of its own
+    /// (Python's `from pkg import mod`), how `from` would import it.
+    fn submodule(mut program: Program, from: File, module: Name, name: Name) -> Option<Name> { .None }
+    /// Every file that "who calls this" has to look at.
+    fn workspace_files() -> Vec<str>;
+    /// Whether a file is an installed dependency.
+    fn is_installed(path: str) -> bool { in_package_directory(path) }
+    /// Why an imported module could not be parsed, if it could not.
+    fn import_parse_error(mut program: Program, from: File, module: Name) -> Option<language_core.UnparsedFile> from {} { .None }
+    /// Workspace files that could not be parsed.
+    fn parse_failures() -> Vec<language_core.UnparsedFile> { [] }
+    /// The workspace functions that `object.property(…)` may call by the
+    /// type of `object`, for a call that the values did not resolve.
+    fn typed_method_targets(mut program: Program, call: CallId) -> Vec<FunctionId> { [] }
+    /// Where the type checker says the called member is declared, for a call
+    /// that stays unresolved.
+    fn typed_declaration(mut program: Program, call: CallId) -> Option<language_core.FunctionRef> from {} { .None }
+    /// The workspace functions a call calls, when the host's own analyzer
+    /// resolves calls (rust-analyzer). An empty list is something outside of
+    /// the workspace. None: follow values instead.
+    fn resolve_call(mut program: Program, call: CallId) -> Option<Vec<CallTarget>> { .None }
+    /// Why a function is called from outside of the workspace's code.
+    fn entry_points_of(mut program: Program, function: FunctionId) -> Vec<language_core.EntryPoint> from {} { [] }
+    /// A path as answers show it: relative to the workspace, with `/`.
+    fn relative_path(path: str) -> str from {} { std.text.replace(path, "\\", "/") }
+}
+
+priv const PACKAGE_DIRECTORIES: [str; 3] = ["node_modules", "site-packages", "dist-packages"]
+
+pub fn in_package_directory(path: str) -> bool {
+    for part in std.text.split_views(path, "/") {
+        for directory in PACKAGE_DIRECTORIES { if part == directory { return true } }
+    }
+    false
+}

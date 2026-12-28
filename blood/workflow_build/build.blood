@@ -1,0 +1,135 @@
+/// The build of a workflow. It takes the functions of steps, callbacks and the
+/// like out of its source, each into a module of its own that runs in an
+/// isolate, and puts a reference in their place. What is left is the module of
+/// the body. The body runs again on every resume, so it may only use modules
+/// that always do the same.
+namespace workflow_build
+
+pub struct Built {
+    /// The module of the workflow's body.
+    pub main: str
+    /// The module of each step's function and callback, by its id.
+    pub callbacks: Map<str, str>
+    /// Deprecated modules that the file imports.
+    pub deprecated: Vec<str>
+}
+
+/// All that a build finds out.
+struct Build {
+    built: Built
+    source: Source
+    /// The packages and files that the body imports, by where it does.
+    body_imports: Vec<Line>
+    /// What the Node.js host changes in the file before it loads it.
+    for_node: Vec<Splice>
+}
+
+fn build(file: str, text: str) -> Build needs { engines.script.Oxc, engines.Assets, std.sys.Fs } fails { BuildError } {
+    let scope = Scope.of(Source.parse(file, text)?)?
+    let imported = scope.source.imported()?
+    for callback in imported.callbacks { scope.names.imports.remove(callback.symbol) }
+    let calls = scope.calls(imported)?
+    let output = Output { modules: Map.new(), main: [], for_node: [] }
+    for site in calls.sites { output.extract(scope, site, calls.transforms)? }
+    output.add_imported(scope.source, imported)?
+    scope.check_globals(calls.sites)?
+    let body = scope.body_imports(calls.sites)?
+    for statement in scope.names.statements { output.main.push(Splice { at: statement, text: "" }) }
+
+    let lines: Vec<str> = ["import { __callback as __flowCallback } from \"codemod/workflow\";"]
+    let ordered = body.lines
+    ordered.sort()
+    for line in ordered { lines.push(line.text.clone()) }
+    let main = "${std.text.join(lines, "\n")}\n${spliced(text, output.main)}"
+    Build {
+        built: Built {
+            main: strip(file, main, true)?.code
+            callbacks: by_name(output.modules)
+            deprecated: deprecated_imports(scope.source.tree)
+        }
+        body_imports: body.packages
+        for_node: output.for_node
+        source: scope.source
+    }
+}
+
+/// The modules in the order of their ids.
+priv fn by_name(modules: Map<str, str>) -> Map<str, str> {
+    let ids = modules.keys()
+    ids.sort()
+    let sorted: Map<str, str> = Map.new()
+    for id in ids { sorted.insert(id.clone(), modules.get_cloned(id) ?? "") }
+    sorted
+}
+
+/// The deprecated modules that a file imports or exports from, types too.
+priv fn deprecated_imports(tree: engines.script.Tree) -> Vec<str> {
+    let found: Vec<str> = []
+    for statement in tree.body() {
+        if !(tree.kind(statement) is .ImportDeclaration | .ExportNamedDeclaration | .ExportAllDeclaration) { continue }
+        let module = tree.name(tree.module(statement) ?? continue)
+        let known = if module == "codemod/main" { module } else if module.starts_with("codemod/langs/") { "codemod/langs/*" } else { continue }
+        if !found.contains(known) { found.push(known) }
+    }
+    found
+}
+
+priv fn strip(file: str, text: str, comments: bool) -> engines.script.Stripped needs { engines.script.Oxc } fails { BuildError } {
+    // It is no line of the workflow that is wrong here.
+    engines.script.Oxc.strip(file, text, comments) catch { e => fail error_at(file, text, 0, unstripped(e)) }
+}
+
+fn unstripped(why: engines.script.Unstripped) -> str {
+    match why {
+        .Syntax(what) => "generated module does not parse: ${what}"
+        .Types(what) => "could not strip types: ${what}"
+    }
+}
+
+/// `fetch` and timers are mistakes here, rather than when the run gets to
+/// them.
+priv fn Scope.check_globals(scope: Scope, extracted: Vec<Site>) fails { BuildError } {
+    for reference in scope.references {
+        if reference.symbol.is_some() { continue }
+        let site: CodeSite = if is_extracted(extracted, reference.at) { .Callback } else { .Body }
+        if unavailable_global(cut(scope.source.text, reference.at), site) is .Some(why) { fail scope.source.error(reference.at.start, why) }
+    }
+}
+
+/// The imports that the body keeps, and the packages and files among them.
+priv struct BodyImports { lines: Vec<Line>, packages: Vec<Line> }
+
+/// Those of `codemod/workflow`, and others that the body itself uses.
+priv fn Scope.body_imports(scope: Scope, extracted: Vec<Site>) -> BodyImports fails { BuildError } {
+    let parts = scope.body_code(extracted)
+    let kept = BodyImports { lines: [], packages: [] }
+    let symbols = scope.names.imports.keys()
+    symbols.sort_by { a, b => scope.import_line(a).cmp(scope.import_line(b)) }
+    for symbol in symbols {
+        let import = scope.names.imports.get_cloned(symbol) ?? continue
+        let class: ModuleClass = known_class(import.module) ?? .Package
+        if class != .Workflow {
+            let use = scope.references.find({ reference =>
+                reference.is_value && reference.symbol == .Some(symbol) && !is_extracted(extracted, reference.at) && parts.any({ part => part.holds(reference.at) })
+            }) ?? continue
+            if class == .StepsOnly {
+                fail scope.source.error(use.at.start, "uses '${scope.source.name(symbol)}' from '${import.module}' outside a step; it can change between runs, so use it inside step(() => ...) or a forEachFile callback")
+            }
+            if class == .Package && !kept.packages.any({ package => package.text == import.module }) {
+                kept.packages.push(Line { at: import.line.at, text: import.module.clone() })
+            }
+        }
+        kept.lines.push(import.line.clone())
+    }
+    for import in scope.names.bare_imports {
+        let class: ModuleClass = known_class(import.text) ?? .Package
+        if class == .StepsOnly { fail scope.source.error(import.at, "imports '${import.text}' for its side effects in the workflow body; import it where a step uses it") }
+        if class == .Package { kept.packages.push(import.clone()) }
+        kept.lines.push(Line { at: import.at, text: "import ${wire.quoted(import.text)};" })
+    }
+    kept
+}
+
+priv fn Scope.import_line(scope: Scope, symbol: u64) -> Line {
+    if scope.names.imports.get_view(symbol) is .Some(import) { import.line.clone() } else { Line { at: 0, text: "" } }
+}

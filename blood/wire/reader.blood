@@ -1,0 +1,600 @@
+/// Reading JSON records with serde_json's rules and error texts. Its
+/// messages reach people (`workflow list` says why it cannot read a run), and
+/// a typed reader names the field and place a generic one cannot.
+///
+/// A fault names the place of the byte just read (`fault`) or of the one that
+/// comes next (`peek_fault`), whichever serde_json names.
+namespace wire
+
+/// Why a document is not what it should be, with the place:
+/// `expected value at line 1 column 1`.
+pub struct BadJson { pub message: str }
+
+/// A field of a record. One that is not required keeps its default.
+pub struct Key {
+    pub name: str
+    pub required: bool = false
+}
+
+pub fn required(name: str) -> Key { Key { name: name.clone(), required: true } }
+
+pub fn optional(name: str) -> Key { Key { name: name.clone() } }
+
+priv const MAX_I64: i64 = 9223372036854775807
+priv const MIN_I64: i64 = -9223372036854775807 - 1
+pub const MAX_U64: u64 = 18446744073709551615
+
+/// A JSON document being read from its start.
+pub struct Reader {
+    src: Vec<u8>
+    at: u64 = 0
+    /// How many levels of nesting are left.
+    depth: u64 = 128
+}
+
+@derive(Copy)
+priv enum Num {
+    Unsigned { value: u64 }
+    Signed { value: i64 }
+    Float { value: f64 }
+}
+
+pub fn Reader.new(move src: Vec<u8>) -> Reader { Reader { src: move src } }
+
+priv fn fault_at(src: Vec<u8>, index: u64, what: str) -> BadJson {
+    let line: u64 = 1
+    let start: u64 = 0
+    for i in 0..index {
+        if src[i] == '\n' {
+            line += 1
+            start = i + 1
+        }
+    }
+    BadJson { message: "${what} at line ${line} column ${index - start}" }
+}
+
+pub fn Reader.fault(r: Reader, what: str) -> BadJson { fault_at(r.src, r.at, what) }
+
+pub fn Reader.peek_fault(r: Reader, what: str) -> BadJson {
+    fault_at(r.src, if r.at < r.src.len() { r.at + 1 } else { r.at }, what)
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// The next byte, or 0 at the end.
+priv fn Reader.peek(r: Reader) -> u8 { if r.at < r.src.len() { r.src[r.at] } else { 0 } }
+
+/// The next byte that is not white space.
+priv fn Reader.skip_space(mut r: Reader) -> Option<u8> {
+    while r.at < r.src.len() {
+        let c = r.src[r.at]
+        if c != ' ' && c != '\n' && c != '\t' && c != '\r' { return .Some(c) }
+        r.at += 1
+    }
+    .None
+}
+
+/// The first byte of the value that has to come next.
+priv fn Reader.begin(mut r: Reader) -> u8 fails { BadJson } {
+    let .Some(c) = r.skip_space() else { fail r.peek_fault("EOF while parsing a value") }
+    c
+}
+
+/// The rest of a word whose first letter was seen.
+priv fn Reader.word(mut r: Reader, rest: str) fails { BadJson } {
+    r.at += 1
+    for i in 0..rest.len() {
+        if r.at >= r.src.len() { fail r.fault("EOF while parsing a value") }
+        r.at += 1
+        if r.src[r.at - 1] != rest.byte(i) { fail r.fault("expected ident") }
+    }
+}
+
+priv fn Reader.digits(mut r: Reader) -> u64 {
+    let from = r.at
+    while is_digit(r.peek()) { r.at += 1 }
+    r.at - from
+}
+
+priv fn Reader.number(mut r: Reader) -> Num fails { BadJson } {
+    let from = r.at
+    let negative = r.peek() == '-'
+    if negative { r.at += 1 }
+    if r.at >= r.src.len() { fail r.fault("EOF while parsing a value") }
+    let first = r.src[r.at]
+    r.at += 1
+    if !is_digit(first) { fail r.fault("invalid number") }
+    if first == '0' {
+        if is_digit(r.peek()) { fail r.peek_fault("invalid number") }
+    } else {
+        let _ = r.digits()
+    }
+    let float = false
+    if r.peek() == '.' {
+        float = true
+        r.at += 1
+        if r.digits() == 0 { fail r.peek_fault(if r.at < r.src.len() { "invalid number" } else { "EOF while parsing a value" }) }
+    }
+    if r.peek() == 'e' || r.peek() == 'E' {
+        float = true
+        r.at += 1
+        if r.peek() == '+' || r.peek() == '-' { r.at += 1 }
+        if r.at >= r.src.len() { fail r.fault("EOF while parsing a value") }
+        r.at += 1
+        if !is_digit(r.src[r.at - 1]) { fail r.fault("invalid number") }
+        let _ = r.digits()
+    }
+    let text = std.text.from_utf8_lossy(r.src.view_of()[from..r.at])
+    if !float {
+        // An integer that fits neither type, and `-0`, is a float.
+        if !negative {
+            if (try std.num.parse_u64(text)).ok() is .Some(value) { return .Unsigned(value) }
+        } else if (try std.num.parse_i64(text)).ok() is .Some(value) && value != 0 {
+            return .Signed(value)
+        }
+    }
+    let value = std.num.parse_f64(text) ?? 0.0
+    if value - value != 0.0 { fail r.fault("number out of range") }
+    .Float(value)
+}
+
+priv fn Num.text(n: Num) -> str {
+    match n {
+        .Unsigned { value } => "${value}"
+        .Signed { value } => "${value}"
+        .Float { value } => float_text(value)
+    }
+}
+
+/// The rest of a string whose opening quote was read.
+priv fn Reader.string(mut r: Reader) -> str fails { BadJson } {
+    let out = std.bytes.Bytes.new()
+    loop {
+        let from = r.at
+        while r.at < r.src.len() && r.src[r.at] != '"' && r.src[r.at] != '\\' && r.src[r.at] >= ' ' { r.at += 1 }
+        if r.at >= r.src.len() { fail r.fault("EOF while parsing a string") }
+        out.push_bytes(r.src.view_of()[from..r.at])
+        let c = r.src[r.at]
+        r.at += 1
+        if c == '"' { break }
+        if c != '\\' { fail r.fault("control character (\\u0000-\\u001F) found while parsing a string") }
+        r.escape(mut out)?
+    }
+    let text = try { out.to_str()? } catch { std.Malformed { .. } => fail r.fault("invalid unicode code point") }
+    text
+}
+
+priv fn Reader.escape(mut r: Reader, mut out: std.bytes.Bytes) fails { BadJson } {
+    if r.at >= r.src.len() { fail r.fault("EOF while parsing a string") }
+    let c = r.src[r.at]
+    r.at += 1
+    match c {
+        '"' | '\\' | '/' => out.push_byte(c)
+        'b' => out.push_byte(8)
+        'f' => out.push_byte(12)
+        'n' => out.push_byte('\n')
+        'r' => out.push_byte('\r')
+        't' => out.push_byte('\t')
+        'u' => {
+            let unit = r.hex4()?
+            if unit >= 0xDC00 && unit <= 0xDFFF { fail r.fault("lone leading surrogate in hex escape") }
+            if unit < 0xD800 || unit > 0xDBFF {
+                let _ = out.push_scalar(unit)
+                return
+            }
+            let pair: [u8; 2] = b"\\u"
+            for expected in pair {
+                if r.at >= r.src.len() { fail r.fault("EOF while parsing a string") }
+                r.at += 1
+                if r.src[r.at - 1] != expected { fail r.fault("unexpected end of hex escape") }
+            }
+            let low = r.hex4()?
+            if low < 0xDC00 || low > 0xDFFF { fail r.fault("lone leading surrogate in hex escape") }
+            let _ = out.push_scalar(0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00))
+        }
+        _ => fail r.fault("invalid escape")
+    }
+}
+
+priv fn Reader.hex4(mut r: Reader) -> u32 fails { BadJson } {
+    if r.src.len() - r.at < 4 {
+        r.at = r.src.len()
+        fail r.fault("EOF while parsing a string")
+    }
+    r.at += 4
+    let .Some(unit) = std.json.decode_hex4(r.src.view_of(), r.at - 4) else { fail r.fault("invalid escape") }
+    unit
+}
+
+/// The fault of a value that is not `expected`; it is read, to name it.
+priv fn Reader.wrong_type(mut r: Reader, expected: str) -> BadJson fails { BadJson } {
+    let c = r.peek()
+    let found = match c {
+        'n' => { r.word("ull")?; "null" }
+        't' => { r.word("rue")?; "boolean `true`" }
+        'f' => { r.word("alse")?; "boolean `false`" }
+        '"' => {
+            r.at += 1
+            "string ${quoted(r.string()?)}"
+        }
+        '[' => "sequence"
+        '{' => "map"
+        _ if c == '-' || is_digit(c) => {
+            let n = r.number()?
+            if n is .Float { .. } { "floating point `${n.text()}`" } else { "integer `${n.text()}`" }
+        }
+        _ => fail r.peek_fault("expected value")
+    }
+    r.fault("invalid type: ${found}, expected ${expected}")
+}
+
+/// Whether the value is `null`, which is then read.
+pub fn Reader.null(mut r: Reader) -> bool fails { BadJson } {
+    if !(r.skip_space() is .Some('n')) { return false }
+    r.word("ull")?
+    true
+}
+
+pub fn Reader.text(mut r: Reader) -> str fails { BadJson } { r.text_as("a string")? }
+
+pub fn Reader.path(mut r: Reader) -> str fails { BadJson } { r.text_as("path string")? }
+
+pub fn Reader.opt_text(mut r: Reader) -> Option<str> fails { BadJson } {
+    if r.null()? { .None } else { .Some(r.text()?) }
+}
+
+pub fn Reader.text_as(mut r: Reader, expected: str) -> str fails { BadJson } {
+    if r.begin()? != '"' { fail r.wrong_type(expected)? }
+    r.at += 1
+    r.string()?
+}
+
+pub fn Reader.boolean(mut r: Reader) -> bool fails { BadJson } {
+    let c = r.begin()?
+    if c == 't' {
+        r.word("rue")?
+        return true
+    }
+    if c != 'f' { fail r.wrong_type("a boolean")? }
+    r.word("alse")?
+    false
+}
+
+priv fn Reader.integer(mut r: Reader, kind: str) -> Num fails { BadJson } {
+    let c = r.begin()?
+    if c != '-' && !is_digit(c) { fail r.wrong_type(kind)? }
+    let n = r.number()?
+    if n is .Float { .. } { fail r.fault("invalid type: floating point `${n.text()}`, expected ${kind}") }
+    n
+}
+
+/// An unsigned integer up to `max`; `kind` is its Rust type, for messages.
+pub fn Reader.unsigned(mut r: Reader, kind: str, max: u64) -> u64 fails { BadJson } {
+    let n = r.integer(kind)?
+    if n is .Unsigned(value) && value <= max { return value }
+    fail r.fault("invalid value: integer `${n.text()}`, expected ${kind}")
+}
+
+/// A signed integer from `min` to `max`.
+pub fn Reader.signed(mut r: Reader, kind: str, min: i64, max: i64) -> i64 fails { BadJson } {
+    let n = r.integer(kind)?
+    if n is .Signed(value) && value >= min { return value }
+    if n is .Unsigned(value) && value <= max.to_u64() { return value.to_i64() }
+    fail r.fault("invalid value: integer `${n.text()}`, expected ${kind}")
+}
+
+/// Which of `names` the value is. serde also takes `{"name": null}`.
+pub fn Reader.variant(mut r: Reader, names: [str]) -> u64 fails { BadJson } {
+    let c = r.begin()?
+    if c == '"' { return r.variant_name(names)? }
+    if c != '{' { fail r.peek_fault("expected value") }
+    r.enter()?
+    let found = r.variant_name(names)?
+    r.colon()?
+    if r.begin()? != 'n' { fail r.wrong_type("unit")? }
+    r.word("ull")?
+    r.depth += 1
+    let .Some(end) = r.skip_space() else { fail r.fault("EOF while parsing an object") }
+    if end != '}' { fail r.fault("expected value") }
+    r.at += 1
+    found
+}
+
+priv fn Reader.variant_name(mut r: Reader, names: [str]) -> u64 fails { BadJson } {
+    let name = r.text_as("variant identifier")?
+    let listed: Vec<str> = []
+    for i in 0..names.len() {
+        if names[i] == name { return i }
+        listed.push("`${names[i]}`")
+    }
+    fail r.fault("unknown variant `${name}`, expected one of ${std.text.join(listed, ", ")}")
+}
+
+/// Go into the list or object that starts here.
+priv fn Reader.enter(mut r: Reader) fails { BadJson } {
+    r.depth -= 1
+    if r.depth == 0 { fail r.peek_fault("recursion limit exceeded") }
+    r.at += 1
+}
+
+priv fn Reader.colon(mut r: Reader) fails { BadJson } {
+    let .Some(c) = r.skip_space() else { fail r.peek_fault("EOF while parsing an object") }
+    if c != ':' { fail r.peek_fault("expected `:`") }
+    r.at += 1
+}
+
+/// Whether a list has another item, reading the comma before it.
+priv fn Reader.next_item(mut r: Reader, first: bool) -> bool fails { BadJson } {
+    let .Some(c) = r.skip_space() else { fail r.peek_fault("EOF while parsing a list") }
+    if c == ']' { return false }
+    if first { return true }
+    if c != ',' { fail r.peek_fault("expected `,` or `]`") }
+    r.at += 1
+    if r.begin()? == ']' { fail r.peek_fault("trailing comma") }
+    true
+}
+
+/// An object's next key, with the comma before it and without the colon after it.
+priv fn Reader.next_key(mut r: Reader, first: bool) -> Option<str> fails { BadJson } {
+    let .Some(c) = r.skip_space() else { fail r.peek_fault("EOF while parsing an object") }
+    if c == '}' { return .None }
+    if !first {
+        if c != ',' { fail r.peek_fault("expected `,` or `}`") }
+        r.at += 1
+        c = r.begin()?
+        if c == '}' { fail r.peek_fault("trailing comma") }
+    }
+    if c != '"' { fail r.peek_fault("key must be a string") }
+    r.at += 1
+    .Some(r.string()?)
+}
+
+priv fn Reader.end_list(mut r: Reader) fails { BadJson } {
+    let .Some(c) = r.skip_space() else { fail r.peek_fault("EOF while parsing a list") }
+    if c == ']' {
+        r.at += 1
+        return
+    }
+    if c != ',' { fail r.peek_fault("trailing characters") }
+    r.at += 1
+    let after = r.skip_space()
+    fail r.peek_fault(if after is .Some(']') { "trailing comma" } else { "trailing characters" })
+}
+
+priv fn Reader.end_object(mut r: Reader) fails { BadJson } {
+    let .Some(c) = r.skip_space() else { fail r.peek_fault("EOF while parsing an object") }
+    if c != '}' { fail r.peek_fault(if c == ',' { "trailing comma" } else { "trailing characters" }) }
+    r.at += 1
+}
+
+/// Every item of a list.
+pub fn Reader.items(mut r: Reader, each: (mut Reader) -> () fails E) fails { BadJson, E } {
+    if r.begin()? != '[' { fail r.wrong_type("a sequence")? }
+    r.enter()?
+    let first = true
+    while r.next_item(first)? {
+        first = false
+        each(mut r)?
+    }
+    r.depth += 1
+    r.end_list()?
+}
+
+pub fn Reader.texts(mut r: Reader) -> Vec<str> fails { BadJson } {
+    let out: Vec<str> = []
+    r.items({ mut r => out.push(r.text()?) })?
+    out
+}
+
+/// The fields of record `name`: `each` reads the value of the key with that
+/// index. Unknown keys are passed over. A list gives the fields in order.
+pub fn Reader.fields(mut r: Reader, name: str, keys: [Key], each: (mut Reader, u64) -> () fails E) fails { BadJson, E } {
+    let c = r.begin()?
+    if c == '[' {
+        r.enter()?
+        for i in 0..keys.len() {
+            if r.next_item(i == 0)? {
+                each(mut r, i)?
+            } else if keys[i].required {
+                // serde_json closes the list before it names the place.
+                r.end_list() ?? ()
+                fail r.fault("invalid length ${i}, expected struct ${name} with ${keys.len()} element${if keys.len() == 1 { "" } else { "s" }}")
+            }
+        }
+        r.depth += 1
+        return r.end_list()?
+    }
+    if c != '{' { fail r.wrong_type("struct ${name}")? }
+    r.enter()?
+    let seen: u64 = 0
+    let first = true
+    while r.next_key(first)? is .Some(key) {
+        first = false
+        let index = keys.len()
+        for i in 0..keys.len() { if keys[i].name == key { index = i } }
+        if index == keys.len() {
+            r.colon()?
+            r.skip_value()?
+            continue
+        }
+        let bit: u64 = 1
+        bit <<= index
+        if (seen & bit) != 0 {
+            r.end_object() ?? ()
+            fail r.fault("duplicate field `${key}`")
+        }
+        seen |= bit
+        r.colon()?
+        each(mut r, index)?
+    }
+    r.depth += 1
+    r.end_object()?
+    for i in 0..keys.len() {
+        if keys[i].required && ((seen >> i) & 1) == 0 { fail r.fault("missing field `${keys[i].name}`") }
+    }
+}
+
+/// Any value, with its numbers in serde_json's form.
+pub fn Reader.value(mut r: Reader) -> std.json.Value fails { BadJson } {
+    let c = r.begin()?
+    match c {
+        'n' => { r.word("ull")?; .Null }
+        't' => { r.word("rue")?; .Bool(true) }
+        'f' => { r.word("alse")?; .Bool(false) }
+        '"' => {
+            r.at += 1
+            .Str(r.string()?)
+        }
+        '[' => {
+            let items = std.buf.new<std.json.Value>()
+            r.items({ mut r => items.push(r.value()?) })?
+            .List { items: move items }
+        }
+        '{' => {
+            r.enter()?
+            let object = std.json.object()
+            let index: Map<str, u64> = Map.new()
+            let first = true
+            while r.next_key(first)? is .Some(key) {
+                first = false
+                r.colon()?
+                let value = r.value()?
+                // The last value of a repeated key counts, in the first one's place.
+                if index.lookup(key) is .Some(i) { object.values[i] = move value; continue }
+                index.insert(key.clone(), object.keys.len())
+                object.keys.push(key)
+                object.values.push(move value)
+            }
+            r.depth += 1
+            r.end_object()?
+            object.finish()
+        }
+        _ if c == '-' || is_digit(c) => .Number(std.json.Number { text: r.number()?.text() })
+        _ => fail r.peek_fault("expected value")
+    }
+}
+
+/// Pass over a value nobody asked for. serde_json checks less of it than of
+/// one it keeps (neither depth, nor surrogates, nor the size of numbers), so
+/// a newer version's field cannot make a record unreadable that way.
+priv fn Reader.skip_value(mut r: Reader) fails { BadJson } {
+    // The lists (`[`) and objects (`{`) around the value.
+    let open: Vec<u8> = []
+    loop {
+        let c = r.begin()?
+        let opened = c == '[' || c == '{'
+        match c {
+            'n' => r.word("ull")?
+            't' => r.word("rue")?
+            'f' => r.word("alse")?
+            '"' => r.skip_string()?
+            '[' | '{' => {
+                r.at += 1
+                open.push(c)
+            }
+            _ if c == '-' || is_digit(c) => r.skip_number()?
+            _ => fail r.peek_fault("expected value")
+        }
+        // Close what ends here, up to the next value.
+        loop {
+            if open.is_empty() { return }
+            let list = open[open.len() - 1] == '['
+            let .Some(next) = r.skip_space() else { fail r.peek_fault(if list { "EOF while parsing a list" } else { "EOF while parsing an object" }) }
+            if next == (if list { ']' } else { '}' }) {
+                r.at += 1
+                open.truncate(open.len() - 1)
+                opened = false
+                continue
+            }
+            if opened { break }
+            if next != ',' { fail r.peek_fault(if list { "expected `,` or `]`" } else { "expected `,` or `}`" }) }
+            r.at += 1
+            break
+        }
+        if open[open.len() - 1] == '{' {
+            let .Some(quote) = r.skip_space() else { fail r.peek_fault("EOF while parsing an object") }
+            if quote != '"' { fail r.peek_fault("key must be a string") }
+            r.skip_string()?
+            r.colon()?
+        }
+    }
+}
+
+priv fn Reader.skip_string(mut r: Reader) fails { BadJson } {
+    r.at += 1
+    while r.at < r.src.len() {
+        let c = r.src[r.at]
+        if c < ' ' { fail r.fault("control character (\\u0000-\\u001F) found while parsing a string") }
+        r.at += 1
+        if c == '"' { return }
+        if c == '\\' {
+            if r.at >= r.src.len() { break }
+            r.at += 1
+            match r.src[r.at - 1] {
+                '"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' => {}
+                'u' => { let _ = r.hex4()? }
+                _ => fail r.fault("invalid escape")
+            }
+        }
+    }
+    fail r.fault("EOF while parsing a string")
+}
+
+priv fn Reader.skip_number(mut r: Reader) fails { BadJson } {
+    if r.peek() == '-' { r.at += 1 }
+    let first = r.peek()
+    if r.at < r.src.len() { r.at += 1 }
+    if !is_digit(first) { fail r.fault("invalid number") }
+    if first == '0' {
+        if is_digit(r.peek()) { fail r.peek_fault("invalid number") }
+    } else {
+        let _ = r.digits()
+    }
+    if r.peek() == '.' {
+        r.at += 1
+        if r.digits() == 0 { fail r.peek_fault("invalid number") }
+    }
+    if r.peek() == 'e' || r.peek() == 'E' {
+        r.at += 1
+        if r.peek() == '+' || r.peek() == '-' { r.at += 1 }
+        let digit = r.peek()
+        if r.at < r.src.len() { r.at += 1 }
+        if !is_digit(digit) { fail r.fault("invalid number") }
+        let _ = r.digits()
+    }
+}
+
+/// Nothing but white space may follow the value.
+pub fn Reader.finish(mut r: Reader) fails { BadJson } {
+    if r.skip_space().is_some() { fail r.peek_fault("trailing characters") }
+}
+
+pub fn Reader.opt_value(mut r: Reader) -> Option<std.json.Value> fails { BadJson } {
+    if r.null()? { .None } else { .Some(r.value()?) }
+}
+
+pub fn Reader.opt_u64(mut r: Reader) -> Option<u64> fails { BadJson } {
+    if r.null()? { .None } else { .Some(r.unsigned("u64", MAX_U64)?) }
+}
+
+pub fn Reader.opt_u32(mut r: Reader) -> Option<u32> fails { BadJson } {
+    if r.null()? { .None } else { .Some(r.unsigned("u32", 4294967295)?.to_u32()) }
+}
+
+pub fn Reader.opt_i64(mut r: Reader) -> Option<i64> fails { BadJson } {
+    if r.null()? { .None } else { .Some(r.signed("i64", MIN_I64, MAX_I64)?) }
+}
+
+/// A time in the form `parse_time` reads.
+pub fn Reader.time(mut r: Reader) -> std.time.Timestamp fails { BadJson } {
+    let text = r.text_as("an RFC 3339 formatted date and time string")?
+    parse_time(text) catch { BadTime { message } => fail r.fault(message) }
+}
+
+/// Read a whole document of `bytes` with one of the readers above.
+pub fn parse<T>(move bytes: Vec<u8>, read: (mut Reader) -> T fails E) -> T fails { BadJson, E } {
+    let r = Reader.new(move bytes)
+    let value = read(mut r)?
+    r.finish()?
+    value
+}

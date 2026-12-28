@@ -1,0 +1,260 @@
+/// The launcher end to end: a workflow that the engine runs, driven with keys.
+namespace launcher_ui
+
+priv const WORKFLOW: str = r#"
+import { step, approval, forEachFile } from "codemod/workflow";
+import replace from "./scripts/replace.ts";
+export default async function main({ dryRun }: { dryRun: boolean }) {
+  if (!dryRun) await step(approval("Apply the change?"));
+  await step("Replace var", forEachFile("src/**/*.ts", replace));
+}
+"#
+
+priv const REPLACE: str = r#"
+export default function replace(file: { text: string; write(text: string): void }) {
+  if (file.text.includes("var ")) file.write(file.text.replaceAll("var ", "let "));
+}
+"#
+
+priv const UP: str = "\u{1b}[A"
+priv const RIGHT: str = "\u{1b}[C"
+
+/// Everything that the engine uses besides the environment, which tasks get as
+/// a copy.
+bundle Machine = {
+    workflow_build.Builder, step_code.Library, engines.Syntax, engines.TypeScript, engines.Modules, web.Web, state.RunStore, workflow.Packages, workflow.Skills, core.NestedRuns,
+    deps.Registry, std.Log, std.tasks.Tasks, std.sys.ProcSys, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Stdio, std.sys.Poll
+}
+
+enum Job { Start(workflow.Start), Resume(str) }
+
+layer Engine.Of(move job: Job, move environment: std.sys.EnvMap): Engine needs { Machine, Desk, workflow.Stop } {
+    fn run() -> workflow.Report fails { workflow.EngineError } {
+        let journal: Option<str> = match job { .Start(start) => if start.dry_run { .None } else { start.id.clone() }, .Resume(id) => .Some(id.clone()) }
+        provide { EventsOnScreen, AskOnScreen(run_control.Approvals {}), ConsentOnScreen, assess.DecisionModel.Missing, run_events.Recorder(journal), std.sys.Env.Fixed(environment.clone()) } {
+            match job {
+                .Start(start) => workflow.start(start)?
+                .Resume(id) => workflow.resume(id, workflow.Resume {})?
+            }
+        }
+    }
+}
+
+/// The directories of a test: a package, what it changes, a home directory and
+/// the runs.
+struct Place { package: str, target: str, home: str, store: str }
+
+fn in_place(body: Place -> () fails E) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, E } {
+    std.r#test.with_temp_dir("launcher", { dir =>
+        let base = std.sys.Fs.resolve(dir)?
+        let place = Place { package: "${base}/package", target: "${base}/target", home: "${base}/home", store: "${base}/runs" }
+        for path in ["${place.package}/scripts", "${place.target}/src", place.home.clone(), place.store.clone()] { std.sys.Fs.make_dir_all(path)? }
+        for (path, text) in [
+            ("${place.package}/workflow.ts", WORKFLOW), ("${place.package}/codemod.yaml", "engine: \"2.2\"\n")
+            ("${place.package}/scripts/replace.ts", REPLACE), ("${place.target}/src/a.ts", "var a = 1;\n")
+        ] { std.sys.Fs.write(path, std.bytes.of_str(text))? }
+        body(place)?
+    })?
+}
+
+fn Place.changed_file(p: Place) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.from_utf8_lossy(std.sys.Fs.read("${p.target}/src/a.ts")?) }
+
+fn Place.environment(p: Place) -> std.sys.EnvMap fails { std.Malformed } {
+    std.sys.EnvMap.from([("HOME", p.home.clone()), ("XDG_CONFIG_HOME", "${p.home}/.config"), ("CODEMOD_LAUNCHER", "1"), ("DISABLE_ANALYTICS", "1"), ("PATH", "/usr/bin:/bin")])?
+}
+
+fn Place.plan(p: Place) -> Plan { Plan { title: "workflow.ts", workflow: "${p.package}/workflow.ts", target: p.target.clone() } }
+
+/// No provider lists its models.
+layer NoLists: settings.ModelApis { fn listing(_chosen: settings.DecisionModel) -> Option<settings.ModelApi> { .None } }
+
+/// The parts of a run that need nothing of the test.
+layer Host = {
+    std.sys.Host, std.sys.ProcSys, std.tasks.PoolTasks, workflow.Packages.Local, core.NestedRuns.Untold, engines.Http, workflow.Skills.Unavailable,
+    std.Log.Null, workflow.NoRegistry, engines.Modules.Live, workflow_build.Builder.Live, step_code.LibraryLive, engines.Syntax.Live, engines.TypeScript.Live, NoLists
+}
+
+priv fn Place.job(p: Place, id: str, choices: Choices, dry_run: bool) -> Job needs { workflow_build.Builder, std.sys.Fs } fails { workflow.EngineError } {
+    let given = std.json.object()
+    for (name, value) in choices.params.entries() { given.push(name, value) }
+    .Start(workflow.Start { id: .Some(id.clone()), workflow: workflow.load("${p.package}/workflow.ts")?, target: choices.target.clone(), params: given.finish(), dry_run })
+}
+
+priv fn start_of(choices: Choices, dry_run: bool) -> Shown { Shown { title: "workflow.ts", dry_run, agent: choices.agent.clone(), model: .Some(choices.decision_model.clone()) } }
+
+fn typed(after: str, keys: str) -> Typed { Typed { after: after.clone(), keys: keys.clone() } }
+
+@derive(Copy)
+struct Quit {}
+
+test "a dry run is reviewed, applied and approved in the launcher" {
+    provide { Host } { in_place({ place =>
+        provide { std.sys.Env.Fixed(place.environment()?), std.sys.Stdio.Capture, std.sys.Tty.Plain, Chores.None, state.RunStore.At(.Local { root: place.store.clone() }), Desk.Live, workflow.Stop.Live } {
+            provide { Terminal.Typist([
+                // The focus starts on Start. Pick the next model, then turn on
+                // the dry run (fields: target, dry run, agent, model).
+                typed("Start run", "${UP}${RIGHT}${UP}${UP} ")
+                typed("Start dry run", "s")
+                typed("done", "\t")
+                typed("+let a = 1;", "a")
+                typed("Apply the change?", "y")
+                typed("done", "q")
+            ]) } {
+                let choices = choose(place.plan())? ?? fail Quit {}
+                assert choices.dry_run
+                assert choices.decision_model.id() == "systemone/jev-preview"
+                let trial = provide { Engine.Of(place.job("trial", choices, true)?, place.environment()?) } { show_run(start_of(choices, true))? }
+                assert trial.apply
+                assert place.changed_file()? == "var a = 1;\n"
+                assert Watched.screen().contains("+let a = 1;")
+
+                let real = provide { Engine.Of(place.job("real", choices, false)?, place.environment()?) } { show_run(start_of(choices, false))? }
+                assert !real.apply
+                assert real.report.run.status == .Succeeded
+                assert place.changed_file()? == "let a = 1;\n"
+                assert Watched.is_done()
+
+                let said = std.sys.Stdio.Capture.stderr_text()?
+                assert said.starts_with("Experimental: workflow launcher may change in a minor release.\n")
+                assert said.contains("(dry run)\n✓ Replace var\n1 file would change (+1, -1)\nDone\n")
+                assert said.contains("\nRun real\n✓ approval: Apply the change?\n✓ Replace var\n1 file changed (+1, -1)\nDone\n")
+                assert std.sys.Stdio.Capture.stdout_bytes().is_empty()
+
+                // Each screen is left as it was entered.
+                let written = Watched.written()
+                assert std.text.count(written, "\u{1b}[?1049h") == 3
+                assert std.text.count(written, "\u{1b}[?1049l") == 3
+                assert written.ends_with("\u{1b}[?25h\u{1b}[?1049l")
+            }
+            // The choices are remembered for the next run.
+            assert settings.load().decision_model == .Some(settings.DecisionModel { provider: "systemone", model: "jev-preview" })
+        }
+    })? }
+}
+
+test "pausing at an approval leaves a run to resume" {
+    provide { Host } { in_place({ place =>
+        provide { std.sys.Env.Fixed(place.environment()?), std.sys.Stdio.Capture, std.sys.Tty.Plain, Chores.None, state.RunStore.At(.Local { root: place.store.clone() }) } {
+            provide { Desk.Live, workflow.Stop.Live, Terminal.Typist([typed("Start run", "s"), typed("Apply the change?", "l"), typed("waiting for approval", "q")]) } {
+                let choices = choose(place.plan())? ?? fail Quit {}
+                let paused = provide { Engine.Of(place.job("paused", choices, false)?, place.environment()?) } { show_run(start_of(choices, false))? }
+                assert paused.report.ending is .AwaitingApproval(_)
+                assert std.sys.Stdio.Capture.stderr_text()?.contains("‖ approval: Apply the change?")
+                assert place.changed_file()? == "var a = 1;\n"
+            }
+            // Resuming asks again, in place.
+            provide { Desk.Live, workflow.Stop.Live, Terminal.Typist([typed("Apply the change?", "y"), typed("done", "q")]) } {
+                let resumed = provide { Engine.Of(.Resume("paused"), place.environment()?) } { show_run(Shown { title: "workflow.ts", dry_run_locked: true })? }
+                assert resumed.report.run.status == .Succeeded
+                assert std.sys.Stdio.Capture.stderr_text()?.contains("Resumed run paused\n")
+                assert place.changed_file()? == "let a = 1;\n"
+            }
+        }
+    })? }
+}
+
+test "quitting the setup screen runs nothing" {
+    provide { Host } { in_place({ place =>
+        provide { std.sys.Env.Fixed(place.environment()?), std.sys.Stdio.Capture, std.sys.Tty.Plain, Terminal.Typist([typed("Start run", "q")]) } {
+            assert choose(place.plan())?.is_none()
+            assert std.sys.Stdio.Capture.stderr_text()?.ends_with("\nNothing ran.\n")
+            assert place.changed_file()? == "var a = 1;\n"
+            assert settings.load() == settings.Settings {}
+        }
+    })? }
+}
+
+test "stopping a run, or losing the terminal, pauses it and leaves its question unanswered" {
+    for steps in [[typed("Apply the change?", "q"), typed("Stop the run?", "y")].to_vec(), []] {
+        provide { Host } { in_place({ place =>
+            provide { std.sys.Env.Fixed(place.environment()?), std.sys.Stdio.Capture, std.sys.Tty.Plain, Chores.None, state.RunStore.At(.Local { root: place.store.clone() }), Desk.Live, workflow.Stop.Live, Terminal.Impatient(steps.clone()) } {
+                let choices = Setup.of(setup_input(place.target)).choices()?
+                let stopped = provide { Engine.Of(place.job("stopped", choices, false)?, place.environment()?) } { show_run(start_of(choices, false))? }
+                assert !stopped.apply
+                assert stopped.report.ending is .Paused
+                assert stopped.report.run.status.resumable() is .Yes
+                assert place.changed_file()? == "var a = 1;\n"
+            }
+        })? }
+    }
+}
+
+/// Types `steps`; the terminal goes away when the approval shows and nothing
+/// is left to type.
+layer Terminal.Impatient(move steps: Vec<Typed>): Terminal needs { std.sys.Clock } {
+    let session: Shared<Mutex<Session>> = Shared.new_mutex(Session {})
+
+    fn size() -> (u64, u64) { (110, 30) }
+    fn write(text: str) { session.with_mutex({ mut s => s.display.show(text) }) }
+    fn read(wait_ms: u64) -> Input {
+        let read = session.with_mutex({ mut s => type_next(mut s, steps, wait_ms) })
+        if read is .Nothing {
+            let is_asked = session.with_mutex({ s => s.display.text().contains("Apply the change?") })
+            if steps.is_empty() && is_asked { return .Gone { why: .None } }
+            std.sys.Clock.sleep(std.time.millis(wait_ms.to_i64()))
+        }
+        read
+    }
+}
+
+test "a keyboard that cannot be read is an error" {
+    provide { Host } { in_place({ place =>
+        provide { std.sys.Env.Fixed(place.environment()?), std.sys.Stdio.Capture, std.sys.Tty.Plain, Broken } {
+            let refused = try choose(place.plan())
+            assert refused is .Err(why) && why.message == "could not read the keyboard: Input/output error (os error 5)"
+        }
+    })? }
+}
+
+layer Broken: Terminal {
+    fn size() -> (u64, u64) { (80, 24) }
+    fn write(_text: str) {}
+    fn read(_wait_ms: u64) -> Input { .Gone { why: .Some("Input/output error (os error 5)") } }
+}
+
+/// Lists two models, slowly enough for the screen to say that it waits.
+layer Lists: web.Web needs { std.sys.Clock } {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        std.sys.Clock.sleep(std.time.millis(200))
+        web.Response { status: if request.url == "http://api/v1/models" { 200 } else { 404 }, url: request.url.clone(), body: std.bytes.of_str(r#"{"models":[{"name":"jev-9"},{"name":"jev-latest"}]}"#) }
+    }
+}
+
+layer OneList: settings.ModelApis { fn listing(_chosen: settings.DecisionModel) -> Option<settings.ModelApi> { .Some(settings.ModelApi { root: "http://api" }) } }
+
+test "the models that the provider lists show once they are there" {
+    provide { std.sys.Host, std.tasks.PoolTasks, engines.TypeScript.Live } { in_place({ place =>
+        provide { std.sys.Env.Fixed(place.environment()?), std.sys.Stdio.Capture, std.sys.Tty.Plain, OneList, Lists, Terminal.Typist([typed("fetching", ""), typed("3 models", "s")]) } {
+            let choices = choose(place.plan())? ?? fail Quit {}
+            assert choices.decision_model.model == "jev-latest"
+            assert Watched.is_done()
+        }
+    })? }
+}
+
+/// Somebody else asks the process to stop (SIGTERM) once the approval shows.
+layer Terminal.Terminated: Terminal needs { std.sys.Clock, std.sys.Signals.TestControl } {
+    let session: Shared<Mutex<Session>> = Shared.new_mutex(Session {})
+
+    fn size() -> (u64, u64) { (110, 30) }
+    fn write(text: str) { session.with_mutex({ mut s => s.display.show(text) }) }
+    fn read(wait_ms: u64) -> Input {
+        if session.with_mutex({ s => s.display.text().contains("Apply the change?") }) { std.sys.Signals.Test.inject(.Term) }
+        std.sys.Clock.sleep(std.time.millis(wait_ms.to_i64()))
+        .Nothing
+    }
+}
+
+test "a signal pauses the run and closes the screen" {
+    provide { Host } { in_place({ place =>
+        provide { std.sys.Env.Fixed(place.environment()?), std.sys.Stdio.Capture, std.sys.Tty.Plain, Chores.None, state.RunStore.At(.Local { root: place.store.clone() }), Desk.Live, workflow.Stop.Live } {
+            let choices = Setup.of(setup_input(place.target)).choices()?
+            let job = place.job("stopped", choices, false)?
+            provide { std.sys.Signals.Test, Terminal.Terminated, Engine.Of(job, place.environment()?) } {
+                let stopped = show_run(start_of(choices, false))?
+                assert stopped.report.ending is .Paused
+                assert std.sys.Signals.Test.open_count() == 0
+            }
+        }
+    })? }
+}

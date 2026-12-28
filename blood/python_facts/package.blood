@@ -1,0 +1,11 @@
+Package {
+    name: "python_facts"
+    deps: [
+        Dep { name: "engines", source: .Path { path: "../engines" }, allow_ffi: true }
+        Dep { name: "flow", source: .Path { path: "../flow" } }
+        Dep { name: "language_core", source: .Path { path: "../language_core" } }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+    ]
+    // The tests ask the engine library.
+    ffi: Ffi { symbols: ["codemod_*"] }
+}

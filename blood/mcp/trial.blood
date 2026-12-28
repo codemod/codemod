@@ -1,0 +1,115 @@
+/// The tool `run_jssg_tests`: tries a transform on texts and compares what it
+/// makes of them with what is expected.
+namespace mcp
+
+struct TestRequest {
+    language: str = ""
+    codemod: str = ""
+    cases: Vec<TestCase> = []
+    timeout_seconds: u64 = 30
+    strictness: Option<str> = .None
+}
+
+enum TestCase {
+    Texts { input: str, expected: str }
+    /// The paths of files with them.
+    Files { input: str, expected: str }
+}
+
+fn read_tests(mut reader: wire.Reader) -> TestRequest fails { wire.BadJson } {
+    let request = TestRequest {}
+    let keys = [wire.required("language"), wire.required("codemod_file"), wire.required("tests"), wire.optional("timeout_seconds"), wire.optional("strictness")]
+    reader.fields("RunJssgTestRequest", keys, { mut r, key =>
+        match key {
+            0 => request.language = r.text()?
+            1 => request.codemod = r.text()?
+            2 => r.items({ mut r => request.cases.push(test_case(r.value()?)?) })?
+            3 => request.timeout_seconds = r.unsigned("u64", wire.MAX_U64)?
+            _ => request.strictness = r.opt_text()?
+        }
+    })?
+    request
+}
+
+/// A case is an object, or a text as agents used to write them:
+/// `input>>>expected`.
+fn test_case(value: std.json.Value) -> TestCase fails { wire.BadJson } {
+    if value.as_str() is .Some(both) {
+        let parts = both.split_once(">>>") ?? fail wire.BadJson { message: "legacy adhoc test case strings must contain '>>>' delimiter" }
+        return .Texts { input: parts.before.clone(), expected: parts.after.clone() }
+    }
+    let .Some(kind) = text_at(value, "type") else { fail NO_CASE }
+    for key in ["input_code", "expected_output_code", "input_file", "expected_output_file"] { if !is_maybe(value, key, is_text) { fail NO_CASE } }
+    match kind {
+        "adhoc" => TestCase.Texts { input: needed(value, "input_code")?, expected: needed(value, "expected_output_code")? }
+        "file-system" => TestCase.Files { input: needed(value, "input_file")?, expected: needed(value, "expected_output_file")? }
+        _ => fail wire.BadJson { message: "unknown variant `${kind}`, expected `adhoc` or `file-system`" }
+    }
+}
+
+priv const NO_CASE: wire.BadJson = wire.BadJson { message: "data did not match any variant of untagged enum RawTestCase" }
+
+priv fn needed(value: std.json.Value, key: str) -> str fails { wire.BadJson } {
+    let .Some(found) = text_at(value, key) else { fail wire.BadJson { message: "missing field `${key}`" } }
+    found
+}
+
+/// What came of the tests.
+fn run_tests(request: TestRequest) -> std.json.Value
+    needs { engines.Syntax, sandbox.Library, strictness.Trees, testing_utils.Output, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.tasks.Tasks } fails { Refusal } {
+    engines.Isolates.know(request.language) catch { engines.UnknownLanguage { message } => fail cannot_run(message) }
+    if !layout.exists(request.codemod) { return failure("Codemod file not found: ${request.codemod}", []) }
+    let cases: Vec<testing_utils.TransformationTestCase> = []
+    for case in request.cases { cases.push(case.texts("test_${cases.len()}")?) }
+    let strictness = strictness.strictness_named(request.strictness ?? "strict") catch { strictness.UnknownStrictness { message } => fail cannot_run(message) }
+    let options = testing_utils.TestOptions {
+        timeout_ns: std.num.min(request.timeout_seconds, 1_000_000_000) * 1_000_000_000
+        strictness
+        language: .Some(request.language.clone())
+    }
+    let summary = provide { Transform(request.codemod.clone(), request.language.clone()) } {
+        testing_utils.run_tests(.Cases(cases), [], options) catch { testing_utils.CannotRun { message } => fail cannot_run("Test execution error: ${message}") }
+    }
+    if summary.is_success() { return record([("success", text("true")), ("message", text("All ${summary.total} tests passed! 🎉"))]) }
+    let results: Vec<std.json.Value> = []
+    for one in summary.details {
+        results.push(record([
+            ("success", .Bool(one.error.is_none())), ("message", text(one.error ?? "${one.name} passed")), ("test_index", std.json.Value.from_u64(results.len()))
+        ]))
+    }
+    failure("${summary.failed} of ${summary.total} tests failed. ${summary.passed} tests passed.", move results)
+}
+
+priv fn cannot_run(why: str) -> Refusal { Refusal { code: INTERNAL, message: "Failed to run JSSG tests: ${why}" } }
+
+priv fn failure(message: str, move results: Vec<std.json.Value>) -> std.json.Value { record([("success", text("false")), ("message", text(message)), ("test_results", list(move results))]) }
+
+priv fn TestCase.texts(c: TestCase, name: str) -> testing_utils.TransformationTestCase needs { std.sys.Fs } fails { Refusal } {
+    let (input, expected) = match c {
+        .Texts { input, expected } => (input.clone(), expected.clone())
+        .Files { input, expected } => (contents(input, "input file")?, contents(expected, "expected output file")?)
+    }
+    testing_utils.TransformationTestCase { name: name.clone(), input_code: input, expected_output_code: expected }
+}
+
+priv fn contents(path: str, what: str) -> str needs { std.sys.Fs } fails { Refusal } {
+    layout.read_text(path) catch { layout.Unreadable { why } => fail cannot_run("Failed to read ${what} '${path}': ${why}") }
+}
+
+/// The transform in the file `script`, which may read files in the target, and
+/// has no other capability.
+priv layer Transform(script: str, language: str): testing_utils.Subject needs { sandbox.Library, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    fn run(file: testing_utils.ExecutionRequest) -> testing_utils.TransformationResult fails { testing_utils.NotRun } {
+        let transform = transforms.Transform {
+            script: script.clone(), language: language.clone(), capabilities: []
+            target: file.workspace_root.clone() ?? layout.directory_of(file.input_path) ?? "."
+        }
+        match transform.on_text(file.input_path, file.input_code).result {
+            .Err(why) => fail testing_utils.NotRun { message: why.message.clone() }
+            .Ok(done) => match done.made.text {
+                .Some(content) => .Changed { content: content.clone(), rename_to: done.made.rename_to.clone() }
+                .None => .Unchanged
+            }
+        }
+    }
+}

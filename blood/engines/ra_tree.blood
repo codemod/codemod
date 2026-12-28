@@ -1,0 +1,352 @@
+/// A Rust syntax tree as rust-analyzer has it, which
+/// `crates/engines/src/rust/tree.rs` writes. An element is a number: its place
+/// in the tree, where each comes before what is in it. White space is left
+/// out.
+namespace engines.ra
+
+/// rust-analyzer's name for an element, of those that anything asks about.
+@derive(Copy, Eq)
+pub enum Kind {
+    Const
+    Enum
+    Fn
+    Impl
+    Module
+    Static
+    Struct
+    Trait
+    TypeAlias
+    Union
+    Use
+    AssocItemList
+    ItemList
+    StmtList
+    ParamList
+    SelfParam
+    Param
+    RetType
+    LetStmt
+    LetElse
+    ExprStmt
+    ArgList
+    MatchArmList
+    MatchArm
+    MatchGuard
+    RecordExprFieldList
+    RecordExprField
+    RecordPatFieldList
+    RecordPatField
+    Name
+    NameRef
+    Path
+    PathSegment
+    TokenTree
+    MacroCall
+    Visibility
+    UseTree
+    Attr
+    CfgMeta
+    CfgAttrMeta
+    PathMeta
+    KeyValueMeta
+    TokenTreeMeta
+    UnsafeMeta
+    ArrayExpr
+    AwaitExpr
+    BinExpr
+    BlockExpr
+    CallExpr
+    CastExpr
+    ClosureExpr
+    FieldExpr
+    ForExpr
+    IfExpr
+    IndexExpr
+    LetExpr
+    Literal
+    LoopExpr
+    MacroExpr
+    MatchExpr
+    MethodCallExpr
+    ParenExpr
+    PathExpr
+    PrefixExpr
+    RecordExpr
+    RefExpr
+    ReturnExpr
+    TryExpr
+    TupleExpr
+    WhileExpr
+    OtherExpr
+    BoxPat
+    IdentPat
+    LiteralPat
+    OrPat
+    ParenPat
+    RangePat
+    RecordPat
+    RefPat
+    RestPat
+    SlicePat
+    TuplePat
+    TupleStructPat
+    WildcardPat
+    OtherPat
+    /// Any type that is written.
+    Type
+    Ident
+    SelfKeyword
+    MutKeyword
+    Comment
+    Dot
+    Star
+    /// `=`
+    Assign
+    /// `+=` and its like.
+    AssignOperator
+    /// Any other operator between two expressions.
+    Operator
+    Other
+}
+
+/// The kind that rust-analyzer calls this.
+pub fn Kind.named(name: str) -> Kind {
+    match name {
+        "CONST" => .Const
+        "ENUM" => .Enum
+        "FN" => .Fn
+        "IMPL" => .Impl
+        "MODULE" => .Module
+        "STATIC" => .Static
+        "STRUCT" => .Struct
+        "TRAIT" => .Trait
+        "TYPE_ALIAS" => .TypeAlias
+        "UNION" => .Union
+        "USE" => .Use
+        "ASSOC_ITEM_LIST" => .AssocItemList
+        "ITEM_LIST" => .ItemList
+        "STMT_LIST" => .StmtList
+        "PARAM_LIST" => .ParamList
+        "SELF_PARAM" => .SelfParam
+        "PARAM" => .Param
+        "RET_TYPE" => .RetType
+        "LET_STMT" => .LetStmt
+        "LET_ELSE" => .LetElse
+        "EXPR_STMT" => .ExprStmt
+        "ARG_LIST" => .ArgList
+        "MATCH_ARM_LIST" => .MatchArmList
+        "MATCH_ARM" => .MatchArm
+        "MATCH_GUARD" => .MatchGuard
+        "RECORD_EXPR_FIELD_LIST" => .RecordExprFieldList
+        "RECORD_EXPR_FIELD" => .RecordExprField
+        "RECORD_PAT_FIELD_LIST" => .RecordPatFieldList
+        "RECORD_PAT_FIELD" => .RecordPatField
+        "NAME" => .Name
+        "NAME_REF" => .NameRef
+        "PATH" => .Path
+        "PATH_SEGMENT" => .PathSegment
+        "TOKEN_TREE" => .TokenTree
+        "MACRO_CALL" => .MacroCall
+        "VISIBILITY" => .Visibility
+        "USE_TREE" => .UseTree
+        "ATTR" => .Attr
+        "CFG_META" => .CfgMeta
+        "CFG_ATTR_META" => .CfgAttrMeta
+        "PATH_META" => .PathMeta
+        "KEY_VALUE_META" => .KeyValueMeta
+        "TOKEN_TREE_META" => .TokenTreeMeta
+        "UNSAFE_META" => .UnsafeMeta
+        "ARRAY_EXPR" => .ArrayExpr
+        "AWAIT_EXPR" => .AwaitExpr
+        "BIN_EXPR" => .BinExpr
+        "BLOCK_EXPR" => .BlockExpr
+        "CALL_EXPR" => .CallExpr
+        "CAST_EXPR" => .CastExpr
+        "CLOSURE_EXPR" => .ClosureExpr
+        "FIELD_EXPR" => .FieldExpr
+        "FOR_EXPR" => .ForExpr
+        "IF_EXPR" => .IfExpr
+        "INDEX_EXPR" => .IndexExpr
+        "LET_EXPR" => .LetExpr
+        "LITERAL" => .Literal
+        "LOOP_EXPR" => .LoopExpr
+        "MACRO_EXPR" => .MacroExpr
+        "MATCH_EXPR" => .MatchExpr
+        "METHOD_CALL_EXPR" => .MethodCallExpr
+        "PAREN_EXPR" => .ParenExpr
+        "PATH_EXPR" => .PathExpr
+        "PREFIX_EXPR" => .PrefixExpr
+        "RECORD_EXPR" => .RecordExpr
+        "REF_EXPR" => .RefExpr
+        "RETURN_EXPR" => .ReturnExpr
+        "TRY_EXPR" => .TryExpr
+        "TUPLE_EXPR" => .TupleExpr
+        "WHILE_EXPR" => .WhileExpr
+        "BOX_PAT" => .BoxPat
+        "IDENT_PAT" => .IdentPat
+        "LITERAL_PAT" => .LiteralPat
+        "OR_PAT" => .OrPat
+        "PAREN_PAT" => .ParenPat
+        "RANGE_PAT" => .RangePat
+        "RECORD_PAT" => .RecordPat
+        "REF_PAT" => .RefPat
+        "REST_PAT" => .RestPat
+        "SLICE_PAT" => .SlicePat
+        "TUPLE_PAT" => .TuplePat
+        "TUPLE_STRUCT_PAT" => .TupleStructPat
+        "WILDCARD_PAT" => .WildcardPat
+        "CONST_BLOCK_PAT" | "DEREF_PAT" | "MACRO_PAT" | "NOT_NULL" | "PATH_PAT" => .OtherPat
+        "IDENT" => .Ident
+        "SELF_KW" => .SelfKeyword
+        "MUT_KW" => .MutKeyword
+        "COMMENT" => .Comment
+        "DOT" => .Dot
+        "STAR" => .Star
+        "EQ" => .Assign
+        "PLUSEQ" | "MINUSEQ" | "STAREQ" | "SLASHEQ" | "PERCENTEQ" | "AMPEQ" | "PIPEEQ" | "CARETEQ" | "SHLEQ" | "SHREQ" => .AssignOperator
+        "PIPE2" | "AMP2" | "EQ2" | "NEQ" | "LTEQ" | "GTEQ" | "L_ANGLE" | "R_ANGLE" => .Operator
+        "PLUS" | "MINUS" | "SLASH" | "PERCENT" | "SHL" | "SHR" | "CARET" | "PIPE" | "AMP" => .Operator
+        _ => if name.ends_with("_EXPR") { .OtherExpr } else if name.ends_with("_TYPE") && name != "RET_TYPE" { .Type } else { .Other }
+    }
+}
+
+pub fn Kind.is_expression(kind: Kind) -> bool {
+    match kind {
+        .PathExpr | .Literal | .MethodCallExpr | .CallExpr | .FieldExpr | .RefExpr | .MacroExpr | .BinExpr | .BlockExpr | .IfExpr | .MatchExpr => true
+        .ArrayExpr | .AwaitExpr | .CastExpr | .ClosureExpr | .ForExpr | .IndexExpr | .LetExpr | .LoopExpr | .ParenExpr | .PrefixExpr => true
+        .RecordExpr | .ReturnExpr | .TryExpr | .TupleExpr | .WhileExpr | .OtherExpr => true
+        _ => false
+    }
+}
+
+pub fn Kind.is_pattern(kind: Kind) -> bool {
+    match kind {
+        .IdentPat | .WildcardPat | .TupleStructPat | .TuplePat | .OtherPat | .RecordPat | .RefPat | .LiteralPat | .OrPat => true
+        .BoxPat | .ParenPat | .RangePat | .RestPat | .SlicePat => true
+        _ => false
+    }
+}
+
+@derive(Copy)
+pub struct Element {
+    pub kind: Kind
+    pub range: language_core.ByteRange
+    /// The number after the last element inside.
+    pub after: u32
+    /// See `Meaning`. 0 is nothing.
+    means: u32
+    /// Where rust-analyzer's name for the kind is in `Tree.kinds`.
+    kind_number: u32
+}
+
+/// A tree of a file, or of a part of one.
+pub struct Tree {
+    pub text: str
+    /// Where the text begins in its file. Ranges are those in the file.
+    pub start: u32
+    pub elements: Vec<Element>
+    priv kinds: Vec<str>
+}
+
+fn Words.tree(mut w: Words) -> Tree {
+    let text = w.text()
+    let start = w.next()
+    let kinds = w.list({ mut w => w.text() })
+    let known: Vec<Kind> = [Kind.named(name) for name in kinds]
+    let count = w.next().to_u64()
+    let elements: Vec<Element> = Vec.with_capacity(count)
+    for _ in 0..count {
+        let kind_number = w.next()
+        elements.push(Element { kind: known[kind_number], kind_number, range: w.range(), after: w.next(), means: w.next() })
+    }
+    Tree { text, start, elements, kinds }
+}
+
+pub fn Tree.kind(t: Tree, at: u32) -> Kind { t.elements[at].kind }
+
+/// rust-analyzer's name for the kind of an element.
+pub fn Tree.kind_name(t: Tree, at: u32) -> str { t.kinds[t.elements[at].kind_number].clone() }
+
+pub fn Tree.range(t: Tree, at: u32) -> language_core.ByteRange { t.elements[at].range }
+
+pub fn Tree.is_empty(t: Tree) -> bool { t.elements.is_empty() }
+
+/// What is written in a range.
+pub fn Tree.slice(t: Tree, range: language_core.ByteRange) -> view str from { t } {
+    t.text[(range.start - t.start).to_u64()..(range.end - t.start).to_u64()]
+}
+
+/// What an element is written as.
+pub fn Tree.written(t: Tree, at: u32) -> view str from { t } { t.slice(t.range(at)) }
+
+/// The first element right below one that is of such a kind.
+pub fn Tree.first(t: Tree, at: u32, is_wanted: (Kind) -> bool) -> Option<u32> {
+    let child = at + 1
+    while child < t.elements[at].after {
+        if is_wanted(t.elements[child].kind) { return .Some(child) }
+        child = t.elements[child].after
+    }
+    .None
+}
+
+pub fn Tree.child(t: Tree, at: u32, kind: Kind) -> Option<u32> {
+    let child = at + 1
+    let after = t.elements[at].after
+    while child < after {
+        let element = t.elements[child]
+        if element.kind == kind { return .Some(child) }
+        child = element.after
+    }
+    .None
+}
+
+/// All of them.
+pub fn Tree.children(t: Tree, at: u32, is_wanted: (Kind) -> bool) -> Vec<u32> {
+    let found: Vec<u32> = []
+    let child = at + 1
+    while child < t.elements[at].after {
+        if is_wanted(t.elements[child].kind) { found.push(child) }
+        child = t.elements[child].after
+    }
+    found
+}
+
+pub fn Tree.expression(t: Tree, at: u32) -> Option<u32> { t.first(at, { kind => kind.is_expression() }) }
+
+pub fn Tree.expressions(t: Tree, at: u32) -> Vec<u32> { t.children(at, { kind => kind.is_expression() }) }
+
+pub fn Tree.pattern(t: Tree, at: u32) -> Option<u32> { t.first(at, { kind => kind.is_pattern() }) }
+
+pub fn Tree.patterns(t: Tree, at: u32) -> Vec<u32> { t.children(at, { kind => kind.is_pattern() }) }
+
+pub fn Tree.type_in(t: Tree, at: u32) -> Option<u32> { t.child(at, .Type) }
+
+/// The name that an item or pattern declares.
+pub fn Tree.name(t: Tree, at: u32) -> Option<u32> { t.child(at, .Name) }
+
+/// The text of a name.
+pub fn Tree.name_text(t: Tree, name: u32) -> view str from { t } { t.written(name + 1) }
+
+/// The name at the end of a path.
+pub fn Tree.last_name(t: Tree, path: u32) -> Option<u32> { t.child(t.child(path, .PathSegment) ?? return .None, .NameRef) }
+
+/// What is written inside `#[...]`.
+pub fn Tree.meta(t: Tree, attribute: u32) -> Option<u32> { t.first(attribute, { kind => is_meta(kind) }) }
+
+/// The name of an attribute, when it is a plain one: `cfg` in `#[cfg(test)]`.
+pub fn Tree.attribute_name(t: Tree, attribute: u32) -> Option<str> {
+    let meta = t.meta(attribute) ?? return .None
+    match t.kind(meta) {
+        .CfgMeta => return .Some("cfg")
+        .CfgAttrMeta => return .Some("cfg_attr")
+        .UnsafeMeta => { meta = t.meta(meta) ?? return .None }
+        _ => ()
+    }
+    let path = t.child(meta, .Path) ?? return .None
+    if t.child(path, .Path).is_some() { return .None }
+    let at = t.child(path, .PathSegment) ?? return .None
+    while t.elements[at].after > at + 1 { at += 1 }
+    .Some(t.written(at).to_owned())
+}
+
+priv fn is_meta(kind: Kind) -> bool { kind is .CfgMeta | .CfgAttrMeta | .PathMeta | .KeyValueMeta | .TokenTreeMeta | .UnsafeMeta }

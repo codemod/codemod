@@ -1,0 +1,161 @@
+namespace running
+
+/// Installs skills into coding agents, for `install-skill` steps. The task that
+/// has the keyboard does it: it may ask for the agent and the scope.
+pub service Installer {
+    /// What the installation printed. `is_quiet` when nothing may be printed.
+    fn install(request: core.InstallSkillRequest, is_quiet: bool) -> str fails { core.NotInstalled };
+}
+
+/// What is asked of the keyboard, and of the task that has it.
+enum Asked {
+    Confirm(str)
+    Select { question: str, options: Vec<str> }
+    Secret(str)
+    Install(core.InstallSkillRequest)
+}
+
+enum Told { Yes(bool), Text(str), Nothing(console.NoAnswer), NotInstalled(str) }
+
+struct Posted { id: u64, asked: Asked }
+
+/// Where the steps of a run, which are tasks of their own, leave questions for
+/// the task that has the keyboard.
+shareable service Desk {
+    /// The next question; none when there is none after a while.
+    fn next() -> Option<Posted>;
+    /// The next question if there is one already.
+    fn waiting() -> Option<Posted>;
+    fn answer(id: u64, told: Told);
+    /// Whether somebody still waits for the answer.
+    fn is_wanted(id: u64) -> bool;
+    /// The run is over: nothing more is asked.
+    fn close();
+    fn is_closed() -> bool;
+}
+
+/// How long the desk waits for a question before it looks at signals.
+priv const TURN: u64 = 100_000_000
+
+priv struct Kept {
+    next: u64 = 0
+    /// The questions somebody waits for the answers of.
+    wanted: Set<u64> = Set.new()
+    told: Map<u64, Told> = Map.new()
+}
+
+layer Desk.Live: Desk, Keyboard, workflow.Skills needs { std.sys.Clock } {
+    let posted: std.sync.Channel<Posted> = std.sync.Channel.unbounded<Posted>()
+    defer drop_posted(move posted)
+    let kept: Shared<Mutex<Kept>> = Shared.new_mutex(Kept {})
+
+    fn next() -> Option<Posted> { posted.recv_timeout(TURN).ok() }
+    fn waiting() -> Option<Posted> { posted.try_recv().ok() }
+    fn answer(id: u64, told: Told) { kept.with_mutex({ mut k => { k.told.insert(id, told.clone()) } }) }
+    fn is_wanted(id: u64) -> bool { kept.with_mutex({ k => k.wanted.contains(id) }) }
+    fn close() { posted.close() }
+    fn is_closed() -> bool { posted.is_closed() }
+
+    fn confirm(question: str) -> bool fails { console.NoAnswer } {
+        match put(posted, kept, .Confirm(question.clone())) { .Yes(yes) => yes, .Nothing(why) => fail why, .Text(_) | .NotInstalled(_) => false }
+    }
+    fn select(question: str, options: Vec<str>) -> str fails { console.NoAnswer } {
+        text_of(put(posted, kept, .Select { question: question.clone(), options: options.clone() }))?
+    }
+    fn secret(message: str) -> str fails { console.NoAnswer } { text_of(put(posted, kept, .Secret(message.clone())))? }
+
+    fn install(request: core.InstallSkillRequest) -> str fails { core.NotInstalled } {
+        match put(posted, kept, .Install(request.clone())) {
+            .Text(output) => output.clone()
+            .NotInstalled(message) => fail core.NotInstalled { message: message.clone() }
+            .Nothing(why) => fail core.NotInstalled { message: "the run is over" }
+            .Yes(_) => ""
+        }
+    }
+}
+
+priv fn drop_posted(move posted: std.sync.Channel<Posted>) { let _ = std.sync.Channel.into_vec(move posted) }
+
+priv fn text_of(told: Told) -> str fails { console.NoAnswer } {
+    match told { .Text(text) => text.clone(), .Nothing(why) => fail why.clone(), .Yes(_) | .NotInstalled(_) => "" }
+}
+
+/// How often a step looks for its answer.
+priv const LOOK_EVERY: i64 = 20
+
+priv fn put(posted: std.sync.Channel<Posted>, kept: Shared<Mutex<Kept>>, asked: Asked) -> Told needs { std.sys.Clock } {
+    let id = kept.with_mutex({ mut k => {
+        k.next += 1
+        k.wanted.insert(k.next)
+        k.next
+    } })
+    if posted.send(Posted { id, asked: asked.clone() }).is_err() { return .Nothing(.Closed) }
+    loop {
+        let told = kept.with_mutex({ mut k => k.told.remove(id) })
+        if told is .Some(answer) { return answer.clone() }
+        // Whoever has the keyboard gives it up then, and says so.
+        if std.tasks.scope_cancelled() { kept.with_mutex({ mut k => { k.wanted.remove(id) } }) }
+        std.sys.Clock.sleep(std.time.millis(LOOK_EVERY))
+    }
+}
+
+/// Pauses the run when the process is asked to stop: Ctrl-C, or being
+/// terminated or hung up on (a supervisor, a closed terminal). It then ends as
+/// paused and can be resumed, instead of being left marked as running.
+service Interrupts {
+    /// Look whether that has happened.
+    fn look();
+}
+
+layer Interrupts.Pause: Interrupts needs { workflow.Stop, std.sys.Signals } {
+    let watcher: Option<std.sys.SignalWatcher> = watch()
+    defer unwatch(move watcher)
+
+    fn look() {
+        if watcher is .Some(open) { if (std.sys.Signals.try_recv(open) ?? .None).is_some() { workflow.Stop.stop(.Pause) } }
+    }
+}
+
+priv fn watch() -> Option<std.sys.SignalWatcher> needs { std.sys.Signals } { (try std.sys.Signals.open([.Int, .Term, .Hup])).ok() }
+
+priv fn unwatch(move watcher: Option<std.sys.SignalWatcher>) needs { std.sys.Signals } {
+    if move watcher is .Some(open) { let _ = try std.sys.Signals.close(move open) }
+}
+
+/// Goes on for as long as the step that asked waits.
+layer WhileWanted(id: u64): console.Typing needs { Desk, Interrupts, std.sys.Poll } {
+    fn wait() -> bool {
+        while Desk.is_wanted(id) {
+            if console.typed_within(TURN) { return true }
+            Interrupts.look()
+        }
+        false
+    }
+}
+
+/// Answer the run's questions until it is over.
+fn attend(is_quiet: bool) needs { Desk, Installer, Interrupts, std.sys.Stdio, std.sys.Tty, std.sys.Env, std.sys.Poll } {
+    while !Desk.is_closed() {
+        Interrupts.look()
+        if Desk.next() is .Some(posted) {
+            let id = posted.id
+            if !Desk.is_wanted(id) { Desk.answer(id, .Nothing(.Closed)) } else if posted.asked is .Install(request) {
+                let told: Told = match (try Installer.install(request, is_quiet)) { .Ok(output) => .Text(output), .Err(why) => .NotInstalled(why.message.clone()) }
+                Desk.answer(id, told)
+            } else {
+                provide { WhileWanted(id) } { provide { console.Prompts.Live } { Desk.answer(id, ask(posted.asked)) } }
+            }
+        }
+    }
+}
+
+priv fn ask(asked: Asked) -> Told needs { console.Prompts } {
+    try {
+        match asked {
+            .Confirm(message) => .Yes(console.Prompts.confirm(console.YesNo { message: message.clone() })?)
+            .Select { question, options } => .Text(options[console.Prompts.select(console.Choice { message: question.clone(), options: options.clone() })?].clone())
+            .Secret(message) => .Text(console.Prompts.secret(message)?)
+            .Install(_) => .Nothing(.Closed)
+        }
+    } catch { why => .Nothing(why) }
+}

@@ -1,0 +1,178 @@
+/// The ways to write the path of a module in an import.
+namespace semantic_js
+
+/// What other packages can import a file as: names that its package makes
+/// public and that lead to it.
+fn Workspace.public_specifiers(w: Workspace, file: str) -> Vec<str> needs { engines.JavaScript, std.sys.Fs } {
+    let package = w.package_of(file) ?? return []
+    let name = package.name.clone() ?? return []
+    let forms = forms_of(file)
+    let found = [specifier.clone() for specifier in package.specifiers_for(name, forms) if w.resolve_from(file, specifier) == .Some(file.clone())]
+    // An entry in the package.json is public also when the name leads nowhere,
+    // because nothing is installed.
+    if package.exports.is_none() && package.entries.any({ entry => forms.contains(plain_path(layout.join(package.directory, entry))) }) { found.push(name) }
+    found.sort()
+    found.dedup()
+    found
+}
+
+priv struct Candidate { specifier: str, is_alias: bool }
+
+/// A specifier for `target` in an import of `from`: of the relative path and
+/// the aliases of every tsconfig.json up to the root, those that do lead
+/// there, and of these the one most like `options` want, then the shortest.
+fn Workspace.specifier_for(w: Workspace, from: str, target: str, options: language_core.SpecifierOptions) -> Option<str> needs { engines.JavaScript, std.sys.Fs } {
+    let home = layout.directory_of(from) ?? return .None
+    let forms = forms_of(target)
+    let candidates = [Candidate { specifier: relative_specifier(home, form), is_alias: false } for form in forms]
+    w.add_aliases(home, forms, mut candidates)
+    // Other packages are reached by what they make public.
+    if w.package_of(target) is .Some(package) && package.name is .Some(name) {
+        let is_own = if w.package_of(from) is .Some(own) { own.directory == package.directory } else { false }
+        if !is_own { candidates = [Candidate { specifier: specifier.clone(), is_alias: true } for specifier in package.specifiers_for(name, forms)] }
+    }
+    let best: Option<Candidate> = .None
+    let tried: Set<str> = Set.new()
+    for candidate in candidates {
+        if !tried.insert(candidate.specifier.clone()) || w.resolve(home, candidate.specifier) != .Some(target.clone()) { continue }
+        let is_better = if best is .Some(other) { compare_candidates(candidate, other, options) is .Less } else { true }
+        if is_better { best = .Some(candidate.clone()) }
+    }
+    if best is .Some(found) { .Some(found.specifier.clone()) } else { .None }
+}
+
+priv fn Workspace.add_aliases(w: Workspace, home: str, forms: Vec<str>, mut candidates: Vec<Candidate>) needs { engines.JavaScript } {
+    let directory = home.clone()
+    loop {
+        if engines.JavaScript.alias_paths(w.resolvers.nearest, layout.join(directory, "tsconfig.json")) is .Some(aliases) {
+            for (key, targets) in aliases.paths {
+                for target in targets {
+                    for specifier in matches_of(key, plain_path(layout.join(aliases.base, target)), forms) { candidates.push(Candidate { specifier: specifier.clone(), is_alias: true }) }
+                }
+            }
+        }
+        if directory == w.root { return }
+        directory = layout.directory_of(directory) ?? return
+        if !w.contains(directory) { return }
+    }
+}
+
+/// `key` with what `*` stands for when `pattern` is one of the forms. Without
+/// a `*` in both, the key itself: whether it leads there is seen by resolving.
+priv fn matches_of(key: str, pattern: str, forms: Vec<str>) -> Vec<str> {
+    let in_key = split_at(key, "*")
+    let in_pattern = split_at(pattern, "*")
+    if in_key is .None && in_pattern is .None { return [key.clone()] }
+    let (before, after) = in_key ?? return []
+    let (head, tail) = in_pattern ?? return []
+    let found: Vec<str> = []
+    for form in forms {
+        if form.len() < head.len() + tail.len() || !form.starts_with(head) || !form.ends_with(tail) { continue }
+        found.push("${before}${form[head.len()..form.len() - tail.len()]}${after}")
+    }
+    found
+}
+
+priv fn compare_candidates(a: Candidate, b: Candidate, options: language_core.SpecifierOptions) -> std.Ordering {
+    let style = rank_style(a, options).cmp(rank_style(b, options))
+    if !(style is .Equal) { return style }
+    let like = options.like.clone() ?? ""
+    let ending = rank_ending(a, like).cmp(rank_ending(b, like))
+    if !(ending is .Equal) { return ending }
+    let common = common_start(b.specifier, like).cmp(common_start(a.specifier, like))
+    if !(common is .Equal) { return common }
+    let length = a.specifier.len().cmp(b.specifier.len())
+    if length is .Equal { a.specifier.cmp(b.specifier) } else { length }
+}
+
+priv fn rank_style(candidate: Candidate, options: language_core.SpecifierOptions) -> u32 {
+    let wants_alias = candidate.is_alias
+    if options.like is .Some(like) { wants_alias = !like.starts_with(".") } else if options.prefer is .Some(style) { wants_alias = style == .Alias }
+    if wants_alias == candidate.is_alias { 0 } else { 1 }
+}
+
+priv fn rank_ending(candidate: Candidate, like: str) -> u32 { if stem_of(candidate.specifier).is_some() == stem_of(like).is_some() { 0 } else { 1 } }
+
+/// How many characters two texts start with alike.
+priv fn common_start(a: str, b: str) -> u64 {
+    let count: u64 = 0
+    for at in 0..std.num.min(a.len(), b.len()) {
+        let is_inside = a.byte(at) & 0xc0 == 0x80
+        // A character that only starts alike does not count.
+        if a.byte(at) != b.byte(at) { return if is_inside { count - 1 } else { count } }
+        if !is_inside { count += 1 }
+    }
+    count
+}
+
+/// The names of a package that could mean one of `forms`: its bare name, and
+/// each path in its `exports`.
+priv fn Package.specifiers_for(package: Package, name: str, forms: Vec<str>) -> Vec<str> {
+    let found: Vec<str> = [name.clone()]
+    let exports = package.exports.clone() ?? return found
+    let .Object { keys, values } = exports else { return found }
+    let has_paths = false
+    for i in 0..keys.len() { if keys[i].starts_with(".") { has_paths = true } }
+    // Conditions alone (`{ "import": … }`) are for the package itself.
+    if !has_paths {
+        package.add_specifiers(name, "", exports, forms, mut found)
+        return found
+    }
+    for i in 0..keys.len() { if keys[i].starts_with(".") { package.add_specifiers(name, keys[i][1..].clone(), values[i], forms, mut found) } }
+    found
+}
+
+priv fn Package.add_specifiers(package: Package, name: str, subpath: str, exported: std.json.Value, forms: Vec<str>, mut found: Vec<str>) {
+    let targets: Vec<str> = []
+    add_all_texts(exported, mut targets)
+    for target in targets { found.append_move(matches_of("${name}${subpath}", plain_path(layout.join(package.directory, target)), forms)) }
+}
+
+/// The ways to name a file: as it is, without extension, as the JavaScript
+/// that TypeScript becomes, and by its directory for an index file.
+priv fn forms_of(file: str) -> Vec<str> {
+    let forms: Vec<str> = [file.clone()]
+    let stem = stem_of(file) ?? return forms
+    forms.push(stem.clone())
+    if !file.ends_with(".d.ts") {
+        for (source, output) in [(".tsx", ".js"), (".ts", ".js"), (".mts", ".mjs"), (".cts", ".cjs")] {
+            if file.ends_with(source) {
+                forms.push("${stem}${output}")
+                break
+            }
+        }
+    }
+    if stem.ends_with("/index") { forms.push(stem[..stem.len() - 6].clone()) }
+    forms
+}
+
+priv const MODULE_EXTENSIONS: [str; 10] = [".d.ts", ".tsx", ".ts", ".mts", ".cts", ".jsx", ".js", ".mjs", ".cjs", ".json"]
+
+/// A path without the extension of a module, if it has one.
+priv fn stem_of(path: str) -> Option<str> {
+    for extension in MODULE_EXTENSIONS { if path.ends_with(extension) { return .Some(path[..path.len() - extension.len()].clone()) } }
+    .None
+}
+
+/// A path without `.` and `..`, by the text alone: patterns are not on the
+/// disk.
+priv fn plain_path(path: str) -> str {
+    let parts: Vec<str> = []
+    for part in std.text.split(path, "/") {
+        if part == ".." { let _ = parts.try_pop() } else if !part.is_empty() && part != "." { parts.push(part.clone()) }
+    }
+    "${if path.starts_with("/") { "/" } else { "" }}${std.text.join(parts, "/")}"
+}
+
+/// `./x` or `../x`.
+priv fn relative_specifier(home: str, target: str) -> str {
+    let from = layout.parts_of(home)
+    let to = layout.parts_of(target)
+    let shared: u64 = 0
+    while shared < from.len() && shared < to.len() && from[shared] == to[shared] { shared += 1 }
+    let parts: Vec<str> = [".." for _ in shared..from.len()]
+    parts.append_cloned(to.slice(shared, to.len()))
+    if parts.is_empty() { return "." }
+    let path = std.text.join(parts, "/")
+    if path.starts_with("..") { path } else { "./${path}" }
+}

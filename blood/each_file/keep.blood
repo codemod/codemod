@@ -1,0 +1,131 @@
+/// What of a batch's changes is kept: all of a callback's, or nothing.
+namespace each_file
+
+/// Several files in flight: no transform may change others.
+pub const CONCURRENT: str = "jssgTransform() changes other files, which a 1.x transform run with jssgFile from codemod/compat may do only one file at a time: remove `concurrency` from the step's selector"
+const NOT_SUPPORTED: str = "jssgTransform() changed other files, which only a 1.x transform run with jssgFile from codemod/compat may do, one file at a time: remove `concurrency` from the step's selector"
+const UNSETTLED: str = "a jssgTransform() call was still running when the transform finished; await it"
+const KEPT_WAITING: str = "other files' transforms kept waiting for the files this one changes with jssgTransform; run the step again"
+const NO_CREATED: str = "a callback in the batch failed; no files.create() changes were kept"
+const BATCH_COMMIT: str = "a callback in the batch failed; with `concurrency`, the batch's commitChanges() calls are kept together or not at all, so none were kept"
+
+/// How many times a file's transform may give way to others.
+const ATTEMPTS: u64 = 50
+
+/// What an isolate did besides returning.
+pub struct Effects {
+    /// Reported with `failStep`.
+    pub failure: Option<str> = .None
+    pub transformed: Vec<Transformed> = []
+    pub committed: Vec<target.Committed> = []
+}
+
+/// A file that `jssgTransform` changed.
+pub struct Transformed {
+    pub path: str
+    /// The absolute path it was renamed to.
+    pub rename_to: Option<str> = .None
+}
+
+/// The callback's own file, taken from the unwritten files for a 1.x
+/// transform.
+pub struct Own {
+    pub taken: staging.Taken
+    /// Drop what the transform changed (a step's `dry_run`, a shard filter).
+    pub discard: bool
+}
+
+/// End the transaction that `me` ran a batch in: what became of each file, or
+/// `None` when the batch gave way to another file's transform and has to run
+/// again. `attempts` is how often it ran already. `returned` is the JSON of
+/// `__runBatch`, or why there is none.
+pub fn settle(me: u64, batch: Batch, attempts: u64, returned: Result<str, str>, effects: Effects, own: Option<Own>) -> Option<Vec<Result<Outcome, str>>>
+    needs { Step, staging.Staging, std.sys.Fs } {
+    if staging.Staging.aborted(me) {
+        // What it did is incomplete, so it goes, and is done again once the
+        // other transform is through.
+        staging.Staging.give_way(me)
+        return if attempts + 1 < ATTEMPTS { .None } else { .Some(failed(batch, KEPT_WAITING)) }
+    }
+    let outcomes = match returned {
+        .Err(error) => failed(batch, error)
+        .Ok(json) => read_outcomes(json, effects.failure) catch { bad => failed(batch, bad.message) }
+    }
+    if outcomes.len() == 1 { keep_one(me, mut outcomes, own, effects.transformed) } else { keep_batch(me, mut outcomes, !effects.transformed.is_empty()) }
+    attach_commits(mut outcomes, effects.committed, batch.indices[0])
+    .Some(outcomes)
+}
+
+priv fn failed(batch: Batch, error: str) -> Vec<Result<Outcome, str>> { [.Err(error.clone()) for _ in batch.indices] }
+
+/// End the transaction of one callback, and keep what a 1.x transform did to
+/// its file and to others.
+priv fn keep_one(me: u64, mut outcomes: Vec<Result<Outcome, str>>, own: Option<Own>, transformed: Vec<Transformed>) needs { Step, staging.Staging, std.sys.Fs } {
+    let keep = false
+    if outcomes[0].clone() is .Ok(outcome) {
+        let discard = if own is .Some(file) { file.discard } else { false }
+        let renames: Map<str, str> = Map.new()
+        let refused: Option<str> = .None
+        if own is .Some(file) {
+            if !discard { refused = keep_transformed(mut outcome, file, transformed, mut renames) }
+            staging.Staging.give_back(file.taken)
+        } else if !transformed.is_empty() { refused = .Some(NOT_SUPPORTED) }
+        // A transform that still runs would change files after they are given
+        // back.
+        if refused.is_none() && !discard && staging.Staging.unsettled(me) { refused = .Some(UNSETTLED) }
+        keep = refused.is_none() && !discard
+        // Its renames count only when its changes do.
+        if keep { Step.rename(renames) }
+        outcomes[0] = if refused is .Some(why) { .Err(why.clone()) } else { .Ok(outcome) }
+    }
+    staging.Staging.finish(me, keep)
+}
+
+/// Put what a 1.x transform did to its file into the unwritten files, from
+/// where it is committed, and add the renames that it and its `jssgTransform`
+/// calls made. Otherwise, why it cannot be kept.
+priv fn keep_transformed(mut outcome: Outcome, file: Own, transformed: Vec<Transformed>, mut renames: Map<str, str>) -> Option<str>
+    needs { Step, staging.Staging, std.sys.Fs } {
+    for effect in std.mem.replace(mut outcome.effects, []) {
+        match effect {
+            .Write { text } => if !staging.Staging.set(file.taken, text) { return .Some(UNSETTLED) }
+            .Rename { to } => {
+                let inside = target.normalize(to) ?? return .Some("cannot rename to '${to}': the path must be relative and stay inside the target")
+                let _ = renames.insert(file.taken.path.clone(), target.under(Step.target(), inside))
+            }
+            .Delete => return .Some("a jssg transform cannot delete its file")
+        }
+    }
+    for change in transformed {
+        if change.rename_to is .Some(to) { let _ = renames.insert((try layout.canonical(change.path)).ok() ?? change.path.clone(), to.clone()) }
+    }
+    .None
+}
+
+/// End the transaction of several callbacks: together or not at all.
+priv fn keep_batch(me: u64, mut outcomes: Vec<Result<Outcome, str>>, transformed: bool) needs { staging.Staging } {
+    let error: Option<str> = if transformed || staging.Staging.unsettled(me) { .Some(NOT_SUPPORTED) } else if staging.Staging.created_files(me) && any_failed(outcomes) { .Some(NO_CREATED) } else { .None }
+    if error is .Some(why) { fail_the_others(mut outcomes, why) }
+    staging.Staging.finish(me, error.is_none())
+}
+
+priv fn any_failed(outcomes: Vec<Result<Outcome, str>>) -> bool { outcomes.any({ one => one.is_err() }) }
+
+priv fn fail_the_others(mut outcomes: Vec<Result<Outcome, str>>, error: str) {
+    for i in 0..outcomes.len() { if outcomes[i].is_ok() { outcomes[i] = .Err(error.clone()) } }
+}
+
+/// Give a batch's callbacks what they committed. Several cannot be told apart,
+/// so they share it, and one that failed keeps it from the others.
+priv fn attach_commits(mut outcomes: Vec<Result<Outcome, str>>, committed: Vec<target.Committed>, batch: u64) {
+    if committed.is_empty() { return }
+    let alone = outcomes.len() == 1
+    if !alone && any_failed(outcomes) { return fail_the_others(mut outcomes, BATCH_COMMIT) }
+    for i in 0..outcomes.len() {
+        if outcomes[i].clone() is .Ok(outcome) {
+            if !alone { outcome.batch = .Some(batch) }
+            if i == 0 { outcome.committed = committed.clone() }
+            outcomes[i] = .Ok(outcome)
+        }
+    }
+}

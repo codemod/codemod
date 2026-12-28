@@ -1,0 +1,42 @@
+/// Values that nobody can guess, from the system's random source.
+namespace auth
+
+priv fn random_bytes(n: u64) -> Vec<u8> needs { std.sys.Random } fails { Error } {
+    let bytes = std.sys.Random.bytes(n) catch { std.os.Errno { code } => fail because("The system has no random numbers", wire.io_text(std.sys.io_of(code, "").kind)) }
+    if bytes.len() != n { fail plain("The system has no random numbers") }
+    bytes
+}
+
+priv const LETTERS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+/// `n` letters and digits, all equally likely.
+priv fn random_letters(n: u64) -> str needs { std.sys.Random } fails { Error } {
+    let out = ""
+    while out.len() < n {
+        for byte in random_bytes(n)? {
+            // 248 is the last multiple of the 62 letters in a byte.
+            if byte < 248 && out.len() < n {
+                let at = (byte % 62).to_u64()
+                out.push(LETTERS[at..at + 1])
+            }
+        }
+    }
+    out
+}
+
+pub fn random_uuid() -> str needs { std.sys.Random } fails { Error } {
+    let id = std.Uuid.v4() catch { std.os.Errno { code } => fail because("The system has no random numbers", wire.io_text(std.sys.io_of(code, "").kind)) }
+    id.text()
+}
+
+/// The secret of one sign-in, and what the registry is told of it first (PKCE,
+/// RFC 7636, with S256).
+priv struct Pkce { verifier: str, challenge: str }
+
+priv fn new_pkce() -> Pkce needs { std.sys.Random } fails { Error } { pkce_of(random_bytes(32)?) }
+
+priv fn pkce_of(secret: Vec<u8>) -> Pkce {
+    let verifier = std.enc.base64_str(secret, .UrlNoPad)
+    let challenge = std.enc.base64_str(std.crypto.sha256(verifier), .UrlNoPad)
+    Pkce { verifier, challenge }
+}

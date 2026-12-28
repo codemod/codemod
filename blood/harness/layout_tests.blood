@@ -1,0 +1,47 @@
+namespace harness
+
+test "a skill is named after its package without the scope" {
+    assert skill_name("@codemod/jest-to-vitest") == "jest-to-vitest"
+    assert skill_name("jest-to-vitest") == "jest-to-vitest"
+    assert authored_skill_hint("@codemod/example") == "./agents/skill/example/SKILL.md"
+}
+
+test "a package's skill is the one with its name, or the only one" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let expected = authored_skill_dir(box.root, "@codemod/example")
+        put_file("${expected}/SKILL.md", "# Skill\n")?
+        assert find_authored_skill(box.root, .Some("@codemod/example")) == .Some(expected.clone())
+        assert find_authored_skill(box.root, .None) == .Some(expected)
+        put_file("${box.root}/agents/skill/second/SKILL.md", "# Second\n")?
+        assert find_authored_skill(box.root, .None) == .None
+    }
+}
+
+test "a manifest names a skill file or its directory, inside the package" {
+    assert configured_skill_file("/p", "./custom/SKILL.md") == .Some("/p/custom/SKILL.md")
+    assert configured_skill_file("/p", "./custom") == .Some("/p/custom/SKILL.md")
+    assert configured_skill_file("/p", "../custom/SKILL.md") == .None
+}
+
+test "the home directory of an environment comes first" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.empty()) } {
+        let env = Map.new<str, str>()
+        env.insert("HOME", "/tmp/custom-home")
+        assert layout.home_dir(.Some(env)) == .Some("/tmp/custom-home")
+    }
+}
+
+test "a file is found in a directory or above it" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        std.sys.Fs.make_dir_all("${box.root}/.git")?
+        std.sys.Fs.make_dir_all("${box.root}/a/b/c/d")?
+        put_file("${box.root}/a/package.json", "{}")?
+        for start in ["", "/a", "/a/b/c/d"] { assert find_above("${box.root}${start}", ".git") == .Some("${box.root}/.git") }
+        assert find_above("${box.root}/a", "package.json") == .Some("${box.root}/a/package.json")
+        assert find_above(box.root, ".nonexistent_file") == .None
+    }
+}

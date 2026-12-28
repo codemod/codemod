@@ -1,0 +1,134 @@
+/// Keeping known credentials out of what a run records and reports.
+///
+/// A run knows some of the secrets it handles: parameters the workflow marks
+/// secret (`@secret` in `workflow.ts`, `secret: true` in workflow.yaml), the
+/// values of environment variables whose names say they hold one
+/// (`GITHUB_TOKEN`, `*_API_KEY`, ...), header values an `http()` step reads
+/// from the environment, and an `agent()` step's `apiKey`. The run's
+/// `Secrets` hold them, and everything the run writes down or reports goes
+/// through them first: run and step records (`Secrets.Store`), events (and so
+/// the journal, `--format jsonl` and the TUI), and the questions it asks.
+/// Each value is replaced by a marker naming where it came from,
+/// `[redacted:param.token]`, `[redacted:env.GITHUB_TOKEN]`, never by anything
+/// derived from the value.
+///
+/// The workflow itself still gets the real values. A resumed run gets them
+/// back too: markers for a parameter or an environment variable are filled in
+/// again from what the resumed run was given (the parameter passed again, the
+/// variable set again) in the step history the body replays, so finished
+/// steps still match and are not run again. A run that cannot fill one in
+/// refuses to resume and says what it needs.
+///
+/// This is not a secret scanner. Only values the run knows are replaced: a
+/// credential in a parameter that is not marked secret, in a file, or printed
+/// by a command in another form (encoded, split, quoted) is not detected.
+/// Values shorter than `MIN_SECRET_LEN` (environment variables read for their
+/// name: `MIN_ENV_SECRET_LEN`; values a resume cannot get back, see
+/// `is_restorable`: `MIN_UNKEPT_LEN`) are not searched for in text, where
+/// they would match too much; a secret parameter's own value is replaced
+/// whatever its length.
+///
+/// A value on several lines (a private key) is also searched for a line at a
+/// time, each line of at least `MIN_FRAGMENT_LEN` bytes standing for that
+/// part of it (`[redacted:param.key#2]`): output is reported a line at a
+/// time, and cut. Shorter lines of it are not searched for.
+namespace redact
+
+/// The shortest secret value searched for in text.
+pub const MIN_SECRET_LEN: u64 = 4
+/// The shortest value of a credential-like environment variable searched for
+/// in text: shorter ones are flags and ids rather than credentials.
+pub const MIN_ENV_SECRET_LEN: u64 = 8
+/// The shortest value a resume cannot get back (`agent.apiKey`,
+/// `http.header`, `http.set-cookie`) searched for in text. Replaced in a
+/// later step's key, such a value keeps that step from being matched on
+/// resume, so a short one (`test`) would make ordinary commands (`npm test`)
+/// unresumable.
+pub const MIN_UNKEPT_LEN: u64 = 8
+/// The shortest line of a value on several lines searched for on its own.
+pub const MIN_FRAGMENT_LEN: u64 = 8
+
+/// What starts a marker, or the escaped literal text (see
+/// `state.Redactions`).
+const OPEN_WORD: str = "[redacted"
+const MARKER_OPEN: str = "[redacted:"
+/// The literal text `[redacted` in the stored form.
+const LITERAL_OPEN: str = "[redacted!"
+
+/// What replaces a secret from `source` (`param.token`, `env.NPM_TOKEN`).
+pub fn marker(source: str) -> str { "${MARKER_OPEN}${source}]" }
+
+/// Whether `source` can be a marker's source.
+fn is_source(source: str) -> bool {
+    for i in 0..source.len() {
+        let c = source.byte(i)
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !plain && c != '.' && c != '_' && c != '-' && c != '#' { return false }
+    }
+    !source.is_empty()
+}
+
+/// The source a line of a value on several lines comes from: `param.key` for
+/// `param.key#2`.
+pub fn base_source(source: str) -> str { source.split("#")[0].clone() }
+
+/// Whether a marker's value comes back on resume: a parameter (given again)
+/// or an environment variable (set again). Others (`agent.apiKey`,
+/// `http.header`, `http.set-cookie`) are left as they are, also in step keys,
+/// which leave those values out in the first place.
+pub fn is_restorable(source: str) -> bool { source.starts_with("param.") || source.starts_with("env.") || is_nested(source) }
+
+/// Whether a marker's source is a nested codemod's own secret parameter
+/// (`nested.<step>.param.<name>`, see `Secrets.add_nested_params`). Its value
+/// comes back when the nested codemod runs again with its parameters, not
+/// from what the resume is given: a resume does not ask for it, and a record
+/// replayed without the codemod running again keeps the marker.
+fn is_nested(source: str) -> bool { source.starts_with("nested.") }
+
+/// Add `source` to `set`, which is sorted and names each source once.
+fn include(mut set: Vec<str>, source: str) {
+    let at = set.len()
+    while at > 0 && set[at - 1] > source { at -= 1 }
+    if at == 0 || set[at - 1] != source { set.insert(at, source.clone()) ?? () }
+}
+
+/// The sources of the marker-shaped text in `text`, sorted, reading it as
+/// plain text (what a run shows; not the stored form).
+pub fn sources_in(text: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let at: u64 = 0
+    loop {
+        let from = (text.find_from(MARKER_OPEN, at) catch { NotFound => return found }) + MARKER_OPEN.len()
+        at = text.find_from("]", from) catch { NotFound => return found }
+        let source = text[from..at].clone()
+        if is_source(source) { include(mut found, source) }
+    }
+}
+
+/// Whether an environment variable's name says it holds a credential: one of
+/// its `_`-separated words is `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`,
+/// `APIKEY`, `CREDENTIAL(S)`, `COOKIE` or `AUTH`, or it has `API_KEY`,
+/// `ACCESS_KEY` or `PRIVATE_KEY` in it. Names that hold paths or sockets
+/// (`*_FILE`, `*_PATH`, `*_DIR`, `*_SOCK`) do not.
+pub fn is_secret_env(name: str) -> bool {
+    let words: Vec<str> = [ascii_upper(word) for word in name.split("_") if !word.is_empty()]
+    if words.is_empty() { return false }
+    let last = words[words.len() - 1]
+    for place in PLACES { if last == place { return false } }
+    for word in words { for credential in CREDENTIALS { if word == credential { return true } } }
+    for i in 1..words.len() {
+        let before = words[i - 1]
+        if words[i] == "KEY" && (before == "API" || before == "ACCESS" || before == "PRIVATE") { return true }
+    }
+    false
+}
+
+const PLACES: [str; 5] = ["FILE", "PATH", "DIR", "SOCK", "SOCKET"]
+const CREDENTIALS: [str; 9] = ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "APIKEY", "CREDENTIAL", "CREDENTIALS", "COOKIE", "AUTH"]
+
+/// `std.text.upper` changes more than ASCII: `\u{17f}` would become `S`.
+priv fn ascii_upper(text: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    for c in mut bytes { if c >= 'a' && c <= 'z' { c -= 32 } }
+    std.text.from_utf8_lossy(bytes.view_of())
+}

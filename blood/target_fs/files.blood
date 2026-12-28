@@ -1,0 +1,202 @@
+/// The files of the target, for the code of a workflow: `files` from
+/// `codemod/files`, and the `fs` that 1.x transforms have in a step.
+///
+/// What it changes is the step's (`Staging`), written when the step commits.
+/// Paths are from the target, or absolute ones below it, and links are not a
+/// part of what it sees.
+namespace target_fs
+
+pub struct Files {
+    priv target: str
+    /// The target without links.
+    priv root: str
+    /// The worker the files are staged for.
+    priv me: u64
+}
+
+/// What a call throws: an `Error` with this message.
+pub struct Failed { pub why: str }
+
+@derive(Eq, Copy)
+pub enum Kind { File, Directory, Other, Missing }
+
+pub fn Kind.name(kind: Kind) -> str {
+    match kind { .File => "file", .Directory => "directory", .Other => "other", .Missing => "missing" }
+}
+
+@derive(Eq)
+pub struct Entry { pub name: str, pub kind: Kind }
+
+pub fn Files.new(target: str, me: u64) -> Files needs { std.sys.Fs } {
+    Files { target: target.clone(), root: (try layout.canonical(target)).ok() ?? target.clone(), me }
+}
+
+pub fn Files.read(files: Files, path: str) -> str needs { staging.Staging, std.sys.Fs } fails { Failed } {
+    let full = files.resolve(path)?
+    match files.kind_of(full, false)? {
+        .File => staging.Staging.read(files.me, full) catch { bad => fail Failed { why: "files.read('${path}'): ${bad.why}" } }
+        .Directory => fail Failed { why: "files.read('${path}'): it is a directory" }
+        _ => fail Failed { why: "files.read('${path}'): no such file" }
+    }
+}
+
+pub fn Files.exists(files: Files, path: str) -> bool needs { staging.Staging, std.sys.Fs } fails { Failed } { files.kind(path)? != .Missing }
+
+pub fn Files.kind(files: Files, path: str) -> Kind needs { staging.Staging, std.sys.Fs } fails { Failed } { files.kind_of(files.resolve(path)?, true)? }
+
+/// `files.create`: a new file.
+pub fn Files.create(files: Files, path: str, text: str) needs { staging.Staging, std.sys.Fs } fails { Failed } {
+    let full = files.resolve(path)?
+    if files.kind_of(full, true)? != .Missing { fail Failed { why: "files.create('${path}'): already exists" } }
+    let parent = paths.directory_of(full) ?? files.root
+    while parent != files.root {
+        if files.kind_of(parent, false)? == .File { fail Failed { why: "files.create('${path}'): '${parent}' is a file" } }
+        parent = paths.directory_of(parent) ?? files.root
+    }
+    staging.Staging.create(files.me, full, text) catch { bad => fail Failed { why: "files.create('${path}'): ${bad.why}" } }
+}
+
+/// `fs.writeFileSync` of 1.x: a new file, or new text for one that is there.
+pub fn Files.write(files: Files, path: str, text: str) needs { staging.Staging, std.sys.Fs } fails { Failed } {
+    let full = files.resolve(path)?
+    match files.kind_of(full, true)? {
+        .Missing => files.create(path, text)?
+        .File => {
+            let taken = take(full, files.me, "writeFile", path)?
+            let done = staging.Staging.set(taken, text)
+            staging.Staging.give_back(taken)
+            if !done { fail Failed { why: "EIO: writeFile('${path}'): the step is over" } }
+        }
+        _ => fail Failed { why: "EISDIR: illegal operation on a directory, open '${path}'" }
+    }
+}
+
+/// `fs.unlinkSync` of 1.x: delete a file, when the step commits.
+pub fn Files.remove(files: Files, path: str) needs { staging.Staging, std.sys.Fs } fails { Failed } {
+    let full = files.resolve(path)?
+    match files.kind_of(full, false)? {
+        .File => {
+            let taken = take(full, files.me, "unlink", path)?
+            let done = staging.Staging.delete(taken)
+            staging.Staging.give_back(taken)
+            if !done { fail Failed { why: "EIO: unlink('${path}'): the step is over" } }
+        }
+        .Missing => fail Failed { why: "ENOENT: no such file or directory, unlink '${path}'" }
+        _ => fail Failed { why: "EPERM: operation not permitted, unlink '${path}'" }
+    }
+}
+
+priv fn take(full: str, me: u64, call: str, path: str) -> staging.Taken needs { staging.Staging } fails { Failed } {
+    let found = staging.Staging.take(me, full, false) catch { bad => fail Failed { why: "EIO: ${call}('${path}'): ${bad.why}" } }
+    found.taken
+}
+
+/// `fs.mkdirSync` of 1.x only says whether the path is inside of the target:
+/// directories are made with the files in them.
+pub fn Files.make_directory(files: Files, path: str) needs { std.sys.Fs } fails { Failed } { let _ = files.resolve(path)? }
+
+/// The files a glob matches, in the order of their names; also hidden ones and
+/// those git ignores.
+pub fn Files.list(files: Files, glob: str) -> Vec<str> needs { staging.Staging, std.sys.Fs } fails { Failed } {
+    let pattern = glob.replace("\\", "/")
+    if pattern.starts_with("/") || (pattern.len() > 1 && pattern.byte(1) == ':') || pattern.split("/").contains("..") {
+        fail Failed { why: "files.list('${pattern}'): the glob must stay inside the target" }
+    }
+    let inside = pattern.clone()
+    while inside.starts_with("./") { inside = inside[2..].clone() }
+    let wanted = selection.Glob.parse(inside) catch { bad => fail Failed { why: "files.list('${pattern}'): error parsing glob '${inside}': ${bad.message}" } }
+    let found: Set<str> = Set.new()
+    files.collect("", wanted, mut found)?
+    for full in staging.Staging.new_paths(files.me) {
+        if paths.below(full, files.root) is .Some(path) && wanted.matches(path) { let _ = found.insert(path.replace("\\", "/")) }
+    }
+    let listed = found.items()
+    listed.sort()
+    listed
+}
+
+/// Add the files below `folder` (from the target) that `wanted` matches.
+priv fn Files.collect(files: Files, folder: str, wanted: selection.Glob, mut found: Set<str>) needs { staging.Staging, std.sys.Fs } fails { Failed } {
+    let full = if folder.is_empty() { files.root.clone() } else { paths.join(files.root, folder) }
+    let entries = std.sys.Fs.list(full) catch { bad => fail Failed { why: "${full}: IO error for operation on ${full}: ${wire.io_text(bad.kind)}" } }
+    for entry in entries {
+        if entry.name == ".git" { continue }
+        let path = if folder.is_empty() { entry.name.clone() } else { "${folder}/${entry.name}" }
+        match entry.kind {
+            .Dir => files.collect(path, wanted, mut found)?
+            .File => if wanted.matches(path) && staging.Staging.presence(files.me, paths.join(files.root, path)) != .Some(false) { let _ = found.insert(path.replace("\\", "/")) }
+            _ => {}
+        }
+    }
+}
+
+/// What is in a directory, by name, with what the step adds and removes.
+pub fn Files.entries(files: Files, path: str) -> Vec<Entry> needs { staging.Staging, std.sys.Fs } fails { Failed } {
+    let full = files.resolve(path)?
+    if files.kind_of(full, true)? != .Directory { fail Failed { why: "readdir('${path}'): not a directory" } }
+    let names: Set<str> = Set.new()
+    let on_disk = std.sys.Fs.list(full) catch { bad => if is_missing(bad.kind) { [] } else { fail Failed { why: wire.io_text(bad.kind) } } }
+    for entry in on_disk { if entry.kind != .Symlink { let _ = names.insert(entry.name.clone()) } }
+    for added in staging.Staging.new_paths(files.me) {
+        let first = paths.components(paths.below(added, full) ?? "")
+        if !first.is_empty() { let _ = names.insert(first[0].clone()) }
+    }
+    let sorted = names.items()
+    sorted.sort()
+    let entries: Vec<Entry> = []
+    for name in sorted {
+        let kind = files.kind_of(paths.join(full, name), true)?
+        if kind != .Missing { entries.push(Entry { name: name.clone(), kind }) }
+    }
+    entries
+}
+
+/// Where `input` leads, also when nothing is there yet.
+priv fn Files.resolve(files: Files, input: str) -> str needs { std.sys.Fs } fails { Failed } {
+    let outside = Failed { why: "files: '${input}' must stay inside the target (symlinks are not followed)" }
+    let given = input.replace("\\", "/")
+    let inside = if given.starts_with("/") { paths.below(given, files.root) ?? paths.below(given, files.target) ?? fail outside } else { given.clone() }
+    let full = files.root.clone()
+    for part in paths.components(inside) {
+        if part == ".." {
+            if full == files.root { fail outside }
+            full = paths.directory_of(full) ?? files.root
+            continue
+        }
+        full = paths.join(full, part)
+        match (try std.sys.Fs.lstat(full)) {
+            .Ok(found) => if found.kind is .Symlink { fail outside }
+            .Err(bad) => if !is_missing(bad.kind) { fail Failed { why: "files: '${given}': ${wire.path_io_text(full, bad.kind)}" } }
+        }
+    }
+    full
+}
+
+/// What is at `full`. With `added_directories`, the directories of new files
+/// count, that are on no disk.
+priv fn Files.kind_of(files: Files, full: str, added_directories: bool) -> Kind needs { staging.Staging, std.sys.Fs } fails { Failed } {
+    if staging.Staging.presence(files.me, full) is .Some(there) { return if there { .File } else { .Missing } }
+    match (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(full))) {
+        .Ok(found) => return match found.kind { .File => .File, .Dir => .Directory, _ => .Other }
+        .Err(bad) => if !is_missing(bad.kind) { fail Failed { why: "files: '${full}': ${wire.path_io_text(full, bad.kind)}" } }
+    }
+    if added_directories && staging.Staging.new_paths(files.me).any({ path => paths.below(path, full).is_some() }) { .Directory } else { .Missing }
+}
+
+priv fn is_missing(kind: std.sys.IoKind) -> bool { kind is .NotFound || kind is .NotDir }
+
+/// Why a workflow cannot import it.
+pub const NO_FS: str = "fs is not available in 2.0 workflows; use `import { files } from \"codemod/files\"` inside a callback"
+
+/// Whether a module name is Node's `fs`.
+pub fn is_fs(name: str) -> bool {
+    let plain = name.strip_prefix("node:") ?? name
+    plain == "fs" || plain == "fs/promises"
+}
+
+/// The module that stands for `fs` in a workflow; only in one of 1.x (`compat`)
+/// is there one.
+pub fn fs_module(name: str, compat: bool) -> str fails { Failed } {
+    if !compat { fail Failed { why: "Error loading module '${name}': ${NO_FS}" } }
+    if name.ends_with("/promises") { "codemod-internal:fs-promises" } else { "codemod-internal:fs-compat" }
+}

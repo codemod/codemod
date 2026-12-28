@@ -1,0 +1,487 @@
+/// Reads a tool's own command line to learn which files it is about to read.
+namespace grep_proxy
+
+/// What must be on disk before the tool runs.
+pub enum Need {
+    /// The files below the operands that the index says can match.
+    Search(Query)
+    /// Every file below the operands, with its content.
+    Everything
+    /// File and directory names below the operands; the files stay empty.
+    Tree { recursive: bool }
+    /// The operands themselves: a file's content, a directory's direct
+    /// children.
+    Operands
+    Nothing
+}
+
+pub struct Invocation {
+    pub need: Need
+    /// Paths as the tool was given them, relative ones still relative.
+    pub operands: Vec<str>
+}
+
+pub fn parse(tool: str, args: Vec<str>) -> Invocation needs { std.sys.Env, std.sys.Fs } {
+    let name = base_name(tool)
+    match name {
+        "grep" | "egrep" | "fgrep" | "rgrep" => grep(name, args)
+        "rg" | "ripgrep" => ripgrep(args)
+        "ast-grep" | "sg" => ast_grep(args)
+        "ls" => {
+            let recursive = false
+            for (_, arg) in scan(args, "", []) { if arg is .Short { flag: 'R', .. } { recursive = true } }
+            Invocation { need: .Tree { recursive }, operands: or_current_directory(positionals(args)) }
+        }
+        "find" => Invocation { need: .Tree { recursive: true }, operands: or_current_directory(find_paths(args)) }
+        "tree" => Invocation { need: .Tree { recursive: true }, operands: or_current_directory(positionals(args)) }
+        _ => Invocation { need: .Operands, operands: positionals(args) }
+    }
+}
+
+/// The paths `find` starts from: what stands before its expression.
+priv fn find_paths(args: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for arg in args {
+        if out.is_empty() && listed(["-H", "-L", "-P", "-E", "-X"], arg) { continue }
+        if arg.starts_with("-") || arg == "(" || arg == "!" { break }
+        out.push(arg.clone())
+    }
+    out
+}
+
+// The options of each tool that take a value, long and short.
+priv const GREP_LONG: [str; 15] = [
+    "regexp", "file", "after-context", "before-context", "max-count", "label", "binary-files", "devices",
+    "directories", "include", "exclude", "exclude-from", "exclude-dir", "include-dir", "group-separator",
+]
+priv const GREP_SHORT: str = "efABCmdD"
+priv const RG_LONG: [str; 36] = [
+    "regexp", "file", "glob", "iglob", "type", "type-not", "type-add", "type-clear", "after-context",
+    "before-context", "context", "max-count", "max-columns", "threads", "max-depth", "maxdepth", "encoding",
+    "replace", "color", "colors", "sort", "sortr", "pre", "pre-glob", "engine", "context-separator",
+    "field-context-separator", "field-match-separator", "path-separator", "max-filesize", "dfa-size-limit",
+    "regex-size-limit", "ignore-file", "hostname-bin", "hyperlink-format", "generate",
+]
+priv const RG_SHORT: str = "efgtTABCmMjdEr"
+priv const SG_LONG: [str; 24] = [
+    "pattern", "lang", "rewrite", "selector", "strictness", "globs", "threads", "after", "before", "context",
+    "color", "inspect", "no-ignore", "rule", "config", "inline-rules", "filter", "format", "report-style",
+    "error", "warning", "info", "hint", "off",
+]
+priv const SG_SHORT: str = "plrjABCc"
+
+priv enum Arg {
+    Short { flag: u32, value: Option<str> }
+    Long { name: str, value: Option<str> }
+    Positional(str)
+}
+
+/// Splits a command line into options and positionals, each with the index in
+/// `args` where it starts. `short_values` and `long_values` name the options
+/// that take a value, so that the value is not read as a positional.
+priv fn scan(args: Vec<str>, short_values: str, long_values: [str]) -> Vec<(u64, Arg)> {
+    let out: Vec<(u64, Arg)> = []
+    let next: u64 = 0
+    while next < args.len() {
+        let at = next
+        let arg = args[at]
+        next += 1
+        if arg == "--" {
+            for i in next..args.len() { out.push((i, Arg.Positional(args[i].clone()))) }
+            break
+        }
+        if arg.starts_with("--") {
+            let long = arg[2..]
+            if (try long.find("=")).ok() is .Some(equals) {
+                out.push((at, Arg.Long { name: long[0..equals].clone(), value: .Some(long[equals + 1..].clone()) }))
+            } else if listed(long_values, long) {
+                out.push((at, Arg.Long { name: long.clone(), value: args.get_cloned(next) }))
+                next += 1
+            } else {
+                out.push((at, Arg.Long { name: long.clone(), value: .None }))
+            }
+        } else if arg.len() > 1 && arg.starts_with("-") {
+            for (index, flag) in arg.char_indices() {
+                if index == 0 { continue }
+                if !has_char(short_values, flag) {
+                    out.push((at, Arg.Short { flag, value: .None }))
+                    continue
+                }
+                let attached = arg[index + std.text.scalar_len(arg.byte(index))..].clone()
+                if !attached.is_empty() {
+                    out.push((at, Arg.Short { flag, value: .Some(attached) }))
+                } else {
+                    out.push((at, Arg.Short { flag, value: args.get_cloned(next) }))
+                    next += 1
+                }
+                break
+            }
+        } else {
+            out.push((at, Arg.Positional(arg.clone())))
+        }
+    }
+    out
+}
+
+/// The positionals of a tool none of whose options are known to take a value.
+priv fn positionals(args: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for (_, arg) in scan(args, "", []) { if arg is .Positional(value) { out.push(value.clone()) } }
+    out
+}
+
+priv fn or_current_directory(move operands: Vec<str>) -> Vec<str> { if operands.is_empty() { ["."] } else { operands } }
+
+/// The patterns a search tool was given.
+priv struct Patterns {
+    texts: Vec<str> = []
+    /// Given with an option, so that no positional is the pattern.
+    explicit: bool = false
+    /// Some of them could not be read.
+    unknown: bool = false
+}
+
+/// Adds the patterns in a pattern file. A relative path is the tool's to
+/// resolve, from a directory that may not be this process's, so it reads as
+/// unknown and every file is fetched.
+priv fn Patterns.add_file(mut patterns: Patterns, path: str) needs { std.sys.Fs } {
+    patterns.explicit = true
+    if !path.starts_with("/") {
+        patterns.unknown = true
+        return
+    }
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => {
+            patterns.unknown = true
+            return
+        }
+    }
+    patterns.texts.append_move(text_lines(text))
+}
+
+priv fn search_need(patterns: Patterns, syntax: Syntax, ignore_case: bool, everything: bool) -> Need {
+    if everything { return .Everything }
+    if candidate_regex(patterns.texts, syntax, ignore_case) is .Some(regex) { .Search(Query.Regex(regex.clone())) } else { .Everything }
+}
+
+priv fn nothing() -> Invocation { Invocation { need: .Nothing, operands: [] } }
+
+priv fn grep(name: str, args: Vec<str>) -> Invocation needs { std.sys.Fs } {
+    let syntax: Syntax = match name { "egrep" => .Extended, "fgrep" => .Fixed, _ => .Basic }
+    let recursive = name == "rgrep"
+    let patterns = Patterns {}
+    let ignore_case = false
+    // Options that print something for files without a match need every file.
+    let everything = false
+    let paths: Vec<str> = []
+    for (_, arg) in scan(args, GREP_SHORT, GREP_LONG) {
+        match arg {
+            .Short { flag, value } => match flag {
+                'e' => if value is .Some(text) {
+                    // grep reads a newline in a pattern as a separator between
+                    // patterns.
+                    patterns.texts.append_move(text.split("\n"))
+                    patterns.explicit = true
+                }
+                'f' => if value is .Some(path) { patterns.add_file(path) }
+                'E' => syntax = .Extended
+                'F' => syntax = .Fixed
+                'G' => syntax = .Basic
+                'P' => syntax = .Rust
+                'i' | 'y' => ignore_case = true
+                'v' | 'L' | 'c' | 'z' => everything = true
+                'r' | 'R' => recursive = true
+                'd' => if value is .Some(action) { recursive = action == "recurse" }
+                _ => {}
+            }
+            .Long { name: option, value } => match option {
+                "regexp" => if value is .Some(text) {
+                    patterns.texts.append_move(text.split("\n"))
+                    patterns.explicit = true
+                }
+                "file" => if value is .Some(path) { patterns.add_file(path) }
+                "extended-regexp" => syntax = .Extended
+                "fixed-strings" => syntax = .Fixed
+                "basic-regexp" => syntax = .Basic
+                "perl-regexp" => syntax = .Rust
+                "ignore-case" => ignore_case = true
+                "no-ignore-case" => ignore_case = false
+                "invert-match" | "files-without-match" | "count" | "null-data" => everything = true
+                "recursive" | "dereference-recursive" => recursive = true
+                "directories" => if value is .Some(action) { recursive = action == "recurse" }
+                _ => {}
+            }
+            .Positional(value) => paths.push(value.clone())
+        }
+    }
+    everything = everything || patterns.unknown
+    if !patterns.explicit && paths.try_remove(0) is .Some(pattern) { patterns.texts.append_move(pattern.split("\n")) }
+    if patterns.texts.is_empty() && !everything { return nothing() }
+    // Without -r grep reads exactly the files it is given.
+    if !recursive { return Invocation { need: .Operands, operands: paths } }
+    Invocation { need: search_need(patterns, syntax, ignore_case, everything), operands: or_current_directory(paths) }
+}
+
+/// ripgrep reads more arguments from the file `RIPGREP_CONFIG_PATH` names,
+/// before its own.
+priv fn with_ripgrep_config(args: Vec<str>) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    if !args.contains("--no-config") && std.sys.Env.var("RIPGREP_CONFIG_PATH") is .Some(path) {
+        for line in text_lines(std.sys.Fs.read_text(path) ?? "") {
+            let option = layout.trimmed(line)
+            if !option.is_empty() && !option.starts_with("#") { out.push(option.clone()) }
+        }
+    }
+    out.append_cloned(args)
+    out
+}
+
+priv fn ripgrep(given: Vec<str>) -> Invocation needs { std.sys.Env, std.sys.Fs } {
+    let args = with_ripgrep_config(given)
+    let syntax = Syntax.Rust
+    let patterns = Patterns {}
+    let ignore_case = false
+    let everything = false
+    let files = false
+    let dotall = false
+    let crlf = false
+    let paths: Vec<str> = []
+    for (_, arg) in scan(args, RG_SHORT, RG_LONG) {
+        match arg {
+            .Short { flag, value } => match flag {
+                'e' => if value is .Some(text) {
+                    patterns.texts.push(text.clone())
+                    patterns.explicit = true
+                }
+                'f' => if value is .Some(path) { patterns.add_file(path) }
+                'F' => syntax = .Fixed
+                // Smart case is at most as strict as ignoring case.
+                'i' | 'S' => ignore_case = true
+                's' => ignore_case = false
+                'v' => everything = true
+                _ => {}
+            }
+            .Long { name, value } => match name {
+                "regexp" => if value is .Some(text) {
+                    patterns.texts.push(text.clone())
+                    patterns.explicit = true
+                }
+                "file" => if value is .Some(path) { patterns.add_file(path) }
+                "fixed-strings" => syntax = .Fixed
+                "ignore-case" | "smart-case" => ignore_case = true
+                "case-sensitive" => ignore_case = false
+                // Reports that name files without a match need every file.
+                "invert-match" | "files-without-match" | "pre" | "include-zero" => everything = true
+                "multiline-dotall" => dotall = true
+                "crlf" => crlf = true
+                "no-crlf" => crlf = false
+                "files" => files = true
+                _ => {}
+            }
+            .Positional(value) => paths.push(value.clone())
+        }
+    }
+    if files { return Invocation { need: .Tree { recursive: true }, operands: or_current_directory(paths) } }
+    everything = everything || patterns.unknown
+    // The first positional is the pattern unless `-e` or `-f` gave one; the
+    // rest are paths.
+    if !patterns.explicit && paths.try_remove(0) is .Some(pattern) { patterns.texts.push(pattern.clone()) }
+    if patterns.texts.is_empty() && !everything { return nothing() }
+    if dotall { patterns.texts = patterns.texts.map { pattern => "(?s:${pattern})" } }
+    // With --crlf, `$` also matches before `\r\n`, as it does in the regex's
+    // CRLF mode.
+    if crlf && syntax == Syntax.Rust { patterns.texts = patterns.texts.map { pattern => "(?R:${pattern})" } }
+    Invocation { need: search_need(patterns, syntax, ignore_case, everything), operands: or_current_directory(paths) }
+}
+
+priv const SG_COMMANDS: [str; 7] = ["run", "scan", "test", "new", "lsp", "completions", "help"]
+
+priv fn ast_grep(args: Vec<str>) -> Invocation {
+    let named = !args.is_empty() && listed(SG_COMMANDS, args[0])
+    let command = if named { args[0].clone() } else { "run" }
+    if command != "run" && command != "scan" { return nothing() }
+    let pattern: Option<str> = .None
+    let language: Option<str> = .None
+    let selector: Option<str> = .None
+    let paths: Vec<str> = []
+    for (_, arg) in scan(if named { args.slice(1, args.len()) } else { args.clone() }, SG_SHORT, SG_LONG) {
+        match arg {
+            .Short { flag, value } => match flag {
+                'p' => pattern = value.clone()
+                'l' => language = value.clone()
+                _ => {}
+            }
+            .Long { name, value } => match name {
+                "pattern" => pattern = value.clone()
+                "lang" => language = value.clone()
+                "selector" => selector = value.clone()
+                _ => {}
+            }
+            .Positional(value) => paths.push(value.clone())
+        }
+    }
+    // A rule file can ask for anything, so every file is fetched.
+    if command == "scan" { return Invocation { need: .Everything, operands: or_current_directory(paths) } }
+    let .Some(text) = pattern else { return nothing() }
+    let matched = if selector is .Some(kind) { json_object([("context", json_text(text)), ("selector", json_text(kind))]) } else { json_text(text) }
+    let languages: Option<Vec<str>> = if language is .Some(name) { .Some([grepkon_language(name)]) } else { .None }
+    let rule = json_object([("rule", json_object([("pattern", matched)]))])
+    Invocation { need: .Search(Query.Rule { rule, languages }), operands: or_current_directory(paths) }
+}
+
+/// How a search tool can run on part of what it searches at a time, so that
+/// its output starts before every file is fetched and stops the fetching when
+/// nobody reads it any more.
+@derive(Eq)
+pub struct Stream {
+    /// Where the operands are in the tool's arguments; none when it searches
+    /// the current directory.
+    pub positions: Vec<u64>
+    /// Put before the tool's own arguments, so that every line names its file,
+    /// as it does for files found below a directory.
+    pub prefix: Vec<str>
+    /// The files found below a directory that the tool would search. Named on
+    /// its command line instead, it searches each of them.
+    pub filter: Filter
+    /// The tool stops at its first match.
+    pub quiet: bool
+}
+
+@derive(Eq)
+pub enum Filter {
+    All
+    /// Files with no part of their path, below the directory, starting with
+    /// `.`.
+    Visible
+    /// Those that `rg --files` with these options lists.
+    Ripgrep(Vec<str>)
+}
+
+/// `None` when the tool's output depends on seeing every file at once, such as
+/// sorted output or totals, or when the proxy cannot tell which of the files
+/// below a directory it would search.
+pub fn stream(tool: str, args: Vec<str>) -> Option<Stream> needs { std.sys.Env, std.sys.Fs } {
+    match base_name(tool) {
+        "grep" | "egrep" | "fgrep" | "rgrep" => grep_stream(args)
+        "rg" | "ripgrep" => ripgrep_stream(args)
+        "ast-grep" | "sg" => ast_grep_stream(args)
+        _ => .None
+    }
+}
+
+priv fn grep_stream(args: Vec<str>) -> Option<Stream> {
+    let explicit = false
+    let quiet = false
+    let positions: Vec<u64> = []
+    for (at, arg) in scan(args, GREP_SHORT, GREP_LONG) {
+        match arg {
+            .Short { flag, .. } => match flag {
+                'e' | 'f' => explicit = true
+                'q' => quiet = true
+                _ => {}
+            }
+            .Long { name, .. } => match name {
+                "regexp" | "file" => explicit = true
+                "quiet" | "silent" => quiet = true
+                // These skip directories while grep walks, never a file it is
+                // given.
+                "exclude-dir" | "include-dir" => return .None
+                _ => {}
+            }
+            .Positional(_) => positions.push(at)
+        }
+    }
+    if !explicit { let _ = positions.try_remove(0) }
+    .Some(Stream { positions, prefix: ["-H"], filter: .All, quiet })
+}
+
+/// Long options that change which files ripgrep lists, with a value and
+/// without one. Those that start with `no-ignore` do too.
+priv const RG_FILTERS: [str; 9] = ["glob", "iglob", "type", "type-not", "type-add", "type-clear", "max-depth", "maxdepth", "ignore-file"]
+priv const RG_FILTER_SWITCHES: [str; 7] = ["hidden", "no-hidden", "glob-case-insensitive", "no-glob-case-insensitive", "follow", "no-follow", "unrestricted"]
+
+priv fn ripgrep_stream(args: Vec<str>) -> Option<Stream> needs { std.sys.Env, std.sys.Fs } {
+    let configured = with_ripgrep_config(args)
+    let offset = configured.len() - args.len()
+    let explicit = false
+    let quiet = false
+    let positions: Vec<u64> = []
+    let filters: Vec<str> = []
+    for (at, arg) in scan(configured, RG_SHORT, RG_LONG) {
+        match arg {
+            .Short { flag, value } => {
+                let option = "-${std.text.from_scalar(flag)}"
+                if flag == 'e' || flag == 'f' { explicit = true }
+                if flag == 'q' { quiet = true }
+                if value is .Some(given) {
+                    if has_char("gtTd", flag) {
+                        filters.push(option)
+                        filters.push(given.clone())
+                    }
+                } else if has_char(".uL", flag) {
+                    filters.push(option)
+                }
+            }
+            .Long { name, value } => {
+                if name == "regexp" || name == "file" { explicit = true }
+                if name == "quiet" { quiet = true }
+                if listed(["sort", "sortr", "json", "stats"], name) { return .None }
+                if value is .Some(given) {
+                    if listed(RG_FILTERS, name) {
+                        filters.push("--${name}")
+                        filters.push(given.clone())
+                    }
+                } else if listed(RG_FILTER_SWITCHES, name) || name.starts_with("no-ignore") {
+                    filters.push("--${name}")
+                }
+            }
+            .Positional(_) => positions.push(at)
+        }
+    }
+    if !explicit { let _ = positions.try_remove(0) }
+    // A configuration file holds options, not paths.
+    let own: Vec<u64> = []
+    for at in positions { if at >= offset { own.push(at - offset) } }
+    .Some(Stream { positions: own, prefix: ["--with-filename"], filter: .Ripgrep(filters), quiet })
+}
+
+priv fn ast_grep_stream(args: Vec<str>) -> Option<Stream> {
+    let named = !args.is_empty() && listed(SG_COMMANDS, args[0])
+    if named && args[0] != "run" { return .None }
+    let skipped: u64 = if named { 1 } else { 0 }
+    let positions: Vec<u64> = []
+    let visible = true
+    for (at, arg) in scan(args.slice(skipped, args.len()), SG_SHORT, SG_LONG) {
+        match arg {
+            .Short { flag, .. } => if flag == 'i' || flag == 'U' { return .None }
+            .Long { name, value } => {
+                let given = value.clone() ?? ""
+                if name == "json" && given == "stream" { continue }
+                // One JSON document for every match, edits, or input from
+                // stdin.
+                if listed(["json", "interactive", "update-all", "globs", "stdin"], name) { return .None }
+                if name == "no-ignore" && given == "hidden" { visible = false }
+            }
+            .Positional(_) => positions.push(at + skipped)
+        }
+    }
+    .Some(Stream { positions, prefix: [], filter: if visible { .Visible } else { .All }, quiet: false })
+}
+
+priv fn grepkon_language(name: str) -> str {
+    let language = std.text.ascii_lower_str(name)
+    match language {
+        "js" | "jsx" => "javascript"
+        "ts" => "typescript"
+        "rs" => "rust"
+        "py" => "python"
+        "rb" => "ruby"
+        "golang" => "go"
+        "kt" => "kotlin"
+        "cs" => "csharp"
+        "c++" | "cc" | "cxx" => "cpp"
+        "sh" => "bash"
+        "yml" => "yaml"
+        _ => language
+    }
+}

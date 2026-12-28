@@ -1,0 +1,182 @@
+/// `ask()` of `codemod/ai`: typed questions about a file, answered by a
+/// decision model (TypeSafe's System One API by default, or OpenAI's Decisions
+/// API).
+///
+/// A `forEachFile` callback or function step calls `ask(file, { questions,
+/// context })`. The isolate (or the Node.js host) sends the request to
+/// [[assess.Assessments]], which reads the questions, assembles the file's
+/// context so the model does not spend tokens finding it, asks the run's
+/// [[assess.DecisionModel]], letting the model ask for one more file at a time
+/// when `allowMoreContext` allows it, and returns typed answers, the files
+/// shown and token usage, which is also added up per step.
+namespace assess
+
+/// What a step's `ask()` calls used.
+@derive(Copy, Eq)
+pub struct StepUsage {
+    /// `ask()` calls that were answered.
+    pub assessments: u64 = 0
+    /// Requests to the decision model (more than `assessments` when the model
+    /// asked for more context).
+    pub calls: u64 = 0
+    pub input_tokens: u64 = 0
+    pub output_tokens: u64 = 0
+}
+
+/// One line for the step's log.
+pub fn StepUsage.describe(u: StepUsage) -> str {
+    let (answers, calls) = (if u.assessments == 1 { "answer" } else { "answers" }, if u.calls == 1 { "call" } else { "calls" })
+    "assess: ${u.assessments} ${answers}, ${u.calls} model ${calls}, ${u.input_tokens} input and ${u.output_tokens} output tokens"
+}
+
+/// As the step's record has it.
+pub fn StepUsage.to_json(u: StepUsage) -> std.json.Value {
+    object_of([
+        ("assessments", std.json.Value.from_u64(u.assessments)), ("calls", std.json.Value.from_u64(u.calls)),
+        ("inputTokens", std.json.Value.from_u64(u.input_tokens)), ("outputTokens", std.json.Value.from_u64(u.output_tokens)),
+    ])
+}
+
+/// The `ask()` calls of a run. Many calls run at once; one whose scope is
+/// canceled stops.
+pub shareable service Assessments {
+    /// Answer a call from the step at `position`. Request and answer are JSON:
+    /// `{"ok":true,"value":...}`, where the value has `answers`, `details`,
+    /// `context`, `provider`, `model` and `usage`, or `{"ok":false,"error":...}`.
+    fn ask(position: u64, request: str) -> str;
+    /// What the step at `position` used, which is then forgotten; none when it
+    /// made no calls.
+    fn take(position: u64) -> Option<StepUsage>;
+    /// Forget the step's import graph once it is done.
+    fn finish_step(position: u64);
+}
+
+/// The calls of the run on the directory `target`. For a nested codemod's run,
+/// `package` is its package's directory, whose `codemod.yaml` names its model.
+/// `global_ignore` is `walk.resolve_global_ignore_env()`.
+pub layer Assessments.Run(move target: str, move package: Option<str>, move global_ignore: Option<str>): Assessments
+    needs { DecisionModel, TargetFiles, Modules, std.sys.Fs } {
+    let usage: std.sync.Mutex<Map<u64, StepUsage>> = std.sync.Mutex.new(Map.new())
+    let importers: std.sync.Mutex<Importers> = std.sync.Mutex.new(Importers {})
+    /// What a nested codemod's own package chose, read once.
+    let chosen: std.sync.Mutex<Option<Result<ModelPreference, Failed>>> = std.sync.Mutex.new(nothing_chosen())
+
+    fn ask(position: u64, request: str) -> str {
+        let call = Call { root: Modules.real_path(target) ?? target.clone(), package: package.clone(), position, global_ignore: global_ignore.clone() }
+        let answered = try {
+            object_of([("ok", .Bool(true)), ("value", answer(call, usage, importers, chosen, request)?)])
+        } catch {
+            Failed { message } => object_of([("ok", .Bool(false)), ("error", wire.text_value(message))])
+        }
+        wire.compact(answered)
+    }
+
+    fn take(position: u64) -> Option<StepUsage> {
+        let used = usage.with({ mut all =>
+            let used = all.lookup(position) ?? StepUsage {}
+            all.remove(position)
+            used
+        })
+        if used.calls > 0 { .Some(used) } else { .None }
+    }
+
+    fn finish_step(position: u64) { let _ = importers.with({ mut known => known.by_step.remove(position) }) }
+}
+
+priv fn nothing_chosen() -> Option<Result<ModelPreference, Failed>> { .None }
+
+/// How long one request may take unless the call says otherwise.
+priv const DEFAULT_TIMEOUT_MS: u64 = 60_000
+/// Most rounds of `allowMoreContext`.
+priv const MAX_MORE_CONTEXT: u32 = 5
+/// The question that lets the model ask for another file.
+priv const MORE_CONTEXT: str = "__codemod_more_context"
+priv const ENOUGH: str = "enough"
+
+priv fn answer(
+    call: Call, usage: std.sync.Mutex<Map<u64, StepUsage>>, importers: std.sync.Mutex<Importers>,
+    chosen: std.sync.Mutex<Option<Result<ModelPreference, Failed>>>, text: str,
+) -> std.json.Value needs { DecisionModel, TargetFiles, Modules, std.sys.Fs } fails { Failed } {
+    let request = wire.parse(std.bytes.of_str(text), { mut r => read_request(mut r)? }) catch {
+        wire.BadJson { message } => fail Failed { message: "ask(): ${message}" }
+    }
+    let questions = read_questions(request.questions)?
+    let rounds = request.allow_more_context ?? 0
+    if rounds > MAX_MORE_CONTEXT { fail Failed { message: "ask(): allowMoreContext is at most ${MAX_MORE_CONTEXT}, not ${rounds}" } }
+    let timeout_ms = request.timeout_ms ?? DEFAULT_TIMEOUT_MS
+    if timeout_ms == 0 { fail Failed { message: "ask(): timeout must be more than 0" } }
+    DecisionModel.ready()?
+    // A nested codemod's calls get its own package's choice; the run's own
+    // workflow's was set up with the run.
+    let workflow: Option<ModelPreference> = if call.package is .Some(dir) { .Some(package_choice(chosen, dir)?) } else { .None }
+    let assembled = assemble(call, importers, request.path, request.text, request.context, rounds > 0)?
+
+    let asked: Vec<(str, DecisionQuestion)> = []
+    for question in questions { asked.append_cloned(question.asked) }
+    let used = StepUsage {}
+    let requested = 0u32
+    loop {
+        if std.tasks.scope_cancelled() { fail Failed { message: CANCELED } }
+        let candidates = if requested < rounds { candidates_of(assembled) } else { [] }
+        let now = asked.clone()
+        if !candidates.is_empty() { now.push((MORE_CONTEXT, more_context(candidates))) }
+        let decided = try DecisionModel.decide(DecisionRequest { call: request.model.clone(), workflow: workflow.clone(), state: state_of(assembled), questions: now, timeout_ms })
+        let response = match decided {
+            .Ok(response) => response.clone()
+            .Err(why) => {
+                add_usage(usage, call.position, used)
+                fail Failed { message: why.message.clone() }
+            }
+        }
+        used.calls += 1
+        used.input_tokens += response.usage.input
+        used.output_tokens += response.usage.output
+        if response.answers.lookup(MORE_CONTEXT) is .Some(.Choice { choice, .. }) && choice != ENOUGH && candidates.contains(choice) {
+            show_requested(mut assembled, choice)
+            requested += 1
+            continue
+        }
+        let read = try typed_answers(questions, response.answers)
+        if read.is_ok() { used.assessments = 1 }
+        add_usage(usage, call.position, used)
+        let (answers, details) = read?
+        return object_of([
+            ("answers", answers), ("details", details), ("context", wire.list_value(files_of(assembled)))
+            ("provider", wire.text_value(response.provider)), ("model", wire.text_value(response.model))
+            ("usage", object_of([
+                ("calls", std.json.Value.from_u64(used.calls)), ("inputTokens", std.json.Value.from_u64(used.input_tokens))
+                ("outputTokens", std.json.Value.from_u64(used.output_tokens))
+            ]))
+        ])
+    }
+}
+
+priv fn package_choice(chosen: std.sync.Mutex<Option<Result<ModelPreference, Failed>>>, dir: str) -> ModelPreference needs { std.sys.Fs } fails { Failed } {
+    let read = chosen.with({ mut chosen =>
+        if chosen.is_none() { chosen = .Some(try workflow_preference(dir)) }
+        chosen.clone()
+    })
+    match read {
+        .Some(.Ok(choice)) => choice.clone()
+        .Some(.Err(why)) => fail Failed { message: why.message.clone() }
+        .None => ModelPreference {}
+    }
+}
+
+priv fn add_usage(usage: std.sync.Mutex<Map<u64, StepUsage>>, position: u64, more: StepUsage) {
+    usage.with({ mut all =>
+        let step = all.lookup(position) ?? StepUsage {}
+        all.insert(position, StepUsage {
+            assessments: step.assessments + more.assessments, calls: step.calls + more.calls
+            input_tokens: step.input_tokens + more.input_tokens, output_tokens: step.output_tokens + more.output_tokens
+        })
+    })
+}
+
+priv fn more_context(candidates: Vec<str>) -> DecisionQuestion {
+    let options: Vec<Described> = [Described { name: ENOUGH, description: .Some("The files shown are enough to answer the other questions.") }]
+    for path in candidates {
+        options.push(Described { name: path.clone(), description: .Some("The other questions cannot be answered well without seeing ${path}.") })
+    }
+    .Choice { instructions: "Is the context shown enough to answer the other questions, or which one file would you need to see?", options }
+}

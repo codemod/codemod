@@ -1,0 +1,631 @@
+/// `forEachFile(selector, astGrep(rules))`: rules applied to files.
+namespace workflow
+
+priv const NO_VAR: str = r#"{ id: "no-var", language: "javascript", rule: { pattern: "var $A = $B" }, fix: "let $A = $B;" }"#
+
+priv const CONSOLE_TO_LOGGER: str = r#"{ id: "log", language: "javascript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" }"#
+
+priv const TODO: str = r#"{ id: "todo", language: "javascript", rule: { pattern: "todo()" } }"#
+
+/// Run `call` (a `forEachFile(...)` with astGrep), and return the step's
+/// result.
+priv fn ast_grep_result(h: Harness, call: str, dry: bool) -> std.json.Value
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { std.sys.IoError, EngineError, NoOutput } {
+    let source = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+export default async function main() { return step(@call@); }
+"#.replace("@call@", call)
+    output(if dry { h.dry_run(source)? } else { h.start(source, .Null)? })?
+}
+
+/// The keys of a step's result, sorted.
+priv fn result_keys(result: std.json.Value) -> Vec<str> {
+    let .Object { keys, .. } = result else { return [] }
+    let sorted: Vec<str> = []
+    for i in 0..keys.len() { sorted.push(keys[i].clone()) }
+    sorted.sort()
+    sorted
+}
+
+test "ast grep steps apply rule fixes" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "var x = 1;\n")?
+            h.bundle_file("rules.yaml", "id: no-var\nlanguage: javascript\nrule:\n  pattern: var $$A = $$B\nfix: let $$A = $$B;\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+import rules from "./rules.yaml";
+export default async function main() { return step(forEachFile(astGrep(rules))); }
+"#, .Null)?
+            let result = output(report)?
+            assert h.read("a.js")? == "let x = 1;\n"
+            assert at(result, "changes.written") == json(r#"["a.js"]"#)
+        })?
+    }
+}
+
+test "ast grep does not scan through a symlink outside the target" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let outside = outside_of(h)?
+            write_file(outside, "a.ts", "const a = 1;\n")?
+            std.sys.Fs.symlink(outside, std.path.join(h.target, "link"))?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+export default async function main() {
+  const result = await step(forEachFile("link/**", astGrep({ id: "r", language: "typescript", rule: { pattern: "const a = 1" }, fix: "const a = 2" })));
+  return result.changes.written;
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[]"#)
+            assert std.sys.Fs.read_text(std.path.join(outside, "a.ts"))? == "const a = 1;\n"
+        })?
+    }
+}
+
+test "for each file applies ast grep rules to the files its selector picks" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/a.js", "var x = 1;\n")?
+            // Files of no rule's language are skipped, not failures.
+            h.write("src/README.md", "var x = 1;\n")?
+            h.write("lib/b.js", "var y = 2;\n")?
+            h.write("lib/c.js", "var z = 3; // keep\n")?
+            h.write("lib/d.js", "var w = 4; // keep\n")?
+            h.bundle_file("rules.yaml", "id: no-var\nlanguage: javascript\nrule:\n  pattern: var $$A = $$B\nfix: let $$A = $$B;\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+import rules from "./rules.yaml";
+export default async function main() {
+  const some = await step("Some", forEachFile("src/**", astGrep(rules)));
+  const kept = await step("Kept", forEachFile({ include: "lib/**", exclude: "lib/d.js", containing: "keep" }, astGrep(rules)));
+  const all = await step("All", forEachFile(astGrep(rules)));
+  return [some, kept.changes.written, all.changes.written];
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[ { "changes": { "written": ["src/a.js"], "renamed": [], "deleted": [] }, "matches": 1, "failures": [], "matchesByRule": { "no-var": { "matched": 1, "fixed": 1 } } }, ["lib/c.js"], ["lib/b.js", "lib/d.js"] ]"#)
+            assert h.read("src/a.js")? == "let x = 1;\n"
+            assert h.read("src/README.md")? == "var x = 1;\n"
+        })?
+    }
+}
+
+test "ast grep takes a rule written in the workflow" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "var x = 1;\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+export default async function main() {
+  const result = await step(forEachFile(astGrep(@NO_VAR@)));
+  return result.changes.written;
+}
+"#.replace("@NO_VAR@", NO_VAR), .Null)?
+            assert output(report)? == json(r#"["a.js"]"#)
+            assert h.read("a.js")? == "let x = 1;\n"
+            // Labeled by the rules' ids.
+            assert report.steps[0].label == "astGrep no-var"
+        })?
+    }
+}
+
+test "ast grep takes rules built at run time and several at once" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "var x = 1;\nold();\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+export default async function main({ params }) {
+  const rename = {
+    id: "rename",
+    language: "javascript",
+    rule: { pattern: `${params.from}()` },
+    fix: `${params.to}()`,
+    message: undefined,
+  };
+  const result = await step(forEachFile(astGrep([@NO_VAR@, rename])));
+  return result.matches;
+}
+"#.replace("@NO_VAR@", NO_VAR),
+                json(r#"{ "from": "old", "to": "fresh" }"#),
+            )?
+            assert output(report)? == json(r#"2"#)
+            assert h.read("a.js")? == "let x = 1;\nfresh();\n"
+        })?
+    }
+}
+
+/// Nested matches (one rule's match inside another's) keep the outer fix
+/// instead of splicing both into the file; every match is counted.
+test "ast grep keeps the outer fix of nested matches" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "console.log(console.log(1));\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+export default async function main() {
+  const result = await step(forEachFile(astGrep({ id: "log", language: "javascript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" })));
+  return result.matches;
+}
+"#, .Null)?
+            assert output(report)? == json(r#"2"#)
+            assert h.read("a.js")? == "logger.info(console.log(1));\n"
+        })?
+    }
+}
+
+/// A `typescript` rule selects `.js` files too, and applies to them: they are
+/// parsed as TypeScript, as `forEachFile({ language: "typescript" }, ...)`
+/// callbacks parse them.
+test "a typescript rule applies to the js files it selects" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            for name in ["a.js", "b.ts", "c.mjs", "d.cjs", "e.py"] {
+                h.write(name, "console.log(1);\n")?
+            }
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+export default async function main() {
+  const result = await step(forEachFile(astGrep({ id: "x", language: "typescript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" })));
+  return result.changes.written;
+}
+"#, .Null)?
+            assert output(report)? == json(r#"["a.js", "b.ts", "c.mjs", "d.cjs"]"#)
+            for name in ["a.js", "b.ts", "c.mjs", "d.cjs"] {
+                assert h.read(name)? == "logger.info(1);\n"
+            }
+            assert h.read("e.py")? == "console.log(1);\n"
+        })?
+    }
+}
+
+/// Rules of several languages each run on the files of their language,
+/// parsed with it: a `.js` file both a `javascript` and a `typescript` rule
+/// select gets both fixes, and a `.py` file only the `python` one.
+test "ast grep rules of several languages each apply to their files" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            for repeat in ["", ", { repeat: true }"] {
+                h.write("a.js", "console.log(1);\nalert(2);\n")?
+                h.write("b.ts", "console.log(1);\nalert(2);\n")?
+                h.write("c.py", "print(1)\n")?
+                let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+export default async function main() {
+  const result = await step(forEachFile(astGrep([
+    { id: "log", language: "typescript", rule: { pattern: "console.log($A)" }, fix: "logger.info($A)" },
+    { id: "alert", language: "javascript", rule: { pattern: "alert($A)" }, fix: "notify($A)" },
+    { id: "print", language: "python", rule: { pattern: "print($A)" }, fix: "log($A)" },
+  ]@repeat@)));
+  return [result.changes.written, result.matches];
+}
+"#.replace("@repeat@", repeat), .Null)?
+                // a.js gets a typescript and a javascript fix, b.ts and c.py one each.
+                assert output(report)? == json(r#"[["a.js", "b.ts", "c.py"], 4]"#)
+                assert h.read("a.js")? == "logger.info(1);\nnotify(2);\n"
+                assert h.read("b.ts")? == "logger.info(1);\nalert(2);\n"
+                assert h.read("c.py")? == "log(1)\n"
+            }
+        })?
+    }
+}
+
+/// Rules of two languages that undo each other on a file fail it, rather
+/// than counting fixes that leave nothing changed.
+test "ast grep rules of two languages that undo each other fail the file" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "a();\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+export default async function main() {
+  await step(forEachFile(astGrep([
+    { id: "ab", language: "typescript", rule: { pattern: "a()" }, fix: "b()" },
+    { id: "ba", language: "javascript", rule: { pattern: "b()" }, fix: "a()" },
+  ], { repeat: true })));
+}
+"#, .Null)?
+            // Its only file failed, so the step did.
+            assert error_of(report).contains("undo each other")
+            assert h.read("a.js")? == "a();\n"
+        })?
+    }
+}
+
+/// With `repeat`, the rules run again on the text they fixed until it no
+/// longer changes: the inner match of a nested pair is fixed too, in one
+/// step. `matches` counts each fix once.
+test "ast grep repeats until nothing changes" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "console.log(console.log(console.log(1)));
+console.log(2);
+")?
+            h.write("b.js", "const b = 1;
+")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+export default async function main() {
+  const result = await step(forEachFile(astGrep(@CONSOLE_TO_LOGGER@, { repeat: true })));
+  return [result.matches, result.changes.written];
+}
+"#.replace("@CONSOLE_TO_LOGGER@", CONSOLE_TO_LOGGER), .Null)?
+            assert output(report)? == json(r#"[4, ["a.js"]]"#)
+            assert h.read("a.js")? == "logger.info(logger.info(logger.info(1)));\nlogger.info(2);\n"
+            assert report.steps.len() == 1
+        })?
+    }
+}
+
+/// A dry run repeats on the text in memory, so it reports the diff a real
+/// run makes, though nothing is written between passes.
+test "a dry run repeats to the same diff as a real run" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let source = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+export default async function main() {
+  const result = await step(forEachFile(astGrep(@CONSOLE_TO_LOGGER@, { repeat: true })));
+  return result.matches;
+}
+"#.replace("@CONSOLE_TO_LOGGER@", CONSOLE_TO_LOGGER)
+            let input = "console.log(console.log(1));\n"
+            h.write("a.js", input)?
+            let dry = h.dry_run(source)?
+            assert output(dry)? == json("2")
+            assert h.read("a.js")? == input
+            let real = h.start(source, .Null)?
+            assert output(real)? == json("2")
+            assert h.read("a.js")? == "logger.info(logger.info(1));\n"
+            assert dry.changed.diffs.len() == 1
+            assert [(diff.path.clone(), diff.text.clone()) for diff in dry.changed.diffs] == [(diff.path.clone(), diff.text.clone()) for diff in real.changed.diffs]
+            assert dry.changed.diffs[0].text.contains("+logger.info(logger.info(1));")
+        })?
+    }
+}
+
+/// A fix that matches its own output would repeat forever: after the most
+/// passes the file is a failure and is left as it was.
+test "ast grep repeat stops at its most passes" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "wrap(1);\n")?
+            h.write("b.js", "console.log(console.log(1));\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+export default async function main() {
+  const grow = { id: "grow", language: "javascript", rule: { pattern: "wrap($A)" }, fix: "wrap(wrap($A))" };
+  const result = await step(forEachFile(astGrep([grow, @CONSOLE_TO_LOGGER@], { repeat: 3 })));
+  return [result.changes.written, result.failures.map((f) => f.path)];
+}
+"#.replace("@CONSOLE_TO_LOGGER@", CONSOLE_TO_LOGGER), .Null)?
+            assert output(report)? == json(r#"[["b.js"], ["a.js"]]"#)
+            assert h.read("a.js")? == "wrap(1);\n"
+            let failure = at(found(report.steps[0].result.clone())?, "failures.0.error").as_str() ?? ""
+            assert failure.contains("the rules still change this file after 3 passes")
+        })?
+    }
+}
+
+test "ast grep refuses rules that are not json or are paths" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let source = "import { step, forEachFile } from \"codemod/workflow\";\nimport { astGrep } from \"codemod/ast-grep\";\nconst run = astGrep;\nexport default async function main() { await step(forEachFile(run(@rules@))); }\n"
+            let refusals: Vec<(str, str)> = [
+                (r#"{ id: "a", language: "javascript", rule: { regex: /x/ } }"#, "astGrep: the rule.rule.regex is a RegExp, which is not JSON"),
+                (r#"[{ id: "a", language: "javascript", rule: { any: [undefined] } }]"#, "astGrep: rule 0.rule.any[0] is undefined, which is not JSON"),
+                (r#"{ id: "a", language: "javascript", rule: { pattern: "x" }, fix: () => "y" }"#, "astGrep: the rule.fix is a function, which is not JSON"),
+                (r#"[]"#, "astGrep needs at least one rule"),
+                (r#"[{ id: "a", language: "javascript", rule: { pattern: "x" } }, { id: "a", language: "javascript", rule: { pattern: "y" } }]"#, "astGrep: more than one rule has the id 'a'"),
+                (r#"(() => { const r = { id: "a", language: "javascript", rule: { any: [] } }; r.rule.any.push(r.rule); return r; })()"#, "astGrep: the rule.rule.any[0].any[0] is a circular reference"),
+                (r#"["x"]"#, "astGrep: rule 0 must be an object"),
+                (r#""rules/config.yml""#, "astGrep takes rules, not a file path: import rules from \"./rules/config.yml\", then astGrep(rules)"),
+                (r#"{ id: "a", language: "javascript", rule: { nonsense: 1 } }"#, "ast-grep failed"),
+            ]
+            for (rules, message) in refusals { assert error_of(h.start(source.replace("@rules@", rules), .Null)?).contains(message) }
+        })?
+    }
+}
+
+test "a changed ast grep rule runs its step again on resume" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "var x = 1;\n")?
+            let source = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+export default async function main() {
+  const result = await step("Rules", forEachFile(astGrep({ id: "r", language: "javascript", rule: { pattern: "var $A = $B" }, fix: "@fix@ $A = $B;" })));
+  await step("Check", () => { throw new Error("not yet"); });
+  return result.matches;
+}
+"#
+            let report = h.start(source.replace("@fix@", "let"), .Null)?
+            assert !(report.ending is .Succeeded(_))
+            assert h.read("a.js")? == "let x = 1;\n"
+
+            // Same rule: the step is replayed; the file is not touched again.
+            h.write("a.js", "var x = 1;\n")?
+            let resumed = h.resume(report, .Some(source.replace("@fix@", "let")))?
+            assert !(resumed.ending is .Succeeded(_))
+            assert h.read("a.js")? == "var x = 1;\n"
+
+            // A changed rule is a changed step: it runs again.
+            let resumed = h.resume(report, .Some(source.replace("@fix@", "const")))?
+            assert !(resumed.ending is .Succeeded(_))
+            assert h.read("a.js")? == "const x = 1;\n"
+        })?
+    }
+}
+
+/// By default the result has the totals, overall and by rule, and nothing
+/// more: no counts per file, no findings, and no entry for a rule with no
+/// match and no fix. A step over many files records a result the size of
+/// its rules.
+test "ast grep counts only rules that matched by default" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "todo();\nvar x = 1;\n")?
+            h.write("b.js", "const y = 2;\n")?
+            h.write("c.js", "todo();\n")?
+            h.write("d.js", "var z = 3;\nvar w = 4;\n")?
+            let result = ast_grep_result(
+                h,
+                r#"forEachFile(astGrep([@NO_VAR@, @TODO@, { id: "unused", language: "javascript", rule: { pattern: "nothing()" } }]))"#.replace("@NO_VAR@", NO_VAR).replace("@TODO@", TODO),
+                false,
+            )?
+            assert result_keys(result) == ["changes", "failures", "matches", "matchesByRule"]
+            assert at(result, "matches") == json(r#"5"#)
+            assert at(result, "matchesByRule") == json(r#"{ "no-var": { "matched": 3, "fixed": 3 }, "todo": { "matched": 2, "fixed": 0 } }"#)
+            assert h.read("a.js")? == "todo();\nlet x = 1;\n"
+        })?
+    }
+}
+
+/// `byFile: true` adds each file's counts, only for files and rules with a
+/// match or a fix.
+test "ast grep counts only files and rules that matched" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "todo();\nvar x = 1;\n")?
+            h.write("b.js", "const y = 2;\n")?
+            h.write("c.js", "todo();\n")?
+            let result = ast_grep_result(
+                h,
+                "forEachFile(astGrep([${NO_VAR}, ${TODO}], { byFile: true }))",
+                false,
+            )?
+            assert result_keys(result) == [
+                    "changes",
+                    "failures",
+                    "matches",
+                    "matchesByFile",
+                    "matchesByRule"
+                ]
+            assert at(result, "matches") == json(r#"3"#)
+            assert at(result, "matchesByRule") == json(r#"{ "no-var": { "matched": 1, "fixed": 1 }, "todo": { "matched": 2, "fixed": 0 } }"#)
+            assert at(result, "matchesByFile") == json(r#"[ { "path": "a.js", "rules": { "no-var": { "matched": 1, "fixed": 1 }, "todo": { "matched": 1, "fixed": 0 } } }, { "path": "c.js", "rules": { "todo": { "matched": 1, "fixed": 0 } } } ]"#)
+            assert h.read("a.js")? == "todo();\nlet x = 1;\n"
+        })?
+    }
+}
+
+/// Of nested matches one pass fixes the outer: both matched, one fixed,
+/// and the findings say the inner one was skipped as overlapping.
+test "ast grep counts applied and overlapping fixes apart" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "console.log(console.log(1));\ntodo();\n")?
+            let result = ast_grep_result(
+                h,
+                "forEachFile(astGrep([${CONSOLE_TO_LOGGER}, ${TODO}], { findings: true, byFile: true }))",
+                false,
+            )?
+            assert at(result, "matchesByFile") == json(r#"[{ "path": "a.js", "rules": { "log": { "matched": 2, "fixed": 1 }, "todo": { "matched": 1, "fixed": 0 } } }]"#)
+            assert at(result, "findings") == json(r#"{ "records": [ { "path": "a.js", "ruleId": "log", "pass": 1, "language": "javascript", "range": { "start": 0, "end": 27 }, "outcome": "fixed" }, { "path": "a.js", "ruleId": "log", "pass": 1, "language": "javascript", "range": { "start": 12, "end": 26 }, "outcome": "skipped", "reason": "overlapping-edit" }, { "path": "a.js", "ruleId": "todo", "pass": 1, "language": "javascript", "range": { "start": 29, "end": 35 }, "outcome": "detected" } ], "omitted": 0 }"#)
+            assert h.read("a.js")? == "logger.info(console.log(1));\ntodo();\n"
+        })?
+    }
+}
+
+/// With `repeat`, fixes add up over the passes that changed the file, and
+/// `matched` stays the first pass's: a rule that only matches what another
+/// fixed has matched 0. The last pass, which changed nothing, fixes
+/// nothing; the findings list what it found (what is left).
+test "ast grep repeat counts fixes over the applied passes" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "console.log(console.log(1));\na();\ntodo();\n")?
+            let result = ast_grep_result(
+                h,
+                r#"forEachFile(astGrep([@CONSOLE_TO_LOGGER@, @TODO@,
+              { id: "ab", language: "javascript", rule: { pattern: "a()" }, fix: "b()" },
+              { id: "bc", language: "javascript", rule: { pattern: "b()" }, fix: "c()" }],
+              { repeat: true, findings: true, byFile: true }))"#.replace("@CONSOLE_TO_LOGGER@", CONSOLE_TO_LOGGER).replace("@TODO@", TODO),
+                false,
+            )?
+            assert h.read("a.js")? == "logger.info(logger.info(1));\nc();\ntodo();\n"
+            assert at(result, "matchesByFile") == json(r#"[{ "path": "a.js", "rules": { "ab": { "matched": 1, "fixed": 1 }, "bc": { "matched": 0, "fixed": 1 }, "log": { "matched": 2, "fixed": 2 }, "todo": { "matched": 1, "fixed": 0 } } }]"#)
+            // As before: the fixes of the passes that changed the text, and what
+            // the last pass found.
+            assert at(result, "matches") == json(r#"5"#)
+            let passes = ["${at(record, "pass").encode()} ${at(record, "ruleId").as_str() ?? ""} ${at(record, "outcome").as_str() ?? ""}" for record in items(at(result, "findings.records"))]
+            assert passes == ["1 log fixed", "1 log skipped", "1 ab fixed", "1 todo detected", "2 log fixed", "2 bc fixed", "2 todo detected", "3 todo detected"]
+        })?
+    }
+}
+
+/// A dry run counts the fixes it plans, and writes nothing.
+test "a dry run counts the fixes ast grep plans" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "var x = 1;\nvar y = 2;\n")?
+            let result = ast_grep_result(
+                h,
+                "forEachFile(astGrep(${NO_VAR}, { byFile: true }))",
+                true,
+            )?
+            assert at(result, "matchesByFile") == json(r#"[{ "path": "a.js", "rules": { "no-var": { "matched": 2, "fixed": 2 } } }]"#)
+            assert at(result, "matchesByRule") == json(r#"{ "no-var": { "matched": 2, "fixed": 2 } }"#)
+            assert h.read("a.js")? == "var x = 1;\nvar y = 2;\n"
+        })?
+    }
+}
+
+/// Files come in path order whatever order the threads finish them in, and
+/// a file that failed has no entry: what it fixed was discarded.
+test "ast grep counts come in path order without failed files" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            for name in ["z", "m", "b", "q", "a", "k", "d", "x", "c", "f"] {
+                h.write("src/${name}.js", "g(1);\n")?
+            }
+            h.write("src/fails.js", "f(1);\n")?
+            let result = ast_grep_result(
+                h,
+                r#"forEachFile(astGrep([
+          { id: "g", language: "javascript", rule: { pattern: "g($A)" }, fix: "h($A)" },
+          { id: "grow", language: "javascript", rule: { pattern: "f($A)" }, fix: "f(f($A))" },
+        ], { repeat: 2, byFile: true }))"#,
+                false,
+            )?
+            let paths = [at(entry, "path").as_str() ?? "" for entry in items(at(result, "matchesByFile"))]
+            assert paths == ["src/${name}.js" for name in ["a", "b", "c", "d", "f", "k", "m", "q", "x", "z"]]
+            assert at(result, "failures.0.path") == wire.text_value("src/fails.js")
+            assert h.read("src/fails.js")? == "f(1);\n"
+            // The totals leave the failed file out too.
+            assert at(result, "matchesByRule") == json(r#"{ "g": { "matched": 10, "fixed": 10 } }"#)
+        })?
+    }
+}
+
+/// Findings are capped: the first records in path order, and how many
+/// more there were. The counts stay exact.
+test "ast grep findings are capped with the rest counted" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "todo();\n".repeat(700))?
+            h.write("b.js", "todo();\n".repeat(700))?
+            let result = ast_grep_result(
+                h,
+                "forEachFile(astGrep(${TODO}, { findings: true, byFile: true }))",
+                false,
+            )?
+            let records = at(result, "findings.records")
+            assert items(records).len() == 1000
+            assert at(result, "findings.omitted") == json(r#"400"#)
+            assert at(records, "0.path") == wire.text_value("a.js")
+            assert at(records, "699.path") == wire.text_value("a.js")
+            assert at(records, "700.path") == wire.text_value("b.js")
+            assert at(records, "700.range") == json(r#"{ "start": 0, "end": 6 }"#)
+            assert at(records, "999.range.start") == json("2392")
+            assert at(result, "matchesByFile.1.rules.todo.matched") == json(r#"700"#)
+            assert at(result, "matchesByRule.todo.matched") == json(r#"1400"#)
+        })?
+    }
+}
+
+/// A reducer folds each file's counts in path order: files with no match
+/// are not folded, and the result keeps the totals; the per-file counts
+/// only with `byFile: true`.
+test "an ast grep reducer folds each files counts in path order" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("c.js", "var c = 1;\n")?
+            h.write("b.js", "const b = 1;\n")?
+            h.write("a.js", "var a = 1;\nvar b = 2;\n")?
+            let result = ast_grep_result(
+                h,
+                "forEachFile(\"**/*.js\", astGrep(${NO_VAR}), (seen, file, path) => [...seen, [path, file.path, file.rules[\"no-var\"].fixed]], [])",
+                false,
+            )?
+            assert at(result, "reduced") == json(r#"[["a.js", "a.js", 2], ["c.js", "c.js", 1]]"#)
+            assert result_keys(result) == ["changes", "failures", "matches", "matchesByRule", "reduced"]
+            assert at(result, "matchesByRule") == json(r#"{ "no-var": { "matched": 3, "fixed": 3 } }"#)
+            assert h.read("a.js")? == "let a = 1;\nlet b = 2;\n"
+            let listed = ast_grep_result(
+                h,
+                "forEachFile(\"**/*.js\", astGrep(${TODO}, { byFile: true }), (n, file) => n + file.rules.todo.matched, 0)",
+                false,
+            )?
+            assert at(listed, "reduced") == json(r#"0"#)
+            assert at(listed, "matchesByFile") == json(r#"[]"#)
+        })?
+    }
+}
+
+/// Rules with `severity: off` are turned off, as `ast-grep scan` has them:
+/// they neither match nor fix.
+test "ast grep rules with severity off do not run" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "var x = 1;\ntodo();\n")?
+            let result = ast_grep_result(
+                h,
+                r#"forEachFile(astGrep([@TODO@, { id: "off", severity: "off", language: "javascript", rule: { pattern: "var $A = $B" }, fix: "let $A = $B;" }], { byFile: true }))"#.replace("@TODO@", TODO),
+                false,
+            )?
+            assert h.read("a.js")? == "var x = 1;\ntodo();\n"
+            assert at(result, "matches") == json(r#"1"#)
+            assert at(result, "matchesByRule") == json(r#"{ "todo": { "matched": 1, "fixed": 0 } }"#)
+            assert at(result, "matchesByFile") == json(r#"[{ "path": "a.js", "rules": { "todo": { "matched": 1, "fixed": 0 } } }]"#)
+        })?
+    }
+}
+
+/// In a dry run, a reducer that throws adds nothing to the overlay: the
+/// steps after it read the earlier edit and none of the failed step's.
+test "in a dry run a failing ast grep reducer adds nothing" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "var a = 1;\n")?
+            h.write("b.js", "var b = 1;\nold();\n")?
+            let report = h.dry_run(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+export default async function main() {
+  await step("Edit", forEachFile("b.js", (file) => file.write(file.text.replace("old", "fresh"))));
+  let error = "";
+  try {
+    await step("Rules", forEachFile("**/*.js", astGrep(@NO_VAR@), (n, file, path) => { if (path === "b.js") throw new Error("no thanks"); return n + 1; }, 0));
+  } catch (cause) { error = cause.message; }
+  const after = await step("After", forEachFile("**/*.js", (file) => file.text));
+  return [error.includes("the reducer failed"), after.outputs];
+}
+"#.replace("@NO_VAR@", NO_VAR))?
+            assert output(report)? == json(r#"[true, ["var a = 1;\n", "var b = 1;\nfresh();\n"]]"#)
+            assert h.read("b.js")? == "var b = 1;\nold();\n"
+        })?
+    }
+}
+
+/// A reducer that throws fails the step before anything is written.
+test "an ast grep reducer that throws writes nothing" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "var a = 1;\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+export default async function main() {
+  await step(forEachFile("**/*.js", astGrep(@NO_VAR@), () => { throw new Error("no"); }, 0));
+}
+"#.replace("@NO_VAR@", NO_VAR), .Null)?
+            assert error_of(report).contains("the reducer failed")
+            assert h.read("a.js")? == "var a = 1;\n"
+        })?
+    }
+}

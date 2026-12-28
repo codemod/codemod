@@ -1,0 +1,108 @@
+namespace commands
+
+priv fn event(text: str) -> std.json.Value fails { wire.BadJson } { wire.parse<std.json.Value>(std.bytes.of_str(text), { mut r => r.value()? })? }
+
+test "a tool call is read as each agent sends it" {
+    let (tool, input) = tool_call(.Claude, event(r#"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#)?)
+    assert tool == "Bash" && input.encode() == r#"{"command":"ls"}"#
+    let (tool, input) = tool_call(.Opencode, event(r#"{"tool":"grep","args":{"path":"x"}}"#)?)
+    assert tool == "grep" && input.encode() == r#"{"path":"x"}"#
+    let (tool, input) = tool_call(.Cursor, event(r#"{"hook_event_name":"beforeShellExecution","command":"ls"}"#)?)
+    assert tool == "bash" && input.encode() == r#"{"command":"ls"}"#
+    let (tool, input) = tool_call(.Cursor, event(r#"{"hook_event_name":"beforeReadFile","file_path":"/a"}"#)?)
+    assert tool == "read" && input.encode() == r#"{"file_path":"/a"}"#
+    let (tool, input) = tool_call(.Gemini, event("[]")?)
+    assert tool == "" && input == .Null
+}
+
+priv fn allowed(h: Harness, notes: Vec<str>) -> str { if h.allow(notes) is .Some(answer) { answer.encode() } else { "" } }
+
+test "a call is let go on as each agent understands it" {
+    for h in [Harness.Claude, .Gemini, .Opencode] { assert allowed(h, []) == "" }
+    assert allowed(.Cursor, []) == r#"{"permission":"allow"}"#
+    assert allowed(.Claude, ["a", "b"]) == r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"codemod proxy: a\ncodemod proxy: b"}}"#
+    assert allowed(.Cursor, ["a"]) == r#"{"permission":"allow","agent_message":"codemod proxy: a"}"#
+    assert allowed(.Gemini, ["a"]) == r#"{"systemMessage":"codemod proxy: a"}"#
+    assert allowed(.Opencode, ["a", "b"]) == r#"{"notes":["a","b"]}"#
+}
+
+test "a call is refused as each agent understands it" {
+    assert Harness.Claude.deny("no").encode() == r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"no"}}"#
+    assert Harness.Cursor.deny("no").encode() == r#"{"permission":"deny","agent_message":"no","user_message":"no"}"#
+    assert Harness.Gemini.deny("no").encode() == r#"{"decision":"deny","reason":"no"}"#
+    assert Harness.Opencode.deny("no").encode() == r#"{"deny":"no"}"#
+}
+
+test "Codex is told from Claude Code by its turns" {
+    assert Harness.Claude.agent(event(r#"{"turn_id":null}"#)?) == "codex"
+    assert Harness.Claude.agent(event("{}")?) == "claude-code"
+}
+
+test "the agent works in the directory it names, or in its first folder" {
+    assert working_dir(event(r#"{"cwd":"/a","workspace_roots":["/b"]}"#)?) == .Some("/a")
+    assert working_dir(event(r#"{"workspace_roots":["/b","/c"]}"#)?) == .Some("/b")
+    assert working_dir(event(r#"{"workspace_roots":[]}"#)?).is_none()
+}
+
+layer Unmoved: Exec { fn become(program: str, args: Vec<str>) fails { std.sys.IoError } { fail std.sys.io_of(2, program) } }
+
+test "a hook refuses writes to the mirror, and never fails" {
+    provide { std.sys.Host, std.os.Libc, Unmoved, web.Web.Script([]) } { provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        at_home({ =>
+            let hook = Proxy { hook: .Some(.Opencode) }
+            std.sys.Stdio.Capture.feed_text("not JSON")
+            assert printed({ => try hook.run(true) })? == "= 0"
+            assert std.sys.Stdio.Capture.stderr_text()? == "codemod proxy: the hook input is not JSON: expected ident at line 1 column 2\n"
+            let mirror = "${layout.home_folder() ?? ""}/cgcode"
+            std.sys.Stdio.Capture.feed_text("{\"tool\":\"bash\",\"args\":{\"command\":\"rm ${mirror}/github.com/a/b/c\"},\"cwd\":\"/\"}")
+            assert printed({ => try hook.run(true) })?.starts_with("{\"deny\":\"")
+            std.sys.Stdio.Capture.feed_text(r#"{"tool":"bash","args":{"command":"ls /"},"cwd":"/"}"#)
+            assert printed({ => try hook.run(true) })? == "= 0"
+        })?
+    } }
+}
+
+test "a tool that is not there ends as in a shell" {
+    provide { std.sys.Host, std.os.Libc, Unmoved, web.Web.Script([]) } { provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        at_home({ =>
+            assert printed({ => try Proxy { command: ["no-such-tool", "-x"] }.run(true) })? == "= 127"
+            assert std.sys.Stdio.Capture.stderr_text()? == "codemod proxy: cannot run no-such-tool: No such file or directory (os error 2)\n"
+            assert printed({ => try Proxy {}.run(true) })? == "= no tool to run"
+        })?
+    } }
+}
+
+test "the proxy has an identifier of its own, unless telemetry is off" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        at_home({ =>
+            assert proxy_id(true).is_none()
+            let .Some(id) = proxy_id(false) else { fail NotFound {} }
+            assert std.Uuid.parse(id)?.text() == id && proxy_id(false) == .Some(id.clone())
+            assert auth.open_store()?.telemetry_id()? != id
+            auth.open_store()?.set_telemetry(false)?
+            assert proxy_id(false).is_none()
+        })?
+    } }
+}
+
+test "the mirror is where the user says, and its state beside other caches" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        at_home({ =>
+            let home = layout.home_folder() ?? ""
+            let usual = open_mirror()?
+            assert usual.root == "${home}/cgcode" && usual.state == "${layout.cache_folder() ?? ""}/codemod/proxy${home}/cgcode"
+            std.sys.Env.Test.set("CODEMOD_REPOS_DIR", "/a/./b/../c")
+            assert open_mirror()?.root == "/a/c"
+            std.sys.Env.Test.set("CODEMOD_REPOS_DIR", "repos")
+            assert open_mirror()?.root == "${current_dir()?}/repos"
+        })?
+    } }
+}
+
+test "a program is looked for on the path" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("PATH", "/a::/b")
+        assert candidates("rg") == ["/a/rg", "rg", "/b/rg"]
+        assert candidates("./rg") == ["./rg"]
+    }
+}

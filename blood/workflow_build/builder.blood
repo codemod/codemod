@@ -1,0 +1,30 @@
+/// Workflows as modules that run, and what they do as far as their source
+/// tells. The parser and the printer of the code are oxc's.
+namespace workflow_build
+
+/// `file` is what messages name, and where imports resolve from; the source is
+/// TypeScript, also for a workflow.yaml, which is translated first.
+pub shareable service Builder {
+    fn build(file: str, source: str) -> Built fails { BuildError };
+    fn inspect(file: str, source: str) -> Inspection fails { BuildError };
+    /// The file as the Node.js host loads it, when that differs.
+    fn for_node(file: str, source: str) -> Option<str> fails { BuildError };
+    /// Whether the file, or a local one that it imports, may call `ask()`.
+    fn uses_ask(file: str) -> bool;
+}
+
+/// The engines that a build uses are its own business.
+priv layer Engines = { engines.script.Oxc.Live, engines.Resolver.Live, engines.Assets.Live }
+
+pub layer Builder.Live: Builder needs { engines.C, std.sys.Fs } {
+    fn build(file: str, source: str) -> Built fails { BuildError } {
+        provide { Engines } {
+            let done = build(file, source)?
+            done.check_imports()?
+            done.built.clone()
+        }
+    }
+    fn inspect(file: str, source: str) -> Inspection fails { BuildError } { provide { Engines } { inspect(file, source)? } }
+    fn for_node(file: str, source: str) -> Option<str> fails { BuildError } { provide { Engines } { build(file, source)?.node_file() } }
+    fn uses_ask(file: str) -> bool { provide { Engines } { uses_ask(file) } }
+}

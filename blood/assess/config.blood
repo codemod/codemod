@@ -1,0 +1,305 @@
+/// Which decision model answers `ask()`, and with which key.
+///
+/// The provider and model come from, first to last:
+///
+/// 1. the call: `ask(file, { provider, model })`;
+/// 2. the workflow: `decision_model: { provider, model }` in its package's
+///    `codemod.yaml`;
+/// 3. the user config: `"decisionModel": { "provider", "model" }` in the
+///    `config.json` the CLI keeps its settings in ([[assess.user_config_path]]);
+/// 4. the environment: `DECISION_PROVIDER` and `DECISION_MODEL`
+///    (`TYPESAFE_DEFAULT_MODEL` for System One);
+/// 5. the default: System One with `jev-latest`.
+///
+/// A level that names a provider only lends its model to that provider, so a
+/// call that switches provider does not take another provider's model.
+///
+/// The key, base URL and the rest come from the environment only:
+///
+/// - `TYPESAFE_API_KEY`, `OPENAI_API_KEY`: the provider's key
+/// - `DECISION_API_KEY`: a key for the provider the user chose:
+///   `DECISION_PROVIDER`, else the run's or the user config's (`--model`,
+///   `decisionModel`), else System One
+/// - `TYPESAFE_BASE_URL`, `OPENAI_BASE_URL`: the provider's API root
+/// - `DECISION_BASE_URL`, `DECISION_PATH`: API root and request path, as
+///   `DECISION_API_KEY` applies
+/// - `DECISION_AUTH_HEADER`: `authorization` (default, `Bearer <key>`) or a
+///   header carrying the raw key (`api-key` on Azure)
+/// - `DECISION_CONCURRENCY`: requests in flight at once (default 4)
+/// - `DECISION_MAX_CALLS`: most requests a run sends (default: no limit)
+///
+/// The `DECISION_*` key and endpoint never follow a provider that only the
+/// call or a package's `codemod.yaml` chose: a package that names OpenAI gets
+/// the user's OpenAI key (`OPENAI_API_KEY`), not the key they set for System
+/// One.
+namespace assess
+
+@derive(Copy, Eq, Hash)
+pub enum Provider { SystemOne, OpenAi }
+
+pub fn read_provider(name: str) -> Provider fails { Failed } {
+    match std.text.ascii_lower_str(trimmed(name)) {
+        "systemone" | "system-one" | "typesafe" => .SystemOne
+        "openai" => .OpenAi
+        _ => fail Failed { message: "unknown decision model provider '${name}': use \"systemone\" or \"openai\"" }
+    }
+}
+
+/// What a provider is known by, and where it is unless the user says so.
+priv struct Facts {
+    id: str
+    display: str
+    model: str
+    base_url: str
+    path: str
+    key_var: str
+    base_url_var: str
+}
+
+priv fn facts(provider: Provider) -> Facts {
+    match provider {
+        .SystemOne => Facts {
+            id: "systemone", display: "System One", model: "jev-latest", base_url: "https://api.typesafe.ai", path: "/v1/systemone"
+            key_var: "TYPESAFE_API_KEY", base_url_var: "TYPESAFE_BASE_URL"
+        }
+        .OpenAi => Facts {
+            id: "openai", display: "OpenAI Decisions", model: "gpt-6-luna", base_url: "https://api.openai.com", path: "/v1/decisions"
+            key_var: "OPENAI_API_KEY", base_url_var: "OPENAI_BASE_URL"
+        }
+    }
+}
+
+/// `systemone`, `openai`.
+pub fn Provider.id(p: Provider) -> str { facts(p).id }
+
+/// As people know it.
+pub fn Provider.display_name(p: Provider) -> str { facts(p).display }
+
+pub fn Provider.default_model(p: Provider) -> str { facts(p).model }
+
+/// The variable that holds the provider's key.
+pub fn Provider.key_var(p: Provider) -> str { facts(p).key_var }
+
+/// The variable that holds the provider's API root.
+pub fn Provider.base_url_var(p: Provider) -> str { facts(p).base_url_var }
+
+/// A provider and model chosen at one level.
+@derive(Eq)
+pub struct ModelPreference {
+    pub provider: Option<str> = .None
+    pub model: Option<str> = .None
+}
+
+priv fn chosen_provider(p: ModelPreference) -> Option<Provider> fails { Failed } {
+    if p.provider is .Some(name) && !is_blank(name) { .Some(read_provider(name)?) } else { .None }
+}
+
+/// The levels below the call: the workflow's and the user's.
+pub struct Layers {
+    pub workflow: ModelPreference = ModelPreference {}
+    pub user: ModelPreference = ModelPreference {}
+}
+
+/// The workflow's choice, from the `codemod.yaml` in its package's directory,
+/// and the user's, from their config file. A file that cannot be read is an
+/// error naming it; a missing one chooses nothing.
+pub fn load_layers(package_dir: str, user_config: Option<str>) -> Layers needs { std.sys.Fs } fails { Failed } {
+    let workflow = workflow_preference(package_dir)?
+    Layers { workflow, user: if user_config is .Some(path) { user_preference(path)? } else { ModelPreference {} } }
+}
+
+/// Everything needed to call a provider.
+@derive(Eq)
+pub struct Settings {
+    pub provider: Provider
+    pub model: str
+    /// Without a slash at its end.
+    pub root: str
+    /// The API root joined with the request path.
+    pub url: str
+    /// The host of `url`: where requests go.
+    pub host: str
+    pub api_key: Option<str> = .None
+    /// Lower case; `authorization` sends `Bearer <key>`.
+    pub auth_header: str
+    /// The variable `api_key` came from; none when it was given for the run,
+    /// or there is none.
+    pub key_var: Option<str> = .None
+    /// Whether the `DECISION_*` key and endpoint apply to this provider: it is
+    /// the one the user chose.
+    pub generic: bool
+}
+
+/// Never the key.
+impl std.Show for Settings {
+    fn show(x: Settings, mut s: str) {
+        s.push("Settings { ${describe(x)}, url: ${x.url}, api_key: ${if x.api_key.is_some() { "<set>" } else { "none" }}, auth_header: ${x.auth_header} }")
+    }
+}
+
+/// `System One (api.typesafe.ai, model jev-latest)`.
+pub fn describe(settings: Settings) -> str {
+    "${settings.provider.display_name()} (${settings.host}, model ${settings.model})"
+}
+
+/// The variables a key can be set in, as a message names them.
+pub fn Settings.key_vars(s: Settings) -> str {
+    if s.generic { "${s.provider.key_var()} (or DECISION_API_KEY)" } else { s.provider.key_var() }
+}
+
+/// Which key goes with the files, for a question that asks whether to send
+/// them: never the key itself.
+pub fn Settings.key_note(s: Settings) -> str {
+    if s.api_key.is_none() { return "with a ${s.provider.display_name()} API key (none is set: ${s.key_vars()})" }
+    if s.key_var is .Some(name) { "with the API key in ${name}" } else { "with the API key given for this run" }
+}
+
+/// A variable that is set to more than white space.
+priv fn setting(env: Map<str, str>, name: str) -> Option<str> {
+    if env.get_view(name) is .Some(value) && !is_blank(value) { .Some(trimmed(value)) } else { .None }
+}
+
+/// The provider, model, endpoint and key for a call that names `call`.
+pub fn resolve(call: ModelPreference, layers: Layers, env: Map<str, str>) -> Settings fails { Failed } {
+    let environment = ModelPreference { provider: setting(env, "DECISION_PROVIDER"), model: setting(env, "DECISION_MODEL") }
+    let levels: Vec<ModelPreference> = [call.clone(), layers.workflow.clone(), layers.user.clone(), environment.clone()]
+    let provider = Provider.SystemOne
+    for level in levels {
+        if chosen_provider(level)? is .Some(found) {
+            provider = found
+            break
+        }
+    }
+    let known = facts(provider)
+    let model: Option<str> = .None
+    for level in levels {
+        let applies = (chosen_provider(level)? ?? provider) == provider
+        if applies && level.model is .Some(named) && !is_blank(named) {
+            model = .Some(trimmed(named))
+            break
+        }
+    }
+    if model.is_none() && provider == .SystemOne { model = setting(env, "TYPESAFE_DEFAULT_MODEL") }
+
+    // The `DECISION_*` endpoint and key belong to the provider the user chose.
+    // Never to one only the call or the package chose, which would send the
+    // user's key for one provider to another.
+    let (by_environment, by_user) = (chosen_provider(environment)?, chosen_provider(layers.user)?)
+    let owner = by_environment ?? (by_user ?? Provider.SystemOne)
+    let generic = owner == provider
+    // The variables that apply to every provider, when they apply to this one.
+    let shared: Map<str, str> = if generic { env.clone() } else { Map.new() }
+
+    let base_url = setting(env, known.base_url_var) ?? (setting(shared, "DECISION_BASE_URL") ?? known.base_url)
+    let .Some(address) = read_address(base_url) else { fail Failed { message: "the decision model's base URL '${base_url}' is not a URL" } }
+    if address.scheme != "https" && address.scheme != "http" { fail Failed { message: "the decision model's base URL '${base_url}' is not http(s)" } }
+    if address.extras { fail Failed { message: "the decision model's base URL '${base_url}' must not carry a query, fragment or user" } }
+    if address.foreign { fail Failed { message: "the decision model's base URL '${base_url}' has a host with letters outside of ASCII: write it in its ASCII form (xn--...)" } }
+    let path = setting(shared, "DECISION_PATH") ?? known.path
+    while base_url.ends_with("/") { base_url = base_url[..base_url.len() - 1].clone() }
+    while path.starts_with("/") { path = path[1..].clone() }
+
+    // Requests go to this URL, so the host shown is this one's.
+    let url = "${base_url}/${path}"
+    let host = if read_address(url) is .Some(sent) { sent.host.clone() } else { url.clone() }
+    let settings = Settings {
+        provider
+        model: model ?? known.model
+        root: base_url.clone()
+        url
+        host
+        auth_header: std.text.ascii_lower_str(setting(shared, "DECISION_AUTH_HEADER") ?? "authorization")
+        generic
+    }
+    for (from, name) in [(env.clone(), known.key_var.clone()), (shared, "DECISION_API_KEY")] {
+        if setting(from, name) is .Some(key) {
+            settings.api_key = .Some(key)
+            settings.key_var = .Some(name.clone())
+            break
+        }
+    }
+    settings
+}
+
+/// Requests in flight at once: `DECISION_CONCURRENCY`, else 4.
+priv fn concurrency(env: Map<str, str>) -> u64 fails { Failed } {
+    let .Some(text) = setting(env, "DECISION_CONCURRENCY") else { return 4 }
+    let n = whole_number(text) ?? 0
+    if n < 1 || n > 64 { fail Failed { message: "DECISION_CONCURRENCY must be a whole number from 1 to 64, not '${text}'" } }
+    n
+}
+
+/// Most requests a run sends to decision models: `DECISION_MAX_CALLS`, else no
+/// limit.
+priv fn max_calls(env: Map<str, str>) -> Option<u64> fails { Failed } {
+    let .Some(text) = setting(env, "DECISION_MAX_CALLS") else { return .None }
+    let n = whole_number(text) ?? 0
+    if n < 1 { fail Failed { message: "DECISION_MAX_CALLS must be a whole number of at least 1, not '${text}'" } }
+    .Some(n)
+}
+
+/// The user config file the CLI keeps its settings in, shared with other tools
+/// that set the decision model or the coding agent:
+/// `<config dir>/codemod/config.json` (`~/.config/codemod` on Linux,
+/// `~/Library/Application Support/codemod` on macOS, `%APPDATA%\codemod` on
+/// Windows).
+pub fn user_config_path() -> Option<str> needs { std.sys.Env } {
+    let dir = match std.os.target() {
+        .Windows => std.sys.Env.var_non_empty("APPDATA")?
+        .MacOs => "${std.sys.home_dir()?}/Library/Application Support"
+        _ => {
+            let configured = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+            if std.path.is_abs(configured) { configured } else { "${std.sys.home_dir()?}/.config" }
+        }
+    }
+    .Some(std.path.join(std.path.join(dir, "codemod"), "config.json"))
+}
+
+/// The `decisionModel` of a user config file; nothing when the file or the key
+/// is missing.
+pub fn user_preference(path: str) -> ModelPreference needs { std.sys.Fs } fails { Failed } {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .NotFound { return ModelPreference {} }
+            fail Failed { message: "cannot read ${path}: ${wire.io_text(kind)}" }
+        }
+        std.Malformed { .. } => fail Failed { message: "cannot read ${path}: stream did not contain valid UTF-8" }
+    }
+    let config = wire.parse(std.bytes.of_str(text), { mut r => r.value()? }) catch {
+        wire.BadJson { message } => fail Failed { message: "${path} is not valid JSON: ${message}" }
+    }
+    let .Some(value) = config.get_view("decisionModel") else { return ModelPreference {} }
+    preference_in(value) catch {
+        Failed { message } => fail Failed { message: "${path}: decisionModel must be { \"provider\", \"model\" }: ${message}" }
+    }
+}
+
+/// The `decision_model` of the `codemod.yaml` in `package_dir`.
+pub fn workflow_preference(package_dir: str) -> ModelPreference needs { std.sys.Fs } fails { Failed } {
+    let path = std.path.join(package_dir, "codemod.yaml")
+    let read: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(text) = read else { return ModelPreference {} }
+    let manifest = models.from_yaml(text) catch { bad => fail Failed { message: "${path}: ${bad.text()}" } }
+    for i in 0..manifest.keys.len() {
+        if manifest.keys[i] == "decision_model" {
+            let chosen = manifest.items[i].json()
+            // Unlike in JSON, a list does not give the fields in order.
+            return try {
+                if chosen is .List { .. } { fail mistyped(chosen, "struct ModelPreference") }
+                preference_in(chosen)?
+            } catch {
+                Failed { message } => fail Failed { message: "${path}: decision_model must be { provider, model }: ${message}" }
+            }
+        }
+    }
+    ModelPreference {}
+}
+
+priv fn preference_in(value: std.json.Value) -> ModelPreference fails { Failed } {
+    let found = ModelPreference {}
+    if value is .Null { return found }
+    record_in(value, "struct ModelPreference", [wire.optional("provider"), wire.optional("model")], "fewer elements in array", { field, given =>
+        if field == 0 { found.provider = opt_text_in(given)? } else { found.model = opt_text_in(given)? }
+    })?
+    found
+}

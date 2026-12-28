@@ -1,0 +1,202 @@
+/// Paths as text, joined and taken apart the way Rust's `Path` does it, and
+/// where things are: a package's skill, and the environment's directories.
+namespace layout
+
+/// `part` below `base`, or `part` itself when it is absolute.
+pub fn join(base: str, part: str) -> str {
+    if is_absolute(part) || base.is_empty() { return part.clone() }
+    if base.ends_with("/") { "${base}${part}" } else { "${base}/${part}" }
+}
+
+/// The directory `path` is in, empty for a bare name; `None` for a root and
+/// for the empty path.
+pub fn directory_of(path: str) -> Option<str> {
+    let end = without_tail(path, path.len())
+    if end == 0 || path[..end] == "/" { return .None }
+    while end > 0 && path.byte(end - 1) != '/' { end -= 1 }
+    .Some(path[..without_tail(path, end)].clone())
+}
+
+/// The end of `path[..end]` without the slashes and `.` parts it ends with.
+priv fn without_tail(path: str, length: u64) -> u64 {
+    let end = length
+    loop {
+        if end > 1 && path.byte(end - 1) == '/' {
+            end -= 1
+        } else if end > 1 && path[..end].ends_with("/.") {
+            end -= 1
+        } else {
+            return end
+        }
+    }
+}
+
+/// The name at the end of `path`; `None` after `..` and for a root.
+pub fn file_name(path: str) -> Option<str> {
+    let parts = parts_of(path)
+    if parts.is_empty() || parts[parts.len() - 1] == ".." { return .None }
+    .Some(parts[parts.len() - 1].clone())
+}
+
+/// What follows the last dot of the name, unless the name starts with it.
+pub fn extension(path: str) -> Option<str> {
+    let .Some(name) = file_name(path) else { return .None }
+    let at = name.len()
+    while at > 0 {
+        at -= 1
+        if name.byte(at) == '.' { return if at == 0 { Option<str>.None } else { Option<str>.Some(name[at + 1..].clone()) } }
+    }
+    .None
+}
+
+/// The parts of `path`, without empty ones and `.`.
+pub fn parts_of(path: str) -> Vec<str> {
+    let unified = if std.os.target() is .Windows { path.replace("\\", "/") } else { path.clone() }
+    let out: Vec<str> = []
+    for part in unified.split("/") { if !part.is_empty() && part != "." { out.push(part.clone()) } }
+    out
+}
+
+/// Windows also has drives, and roots without one.
+pub fn is_absolute(path: str) -> bool {
+    path.starts_with("/") || (std.os.target() is .Windows && (path.starts_with("\\") || std.path.has_win_prefix(path)))
+}
+
+/// Whether a path that should stay in its package does not: it is absolute or
+/// goes through `..`.
+pub fn leaves_root(path: str) -> bool { is_absolute(path) || parts_of(path).contains("..") }
+
+/// `path` without `.` parts; nothing when it is empty or leaves its root.
+pub fn relative_path(path: str) -> Option<str> {
+    if leaves_root(path) { return .None }
+    let parts = parts_of(path)
+    if parts.is_empty() { .None } else { .Some(std.text.join(parts, "/")) }
+}
+
+/// A path from a file inside `root`; nothing when it leaves it.
+pub fn path_within(root: str, path: str) -> Option<str> {
+    let .Some(inside) = relative_path(trimmed(path)) else { return .None }
+    .Some(join(root, inside))
+}
+
+/// `path` below `base`, or nothing when it is somewhere else.
+pub fn below(path: str, base: str) -> Option<str> {
+    if is_absolute(path) != is_absolute(base) { return .None }
+    let inner = parts_of(path)
+    let outer = parts_of(base)
+    if inner.len() < outer.len() { return .None }
+    for i in 0..outer.len() { if inner[i] != outer[i] { return .None } }
+    .Some(std.text.join(inner.slice(outer.len(), inner.len()), "/"))
+}
+
+priv fn followed(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    // The empty path is no file for the system, but `.` for Blood.
+    if path.is_empty() { return .None }
+    let .Some(stat) = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok() else { return .None }
+    .Some(stat.kind)
+}
+
+/// Whether something stands at `path`, links followed.
+pub fn exists(path: str) -> bool needs { std.sys.Fs } { followed(path).is_some() }
+
+pub fn is_file(path: str) -> bool needs { std.sys.Fs } { followed(path) is .Some(.File) }
+
+pub fn is_dir(path: str) -> bool needs { std.sys.Fs } { followed(path) is .Some(.Dir) }
+
+/// The first `name` in `start` or a directory above it.
+pub fn find_above(start: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    let directory = start.clone()
+    loop {
+        let candidate = join(directory, name)
+        if exists(candidate) { return .Some(candidate) }
+        let .Some(parent) = directory_of(directory) else { return .None }
+        directory = parent.clone()
+    }
+}
+
+/// `path` as an absolute path, with links resolved when it exists.
+pub fn target_path(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let absolute = if is_absolute(path) { path.clone() } else { join(std.sys.Fs.resolve(".")?, path) }
+    if exists(absolute) { canonical(absolute)? } else { absolute }
+}
+
+/// `path` as an absolute path without links and as the disk spells it; a
+/// failure when nothing is there.
+pub fn canonical(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names = RealNames.new()
+    names.canonical(path)?
+}
+
+/// Make a directory and those it is in. `std.sys.Fs.make_dir_all` says that
+/// something exists where a file is in the way.
+pub fn make_dirs(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { std.sys.Fs.make_dir_all(path)? } catch {
+        std.sys.IoError { kind, path: at } => fail std.sys.IoError { kind: if kind is .Exists && !exists(path) { .NotDir } else { kind }, path: at }
+    }
+}
+
+/// Write into the file that is there, or a new one with the usual
+/// permissions. `std.sys.write_text` puts another file in its place, that only
+/// its owner can read.
+pub fn write_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Truncate)?
+    let done = try std.sys.Fs.write_all(fd, text)
+    std.sys.close_quiet(move fd)
+    done?
+}
+
+/// Give the file at `path` these permissions.
+pub fn set_mode(path: std.path.OsPath, mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_os(path, .WriteOnly)?
+    let done = try std.sys.set_file_mode(fd, mode)
+    std.sys.close_quiet(move fd)
+    done?
+}
+
+/// Why a file could not be read, in Rust's words.
+pub struct Unreadable { pub why: str }
+
+pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { Unreadable } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, .. } => fail Unreadable { why: wire.io_text(kind) }
+        std.Malformed { .. } => fail Unreadable { why: "stream did not contain valid UTF-8" }
+    }
+}
+
+/// `text` without the white space around it; `std.text.trim` knows only
+/// ASCII's.
+pub fn trimmed(text: str) -> str {
+    let from = text.len()
+    let to: u64 = 0
+    for (at, c) in text.char_indices() {
+        if !std.text.is_whitespace(c) {
+            if from > at { from = at }
+            to = at + std.text.scalar_len(text.byte(at))
+        }
+    }
+    if from >= to { "" } else { text[from..to].clone() }
+}
+
+/// The parts of `text` between white space; `str.split_whitespace` knows only
+/// ASCII's.
+pub fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    for c in text.chars() {
+        if !std.text.is_whitespace(c) { word.push_scalar(c) } else if !word.is_empty() { out.push(std.mem.replace(mut word, "")) }
+    }
+    if !word.is_empty() { out.push(word) }
+    out
+}
+
+/// The lines of `text`. Unlike `std.text.lines`, a carriage return at the very
+/// end, with no line feed after it, stays.
+pub fn lines_of(text: str) -> Vec<str> {
+    let lines = text.split("\n")
+    let last = lines.len() - 1
+    let out: Vec<str> = []
+    for i in 0..lines.len() {
+        if i < last { out.push(lines[i].strip_suffix("\r") ?? lines[i].clone()) } else if !lines[i].is_empty() { out.push(lines[i].clone()) }
+    }
+    out
+}

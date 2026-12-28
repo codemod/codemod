@@ -1,0 +1,28 @@
+/// Text as Rust reads it, where Blood's `std.text` differs.
+namespace grep_proxy
+
+priv fn has_char(set: str, c: u32) -> bool {
+    for member in set.chars() { if member == c { return true } }
+    false
+}
+
+priv fn scalars(text: str) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity<u32>(text.len())
+    for c in text.chars() {
+        let scalar: u32 = c
+        out.push(scalar)
+    }
+    out
+}
+
+/// The lines of `text`. Unlike `std.text.lines`, a carriage return at the very
+/// end, with no line feed after it, stays.
+priv fn text_lines(text: str) -> Vec<str> {
+    let lines = text.split("\n")
+    let last = lines.len() - 1
+    let out: Vec<str> = []
+    for i in 0..lines.len() {
+        if i < last { out.push(lines[i].strip_suffix("\r") ?? lines[i].clone()) } else if !lines[i].is_empty() { out.push(lines[i].clone()) }
+    }
+    out
+}

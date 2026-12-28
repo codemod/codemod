@@ -1,0 +1,19 @@
+{
+  // Type-checks the playground's own JavaScript, as the sandbox's is.
+  "extends": "../../sandbox/js/tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "codemod-internal:arguments": ["../../sandbox/js/arguments.ts"],
+      "codemod-internal:ast-grep": ["./ast_grep.ts"],
+      "codemod-internal:capabilities": ["./capabilities.ts"],
+      "codemod-internal:compat-nodes": ["../../sandbox/js/compat_nodes.ts"],
+      "codemod-internal:console": ["./console.ts"],
+      "codemod-internal:engine": ["../../sandbox/js/engine.d.ts"],
+      "codemod-internal:keys": ["../../sandbox/js/keys.ts"],
+      "codemod-internal:later": ["../../sandbox/js/later.ts"],
+      "codemod-internal:lookup": ["../../sandbox/js/lookup.ts"],
+      "codemod-internal:nodes": ["../../sandbox/js/nodes.ts"]
+    }
+  },
+  "include": ["./*.ts"]
+}

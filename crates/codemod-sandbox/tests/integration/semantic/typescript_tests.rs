@@ -141,9 +141,7 @@ jssg_test! {
     scope: workspace,
 }
 
-// Types from the TypeScript 7 checker (`types: "ts7"`). They need its `tsc`
-// binary: CODEMOD_TS_API names it (CI installs the pinned typescript@7.0).
-// Without one the test is skipped.
+// Types from the TypeScript 7 checker.
 jssg_test! {
     name: types_from_the_checker,
     fixture: "typescript/type_callees",

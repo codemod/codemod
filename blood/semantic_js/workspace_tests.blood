@@ -1,0 +1,496 @@
+/// Questions about a workspace.
+namespace semantic_js
+
+priv const UTILS: str = r#"
+export function add(a: number, b: number): number {
+    return a + b;
+}
+
+export const PI = 3.14159;
+"#
+priv const MAIN: str = r#"
+import { add, PI } from './utils';
+
+const result = add(1, 2);
+console.log(PI);
+"#
+
+test "a name leads to its declaration, across files too" {
+    provide { Machine } {
+        in_workspace([("utils.ts", UTILS), ("main.ts", MAIN)], { t =>
+            assert module_of(t, "main.ts", "./utils") == .Some(t.path("utils.ts"))
+
+            let here = t.definition("utils.ts", range_at(17, 3))?
+            assert landed(here) == "utils.ts:add"
+            if here is .Some(found) {
+                assert found.location.kind == .Function
+                assert found.kind == .Local
+                assert found.content == UTILS
+            }
+
+            let there = t.definition("main.ts", range_of(MAIN, "add"))?
+            assert landed(there) == "utils.ts:add"
+            if there is .Some(found) {
+                assert found.kind == .External
+                assert !found.content.is_empty()
+            }
+        })?
+    }
+}
+
+test "a file that is told again is read again only when its text differs" {
+    provide { Machine } {
+        in_workspace([("utils.ts", UTILS)], { t =>
+            let path = t.path("utils.ts")
+            t.change("utils.ts", UTILS)?
+            let first = see(t.provider.all.files, path, { file => (file.text.clone(), file.symbols.all.len()) }) ?? ("", 0)
+            t.change("utils.ts", UTILS)?
+            assert see(t.provider.all.files, path, { file => (file.text.clone(), file.symbols.all.len()) }) == .Some(first.clone())
+            let more = "${UTILS}\nexport const added = 1;\n"
+            t.change("utils.ts", more)?
+            let (text, symbols) = see(t.provider.all.files, path, { file => (file.text.clone(), file.symbols.all.len()) }) ?? ("", 0)
+            assert text == more
+            assert symbols > first.1
+        })?
+    }
+}
+
+test "references are the uses, in this file and in others" {
+    provide { Machine } {
+        let text = r#"
+const x = 1;
+const y = x + 2;
+console.log(x);
+        "#
+        in_workspace([("test.ts", text), ("utils.ts", UTILS), ("main.ts", MAIN)], { t =>
+            let here = t.references("test.ts", range_at(7, 1))?
+            assert here.total_count() >= 2
+            assert here.files.all({ file => !file.content.is_empty() })
+            let across = t.references("utils.ts", range_of(UTILS, "add"))?
+            assert across.total_count() >= 1
+            assert across.files.all({ file => !file.content.is_empty() })
+        })?
+    }
+}
+
+test "types are off unless they are asked for" {
+    provide { Machine } {
+        let files = [("utils.ts", UTILS)]
+        try_out(files, .Typed, { t => assert ((try t.provider.get_type(t.path("utils.ts"), range_of(UTILS, "PI"))).ok() ?? .None) == .Some("3.14159") })?
+        in_workspace(files, { t => assert ((try t.provider.get_type(t.path("utils.ts"), range_of(UTILS, "PI"))).ok() ?? .None).is_none() })?
+    }
+}
+
+priv fn module_of(t: Trial, from: str, specifier: str) -> Option<str> needs { engines.JavaScript, std.sys.Fs } { (try t.provider.resolve_module(t.path(from), specifier)).ok() ?? .None }
+
+/// What a file imports: how, as what, and the file.
+priv fn imports_of(t: Trial, file: str) -> Vec<str> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    ["${found.kind.as_str()} ${found.specifier} ${layout.below(found.target, t.directory) ?? found.target}" for found in (try t.provider.imports(t.path(file))).ok() ?? []]
+}
+
+priv fn importers_of(t: Trial, file: str) -> Vec<str> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    [layout.below(found.file_path, t.directory) ?? found.file_path.clone() for found in ((try t.provider.importers(t.path(file))).ok() ?? language_core.ImportersResult {}).files]
+}
+
+test "paths of a tsconfig.json lead to packages and directories" {
+    provide { Machine } {
+        let files = [
+            ("tsconfig.json", r#"{
+            "compilerOptions": {
+                "baseUrl": ".",
+                "paths": {
+                    "@acme/package-b/*": ["./packages/package-b/src/*"]
+                }
+            }
+        }"#)
+            ("packages/package-b/src/components/index.ts", "export { Button } from './Button';")
+            ("packages/package-b/src/components/Button.ts", "export function Button() { return 'button'; }")
+            ("src/App.ts", "import { Button } from '@acme/package-b/components';")
+        ]
+        in_workspace(files, { t => assert module_of(t, "src/App.ts", "@acme/package-b/components").is_some() })?
+        let tilde = [("tsconfig.json", r#"{
+            "compilerOptions": {
+                "baseUrl": ".",
+                "paths": {
+                    "~/*": ["./src/*"]
+                }
+            }
+        }"#), ("src/components/index.ts", "export { Button } from './Button';")]
+        in_workspace(tilde, { t => assert module_of(t, "src/App.ts", "~/components").is_some() })?
+    }
+}
+
+test "a tsconfig.json that extends a missing one does not stop relative imports" {
+    provide { Machine } {
+        let files = [
+            ("packages/api/tsconfig.json", r#"{
+                "extends": "@acme/tsconfig/internal-package.json",
+                "compilerOptions": {
+                    "rootDir": "."
+                }
+            }"#)
+            ("packages/api/src/utils/index.ts", "export { helper } from './helper';")
+            ("packages/api/src/utils/helper.ts", "export function helper() { return 1; }")
+            ("packages/api/src/main.ts", "import { helper } from './utils';")
+        ]
+        in_workspace(files, { t => assert module_of(t, "packages/api/src/main.ts", "./utils").is_some() })?
+    }
+}
+
+/// A root tsconfig.json without `paths`, and a package whose entry passes on
+/// what `./dates` declares.
+priv fn monorepo() -> Vec<(str, str)> {
+    [
+        ("tsconfig.json", r#"{ "compilerOptions": { "strict": true }, "include": ["workflows"] }"#)
+        ("packages/shared/package.json", r#"{ "name": "@demo/shared", "main": "src/index.ts" }"#)
+        ("packages/shared/src/dates.ts", "export function toMoment(d: Date) { return d; }\n")
+        ("packages/shared/src/index.ts", "export { toMoment } from \"./dates\";\n")
+        ("packages/web/src/app.ts", "import { toMoment } from \"@demo/shared\";\ntoMoment(new Date());\n")
+    ]
+}
+
+priv fn reaches_dates(t: Trial) -> bool needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    let app = "packages/web/src/app.ts"
+    let .Some(found) = t.definition(app, range_of(t.text(app), "toMoment"))? else { return false }
+    found.kind == .External && found.location.kind == .Function && found.location.file_path == t.path("packages/shared/src/dates.ts")
+}
+
+test "the name of a package in the workspace leads through its entry" {
+    provide { Machine } {
+        in_workspace(monorepo(), { t =>
+            layout.make_dirs(t.path("node_modules/@demo"))?
+            std.sys.Fs.symlink("../../packages/shared", t.path("node_modules/@demo/shared")) ?? ()
+            assert reaches_dates(t)?
+        })?
+        // Without a link, the paths of a nearer tsconfig.json tell.
+        let files = monorepo()
+        files.push(("packages/tsconfig.json", r#"{
+                    "compilerOptions": {
+                        "baseUrl": ".",
+                        "paths": { "@demo/shared": ["./shared/src/index.ts"] }
+                    },
+                    "include": ["*/src"]
+                }"#))
+        in_workspace(files, { t => assert reaches_dates(t)? })?
+    }
+}
+
+test "modules that pass everything on to each other end" {
+    provide { Machine } {
+        let main = "import { missing } from './a';\nmissing();\n"
+        in_workspace([("a.ts", "export * from './b';\n"), ("b.ts", "export * from './a';\n"), ("main.ts", main.clone())], { t => assert t.definition("main.ts", range_of(main, "missing"))?.is_none() })?
+    }
+}
+
+test "a local of the same name is not what a module passes on" {
+    provide { Machine } {
+        let main = "import { thing } from './index';\nthing();\n"
+        let files = [
+            ("impl.ts", "export function thing() {}\n")
+            ("index.ts", "function helper() { const thing = 1; return thing; }\nexport { thing } from './impl';\n")
+            ("main.ts", main.clone())
+        ]
+        in_workspace(files, { t => assert landed(t.definition("main.ts", range_of(main, "thing"))?) == "impl.ts:thing" })?
+    }
+}
+
+// `./impl.js` names the emitted file of `impl.ts`.
+test "an import with the extension .js finds the TypeScript source" {
+    provide { Machine } {
+        let main = "import { thing } from './impl.js';\nimport { View } from './view.jsx';\nfunction run() { thing(); View(); }\n"
+        in_workspace([("impl.ts", "export function thing() {}\n"), ("view.tsx", "export const View = () => null;\n"), ("main.ts", main.clone())], { t =>
+            assert landed(t.definition("main.ts", range_of(main, "thing"))?) == "impl.ts:thing"
+            assert landed(t.definition("main.ts", range_of(main, "View"))?) == "view.tsx:View"
+            assert entry_names(t.callees("main.ts", range_of(main, "run"))?) == ["thing", "View"]
+        })?
+    }
+}
+
+// Each function calls the next one several times and the last calls the first,
+// which multiplies the ways to get anywhere.
+test "a dense call graph has a bounded answer" {
+    provide { Machine } {
+        let lib = ""
+        for i in 0..30 { lib = "${lib}export function f${i}(x) { return ${std.text.join(["f${(i + 1) % 30}(x)" for _ in 0..6], " + ")} + sink(x); }\n" }
+        let main = "import { f0, f5, f9 } from './lib.js';\n"
+        for i in 0..20 { main = "${main}const a${i} = f0(input${i}) + f5(a${i}) + f9(a${i});\n" }
+        in_workspace([("lib.js", lib.clone()), ("main.js", main.clone())], { t =>
+            for direction in [language_core.FlowDirection.Forward, language_core.FlowDirection.Backward] {
+                let found = t.flow("main.js", range_of(main, "input0"), language_core.FlowOptions { direction, interprocedural: true })?
+                let steps: u64 = 0
+                for file in found.files { steps += file.steps.len() }
+                assert steps <= 50_000
+            }
+            // Backward from inside the cycle leads to every caller.
+            assert t.flow("lib.js", range_of(lib, "sink(x)"), language_core.FlowOptions { interprocedural: true })?.truncated
+        })?
+    }
+}
+
+/// Whether each step into an argument ends there.
+priv fn argument_stops(found: language_core.FlowResult) -> Vec<bool> {
+    let stops: Vec<bool> = []
+    for file in found.files { for step in file.steps { if step.via == .Argument { stops.push(step.stop) } } }
+    stops
+}
+
+test "what a function passes on follows a change of what it calls" {
+    provide { Machine } {
+        let main = "import { g } from './g';\nconst a = g(input);\n"
+        in_workspace([("g.ts", "import { h } from './h';\nexport function g(x) { return h(x); }\n"), ("h.ts", "export function h(x) { return x; }\n"), ("main.ts", main.clone())], { t =>
+            let options = language_core.FlowOptions { direction: .Forward, one_hop: true, across_calls: true }
+            assert argument_stops(t.flow("main.ts", range_of(main, "input"), options)?) == [false]
+            t.change("h.ts", "export function h(x) { return 1; }\n")?
+            assert argument_stops(t.flow("main.ts", range_of(main, "input"), options)?) == [true]
+        })?
+    }
+}
+
+/// The texts of the references outside of a file.
+priv fn used_elsewhere(found: language_core.ReferencesResult, except: str) -> Vec<str> {
+    let texts: Vec<str> = []
+    for file in found.files { if file_name(file.file_path) != except { for location in file.locations { texts.push(piece(file.content, location.range)) } } }
+    sorted(move texts)
+}
+
+test "references follow default imports" {
+    provide { Machine } {
+        let declared = "export default function WelcomeEmail() { return null; }\n"
+        let named = "function resetEmail() { return 1; }\nexport default resetEmail;\n"
+        let aliased = "const invoiceEmail = () => 2;\nexport { invoiceEmail as default };\n"
+        let files = [
+            ("decl.tsx", declared.clone()), ("named.ts", named.clone()), ("aliased.ts", aliased.clone())
+            ("barrel.ts", "export { default as Invoice } from './aliased';\nexport { default } from './named';\n")
+            ("send.tsx", "import Welcome from './decl';\nimport reset from './named';\nimport { Invoice } from './barrel';\nimport barrelDefault from './barrel';\nexport const a = <Welcome />;\nexport const b = reset();\nexport const c = Invoice();\nexport const d = barrelDefault();\n")
+        ]
+        in_workspace(files, { t =>
+            assert used_elsewhere(t.references("decl.tsx", range_of(declared, "WelcomeEmail"))?, "decl.tsx") == ["Welcome", "Welcome"]
+            assert used_elsewhere(t.references("named.ts", range_of(named, "resetEmail"))?, "named.ts") == ["barrelDefault", "barrelDefault", "default", "reset", "reset"]
+            assert used_elsewhere(t.references("aliased.ts", range_of(aliased, "invoiceEmail"))?, "aliased.ts") == ["Invoice", "Invoice", "default"]
+        })?
+    }
+}
+
+/// The definition, and again from an import that it is.
+priv fn followed(t: Trial, name: str, range: language_core.ByteRange) -> Option<language_core.DefinitionResult> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    let found = t.definition(name, range)?
+    for _ in 0..8 {
+        let .Some(at) = found else { return .None }
+        if at.kind != .Local || at.location.kind != .Import { return .Some(at) }
+        let next = (try t.provider.get_definition(at.location.file_path, at.location.range, language_core.DefinitionOptions {})).ok() ?? .None
+        if next is .Some(further) && further.location == at.location { return .Some(at) }
+        found = next
+    }
+    found
+}
+
+test "export = leads to the declaration, and references find its imports" {
+    provide { Machine } {
+        let impl = "function origin() { return 1; }\nexport = origin;\n"
+        let consumer = "import origin = require(\"./barrel-eq\");\nimport originFrom from \"./barrel-eq\";\nimport viaForward = require(\"./forward\");\nimport { origin as named } from \"./impl\";\norigin();\noriginFrom();\nviaForward();\nnamed();\n"
+        let files = [
+            ("impl.ts", impl.clone())
+            ("barrel-eq.ts", "import origin = require(\"./impl\");\nexport = origin;\n")
+            ("forward.ts", "export = require(\"./barrel-eq\");\n")
+            ("consumer-eq.ts", consumer.clone())
+        ]
+        in_workspace(files, { t =>
+            for name in ["origin", "originFrom", "viaForward"] { assert landed(followed(t, "consumer-eq.ts", range_at(std.text.rfind(consumer, "${name}()") ?? 0, name.len()))?) == "impl.ts:origin" }
+            // A named import of such a module binds nothing.
+            assert followed(t, "consumer-eq.ts", range_at(std.text.rfind(consumer, "named()") ?? 0, 5))?.is_none()
+
+            let lines: Vec<str> = []
+            for file in t.references("impl.ts", range_of(impl, "origin"))?.files { for location in file.locations { lines.push("${file_name(file.file_path)}:${std.text.split(piece(file.content, location.range), "\n")[0]}") } }
+            assert sorted(move lines) == [
+                "barrel-eq.ts:import origin = require(\"./impl\");"
+                "barrel-eq.ts:origin"
+                "consumer-eq.ts:import origin = require(\"./barrel-eq\");"
+                "consumer-eq.ts:import viaForward = require(\"./forward\");"
+                "consumer-eq.ts:origin"
+                "consumer-eq.ts:originFrom"
+                "consumer-eq.ts:originFrom"
+                "consumer-eq.ts:viaForward"
+                "impl.ts:origin"
+            ]
+            let exported = (try t.provider.resolve_export(t.path("barrel-eq.ts"), "export=")).ok() ?? .None
+            assert landed(exported) == "impl.ts:origin"
+        })?
+    }
+}
+
+// The module does not export the name, `export *` does not pass on `default`,
+// or two of them give two declarations. Two that agree are one answer, and an
+// import of a CommonJS module stays where it is.
+test "an export that names no single declaration has no definition" {
+    provide { Machine } {
+        let consumer = "import { origin as clashing } from './clash';\nimport star from './star-only';\nimport { origin as agreed } from './agree';\nimport { missing } from './dead';\nimport { nothing } from './a';\nimport legacy from './cjs';\nimport { origin, renamed, FromDefault } from './barrel';\nimport def from './barrel';\nclashing(); star(); agreed(); missing(); nothing(); legacy();\norigin(); renamed(); def(); FromDefault();\n"
+        let dead = "export { missing } from './a';\n"
+        let files = [
+            ("a.ts", "export function origin() { return 1; }\nexport default function originDefault() { return 2; }\n")
+            ("other.ts", "export function origin() { return 3; }\n")
+            ("clash.ts", "export * from './a';\nexport * from './other';\n")
+            ("star-only.ts", "export * from './a';\n")
+            ("again.ts", "export * from './a';\n")
+            ("agree.ts", "export * from './star-only';\nexport * from './again';\n")
+            ("dead.ts", dead.clone())
+            ("cjs.js", "module.exports = function legacy() {};\n")
+            ("barrel.ts", "export { origin } from './a';\nexport { origin as renamed } from './a';\nexport { default } from './a';\nexport { default as FromDefault } from './a';\n")
+            ("consumer.ts", consumer.clone())
+        ]
+        in_workspace(files, { t =>
+            let calls = std.text.find(consumer, "clashing();") ?? 0
+            let expected = [
+                ("clashing", "nowhere"), ("star", "nowhere"), ("agreed", "a.ts:origin"), ("missing", "nowhere"), ("nothing", "nowhere")
+                ("legacy", "consumer.ts:legacy"), ("origin", "a.ts:origin"), ("renamed", "a.ts:origin"), ("def", "a.ts:originDefault"), ("FromDefault", "a.ts:originDefault")
+            ]
+            for (name, place) in expected {
+                let at = std.text.find_from(consumer, "${name}()", calls) ?? 0
+                std.r#test.assert_eq_str(name, landed(followed(t, "consumer.ts", range_at(at, name.len()))?), place)
+            }
+            assert t.definition("dead.ts", range_of(dead, "missing"))?.is_none()
+        })?
+    }
+}
+
+test "callees follow an export that goes away" {
+    provide { Machine } {
+        let a = "import { target } from './lib.js';\nexport function first() { target(); }\n"
+        in_workspace([("lib.js", "export function target() {}\n"), ("a.js", a.clone())], { t =>
+            let before = t.callees("a.js", range_of(a, "first"))?
+            assert entry_names(before) == ["target"]
+            assert [entry.resolved for entry in entries_of(before)] == [true]
+            // Another function now is where `target` was, so an answer that
+            // was kept would lead to it.
+            t.change("lib.js", "export function zzzzzz() {}\n")?
+            let after = t.callees("a.js", range_of(a, "first"))?
+            assert entry_names(after) == ["target"]
+            assert [entry.resolved for entry in entries_of(after)] == [false]
+        })?
+    }
+}
+
+test "files that do not parse are told" {
+    provide { Machine } {
+        let broken = "export function target( {\n"
+        let a = "import { target } from './lib.js';\nexport function run() { target(); }\n"
+        in_workspace([("lib.js", broken.clone()), ("a.js", a.clone())], { t =>
+            // Asking about the file itself is an error, not an empty answer.
+            assert (try t.provider.get_data_flow(t.path("lib.js"), range_of(broken, "target"), language_core.FlowOptions {})).is_err()
+        })?
+        in_workspace([("lib.js", broken.clone()), ("a.js", a.clone())], { t =>
+            let callees = t.callees("a.js", range_of(a, "run"))?
+            assert entry_names(callees) == ["target"]
+            assert entries_of(callees).all({ entry => !entry.resolved })
+            assert [file_name(file.file_path) for file in callees.unparsed] == ["lib.js"]
+            assert callees.unparsed.all({ file => !file.message.is_empty() })
+            // Callers look at every file.
+            assert t.callers("a.js", range_of(a, "run"))?.unparsed.any({ file => file_name(file.file_path) == "lib.js" })
+        })?
+    }
+}
+
+// Segments of Next.js, and `import("m")` where a type stands.
+test "imports follow paths with brackets and imports of types" {
+    provide { Machine } {
+        let page = "import { util } from \"../../lib/util\";\nexport default function Page() { return util; }\n"
+        let files = [
+            ("lib/util.ts", "export const util = 1;\n"), ("app/[[...slug]]/page.tsx", page.clone()), ("app/[id]/page.tsx", page.clone())
+            ("a.ts", "export type Foo = { n: number };\nexport const foo = 1;\n")
+            ("typed.ts", "export type X = import(\"./a\").Foo;\nconst y: import(\"./a\").Foo = { n: 1 };\ntype Page = import(\"./app/[[...slug]]/page\").default;\n")
+            ("consumer.ts", "import Page from \"./app/[[...slug]]/page\";\nimport IdPage from \"./app/[id]/page\";\nexport const pages = [Page, IdPage];\n")
+        ]
+        in_workspace(files, { t =>
+            assert module_of(t, "app/[[...slug]]/page.tsx", "../../lib/util") == .Some(t.path("lib/util.ts"))
+            assert module_of(t, "consumer.ts", "./app/[[...slug]]/page") == .Some(t.path("app/[[...slug]]/page.tsx"))
+            assert module_of(t, "consumer.ts", "./app/[id]/page") == .Some(t.path("app/[id]/page.tsx"))
+
+            assert imports_of(t, "app/[[...slug]]/page.tsx") == ["import ../../lib/util lib/util.ts"]
+            assert imports_of(t, "app/[id]/page.tsx") == ["import ../../lib/util lib/util.ts"]
+            assert imports_of(t, "consumer.ts") == ["import ./app/[[...slug]]/page app/[[...slug]]/page.tsx", "import ./app/[id]/page app/[id]/page.tsx"]
+            assert imports_of(t, "typed.ts") == ["import ./a a.ts", "import ./a a.ts", "import ./app/[[...slug]]/page app/[[...slug]]/page.tsx"]
+            assert importers_of(t, "lib/util.ts") == ["app/[[...slug]]/page.tsx", "app/[id]/page.tsx"]
+            assert importers_of(t, "a.ts") == ["typed.ts"]
+        })?
+    }
+}
+
+/// The references in a file, each with what is written in front of it.
+priv fn counter_uses(t: Trial, range: language_core.ByteRange) -> Vec<str> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    let found: Vec<str> = []
+    for file in t.references("counter.ts", range)?.files {
+        for location in file.locations {
+            let start = location.range.start.to_u64()
+            while start > 0 && !std.bytes.is_space(file.content.byte(start - 1)) { start -= 1 }
+            found.push(file.content[start..location.range.end.to_u64()].clone())
+        }
+    }
+    sorted(move found)
+}
+
+// Whatever declared the member. A receiver that is not known never matches by
+// name.
+test "members of a class are found through this" {
+    provide { Machine } {
+        let text = r#"class Counter {
+  #secret = 1;
+  accessor auto = 2;
+  constructor(private readonly start: number, plain: number) {
+    this.start; plain;
+  }
+  get total() { return this.#secret + this.start; }
+  set total(v: number) { this.#secret = v; }
+  log(a: string): void;
+  log(a: number): void;
+  log(a: unknown) { this.total = 3; this.auto; }
+  run() { const f = () => this.log(1); return this.total; }
+}
+function other(o: any) { o.total; o.log(1); o.start; }
+"#
+        in_workspace([("counter.ts", text.clone())], { t =>
+            assert counter_uses(t, range_of(text, "#secret"))? == ["this.#secret", "this.#secret"]
+            assert counter_uses(t, range_of(text, "auto"))? == ["this.auto"]
+            // The getter, the setter and both accesses are the same member.
+            assert counter_uses(t, range_of(text, "total"))? == ["this.total", "this.total"]
+            assert counter_uses(t, range_in(text, "set total", "total"))? == ["this.total", "this.total"]
+            // Overload signatures and the implementation are one method.
+            assert counter_uses(t, range_of(text, "log"))? == ["this.log"]
+            // A parameter property is both the parameter and the field.
+            assert counter_uses(t, range_of(text, "start"))? == ["this.start", "this.start"]
+        })?
+    }
+}
+
+/// Who calls the one function of a file.
+priv fn callers_of(t: Trial, lib: u64) -> Vec<str> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    let range = range_of("export function target${lib}() {}\n", "target${lib}")
+    sorted(entry_names(t.callers("lib${lib}.js", range)?))
+}
+
+test "many tasks that ask at once get what one gets" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = []
+        for lib in 0..8 {
+            files.push(("lib${lib}.js", "export function target${lib}() {}\n"))
+            for user in 0..5 { files.push(("use${lib}_${user}.js", "import { target${lib} } from './lib${lib}.js';\nexport function caller${lib}_${user}() { target${lib}(); }\n")) }
+        }
+        let libs: Vec<u64> = [0, 1, 2, 3, 4, 5, 6, 7]
+        let alone: Vec<Vec<str>> = []
+        in_workspace(files, { t => for lib in libs { alone.push(callers_of(t, lib)?) } })?
+        assert alone[3] == ["caller3_${user}" for user in 0..5]
+        for _ in 0..3 { in_workspace(files, { t =>
+            let together = std.tasks.par_map_dynamic(libs.view_of(), 1, { lib => (try callers_of(t, lib)).ok() ?? [] })
+            assert together == alone
+        })? }
+    }
+}
+
+// A directory comes before a file whose name goes on after the same letters.
+test "importers come in the order of paths" {
+    provide { Machine } {
+        let main = "import { a } from './lib';\n"
+        in_workspace([("lib.ts", "export const a = 1;\n"), ("use-safe.ts", main), ("use/one.ts", "import { a } from '../lib';\n")], { t =>
+            let found = t.provider.importers(t.path("lib.ts"))?
+            assert [layout.below(file.file_path, t.directory) ?? "" for file in found.files] == ["use/one.ts", "use-safe.ts"]
+        })?
+    }
+}

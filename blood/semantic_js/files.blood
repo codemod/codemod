@@ -1,0 +1,97 @@
+/// The files that were read, for any number of questions at a time.
+namespace semantic_js
+
+struct Parsed { path: str, text: str, symbols: javascript_facts.Symbols }
+
+linear struct Files {
+    /// What became of each file, in the order they were first asked about.
+    slots: Map<str, Slot> = Map.new()
+    parsed: Vec<Shared<Parsed>> = Vec.new_linear()
+    /// Value flow that came with the symbols, until `flow` takes it.
+    values: Map<str, flow.Source> = Map.new()
+    /// What the parser said of files that it cannot read.
+    errors: Map<str, str> = Map.new()
+    /// Whether the value flow of every file will be asked for.
+    wants_values: bool = false
+}
+
+@derive(Copy, Eq)
+enum Slot {
+    /// Somebody is reading it.
+    Claimed
+    /// It is not there or not text. It is not tried again.
+    Unreadable
+    Unparsed
+    /// Its place in `parsed`.
+    Read(u32)
+}
+
+fn Files.new() -> Shared<Mutex<Files>> { Shared.new_mutex(Files {}) }
+
+fn release_files(move files: Shared<Mutex<Files>>) { Shared.release_mutex_with(move files, { move files => drop_files(move files) }) }
+
+priv fn drop_files(move files: Files) {
+    let Files { parsed, .. } = move files
+    for file in move parsed { Shared.release(move file) }
+}
+
+/// Look at a file, if it was read.
+fn see<R>(files: Shared<Mutex<Files>>, path: str, look: (Parsed) -> R from { look }) -> Option<R> {
+    let found = files.with_mutex({ files =>
+        if files.slots.lookup(path) is .Some(.Read(at)) { Option<Shared<Parsed>>.Some(files.parsed.view_linear()[at].share()) } else { Option<Shared<Parsed>>.None }
+    })
+    if move found is .Some(file) {
+        let answer = Shared.with(file, look)
+        Shared.release(move file)
+        .Some(answer)
+    } else { .None }
+}
+
+/// The paths of all files that were read.
+fn read_paths(files: Shared<Mutex<Files>>) -> Vec<str> {
+    files.with_mutex({ files => [path.clone() for path in files.slots.keys_view() if files.slots.lookup(path) is .Some(.Read(_))] })
+}
+
+@derive(Copy)
+enum Claim { Yours, Busy, Done }
+
+/// Claim a file to read it.
+fn Files.claim(mut files: Files, path: str) -> Claim {
+    match files.slots.lookup(path) {
+        .Some(.Claimed) => .Busy
+        .Some(_) => .Done
+        .None => {
+            files.slots.insert(path.clone(), .Claimed)
+            .Yours
+        }
+    }
+}
+
+/// Say what became of a claimed file. A text that was given for it meanwhile
+/// stays.
+fn Files.settle(mut files: Files, path: str, slot: Slot) {
+    if files.slots.lookup(path) is .Some(.Claimed) { files.slots.insert(path.clone(), slot) }
+}
+
+fn Files.fail_with(mut files: Files, path: str, message: str) {
+    if files.slots.lookup(path) is .Some(.Claimed) { files.errors.insert(path.clone(), message.clone()) }
+    files.settle(path, .Unparsed)
+}
+
+fn Files.finish(mut files: Files, move file: Parsed, move values: Option<flow.Source>) {
+    if files.slots.lookup(file.path) is .Some(.Claimed) { files.put(move file, move values) }
+}
+
+/// Put what was read of a file in the place of what was known.
+fn Files.put(mut files: Files, move file: Parsed, move values: Option<flow.Source>) {
+    let path = file.path.clone()
+    if move values is .Some(source) { let _ = files.values.insert(path.clone(), move source) } else { let _ = files.values.remove(path) }
+    let _ = files.errors.remove(path)
+    let shared = Shared.new(move file)
+    if files.slots.lookup(path) is .Some(.Read(at)) {
+        Shared.release(std.mem.replace(mut files.parsed[at], move shared))
+    } else {
+        let _ = files.slots.insert(path, .Read(files.parsed.len_linear().to_u32()))
+        files.parsed.push_linear(move shared)
+    }
+}

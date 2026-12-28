@@ -1,0 +1,216 @@
+namespace launcher_ui
+
+fn started(run_id: str) -> workflow.Event {
+    .RunStarted { run_id: run_id.clone(), workflow: "workflow.ts", resumed: false, target: "target", params: .Null, dry_run: false, settings: state.RunSettings {} }
+}
+
+fn finished(status: state.RunStatus, error: Option<str>) -> workflow.Event {
+    .RunFinished { run_id: "run-1", status, error: error.clone(), awaiting: .None, question: .None, failed_files: 0, partial_steps: [], output: workflow.Bounded { value: .Null }, steps: [] }
+}
+
+fn step_started(position: u64, label: str) -> workflow.Event { .StepStarted { at: workflow.StepAt.top(position), label: label.clone(), kind: .None } }
+
+fn step_finished(position: u64, label: str, status: state.StepStatus, error: Option<str>, duration_ms: u64) -> workflow.Event {
+    .StepFinished { at: workflow.StepAt.top(position), label: label.clone(), kind: .None, status, error: error.clone(), duration_ms }
+}
+
+fn manual(message: str) -> Question { .Approval(.Manual { message: message.clone() }) }
+
+fn RunView.press(mut v: RunView, codes: Vec<screen.Code>) -> Action {
+    let last: Action = .None
+    for code in codes { last = v.key(key(code)) }
+    last
+}
+
+priv fn decided(number: u64, decision: workflow.Decision) -> Action { .Answer { number, answer: .Decision(decision) } }
+
+test "only the person's own workflow shows the hint to upgrade it" {
+    let compat = workflow.Event.Compat { package: "@org/x" }
+    let registry = RunView.new("demo", false)
+    registry.apply(compat.clone())
+    assert registry.notices.is_empty() && registry.output.is_empty()
+    let own = RunView.new("demo", false)
+    own.own_workflow = true
+    own.apply(compat)
+    assert own.notices.len() == 1 && own.notices[0].contains("Running @org/x in 2.1 compatibility mode.")
+}
+
+test "a withdrawn question leaves the screen; the one whether to stop stays" {
+    let view = RunView.new("demo", false)
+    view.ask(1, manual("Ship it?"))
+    view.withdraw(1)
+    assert view.asked.is_none()
+
+    view.ask(2, manual("Ship it?"))
+    view.press([.Char('q')])
+    view.withdraw(2)
+    assert view.confirming_stop && view.asked.is_none()
+
+    // Another question's end does not touch this one.
+    view.ask(3, .Agent([]))
+    view.withdraw(2)
+    assert view.asked is .Some(asked) && asked.number == 3
+
+    view.ask(4, .Choice("Which one?", ["a"]))
+    view.withdraw(4)
+    assert view.asked.is_none()
+}
+
+test "events build the list of steps" {
+    let view = RunView.new("demo", false)
+    let second = workflow.StepAt.top(1)
+    view.apply(started("run-1"))
+    view.apply(.StepReplayed { at: workflow.StepAt.top(0), label: "Find", kind: .None })
+    view.apply(step_started(1, "Rename"))
+    view.apply(.StepProgress { at: second.clone(), processed: 3, total: 10 })
+    view.apply(.StepLog { at: second.clone(), line: "renamed 2× in a.ts" })
+    view.apply(.RunLog { step: .None, line: "hello\n  world\n" })
+
+    assert view.run_id == .Some("run-1")
+    assert view.phase is .Running
+    assert view.steps.len() == 2
+    assert view.steps[0].state == .Replayed
+    assert view.steps[1].state == .Running
+    assert view.steps[1].processed == 3 && view.steps[1].total == 10
+    assert view.steps[1].logs == ["renamed 2× in a.ts"].to_vec()
+    assert view.output == ["renamed 2× in a.ts", "hello", "  world"].to_vec()
+
+    view.apply(.StepRetrying { at: second, label: "Rename", attempt: 1, attempts: 3, error: "boom" })
+    assert view.steps[1].retry == .Some((1, 3))
+
+    view.apply(step_finished(1, "Rename", .Partial, .Some("1 of 10 files failed"), 1500))
+    assert view.steps[1].state == .Partial
+    assert view.steps[1].error == .Some("1 of 10 files failed")
+    assert view.steps[1].duration_ms == .Some(1500)
+    assert view.steps[1].retry == .None
+
+    view.apply(finished(.Succeeded, .None))
+    assert view.is_finished()
+}
+
+test "a finished step counts all its files" {
+    let view = RunView.new("demo", false)
+    view.apply(step_started(4, "Migrate"))
+    view.apply(.StepProgress { at: workflow.StepAt.top(4), processed: 9, total: 10 })
+    view.apply(step_finished(4, "Migrate", .Succeeded, .None, 10))
+    assert view.steps[0].processed == 10
+}
+
+test "an agent's streamed text becomes whole lines" {
+    let view = RunView.new("demo", false)
+    view.apply(step_started(2, "Agent"))
+    for text in ["Looking at ", "the files\nDone"] {
+        view.apply(.StepAgent { at: workflow.StepAt.top(2), agent: "claude-code", activity: .Text { text: text.clone(), delta: true } })
+    }
+    assert view.steps[0].logs.len() == 1
+    assert view.steps[0].logs[0].contains("Looking at the files")
+    view.apply(step_finished(2, "Agent", .Succeeded, .None, 1))
+    assert view.steps[0].logs[1].contains("Done")
+}
+
+priv fn changed(path: str, diff: str) -> workflow.FileDiff { workflow.FileDiff { path: path.clone(), diff: diff.clone(), additions: 1, deletions: 1 } }
+
+test "changes show per step or for the whole run" {
+    let view = RunView.new("demo", false)
+    for (position, label, path) in [(0u64, "A", "a.ts"), (1u64, "B", "b.ts")] {
+        view.apply(step_started(position, label))
+        view.apply(.StepDiff { at: workflow.StepAt.top(position), change: changed(path, "--- a/${path}\n+++ b/${path}\n") })
+        view.apply(step_finished(position, label, .Succeeded, .None, 1))
+    }
+    assert view.diffs.len() == 2
+
+    assert view.shown_diffs().len() == 2
+    view.press([.Down])
+    assert view.diffs[view.shown_diffs()[0]].path == "a.ts"
+    view.press([.Down])
+    assert view.diffs[view.shown_diffs()[0]].path == "b.ts"
+}
+
+test "a change too long for its event gets its text at the end of the run" {
+    let view = RunView.new("demo", false)
+    view.apply(step_started(0, "A"))
+    view.apply(.StepDiff { at: workflow.StepAt.top(0), change: changed("a.ts", "") })
+    view.apply(.StepDiff { at: workflow.StepAt.top(0), change: changed("b.ts", "-b\n+c\n") })
+    view.apply(step_finished(0, "A", .Succeeded, .None, 1))
+    let recorded = core.FileDiff { path: "a.ts", text: "-a\n+b\n", additions: 1, deletions: 1 }
+    view.add_recorded([core.FileDiff { path: "b.ts", text: "-b\n+c\n", ..recorded.clone() }, recorded])
+    assert [diff.diff.clone() for diff in view.diffs] == ["-a\n+b\n", "-b\n+c\n"].to_vec()
+}
+
+test "a dry run reports its changes and can be applied" {
+    let view = RunView.new("demo", true)
+    view.apply(started("run-1"))
+    view.apply(.RunDiff { change: changed("a.ts", "-a\n+b\n") })
+    assert view.press([.Char('a')]) == .None
+    view.apply(finished(.Succeeded, .None))
+    assert view.diffs[0].step == .None
+    assert view.press([.Char('a')]) == .Apply
+}
+
+test "a dry run that failed cannot be applied" {
+    let view = RunView.new("demo", true)
+    view.apply(finished(.Failed, .Some("boom")))
+    assert view.press([.Char('a')]) == .None
+}
+
+test "approvals are answered with keys" {
+    for (code, expected) in [
+        (screen.Code.Char('y'), workflow.Decision.Approved), (screen.Code.Char('n'), workflow.Decision.Denied)
+        (screen.Code.Char('l'), workflow.Decision.Deferred), (screen.Code.Esc, workflow.Decision.Deferred)
+    ] {
+        let view = RunView.new("demo", false)
+        view.ask(7, manual("Rewrite packages/api?"))
+        // Moving around does not answer.
+        assert view.press([.Down]) == .None
+        assert view.asked.is_some()
+        assert view.press([code]) == decided(7, expected)
+        assert view.asked.is_none()
+    }
+}
+
+test "only manual approvals can wait for later" {
+    let view = RunView.new("demo", false)
+    view.ask(1, .Approval(.ShellCommand { command: "rm -rf build" }))
+    assert view.press([.Char('l')]) == .None
+    assert view.press([.Esc]) == decided(1, .Denied)
+}
+
+test "stopping asks first, and then leaves the question unanswered" {
+    let view = RunView.new("demo", false)
+    view.apply(started("run-1"))
+    view.ask(1, manual("go?"))
+    // The question stays open; saying no goes back to it.
+    assert view.key(screen.Key { code: .Char('c'), ctrl: true }) == .None
+    assert view.confirming_stop && view.asked.is_some()
+    assert view.press([.Char('n')]) == .None
+    assert !view.confirming_stop && view.asked.is_some()
+
+    assert view.press([.Char('q'), .Char('y')]) == .Stop
+    assert view.stopping
+    assert view.abandon() == decided(1, .Deferred)
+    assert view.asked.is_none() && !view.confirming_stop
+}
+
+test "quitting a run that goes on needs a yes" {
+    let view = RunView.new("demo", false)
+    view.apply(started("run-1"))
+    assert view.press([.Char('q')]) == .None
+    assert view.press([.Char('n')]) == .None
+    assert !view.confirming_stop
+    assert view.press([.Char('q'), .Char('y')]) == .Stop
+    view.apply(finished(.Canceled, .None))
+    assert view.press([.Char('q')]) == .Exit
+}
+
+test "the list of agents gives the choice or the built-in agent" {
+    let choices: Vec<workflow.AgentChoice> = [
+        workflow.AgentChoice { name: "claude-code", label: "Claude Code", available: true }
+        workflow.AgentChoice { name: "gemini", label: "Gemini CLI", available: false }
+        workflow.AgentChoice { name: "codex", label: "Codex", available: true }
+    ]
+    let view = RunView.new("demo", false)
+    view.ask(1, Question.agent(choices))
+    assert view.press([.Down, .Enter]) == .Answer { number: 1, answer: .Picked(.Some("codex")) }
+    view.ask(2, Question.agent(choices))
+    assert view.press([.Down, .Down, .Down, .Down, .Down, .Enter]) == .Answer { number: 2, answer: .Picked(.None) }
+}

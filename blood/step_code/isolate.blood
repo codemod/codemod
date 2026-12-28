@@ -1,0 +1,225 @@
+/// One isolate of a step, from its start to its end.
+namespace step_code
+
+/// How long what the code left running may take to end.
+priv const GRACE_MS: u64 = 2000
+
+/// How often someone who waits looks whether the step is canceled.
+priv const LOOK: u64 = 20_000_000
+
+/// What an isolate has to do, for `js/step.ts`.
+struct Job {
+    /// `load`, `step`, `call`, `graph`, `files` or `fold`.
+    kind: str
+    code: Code
+    module: str
+    language: Option<str> = .None
+    ask: bool = false
+    /// The arguments of a call, or what a fold starts with.
+    given: std.json.Value = std.json.Value.Null
+    lockfiles: Vec<str> = []
+    skipped: std.json.Value = std.json.Value.Null
+    /// Files come one at a time, so a 1.x transform may change others too.
+    alone: bool = false
+}
+
+priv fn Job.told(job: Job, step: Step) -> js.Value {
+    let work = js.fields()
+    work.push("kind", js.text(job.kind))
+    work.push("module", js.text(job.module))
+    work.push("captures", js.text(wire.compact(job.code.captures)))
+    work.push("language", js.maybe(job.language))
+    work.push("ask", js.Value.Bool(job.ask))
+    work.push("given", js.text(wire.compact(job.given)))
+    work.push("lockfiles", js.text(wire.compact(wire.list_value(job.lockfiles))))
+    work.push("skipped", js.text(wire.compact(job.skipped)))
+    work.push("alone", js.Value.Bool(job.alone))
+    work.push("yaml", js.Value.Bool(step.yaml))
+    work.done()
+}
+
+/// What an isolate said at its end.
+struct Said {
+    /// JSON.
+    returned: str
+    effects: sandbox.Effects
+}
+
+/// What everything around one isolate needs.
+bundle Around = { Engine, staging.Staging, edits.StepStart, language_core.SemanticProvider }
+
+/// The answer to a call that only this kind of job makes; none when it is
+/// not one of those.
+enum Reply { Is(js.Value), Throws(str), Unknown }
+
+/// Run an isolate until it is over. `reply` answers what only this kind of
+/// job calls.
+fn drive(step: Step, job: Job, ground: Ground, me: u64, reply: |mut sandbox.Sandbox, str, Vec<js.Value>| -> Reply) -> Said needs { Around } fails { Failed } {
+    let setting = sandbox.Setting {
+        imports: imports_of(step, job.code, ground.resolver)
+        target: step.target.clone()
+        dry_run: step.earlier.is_some() || job.kind == "load"
+        compat: step.compat
+        workflow: true
+        language: job.language.clone()
+        semantic: !(job.kind is "graph" | "load")
+        commits: true
+        global_ignore: step.global_ignore.clone()
+        workspace: if step.work is .Files(work) { work.workspace } else { false }
+    }
+    let opened = sandbox.Sandbox.open(engines.Opening { main: MAIN, grace_ms: GRACE_MS }, setting, me, target_fs.Curated.on_disk(step.target, false))
+    let isolate = opened ?? fail Failed { why: "could not start the step's runtime: there is no memory for it" }
+    isolate.refuses_transforms = .Some(each_file.TRANSFORM_OUTSIDE)
+    let late = Late { questions: std.sync.Channel.unbounded(), answers: std.sync.Channel.unbounded() }
+    let id = isolate.isolate.id
+    let returned = "null"
+    let end = scope {
+        let token = std.tasks.scope_token()
+        let watching = fork { interrupt(id) }
+        let answering = fork { answer_late(late) }
+        let end = hear(step, job, late, mut isolate, mut returned, reply)
+        // Nobody waits for what is still being looked up.
+        late.questions.close()
+        token.cancel()
+        std.tasks.Task.join_ok(move answering)
+        std.tasks.Task.join_ok(move watching)
+        end
+    }
+    late.release()
+    let effects = isolate.effects()
+    isolate.close()
+    if end is .Some(why) { fail Failed { why } }
+    Said { returned, effects }
+}
+
+/// Go on with an isolate until it is over; gives what went wrong.
+priv fn hear(step: Step, job: Job, late: Late, mut isolate: sandbox.Sandbox, mut returned: str, reply: |mut sandbox.Sandbox, str, Vec<js.Value>| -> Reply) -> Option<str> needs { Around } {
+    loop {
+        match isolate.next() {
+            .Over(why) => return why
+            .Idle => {
+                let answers: Vec<js.Value> = []
+                let _ = late.answers.drain(mut answers)
+                if !answers.is_empty() { isolate.answer(js.Value.List(answers)) } else {
+                    if is_stopped() { return .Some(STOPPED) }
+                    let _ = engines.Isolates.wait(isolate.isolate.id, std.time.nanos(LOOK))
+                }
+            }
+            .Event(event) => if job.kind != "load" { tell(event) }
+            .Call { name, args } => match name {
+                "step.work" => isolate.answer(job.told(step))
+                "step.done" => returned = text_at(args, 0)
+                "ask" | "deps.releases" => { let _ = late.questions.send(Question { id: number_at(args, 0), name: name.clone(), args: json_of(args, 1) }) }
+                _ => match reply(mut isolate, name, args) {
+                    .Is(value) => isolate.answer(value)
+                    .Throws(why) => isolate.throw(why)
+                    .Unknown => answer_from_run(step, mut isolate, name, args)
+                }
+            }
+        }
+    }
+}
+
+fn is_stopped() -> bool needs { sandbox.Wanted } { sandbox.Wanted.is_canceled() || std.tasks.scope_cancelled() }
+
+/// Stop the code of an isolate when the step is canceled, or this scope with
+/// it: the code may be in a loop. When the scope ends because the code did,
+/// there is nothing left to stop.
+priv fn interrupt(isolate: u64) needs { sandbox.Wanted, engines.Isolates, std.tasks.Tasks } {
+    while !is_stopped() { let _ = try std.tasks.sleep(std.time.nanos(LOOK)) }
+    engines.Isolates.cancel(isolate, true)
+}
+
+/// Calls that are answered while other code of the isolate runs.
+priv struct Late {
+    questions: std.sync.Channel<Question>
+    /// `[number, whether it worked, value or message]` of each.
+    answers: std.sync.Channel<js.Value>
+}
+
+priv struct Question { id: u64, name: str, args: Vec<std.json.Value> }
+
+priv fn Late.release(move late: Late) {
+    let Late { questions, answers } = late
+    std.sync.Channel.release(move questions)
+    std.sync.Channel.release(move answers)
+}
+
+/// Answer each question in a task of its own, until there are no more: what
+/// code asks together is looked up together.
+priv fn answer_late(late: Late) needs { Host, std.tasks.Tasks } {
+    // Until their tasks take them.
+    let asked: Shared<Mutex<Map<u64, Question>>> = Shared.new_mutex(Map.new())
+    defer Shared.release_mutex(move asked)
+    scope {
+        let looking: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        while (try late.questions.recv()) is .Ok(question) {
+            let id = question.id
+            asked.with_mutex({ mut waiting => let _ = waiting.insert(id, question.clone()) })
+            looking.push(fork { look_up(id, asked, late) })
+        }
+        for one in move looking { std.tasks.Task.join_ok(move one) }
+    }
+}
+
+priv fn look_up(id: u64, asked: Shared<Mutex<Map<u64, Question>>>, late: Late) needs { Host } {
+    let question = asked.with_mutex({ mut waiting => waiting.remove(id) }) ?? return
+    let _ = late.answers.send(js.Value.List([js.number(id), js.Value.Bool(true), js.text(or_error(Host.answer(question.name, question.args)))]))
+}
+
+/// An error as what `js/dependencies.ts` and `js/ask.ts` throw it from.
+fn or_error(answer: Result<str, str>) -> str {
+    match answer {
+        .Ok(text) => text.clone()
+        .Err(why) => {
+            let out = std.json.object()
+            out.push("ok", std.json.Value.Bool(false))
+            out.push("error", wire.text_value(why))
+            wire.compact(out.finish())
+        }
+    }
+}
+
+priv fn tell(event: sandbox.Event) needs { Host } {
+    match event {
+        .Progress { message, meta } => Host.log(line_of("[progress]", message, meta))
+        .Warn { message, meta } => Host.log(line_of("[warn]", message, meta))
+        .Unit { .. } => {}
+        .Experimental(api) => Host.experimental(api)
+        .Deprecated(api) => Host.deprecated(api)
+    }
+}
+
+/// A `codemod/runtime` event or a `console` line as a line of the step's log.
+priv fn line_of(prefix: str, message: str, meta: Option<str>) -> str {
+    match meta {
+        .Some("console") => message.clone()
+        .Some(meta) => "${prefix} ${message} ${meta}"
+        .None => "${prefix} ${message}"
+    }
+}
+
+/// What the run answers for every kind of job.
+priv fn answer_from_run(step: Step, mut isolate: sandbox.Sandbox, name: str, args: Vec<js.Value>) needs { Host, staging.Staging, std.sys.Fs } {
+    let given = json_of(args, 0)
+    match name {
+        "deps.project" => isolate.answer(js.text(or_error((try project(step, isolate.me)).map_err({ move bad => bad.why }))))
+        "deps.edit" => isolate.answer(js.text(or_error((try edit(step, isolate.me, text_at(args, 0))).map_err({ move bad => bad.why }))))
+        "graph.load" | "graph.edges" | "graph.chains" => isolate.answer(js.text(or_error(Host.answer(name, given))))
+        "graph.node" => isolate.answer(js.text(Host.answer(name, given).ok() ?? "null"))
+        "graph.nodes" => isolate.answer(js.text(Host.answer(name, given).ok() ?? "[]"))
+        _ => {
+            if name == "upgrade.plan" { given.push(changed_texts(step)) }
+            match Host.answer(name, given) {
+                .Ok(answer) => isolate.answer(js.text(answer))
+                .Err(why) => isolate.throw(why)
+            }
+        }
+    }
+}
+
+fn text_at(args: Vec<js.Value>, i: u64) -> str { if i < args.len() { args[i].as_text() ?? "" } else { "" } }
+
+fn number_at(args: Vec<js.Value>, i: u64) -> u64 { if i < args.len() { args[i].as_index() ?? 0 } else { 0 } }
+
+fn json_of(args: Vec<js.Value>, from: u64) -> Vec<std.json.Value> { [args[i].to_json() for i in from..args.len()] }

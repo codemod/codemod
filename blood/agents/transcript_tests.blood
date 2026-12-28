@@ -1,0 +1,51 @@
+namespace agents
+
+priv fn wrote(text: str, delta: bool) -> AgentEvent { AgentEvent.Text { text: text.clone(), delta } }
+
+test "a final success clears an error reported on the way" {
+    let t = Transcript.new()
+    t.error("rate limited, retrying")
+    t.succeeded(.Some("DONE"))
+    let end = t.conclude()
+    assert (end.result ?? "") == "DONE"
+    assert end.failure.is_none()
+}
+
+test "an error fails the run when no final report follows" {
+    let t = Transcript.new()
+    t.observe(wrote("partial", false))
+    t.error("boom")
+    t.error("later")
+    let end = t.conclude()
+    assert (end.result ?? "") == "partial"
+    assert (end.failure ?? "") == "boom"
+}
+
+test "the first final report stands" {
+    let t = Transcript.new()
+    t.failed("max turns")
+    assert t.ended()
+    t.succeeded(.Some("DONE"))
+    let end = t.conclude()
+    assert end.result.is_none()
+    assert (end.failure ?? "") == "max turns"
+}
+
+test "a final failure keeps the first error as its message" {
+    let t = Transcript.new()
+    t.error("invalid API key")
+    t.failed("exited with code 1")
+    assert (t.conclude().failure ?? "") == "invalid API key"
+}
+
+test "the last text is the answer when none is reported" {
+    let t = Transcript.new()
+    t.observe(wrote("first", false))
+    t.observe(AgentEvent.ToolResult { id: .None, output: "", is_error: false })
+    t.observe(wrote("DO", true))
+    t.observe(wrote("NE", true))
+    t.succeeded(.Some("  "))
+    let end = t.conclude()
+    assert (end.result ?? "") == "DONE"
+    assert end.failure.is_none()
+}

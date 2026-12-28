@@ -17,6 +17,12 @@ oxc = { version = "0.99.0", features = ["semantic"] }
 oxc_resolver = "11.13.1"
 ignore = { workspace = true }
 
+# The TypeScript checker (types)
+tsrs_api = { workspace = true }
+tsrs_api_codec = { workspace = true }
+tsrs_ast = { workspace = true }
+tsrs_vfs = { workspace = true }
+
 # Concurrency
 parking_lot = "0.12"
 rayon = "1.10"

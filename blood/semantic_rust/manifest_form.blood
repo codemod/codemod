@@ -1,0 +1,78 @@
+/// Whether a TOML file is a manifest: a field of another type than Cargo
+/// knows makes all of it unreadable. Fields that nothing here looks at are not
+/// checked.
+namespace semantic_rust
+
+@derive(Copy)
+priv enum Form { Text, Texts, Flag, TextOrFlag, Edition }
+
+priv const PACKAGE: [(str, Form); 13] = [
+    ("authors", .Texts), ("categories", .Texts), ("description", .Text), ("documentation", .Text), ("edition", .Edition), ("exclude", .Texts),
+    ("homepage", .Text), ("include", .Texts), ("keywords", .Texts), ("license", .Text), ("repository", .Text), ("rust-version", .Text), ("version", .Text),
+]
+priv const TARGET: [(str, Form); 6] = [("name", .Text), ("path", .Text), ("edition", .Edition), ("proc-macro", .Flag), ("crate-type", .Texts), ("required-features", .Texts)]
+priv const DEPENDENCY: [(str, Form); 11] = [
+    ("version", .Text), ("package", .Text), ("path", .Text), ("git", .Text), ("branch", .Text), ("tag", .Text), ("rev", .Text), ("registry", .Text),
+    ("features", .Texts), ("optional", .Flag), ("default-features", .Flag),
+]
+
+fn is_manifest(table: toml.Value) -> bool {
+    if !is_table(table, "package") || !is_table(table, "workspace") || !is_table(table, "lib") { return false }
+    if table.get_table("package") is .Some(package) && !is_package(package) { return false }
+    if table.get_table("workspace") is .Some(workspace) && !is_workspace(workspace) { return false }
+    if table.get_table("lib") is .Some(library) && !fits(library, TARGET) { return false }
+    for key in ["bin", "test", "example", "bench"] {
+        let .Some(value) = table.get(key) else { continue }
+        if value is .Array { items } { for item in items { if !fits(item, TARGET) { return false } } } else { return false }
+    }
+    if !are_dependencies(table) { return false }
+    for (_, target) in entries_of(table.get_table("target")) { if !are_dependencies(target) { return false } }
+    true
+}
+
+priv fn is_table(table: toml.Value, key: str) -> bool { if table.get(key) is .Some(value) { value is .Table { .. } } else { true } }
+
+priv fn is_package(package: toml.Value) -> bool {
+    if package.get_str("name").is_none() { return false }
+    for (key, form) in PACKAGE {
+        let .Some(value) = package.get(key) else { continue }
+        if value is .Table { .. } { if value.get_bool("workspace") != .Some(true) { return false } } else if !has_form(value, form) { return false }
+    }
+    let flags = [("autobins", Form.Flag), ("autolib", Form.Flag), ("autoexamples", Form.Flag), ("autotests", Form.Flag), ("autobenches", Form.Flag), ("build", Form.TextOrFlag), ("workspace", Form.Text), ("links", Form.Text), ("default-run", Form.Text)]
+    fits(package, flags)
+}
+
+priv fn is_workspace(workspace: toml.Value) -> bool {
+    if !fits(workspace, [("members", Form.Texts), ("default-members", Form.Texts), ("exclude", Form.Texts)]) { return false }
+    if !is_table(workspace, "package") || !are_specs(workspace, "dependencies") { return false }
+    if workspace.get_table("package") is .Some(package) { fits(package, PACKAGE) } else { true }
+}
+
+priv fn are_dependencies(table: toml.Value) -> bool {
+    for key in ["dependencies", "dev-dependencies", "build-dependencies"] { if !are_specs(table, key) { return false } }
+    true
+}
+
+priv fn are_specs(table: toml.Value, key: str) -> bool {
+    if !is_table(table, key) { return false }
+    for (_, spec) in entries_of(table.get_table(key)) { if !(spec is .Str { .. }) && !fits(spec, DEPENDENCY) { return false } }
+    true
+}
+
+priv fn fits(table: toml.Value, fields: [(str, Form)]) -> bool {
+    if !(table is .Table { .. }) { return false }
+    for (key, form) in fields { if table.get(key) is .Some(value) && !has_form(value, form) { return false } }
+    true
+}
+
+priv fn has_form(value: toml.Value, form: Form) -> bool {
+    match form {
+        .Text => value is .Str { .. }
+        .Flag => value is .Bool { .. }
+        .TextOrFlag => value is .Str { .. } || value is .Bool { .. }
+        .Texts => are_texts(value)
+        .Edition => value is .Str { v } && (v == "2015" || v == "2018" || v == "2021" || v == "2024")
+    }
+}
+
+priv fn are_texts(value: toml.Value) -> bool { if value is .Array { items } { !items.any({ item => !(item is .Str { .. }) }) } else { false } }

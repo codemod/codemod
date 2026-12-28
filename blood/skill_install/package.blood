@@ -1,0 +1,12 @@
+Package {
+    name: "skill_install"
+    deps: [
+        Dep { name: "behavior", source: .Path { path: "../behavior" } }
+        Dep { name: "console", source: .Path { path: "../console" } }
+        Dep { name: "harness", source: .Path { path: "../harness" }, allow_ffi: true }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "manifest", source: .Path { path: "../manifest" } }
+        Dep { name: "models", source: .Path { path: "../models" } }
+        Dep { name: "telemetry", source: .Path { path: "../telemetry" } }
+    ]
+}

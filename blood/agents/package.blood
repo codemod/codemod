@@ -1,0 +1,5 @@
+Package {
+    name: "agents",
+    // `kill`, to signal the process group of an agent it started.
+    ffi: Ffi { symbols: ["kill"] },
+}

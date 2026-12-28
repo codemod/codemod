@@ -1,0 +1,145 @@
+namespace workflow_build
+
+priv const WORKFLOW: str = r#"import { step, forEachFile, shard } from "codemod/workflow";
+import migrate from "./scripts/migrate.ts";
+import shardFiles from "./scripts/shard.ts";
+
+export default async function main(): Promise<void> {
+  const keyword = "var";
+  await step(forEachFile("src/**", migrate));
+  await step(shard({ method: { function: shardFiles }, files: "src/**", filter: (file) => file.text.includes(keyword) }));
+}
+"#
+
+/// Call `body` with the path of a workflow whose package has the scripts that
+/// `WORKFLOW` imports.
+fn in_package(body: str -> () fails E) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, E } {
+    std.r#test.with_temp_dir("workflow", { dir =>
+        layout.make_dirs("${dir}/scripts")?
+        layout.write_text("${dir}/scripts/migrate.ts", "import { x } from \"./helper.ts\";\nexport default (file: any) => file.write(x);\n")?
+        layout.write_text("${dir}/scripts/helper.ts", "export const x = \"1\";\n")?
+        layout.make_dirs("${dir}/rules")?
+        layout.write_text("${dir}/rules/config.yml", "id: x\n")?
+        layout.write_text("${dir}/scripts/shard.ts", "export default (input: any) => [];\n")?
+        body("${dir}/workflow.ts")?
+    })?
+}
+
+priv fn refused(file: str, source: str) -> str needs { Builder } { match (try Builder.build(file, source)) { .Ok(_) => "it built", .Err(why) => why.message } }
+
+priv fn line_of(source: str, text: str) -> u64 { source[..source.find(text) ?? 0].count("\n") }
+
+test "an imported callback is extracted and its module imports the file" {
+    provide { std.sys.Host, Builder.Live } {
+        in_package({ workflow =>
+            let built = Builder.build(workflow, WORKFLOW)?
+            // The body does not load the callbacks.
+            assert !built.main.contains("./scripts/")
+            let modules = built.callbacks.values()
+            assert modules.any({ code => code.contains("import __imported from \"./scripts/migrate.ts\"") })
+            assert modules.any({ code => code.contains("import __imported from \"./scripts/shard.ts\"") })
+            // The filter, written in place, is extracted with what it captures.
+            assert built.main.contains("filter: __flowCallback(")
+            let found = Builder.inspect(workflow, WORKFLOW)?
+            assert found.files == ["./scripts/migrate.ts", "./scripts/shard.ts"] && found.external_imports == found.files
+        })?
+    }
+}
+
+test "an imported callback's id follows its file and the files that it imports" {
+    provide { std.sys.Host, Builder.Live } {
+        in_package({ workflow =>
+            let scripts = "${layout.directory_of(workflow) ?? ""}/scripts"
+            let before = Builder.build(workflow, WORKFLOW)?.callbacks.keys()
+            assert Builder.build(workflow, WORKFLOW)?.callbacks.keys() == before
+            layout.write_text("${scripts}/helper.ts", "export const x = \"2\";\n")?
+            let after = Builder.build(workflow, WORKFLOW)?.callbacks.keys()
+            // Only the callback that imports it changed.
+            assert [id.clone() for id in before if after.contains(id)].len() == before.len() - 1
+            std.sys.Fs.remove("${scripts}/migrate.ts")?
+            assert refused(workflow, WORKFLOW).starts_with("cannot read \"./scripts/migrate.ts\"")
+        })?
+    }
+}
+
+test "for the node host lines stay and shard functions run in isolates" {
+    provide { std.sys.Host, Builder.Live } {
+        in_package({ workflow =>
+            let file = Builder.for_node(workflow, WORKFLOW)? ?? ""
+            assert file.count("\n") == WORKFLOW.count("\n") + 2
+            // The callback of forEachFile runs in place, with the build's id.
+            assert file.contains("import migrate from \"./scripts/migrate.ts\";")
+            assert file.contains("forEachFile(\"src/**\", __flowImported(\"cb_")
+            // Those of shard run in the engine.
+            assert !file.contains("import shardFiles")
+            assert file.contains("method: { function: __flowCallback(\"cb_") && file.contains("filter: __flowCallback(\"cb_")
+            assert file.contains("() => ({ keyword })")
+            assert file.ends_with("import { __callback as __flowCallback, __importedCallback as __flowImported } from \"codemod:workflow\";\n")
+            assert Builder.for_node(workflow, "import { step } from \"codemod/workflow\";\nexport default async function main() {}\n")? is .None
+        })?
+    }
+}
+
+test "for the node host code of several lines is replaced by as many" {
+    let source = r#"import { step, shard } from "codemod/workflow";
+import shardFiles
+  from "./scripts/shard.ts";
+
+export default async function main(): Promise<void> {
+  await step(shard({
+    method: { function: shardFiles },
+    files: "src/**",
+    filter: (file) =>
+      file.text.includes("var"),
+  }));
+  throw new Error("line 12");
+}
+"#
+    provide { std.sys.Host, Builder.Live } {
+        in_package({ workflow =>
+            let file = Builder.for_node(workflow, source)? ?? ""
+            assert line_of(file, "line 12") == line_of(source, "line 12")
+            assert !file.contains("import shardFiles") && file.contains("filter: __flowCallback(\"cb_")
+        })?
+    }
+}
+
+test "the keys of shard's options may be quoted and not computed" {
+    provide { std.sys.Host, Builder.Live } {
+        in_package({ workflow =>
+            let quoted = "import { step, shard } from \"codemod/workflow\";\nexport default async function main() { await step(shard({ \"method\": { \"function\": (input) => [] }, \"filter\": (file) => true })); }\n"
+            let built = Builder.build(workflow, quoted)?
+            assert built.callbacks.len() == 2 && built.main.contains("\"method\": { \"function\": __flowCallback(\"cb_")
+            for computed in [
+                "shard({ method: { [\"function\"]: shardFiles } })"
+                "shard({ [\"method\"]: { function: shardFiles } })"
+                "shard({ method: { type: \"directory\", maxFilesPerShard: 1 }, [\"filter\"]: (file) => true })"
+            ] {
+                let source = "import { step, shard } from \"codemod/workflow\";\nimport shardFiles from \"./scripts/shard.ts\";\nexport default async function main() { await step(${computed}); }\n"
+                assert refused(workflow, source).contains("write shard's keys as names, not computed")
+            }
+        })?
+    }
+}
+
+test "a workflow cannot declare the names that the build inserts" {
+    provide { std.sys.Host, Builder.Live } {
+        in_package({ workflow =>
+            let source = WORKFLOW.replace("const keyword", "const __flowImported = 0, keyword")
+            assert refused(workflow, source).contains("'__flowImported': names starting with __flow are reserved for the codemod build")
+        })?
+    }
+}
+
+test "yaml is imported as data and astGrep takes no paths" {
+    provide { std.sys.Host, Builder.Live } {
+        in_package({ workflow =>
+            let start = "import { step, forEachFile } from \"codemod/workflow\";\n"
+            let source = "${start}import { astGrep } from \"codemod/ast-grep\";\nimport rules from \"./rules/config.yml\";\nexport default async function main() { await step(forEachFile(astGrep(rules))); }\n"
+            assert Builder.build(workflow, source)?.main.contains("import rules from \"./rules/config.yml\";")
+            assert Builder.inspect(workflow, source)?.files == ["./rules/config.yml"]
+            let path = "${start}import { astGrep as rulesOf } from \"codemod/ast-grep\";\nexport default async function main() { await step(forEachFile(rulesOf(\"rules/config.yml\"))); }\n"
+            assert refused(workflow, path) == "astGrep takes rules, not a file path: add import config from \"./rules/config.yml\" at the top of the workflow and write astGrep(config), so the build can include the file when publishing"
+        })?
+    }
+}

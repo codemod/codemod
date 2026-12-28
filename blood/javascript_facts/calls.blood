@@ -1,0 +1,136 @@
+/// The calls of a file.
+namespace javascript_facts
+
+/// Note a call or `new`. The answer is what is written for the callee.
+fn Builder.note_call(mut b: Builder, at: u64) -> flow.Name {
+    let call = b.node(at)
+    let is_new = b.kind(at) is .NewExpression
+    let arguments = b.script.tree.arguments(at)
+    if !is_new {
+        b.note_assigned_copies(at, call, arguments)
+        b.note_bound_entries(at, call)
+        if b.is_global(at + 1, "require") && b.required(arguments) is .Some(module) { b.facts.required.insert(call, module) }
+    }
+    b.note_super(at + 1)
+    let callee = if is_new { flow.Callee.Node(b.node(b.inner(at + 1))) } else { b.callee(at, call, arguments) }
+    let spreads = arguments.any({ argument => b.kind(argument) is .SpreadElement })
+    let arg_names: Vec<Option<flow.Name>> = if spreads { b.spread_names(arguments) } else { [] }
+    let args = [b.argument(at, argument) for argument in arguments]
+    if !spreads && callee is .Member { property, .. } && b.text(property) == "apply" { b.note_applied(at, call, arguments) }
+    let written = b.excerpt(at + 1)
+    let callee_text = b.name(written)
+    b.add_call(flow.Call { range: b.range(at), function: b.enclosing(at), callee, callee_text, args, arg_names, is_new, is_jsx: false }, call)
+    callee_text
+}
+
+priv fn Builder.add_call(mut b: Builder, move call: flow.Call, node: u32) {
+    b.facts.call_by_node.insert(node, b.facts.calls.len().to_u32())
+    b.facts.calls.push(move call)
+}
+
+/// `Object.assign({}, a, b)` copies what it is given.
+priv fn Builder.note_assigned_copies(mut b: Builder, at: u64, call: u32, arguments: Vec<u64>) {
+    let callee = b.inner(at + 1)
+    if !(b.kind(callee) is .StaticMemberExpression) || b.text(b.member_name(callee)) != "assign" || !b.is_global(callee + 1, "Object") { return }
+    if arguments.is_empty() { return }
+    let target = b.inner(arguments[0])
+    if !(b.kind(target) is .ObjectExpression) || b.script.tree.first(target).is_some() { return }
+    let parts: Vec<flow.ObjectPart> = []
+    for argument in arguments.view_of()[1..] {
+        parts.push(if b.kind(argument) is .SpreadElement { .Arguments(b.node(argument + 1)) } else { .Spread(b.node(argument)) })
+    }
+    b.lists.object_copies.insert(call, parts)
+}
+
+/// The module of a `require`, when it is written there.
+priv fn Builder.required(mut b: Builder, arguments: Vec<u64>) -> Option<flow.Name> {
+    if arguments.is_empty() { return .None }
+    let argument = arguments[0]
+    if b.kind(argument) is .StringLiteral { return .Some(b.name_at(argument)) }
+    if !(b.kind(argument) is .TemplateLiteral) || b.script.tree.after(argument + 1) != b.script.tree.after(argument) { return .None }
+    let span = b.span(argument + 1)
+    let source: view str = b.source[span.start..span.end]
+    let written = source.to_owned()
+    // oxc has other line breaks as `\n`, but not beside an escape that means
+    // nothing.
+    if b.script.tree.nodes[argument + 1].text.is_some() { written = written.replace("\r\n", "\n").replace("\r", "\n") }
+    .Some(b.name(written))
+}
+
+/// `super(…)` and `super.m(…)`.
+priv fn Builder.note_super(mut b: Builder, callee: u64) {
+    let at = b.inner(callee)
+    if b.kind(at) is .StaticMemberExpression { at += 1 }
+    if !(b.kind(at) is .Super) { return }
+    let node = b.node(at)
+    let _ = b.facts.super_nodes.insert(node)
+}
+
+/// What a call calls. A method's receiver gets to the result, and the method
+/// may change it.
+priv fn Builder.callee(mut b: Builder, at: u64, call: u32, arguments: Vec<u64>) -> flow.Callee {
+    let callee = b.inner(at + 1)
+    let property: flow.Name = match b.kind(callee) {
+        .StaticMemberExpression => b.member_name(callee)
+        .PrivateFieldExpression => b.private_name(b.script.tree.after(callee) - 1)
+        .ComputedMemberExpression => b.computed_key(callee) ?? return .Node(b.node(callee))
+        _ => return .Node(b.node(callee))
+    }
+    let object = b.node(callee + 1)
+    b.edge(object, call, .Receiver)
+    if b.kind(callee) is .StaticMemberExpression {
+        let method = b.text(property).to_owned()
+        b.apply_model(method, object, arguments, call)
+        if !spares_receiver(method) {
+            b.mutation(b.root_binding(callee + 1), at, .MethodCall, if changes_receiver(method) { .Likely } else { .Maybe }, .Some(property))
+        }
+    }
+    .Member { object, property }
+}
+
+priv fn Builder.spread_names(mut b: Builder, arguments: Vec<u64>) -> Vec<Option<flow.Name>> {
+    let spread = b.name("...")
+    [if b.kind(argument) is .SpreadElement { Option<flow.Name>.Some(spread) } else { .None } for argument in arguments]
+}
+
+/// An argument. Who gets an object may change it.
+priv fn Builder.argument(mut b: Builder, call: u64, argument: u64) -> u32 {
+    let node = b.node(argument)
+    let given = b.inner(if b.kind(argument) is .SpreadElement { argument + 1 } else { argument })
+    if b.kind(given) is .IdentifierReference { b.mutation(b.binding(given), call, .Escape, .Maybe, .None) }
+    node
+}
+
+/// The arguments that `f.apply(receiver, [a, b])` passes on. A list that is
+/// missing or null has none.
+priv fn Builder.note_applied(mut b: Builder, at: u64, call: u32, arguments: Vec<u64>) {
+    let elements: Vec<u32> = []
+    if arguments.len() > 1 {
+        let list = b.inner(arguments[1])
+        if b.kind(list) is .ArrayExpression {
+            for element in b.script.tree.children(list) { elements.push(b.element_node(element) ?? return) }
+        } else if !(b.kind(list) is .NullLiteral) { return }
+    }
+    for element in elements { b.edge(element, call, .Argument) }
+    b.facts.apply_arguments.insert(b.range(at), elements)
+}
+
+/// `<Component />` calls `Component`; `<div>`, `<svg:path>` and `<this.X>`
+/// call nothing.
+fn Builder.note_component(mut b: Builder, at: u64) {
+    let name = at + 2
+    let callee: flow.Callee = match b.kind(name) {
+        .IdentifierReference => .Node(b.node(name))
+        // `<Tabs.Trigger>` is a member; `<A.B.C>` is not followed.
+        .JSXMemberExpression => if b.kind(name + 1) is .IdentifierReference {
+            .Member { object: b.node(name + 1), property: b.member_name(name) }
+        } else { .Node(b.node(name)) }
+        _ => return
+    }
+    let call = b.node(at)
+    let callee_text = if b.kind(name) is .IdentifierReference { b.name_at(name) } else {
+        let written = b.excerpt(name)
+        b.name(written)
+    }
+    b.add_call(flow.Call { range: b.range(at), function: b.enclosing(at), callee, callee_text, args: [], arg_names: [], is_new: false, is_jsx: true }, call)
+}

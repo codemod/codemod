@@ -1,0 +1,109 @@
+namespace ai_commands
+
+priv fn empty_report(agent: harness.Harness) -> Report { Report { agent, updates: managed_updates.Updates { policy: .Manual, source: .Local } } }
+
+/// The skill and the MCP server.
+priv fn two_installed() -> Vec<harness.InstalledSkill> {
+    [
+        harness.InstalledSkill { name: "codemod", path: "/tmp/.claude/skills/codemod/SKILL.md", version: .Some("1.0.0"), scope: .Project }
+        harness.InstalledSkill { name: "codemod-mcp", path: "/tmp/.mcp.json", version: .None, scope: .Project }
+    ]
+}
+
+test "the JSON of an installation" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        let (report, skills) = (empty_report(.Claude), two_installed())
+        report.installed = [installed_skill(skill, FilesBefore {}) for skill in skills]
+        report.saved = .Some(harness.SavedState { path: "/tmp/.claude/codemod/managed-install-state.json", status: .Created })
+        report.decisions = report.updates.decide(.Claude, components_of(skills, [], [], []))
+        report.next_steps = ["Restart now"]
+        assert wire.compact(report.to_json()) == std.text.join([
+            "{\"ok\":true,\"harness\":\"claude\",\"scope\":\"project\",\"installed\":["
+            "{\"name\":\"codemod\",\"path\":\"/tmp/.claude/skills/codemod/SKILL.md\",\"version\":\"1.0.0\",\"status\":\"installed\"},"
+            "{\"name\":\"codemod-mcp\",\"path\":\"/tmp/.mcp.json\",\"version\":\"latest\",\"status\":\"installed\"}],"
+            "\"managed_state\":{\"path\":\"/tmp/.claude/codemod/managed-install-state.json\",\"status\":\"created\"},"
+            "\"update_policy\":{\"mode\":\"manual\",\"trigger\":\"install_and_periodic\",\"behavior\":\"reconcile_on_install\",\"remote_source\":\"local_embedded_only\",\"fallback_applied\":false,\"remote_manifest\":null,\"component_decisions\":["
+            "{\"id\":\"codemod-mcp\",\"kind\":\"mcp_config\",\"local_version\":null,\"remote_version\":null,\"status\":\"unverifiable\",\"reason\":\"remote_manifest_not_requested\"},"
+            "{\"id\":\"codemod\",\"kind\":\"skill\",\"local_version\":\"1.0.0\",\"remote_version\":null,\"status\":\"unverifiable\",\"reason\":\"remote_manifest_not_requested\"}],\"auto_safe_apply\":null},"
+            "\"notes\":[],\"warnings\":[],\"restart_hint\":\"Restart now\",\"next_steps\":[\"Restart now\"],\"detected_by\":null}"
+        ], "")
+    } }
+}
+
+test "output says which manifest there is" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        let published: Vec<managed_updates.Published> = []
+        for (id, kind) in [("codemod", "skill"), ("codemod-mcp", "mcp_config"), ("codemod-extra", "skill")] {
+            published.push(managed_updates.Published { id: id.clone(), kind: kind.clone(), version: "1.1.0", checksum_sha256: "d8b538f9f4a4e4f8d2832de45ffac4f8df2cd1bd4fd6ca1672b353d7dbdb3a92", source_url: "https://updates.codemod.com/${id}.tar.gz" })
+        }
+        let report = empty_report(.Claude)
+        let address = "https://app.codemod.com/api/v1/ai/managed-components/manifest"
+        report.updates = managed_updates.Updates {
+            policy: .Notify, source: .Registry { url: "https://app.codemod.com/" }
+            manifest: .Some(managed_updates.Found { address, manifest: managed_updates.Manifest { components: published }, verified: true })
+        }
+        report.decisions = report.updates.decide(.Claude, components_of([two_installed()[0].clone()], [], [], []))
+        assert report.decisions.len() == 3
+        assert wire.compact(report.policy_json()).contains("\"remote_manifest\":{\"source\":\"https://app.codemod.com/api/v1/ai/managed-components/manifest\",\"schema_version\":\"1\",\"component_count\":3,\"authenticity_verified\":true}")
+    } }
+}
+
+test "why there is no periodic check reaches the output" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        let log = Log {}
+        let check = harness.UpdateCheck { tracked_paths: [], updated_paths: [], notes: ["Skipped Codex periodic update notify"] }
+        assert log.record_update_check(.Ok(check)).is_empty()
+        let report = empty_report(.Codex)
+        report.notes = log.notes.clone()
+        assert wire.compact(report.to_json()).contains("\"notes\":[\"Skipped Codex periodic update notify\"]")
+        assert log.record_update_check(.Err(harness.HarnessError.InstallFailed("no"))).is_empty()
+        assert log.warnings.len() == 1
+    } }
+}
+
+test "everything that was installed is recorded with its kind" {
+    let all = components_of(two_installed(), ["/tmp/.claude/commands/codemod.md"], ["/tmp/AGENTS.md", "/tmp/CLAUDE.md"], ["/tmp/.claude/codemod/periodic-update/check-updates.sh"])
+    assert ["${item.id} ${item.kind.as_str()}" for item in all] == [
+        "codemod skill", "codemod-mcp mcp_config", "command:codemod command", "discovery-guide:AGENTS.md discovery_guide"
+        "discovery-guide:CLAUDE.md discovery_guide", "periodic-trigger:check-updates.sh discovery_guide"
+    ]
+}
+
+/// What people read after an installation of one skill, whose file said
+/// `before` and says `now`.
+priv fn logs_after(before: Option<str>, now: str, notes: Vec<str>, warnings: Vec<str>) -> str needs { std.sys.Host } fails { std.sys.IoError } {
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.r#test.with_temp_dir("logs", { dir =>
+            let path = "${dir}/SKILL.md"
+            if before is .Some(text) { std.sys.write_text(path, text)? }
+            let old = files_before([path.clone()])
+            std.sys.write_text(path, now)?
+            let report = empty_report(.Cursor)
+            report.installed = [installed_skill(harness.InstalledSkill { name: "codemod", path, version: .Some("1.0.0"), scope: .Project }, old)]
+            report.notes = notes.clone()
+            report.warnings = warnings.clone()
+            report.next_steps = ["Reload Cursor"]
+            report.logs()
+        })?
+    }
+}
+
+test "people see warnings, and what to do next at the end" {
+    provide { std.sys.Host } {
+        let logs = logs_after(.None, "skill", [], ["Could not write AGENTS.md"])?
+        assert logs.contains("⚠ Could not write AGENTS.md")
+        assert logs.contains("Setting up Codemod for Cursor in this project.")
+        assert logs.contains("✓ Installed Codemod skill (codemod@1.0.0 → ")
+        assert logs.trim().ends_with("1. Reload Cursor")
+    }
+}
+
+test "installing again says what changed, if anything" {
+    provide { std.sys.Host } {
+        assert logs_after(.Some("skill"), "skill", [], [])?.contains("Codemod is already set up for Cursor in this project; nothing changed")
+        let command = logs_after(.Some("skill"), "skill", ["Updated codemod creation command in: .cursor/commands/codemod.md"], [])?
+        assert !command.contains("nothing changed")
+        assert command.contains("✓ Updated /codemod command (.cursor/commands/codemod.md)")
+        assert logs_after(.Some("old skill"), "new skill", [], [])?.contains("Updated Codemod skill")
+    }
+}

@@ -1,0 +1,102 @@
+namespace repository
+
+/// The GitHub workflow that publishes one package of a repository.
+pub struct PublishWorkflow {
+    pub package: str
+    /// The package's folder in the repository; `.` for the root.
+    pub directory: str
+    /// Its stable versions are published from here.
+    pub branch: str
+}
+
+/// Write the workflow below `root`, unless someone else wrote the one there.
+pub fn set_publish_workflow(root: str, w: PublishWorkflow, output: Output) needs { std.sys.Fs, std.sys.Stdio } fails { console.Failure } {
+    try { manifest.check_package_name(w.package)? } catch { manifest.Problem { message } => fail console.failure(message) }
+    let inside = directory_in_repository(w.directory)?
+    check_branch(w.branch)?
+    let path = workflow_path(w.package)
+    let file = layout.join(root, path)
+    let changed = write_workflow(file, w.package, workflow_text(w.package, inside, w.branch, package_hash(w.package)))?
+    let json = std.json.object()
+    json.push("workflowPath", wire.text_value(path))
+    json.push("repositoryDirectory", wire.opt_value(inside))
+    json.push("changed", std.json.Value.Bool(changed))
+    report(output, file, changed, json.finish())
+}
+
+priv fn check_branch(branch: str) fails { console.Failure } {
+    if branch.is_empty() || layout.trimmed(branch) != branch || branch.contains("\r") || branch.contains("\n") {
+        fail console.failure("Default branch is invalid")
+    }
+}
+
+priv fn package_hash(package: str) -> str { std.enc.hex_str(std.crypto.sha256(package))[..8].clone() }
+
+/// Two packages never share a file, however alike their names.
+priv fn workflow_path(package: str) -> str {
+    let slug = ""
+    let gap = false
+    for i in 0..package.len() {
+        if std.text.is_ascii_alnum(package.byte(i)) {
+            if gap && !slug.is_empty() { slug.push("-") }
+            slug.push(std.text.lower(package[i..i + 1]))
+            gap = false
+        } else {
+            gap = true
+        }
+    }
+    ".github/workflows/codemod-publish-${slug}-${package_hash(package)}.yml"
+}
+
+/// The template with its blanks filled in; what is filled in is not looked at
+/// again.
+priv fn workflow_text(package: str, directory: Option<str>, branch: str, hash: str) -> str {
+    let below = if directory is .Some(folder) { "${folder}/" } else { "" }
+    let blanks = [
+        ("__PACKAGE_NAME__", package.clone())
+        ("__DEFAULT_BRANCH__", quoted(branch))
+        ("__PACKAGE_PATH_GLOB__", quoted("${below}**"))
+        ("__PACKAGE_HASH__", hash.clone())
+        ("__PACKAGE_JSON_PATH__", quoted("${below}package.json"))
+        ("__PACKAGE_DIRECTORY__", quoted(directory.clone() ?? "."))
+    ]
+    let template = templates.text("common/publish-builder.yml")
+    let out = ""
+    let at = 0
+    let kept = 0
+    while at < template.len() {
+        let found = blanks.find_index({ blank => template[at..].starts_with(blank.0) })
+        if found is .Some(i) {
+            out.push(template[kept..at])
+            out.push(blanks[i].1)
+            at += blanks[i].0.len()
+            kept = at
+        } else {
+            at += 1
+        }
+    }
+    out.push(template[kept..])
+    out
+}
+
+priv fn quoted(text: str) -> str { wire.compact(wire.text_value(text)) }
+
+/// False when the file was already so.
+priv fn write_workflow(path: str, package: str, text: str) -> bool needs { std.sys.Fs } fails { console.Failure } {
+    let existing: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(path)?) } catch {
+        std.sys.IoError { kind: .NotFound, .. } => .None
+        std.sys.IoError { kind, .. } => fail console.because("Failed to read existing workflow ${path}", wire.io_text(kind))
+    }
+    if existing is .Some(bytes) {
+        if bytes == std.bytes.of_str(text) { return false }
+        if !std.bytes.starts_with(bytes.view_of(), "# Managed by Codemod Builder for ${package}.") {
+            fail console.failure("Refusing to replace unmanaged workflow ${path}")
+        }
+    }
+    let parent = layout.directory_of(path) ?? ""
+    try { layout.make_dirs(parent)? } catch {
+        std.sys.IoError { kind, .. } => fail console.because("Failed to create workflow directory ${parent}", wire.io_text(kind))
+    }
+    replace_file(path, "workflow", text, .None)?
+    true
+}

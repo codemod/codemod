@@ -1,0 +1,84 @@
+namespace hosted
+
+/// The body of a workflow that Node.js runs. It says:
+///
+/// - `{ call: id, name, args }`, and gets `{ id, value }` or `{ id, error }`;
+/// - `{ notice: name, args }`, which has no answer. `start` starts a task,
+///   which ends with `{ task, ok, payload }`;
+/// - `{ ended }`: how the body ended, or null when it waits for steps that will
+///   never start.
+layer Node: workflow.Body needs { Line } {
+    fn host() -> str { "node" }
+
+    fn open(run: str, body: workflow.Opening) -> u64 {
+        Line.send(message("opened", record([
+            ("runId", wire.text_value(run))
+            ("target", body.input.get("target") ?? .Null)
+            ("params", body.input.get("params") ?? .Null)
+            ("dryRun", body.input.get("dryRun") ?? .Null)
+            ("startedAt", std.json.Value.from_i64(body.started_at))
+            ("history", body.history.clone())
+            ("testPlan", body.test_plan.clone())
+        ])))
+        0
+    }
+
+    fn next(_session: u64, wait_ms: u64) -> Vec<workflow.BodySaid> {
+        let .Some(messages) = Line.receive(wait_ms) else {
+            // Nobody is there to go on: the run can be resumed.
+            return [.Ended(record([("how", wire.text_value("canceled"))]))]
+        }
+        [said(message) for message in messages]
+    }
+
+    fn reply(_session: u64, id: u64, value: Result<std.json.Value, str>) {
+        Line.send(record([("id", std.json.Value.from_u64(id)), match value { .Ok(value) => ("value", value.clone()), .Err(why) => ("error", wire.text_value(why)) }]))
+    }
+
+    fn settle(_session: u64, task: u64, ok: bool, payload: str) {
+        Line.send(record([("task", std.json.Value.from_u64(task)), ("ok", .Bool(ok)), ("payload", wire.text_value(payload))]))
+    }
+
+    // It learns that from the answers to its own questions.
+    fn cancel(_session: u64) {}
+    fn close(_session: u64) {}
+}
+
+priv fn said(message: std.json.Value) -> workflow.BodySaid {
+    let args: Vec<std.json.Value> = []
+    if message.get_view("args") is .Some(.List { items }) { for i in 0..items.len() { args.push(items[i].clone()) } }
+    if message.get_view("call") is .Some(id) { return .Call { id: id.as_u64() ?? 0, name: text(message, "name"), args } }
+    if message.get_view("ended") is .Some(ending) { return .Ended(how(ending)) }
+    .Notice { name: text(message, "notice"), args }
+}
+
+/// `{ status, detail }` as the engine's own sessions say it.
+priv fn how(ending: std.json.Value) -> std.json.Value {
+    let detail: std.json.Value = ending.get("detail") ?? .Null
+    let named = wire.text_value(detail.as_str() ?? "")
+    match text(ending, "status") {
+        "succeeded" => record([("how", wire.text_value("succeeded")), ("value", detail)])
+        "failed" => record([("how", wire.text_value("failed")), ("error", named)])
+        "failed-with-output" => record([
+            ("how", wire.text_value("failed_with_output")), ("error", detail.get("error") ?? .Null), ("output", detail.get("output") ?? .Null)
+            ("exit_code", detail.get("exitCode") ?? .Null)
+        ])
+        "awaiting-approval" => record([("how", wire.text_value("awaiting_approval")), ("message", named)])
+        "rejected" => record([("how", wire.text_value("rejected")), ("message", named)])
+        "canceled" | "paused" => record([("how", wire.text_value("canceled"))])
+        _ => record([("how", wire.text_value("stalled"))])
+    }
+}
+
+/// Sends the run's events along.
+layer Told: workflow.Events needs { Line } { fn emit(event: workflow.Event) { Line.send(message("event", event.to_json())) } }
+
+fn message(kind: str, value: std.json.Value) -> std.json.Value { record([(kind.clone(), value.clone())]) }
+
+fn record(fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let out = std.json.object()
+    for (name, value) in fields { out.push(name, value) }
+    out.finish()
+}
+
+fn text(value: std.json.Value, name: str) -> str { if value.get_view(name) is .Some(found) { found.as_str() ?? "" } else { "" } }

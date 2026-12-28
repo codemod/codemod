@@ -1,0 +1,311 @@
+/// The flow of values through statements.
+namespace python_facts
+
+fn Builder.statements(mut b: Builder, c: Code, block: u32) {
+    let at = block + 1
+    while !c.is_end(block, at) {
+        b.statement(c, at)
+        at = c.after(at)
+    }
+}
+
+fn Builder.statement(mut b: Builder, c: Code, node: u32) {
+    let is_straight = b.is_straight
+    b.is_straight = false
+    match c.kind(node) {
+        .StmtFunctionDef => b.function_def(c, node)
+        .StmtClassDef => b.class_def(c, node)
+        .StmtReturn => for value in c.tree.children(node) {
+            let value = b.expr(c, value)
+            b.returned(value)
+        }
+        .StmtDelete => for target in c.tree.children(node) { b.delete(c, target, c.range(node)) }
+        .StmtAssign => {
+            b.assign(c, node, is_straight)
+            b.is_rebinding = false
+        }
+        .StmtAugAssign => b.update(c, node)
+        .StmtAnnAssign => b.annotated(c, node)
+        .StmtFor => {
+            let target = node + 1
+            let items = b.expr(c, c.after(target))
+            b.bind_target(c, target, items, .Element, c.range(target))
+            b.facts.loops.push(c.range(node))
+            b.clauses(c, node)
+        }
+        .StmtWhile => {
+            let _ = b.expr(c, node + 1)
+            b.facts.loops.push(c.range(node))
+            b.clauses(c, node)
+        }
+        .StmtIf => {
+            let _ = b.expr(c, node + 1)
+            b.clauses(c, node)
+        }
+        .StmtMatch => {
+            let subject = b.expr(c, node + 1)
+            for case in c.tree.children(node) { if c.kind(case) is .MatchCase { b.case(c, case, subject) } }
+        }
+        .StmtWith | .StmtTry => b.clauses(c, node)
+        .StmtRaise | .StmtAssert | .StmtExpr => for value in c.tree.children(node) { let _ = b.expr(c, value) }
+        _ => {}
+    }
+}
+
+/// The blocks of a compound statement, with what stands before each.
+priv fn Builder.clauses(mut b: Builder, c: Code, node: u32) {
+    let child = node + 1
+    while !c.is_end(node, child) {
+        match c.kind(child) {
+            .Suite => b.statements(c, child)
+            .WithItem => {
+                let context = b.expr(c, child + 1)
+                let target = c.after(child + 1)
+                if !c.is_end(child, target) { b.bind_target(c, target, context, .Assign, c.range(target)) }
+            }
+            .ElifElseClause | .ExceptHandlerExceptHandler => {
+                // A test or a type.
+                if !(c.kind(child + 1) is .Suite | .Identifier) { let _ = b.expr(c, child + 1) }
+                b.clauses(c, child)
+            }
+            _ => {}
+        }
+        child = c.after(child)
+    }
+}
+
+priv fn Builder.assign(mut b: Builder, c: Code, node: u32, is_straight: bool) {
+    let parts = c.tree.children(node)
+    let last = parts.len() - 1
+    let value = b.expr(c, parts[last])
+    b.is_rebinding = is_straight
+    for at in 0..last { b.bind_target(c, parts[at], value, .Assign, c.range(node)) }
+}
+
+priv fn Builder.delete(mut b: Builder, c: Code, target: u32, whole: language_core.ByteRange) {
+    match c.kind(target) {
+        .ExprName => b.mutation(b.resolve(c.flow_name(target)), whole, Change { kind: .Delete })
+        .ExprAttribute => {
+            let object = target + 1
+            let _ = b.expr(c, object)
+            b.mutation(b.root_binding(c, object), whole, Change { kind: .Delete, name: .Some(c.flow_name(c.after(object))) })
+        }
+        .ExprSubscript => {
+            let object = target + 1
+            let key = c.after(object)
+            let _ = b.expr(c, object)
+            let _ = b.expr(c, key)
+            b.mutation(b.root_binding(c, object), whole, Change { kind: .Delete, name: c.string_key(key) })
+        }
+        _ => {}
+    }
+}
+
+/// `target += value`.
+priv fn Builder.update(mut b: Builder, c: Code, node: u32) {
+    let target = node + 1
+    let value = b.expr(c, c.after(target))
+    let current = b.expr(c, target)
+    let object = target + 1
+    match c.kind(target) {
+        .ExprName => if b.resolve(c.flow_name(target)) is .Some(binding) {
+            b.edge(value, binding, .Assign)
+            b.mutation(.Some(binding), c.range(node), Change { kind: .Update })
+        }
+        .ExprAttribute => {
+            b.edge(value, current, .Store)
+            b.mutation(b.root_binding(c, object), c.range(node), Change { kind: .Update, name: .Some(c.flow_name(c.after(object))) })
+        }
+        .ExprSubscript => {
+            b.edge(value, current, .Store)
+            let key = c.string_key(c.after(object)) ?? b.names.written("[]")
+            b.mutation(b.root_binding(c, object), c.range(node), Change { kind: .Update, name: .Some(key) })
+        }
+        _ => {}
+    }
+}
+
+/// `target: Type = value`, or without a value.
+priv fn Builder.annotated(mut b: Builder, c: Code, node: u32) {
+    let target = node + 1
+    let annotation = c.after(target)
+    let declared = b.annotation(c, annotation)
+    match c.kind(target) {
+        .ExprName => if b.resolve(c.flow_name(target)) is .Some(binding) { b.declare_type(c, binding, declared, annotation) }
+        .ExprAttribute => {
+            let at = b.attribute_target(c, target)
+            b.declare_type(c, at, declared, annotation)
+        }
+        _ => {}
+    }
+    let value = c.after(annotation)
+    if !c.is_end(node, value) {
+        let value = b.expr(c, value)
+        b.bind_target(c, target, value, .Assign, c.range(node))
+    }
+}
+
+fn Builder.declare_type(mut b: Builder, c: Code, node: u32, declared: Option<u32>, annotation: u32) {
+    if declared is .Some(declared) { b.annotate(node, declared) }
+    if !b.facts.declared_types.contains(node) { b.facts.declared_types.insert(node, b.names.written(c.source(annotation))) }
+}
+
+fn Builder.annotate(mut b: Builder, node: u32, declared: u32) { if !b.facts.annotations.contains(node) { b.facts.annotations.insert(node, declared) } }
+
+/// The node that a type annotation names, for calls to be resolved: `Repo`,
+/// `models.Repo`, the `X` of `Optional[X]` and `X | None`, or a string that
+/// starts with a name in scope.
+fn Builder.annotation(mut b: Builder, c: Code, node: u32) -> Option<u32> {
+    match c.kind(node) {
+        .ExprName | .ExprAttribute => .Some(b.expr(c, node))
+        .ExprStringLiteral => {
+            let first = first_part(c.name(node)).to_owned()
+            let name = layout.trimmed(first)
+            b.resolve(if name.len() == c.name(node).len() { c.flow_name(node) } else { b.names.same_as(c, name) })
+        }
+        .ExprSubscript => {
+            let given = c.after(node + 1)
+            match last_part(c.source(node + 1)) {
+                "Optional" | "Annotated" | "Type" | "type" => b.annotation(c, c.first_element(given)?)
+                "Union" => b.annotation(c, c.first_not_none(given)?)
+                _ => .None
+            }
+        }
+        .ExprBinOp => b.annotation(c, if c.kind(node + 1) is .ExprNoneLiteral { c.after(node + 1) } else { node + 1 })
+        _ => .None
+    }
+}
+
+/// `c` of `a.b.c`.
+priv fn last_part(dotted: view str) -> view str from { dotted } { if (try dotted.rfind(".")).ok() is .Some(dot) { dotted[dot + 1..] } else { dotted } }
+
+/// The first of a tuple, and anything else itself.
+priv fn Code.first_element(c: Code, node: u32) -> Option<u32> {
+    if !(c.kind(node) is .ExprTuple) { return .Some(node) }
+    if c.is_end(node, node + 1) { .None } else { .Some(node + 1) }
+}
+
+priv fn Code.first_not_none(c: Code, node: u32) -> Option<u32> {
+    if !(c.kind(node) is .ExprTuple) { return .Some(node) }
+    for element in c.tree.children(node) { if !(c.kind(element) is .ExprNoneLiteral) { return .Some(element) } }
+    .None
+}
+
+/// The node of `obj.attr` as a target, with `obj` linked to it. Assigning
+/// `self.attr` in a method makes `attr` a field of the class.
+priv fn Builder.attribute_target(mut b: Builder, c: Code, node: u32) -> u32 {
+    let object = b.expr(c, node + 1)
+    let target = b.member(c, node, object)
+    if b.facts.nodes[object].kind is .This && b.facts.class_of(b.function()) is .Some(class) {
+        b.add_field(class, flow.Named { name: c.flow_name(c.after(node + 1)), at: target })
+    }
+    target
+}
+
+/// Edges from a value into the target of an assignment, which is all of
+/// `whole`.
+fn Builder.bind_target(mut b: Builder, c: Code, target: u32, value: u32, kind: language_core.FlowEdgeKind, whole: language_core.ByteRange) {
+    let inner = target + 1
+    match c.kind(target) {
+        .ExprName => b.bind_name(c, target, value, kind, whole)
+        .ExprAttribute => {
+            let node = b.attribute_target(c, target)
+            b.edge(value, node, .Store)
+            b.mutation(b.root_binding(c, inner), whole, Change { kind: .PropertyWrite, name: .Some(c.flow_name(c.after(inner))) })
+        }
+        .ExprSubscript => {
+            let object = b.expr(c, inner)
+            let _ = b.expr(c, c.after(inner))
+            let key = c.string_key(c.after(inner))
+            let node = b.describe(c.range(target), .Member, key)
+            b.edge(object, node, .Element)
+            b.edge(value, node, .Store)
+            b.mutation(b.root_binding(c, inner), whole, Change { kind: .PropertyWrite, name: key })
+        }
+        .ExprTuple | .ExprList => {
+            let position = 0u32
+            for element in c.tree.children(target) {
+                b.bind_target(c, element, value, .Element, whole)
+                if c.kind(element) is .ExprName && b.resolve(c.flow_name(element)) is .Some(binding) {
+                    b.facts.element_index.insert(flow.Pair { from: value, to: binding }, position)
+                }
+                position += 1
+            }
+        }
+        .ExprStarred => b.bind_target(c, inner, value, .Capture, whole)
+        // Nothing else is a target in a text that parses.
+        _ => {}
+    }
+}
+
+priv fn Builder.bind_name(mut b: Builder, c: Code, target: u32, value: u32, kind: language_core.FlowEdgeKind, whole: language_core.ByteRange) {
+    let name = c.flow_name(target)
+    let .Some(binding) = b.resolve(name) else { return }
+    // The first assignment declares the name; later ones bind it again.
+    if b.facts.nodes[binding].range != c.range(target) {
+        b.mutation(.Some(binding), whole, Change { kind: .Reassign })
+        if b.replaces_value(name) { binding = b.new_version(c, target) }
+    }
+    // A class attribute's value is stored in the class.
+    b.edge(value, binding, if b.class_scope().is_some() { .Store } else { kind })
+}
+
+/// Whether an assignment to `name` here replaces its value for every later
+/// read: it runs once, in order, in the function that has the name, and
+/// nothing that could run later reads the name.
+priv fn Builder.replaces_value(b: Builder, name: flow.Name) -> bool {
+    let scope = b.scopes.len() - 1
+    b.is_rebinding && b.scopes[scope].kind is .Function && b.scopes[scope].names.contains(name) && !b.scopes[scope].captured.contains(name) && !b.scopes[scope].globals.contains(name)
+}
+
+/// A fresh binding of a name: later reads see it, not the values assigned
+/// before.
+priv fn Builder.new_version(mut b: Builder, c: Code, target: u32) -> u32 {
+    let binding = b.describe(c.range(target), .Variable, .Some(c.flow_name(target)))
+    b.facts.nodes[binding].kind = .Variable
+    b.facts.nodes[binding].binding = true
+    let scope = b.scopes.len() - 1
+    b.scopes[scope].names.insert(c.flow_name(target), binding)
+    binding
+}
+
+priv fn Builder.case(mut b: Builder, c: Code, case: u32, subject: u32) {
+    b.bind_pattern(c, case + 1, subject, .Assign)
+    let guard = c.after(case + 1)
+    if !(c.kind(guard) is .Suite) { let _ = b.expr(c, guard) }
+    b.clauses(c, case)
+}
+
+/// Bind the names that a `case` pattern captures to the part of the subject
+/// that each matches, and read the values and classes it compares with.
+priv fn Builder.bind_pattern(mut b: Builder, c: Code, pattern: u32, subject: u32, kind: language_core.FlowEdgeKind) {
+    match c.kind(pattern) {
+        .PatternMatchValue => { let _ = b.expr(c, pattern + 1) }
+        .PatternMatchSequence | .PatternArguments => for part in c.tree.children(pattern) { b.bind_pattern(c, part, subject, .Element) }
+        .PatternKeyword => b.bind_pattern(c, c.after(pattern + 1), subject, .Element)
+        .PatternMatchMapping => {
+            let parts = c.tree.children(pattern)
+            for key in parts { if !c.is_pattern(key) && !(c.kind(key) is .Identifier) { let _ = b.expr(c, key) } }
+            for part in parts { if c.is_pattern(part) { b.bind_pattern(c, part, subject, .Element) } }
+            for rest in parts { if c.kind(rest) is .Identifier { b.capture(c, rest, subject, .Capture) } }
+        }
+        .PatternMatchClass => {
+            let _ = b.expr(c, pattern + 1)
+            b.bind_pattern(c, c.after(pattern + 1), subject, .Element)
+        }
+        .PatternMatchStar => for name in c.tree.children(pattern) { b.capture(c, name, subject, .Capture) }
+        .PatternMatchAs => for part in c.tree.children(pattern) {
+            if c.kind(part) is .Identifier { b.capture(c, part, subject, kind) } else { b.bind_pattern(c, part, subject, kind) }
+        }
+        .PatternMatchOr => for part in c.tree.children(pattern) { b.bind_pattern(c, part, subject, kind) }
+        _ => {}
+    }
+}
+
+priv fn Builder.capture(mut b: Builder, c: Code, name: u32, subject: u32, kind: language_core.FlowEdgeKind) {
+    if b.resolve(c.flow_name(name)) is .Some(binding) { b.edge(subject, binding, kind) }
+}
+
+fn Code.is_pattern(c: Code, node: u32) -> bool {
+    c.kind(node) is .PatternMatchValue | .PatternMatchSingleton | .PatternMatchSequence | .PatternMatchMapping | .PatternMatchClass | .PatternMatchStar | .PatternMatchAs | .PatternMatchOr
+}

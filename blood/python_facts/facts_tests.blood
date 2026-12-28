@@ -1,0 +1,112 @@
+/// The value-flow facts of small modules, by the names and texts in them.
+namespace python_facts
+
+/// Facts with the text that they are of.
+struct Sample { text: str, made: flow.Source }
+
+fn sample(text: str) -> Sample needs { engines.Python } { Sample { text: text.clone(), made: facts_of(read(text)) } }
+
+fn Sample.written(s: Sample, node: u32) -> str {
+    let range = s.made.facts.nodes[node].range
+    s.text[range.start.to_u64()..range.end.to_u64()].clone()
+}
+
+fn Sample.names(s: Sample, named: [flow.Named]) -> Vec<str> { [s.made.names[one.name.id].clone() for one in named] }
+
+/// The first binding of a name.
+fn Sample.binding(s: Sample, name: str) -> u32 fails { std.NotFound } {
+    for node in 0..s.made.facts.nodes.len().to_u32() { if s.made.facts.nodes[node].binding && s.written(node) == name { return node } }
+    fail std.NotFound {}
+}
+
+/// Where the values that are assigned to a binding come from.
+fn Sample.sources(s: Sample, binding: u32) -> Vec<str> { [s.written(edge.node) for edge in s.made.facts.in_edges.of(binding)] }
+
+/// The values assigned to the variable that the first argument of
+/// `cursor.execute` reads.
+fn Sample.executed(s: Sample) -> Vec<str> {
+    for call in s.made.facts.calls {
+        if s.made.names[call.callee_text.id] != "cursor.execute" { continue }
+        for edge in s.made.facts.in_edges.of(call.args[0]) { if edge.kind == .Read { return s.sources(edge.node) } }
+    }
+    []
+}
+
+test "assignments, reads and f-strings" {
+    provide { engines.C, engines.Python.Live } {
+        let s = sample("def view(request):\n    q = request.GET[\"q\"]\n    sql = f\"select {q}\"\n    cursor.execute(sql)\n")
+        assert s.sources(s.binding("q")?) == ["request.GET[\"q\"]"]
+        assert s.executed() == ["f\"select {q}\""]
+        assert s.made.facts.calls.len() == 1
+    }
+}
+
+test "a class has its methods, and what they store in self as fields" {
+    provide { engines.C, engines.Python.Live } {
+        let s = sample("class Repo:\n    def __init__(self, db):\n        self.db = db\n    def find(self, id):\n        return self.db.get(id)\n")
+        let class = s.made.facts.functions[0].class_node ?? 0
+        assert s.names(s.made.facts.class_methods.of(class)) == ["__init__", "find"]
+        assert s.names(s.made.facts.class_fields.of(class)) == ["db"]
+    }
+}
+
+test "what changes a list" {
+    provide { engines.C, engines.Python.Live } {
+        let s = sample("items = []\nitems.append(1)\nitems[0] = 2\nitems += [3]\nitems.count(1)\n")
+        let kinds = [site.kind.as_str() for site in s.made.facts.mutations]
+        assert kinds == ["method-call", "property-write", "update"]
+    }
+}
+
+test "a case capture is bound to the match subject" {
+    provide { engines.C, engines.Python.Live } {
+        let s = sample("def handle(event):\n    match event:\n        case {\"user\": user}:\n            save(user)\n        case other:\n            log(other)\n")
+        assert s.sources(s.binding("user")?) == ["event"]
+        assert s.sources(s.binding("other")?) == ["event"]
+    }
+}
+
+test "a walrus in a comprehension binds in the enclosing function" {
+    provide { engines.C, engines.Python.Live } {
+        let s = sample("def first_big(items):\n    if any((hit := item) > 10 for item in items):\n        return hit\n")
+        let hit = s.binding("hit")?
+        assert s.sources(hit) == ["item"]
+        assert s.made.facts.out_edges.of(hit).any({ edge => edge.kind == .Read })
+    }
+}
+
+test "a read after a reassignment sees only the new value" {
+    provide { engines.C, engines.Python.Live } {
+        let s = sample("def search(request):\n    q = request.GET[\"q\"]\n    q = clean(q)\n    cursor.execute(q)\n")
+        assert s.executed() == ["clean(q)"]
+    }
+}
+
+test "a reassignment inside a branch keeps both values" {
+    provide { engines.C, engines.Python.Live } {
+        let s = sample("def search(request, safe):\n    q = request.GET[\"q\"]\n    if safe:\n        q = clean(q)\n    cursor.execute(q)\n")
+        assert s.executed() == ["request.GET[\"q\"]", "clean(q)"]
+    }
+}
+
+test "a name that a nested function reads keeps every value" {
+    provide { engines.C, engines.Python.Live } {
+        let s = sample("def search(request):\n    q = request.GET[\"q\"]\n    run = lambda: cursor.execute(q)\n    q = clean(q)\n    run()\n")
+        assert s.executed() == ["request.GET[\"q\"]", "clean(q)"]
+    }
+}
+
+test "a decorated function starts after its decorators and comments" {
+    provide { engines.C, engines.Python.Live } {
+        let s = sample("@app.task\n# note\ndef run(): pass\n")
+        assert s.written(s.made.facts.functions[0].node) == "def run(): pass"
+    }
+}
+
+test "a comment that a lone carriage return ends does not lead past the function" {
+    provide { engines.C, engines.Python.Live } {
+        let s = sample("@app.task\r# note\rdef run(): pass\r\nx = 1\n")
+        let range = s.made.facts.functions[0].range
+        assert range.start <= range.end
+    }
+}

@@ -1,0 +1,93 @@
+/// The files that a transform's selector matches, and scripts by themselves.
+namespace transforms
+
+/// How long a selector may take.
+priv const SELECTOR_MS: u64 = 5000
+
+priv const SELECTOR_MAIN: str = "codemod-internal:selector"
+priv const SELECTOR_ENTRY: str = "__selector_extractor.js"
+priv const SELECTOR_SOURCE: str = r#"import astGrep from "codemod/ast-grep";
+
+export async function runSelector() {
+    const exports = await import(@SCRIPT@);
+    if ('getSelector' in exports) {
+        const getSelector  = exports.getSelector;
+        if (typeof getSelector !== "function") {
+            throw new Error("jssg selector must be a function. " + typeof getSelector + " found.");
+        }
+
+        return {
+            id: "selector",
+            language: @LANGUAGE@,
+            ...getSelector({ params: {} })
+        };
+    }
+}
+"#
+
+/// The rule that the transform's `getSelector` gives.
+fn Transform.selector(t: Transform) -> Option<std.json.Value> needs { Engine } fails { Failed } {
+    let source = SELECTOR_SOURCE.replace("@SCRIPT@", beside(t.script)).replace("@LANGUAGE@", wire.compact(wire.text_value(t.language)))
+    let resolver = engines.Resolver.open(.None)
+    defer engines.Resolver.close(resolver)
+    let imports = imports_of(t.script, resolver, t.capabilities, [(SELECTOR_MAIN.clone(), .Script("selector.ts")), (SELECTOR_ENTRY.clone(), .Text(source))])
+    // It has no target: without the capability it writes and reads in memory.
+    let setting = sandbox.Setting { imports, target: "/__selector__" }
+    let events: Vec<sandbox.Event> = []
+    let rule: Option<str> = .None
+    alone(engines.Opening { main: SELECTOR_MAIN, with: t.capabilities.clone() }, setting, target_fs.Curated.in_memory("/__selector__"), Limits { milliseconds: .Some(SELECTOR_MS) }, mut events, { mut _asked, name, args =>
+        if name == "done" { rule = args[0].as_text() }
+        js.Value.Undefined
+    })?
+    .Some((try std.json.Value.parse(rule?)).ok()?)
+}
+
+/// Run code that no file or target belongs to.
+priv fn alone(opening: engines.Opening, setting: sandbox.Setting, fs: target_fs.Curated, limits: Limits, mut events: Vec<sandbox.Event>, answer: |mut sandbox.Sandbox, str, Vec<js.Value>| -> js.Value) needs { Engine } fails { Failed } {
+    provide { language_core.SemanticProvider.Noop([]), staging.InMemory(.Disk) } { provide { sandbox.AtStepStart, Unstopped } {
+        let isolate = sandbox.Sandbox.open(opening, setting, staging.new_worker(), fs) ?? fail because("Context creation failed: there is no memory for it")
+        let ran = try finish(mut isolate, limits, mut events, answer)
+        isolate.close()
+        ran?
+    } }
+}
+
+/// The positions of the files that the transform's selector matches, each told
+/// to `found`. Without a selector there are none.
+pub fn Transform.applicable(t: Transform, files: Vec<str>, threads: Option<u64>, found: u64 -> ()) needs { Engine } fails { Failed } {
+    let Some(rule) = t.selector()? else { return }
+    let rules = engines.Rules.open([rule]) catch { why => fail threw("Failed to create RuleConfig: ${why.message}") }
+    defer engines.Rules.close(rules.id)
+    if rules.languages.is_empty() { return }
+    let language = rules.languages[0]
+    let at = 0u64
+    let many = std.num.min(workers(threads, std.tasks.Tasks.width(), files.len()), 16)
+    while at < files.len() {
+        let some = [i for i in at..std.num.min(at + many * 16, files.len())]
+        for (i, matched) in std.tasks.par_map(some, { i => (i, matches(rules.id, language, files[i])) }) { if matched { found(i) } }
+        at += many * 16
+    }
+}
+
+/// A file that cannot be read or parsed has no matches.
+priv fn matches(rules: u64, language: str, file: str) -> bool needs { engines.Rules, std.sys.Fs } {
+    if !layout.is_file(file) { return false }
+    let text = (try layout.read_text(file)).ok() ?? return false
+    let found = (try engines.Rules.matches(rules, language, file, text)).ok() ?? return false
+    !found.is_empty()
+}
+
+priv const SCRIPT_MAIN: str = "codemod-internal:script"
+
+/// Run a script by itself, with every capability. `script` is an absolute path.
+pub fn run_script(script: str) needs { Engine } fails { Failed } {
+    let resolver = engines.Resolver.open(.None)
+    defer engines.Resolver.close(resolver)
+    let imports = imports_of(script, resolver, ["fs"], [(SCRIPT_MAIN.clone(), .Script("script.ts"))])
+    let directory = layout.directory_of(script) ?? "."
+    let setting = sandbox.Setting { imports, target: directory.clone() }
+    let events: Vec<sandbox.Event> = []
+    alone(engines.Opening { main: SCRIPT_MAIN, with: ["fetch", "fs", "child_process"] }, setting, target_fs.Curated.in_memory(directory), Limits {}, mut events, { mut _asked, name, _args =>
+        if name == "work" { js.text(script) } else { js.Value.Undefined }
+    })?
+}

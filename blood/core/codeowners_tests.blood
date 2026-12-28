@@ -1,0 +1,33 @@
+namespace core
+
+test "CODEOWNERS rules are the lines with a pattern and an owner" {
+    let rules = owner_rules("\n# This is a comment\n*.js @frontend-team\n/docs/ @docs-team\nsrc/api/ @backend-team @api-team\n")
+    assert [rule.pattern.clone() for rule in rules] == ["*.js", "/docs/", "src/api/"]
+    assert rules[0].owners == ["@frontend-team"]
+    assert rules[2].owners == ["@backend-team", "@api-team"]
+}
+
+test "a pattern covers names, directories and paths" {
+    assert owner_pattern_matches("*", "anything/at/all.tsx")
+    assert owner_pattern_matches("src/api/", "src/api/handler.ts")
+    assert !owner_pattern_matches("src/api/", "src/apiary/handler.ts")
+    assert owner_pattern_matches("*.tsx", "src/components/Button.tsx")
+    assert !owner_pattern_matches("*.tsx", "src/utils/helper.ts")
+    assert owner_pattern_matches("src/config.ts", "src/config.ts")
+    assert !owner_pattern_matches("src/config.ts", "src/config.tsx")
+    assert owner_pattern_matches("src/**/test.ts", "src/a/b/test.ts")
+    assert owner_pattern_matches("src/**/test.ts", "src/test.ts")
+}
+
+test "the last rule that matches decides" {
+    let rules = owner_rules("* @default-team\nsrc/ @src-team\nsrc/api/ @api-team")
+    assert owner_of("src/api/handler.ts", rules) == Option<str>.Some("@api-team")
+    assert owner_of("src/utils/helper.ts", rules) == Option<str>.Some("@src-team")
+    assert owner_of("README.md", rules) == Option<str>.Some("@default-team")
+}
+
+test "a team's name can be part of a branch's" {
+    assert team_slug("@org/frontend-team") == "org-frontend-team"
+    assert team_slug("@backend") == "backend"
+    assert team_slug("unowned") == "unowned"
+}

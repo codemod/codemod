@@ -1,0 +1,70 @@
+/// What to write in place of an import that a module no longer has.
+namespace workflow_build
+
+const ASSESS_MOVED: str = "'codemod/assess' moved to \"codemod/ai\", where assess is called ask: import { ask, yesNo, choice, number, list } from \"codemod/ai\""
+
+/// 1.x transforms may still import it.
+const LLM_MOVED: str = "'codemod/llm' moved to \"codemod/ai\": import { generate } from \"codemod/ai\""
+
+priv const ASSESS_RENAMED: str = "'assess' is called ask in \"codemod/ai\": import { ask } from \"codemod/ai\""
+
+priv const INSTALL_SKILL_REMOVED: str = "'installSkill' was removed from workflow.ts: a package installs its agent skill with an install-skill step in a workflow.yaml (what `codemod init --skill` writes), which keeps working"
+
+priv const CREATE_FILE_MOVED: str = "'createFile' moved to \"codemod/files\", where it makes a change for commitChanges(): import { createFile } from \"codemod/files\" and call commitChanges([createFile(path, text)]) (`codemod workflow upgrade` rewrites it)"
+
+/// Files that a workflow imports may still: a 1.x transform that calls it runs
+/// through `jssgFile`.
+priv const JSSG_TRANSFORM_REMOVED: str = "'jssgTransform' was removed in codemod 2.0: change each file from its own forEachFile callback (file.write(), file.rename()), or create files with codemod/files. A 1.x transform that calls it runs through jssgFile from \"codemod/compat\""
+
+const JSSG_REMOVED: str = "jssg was removed: per-file logic is a forEachFile callback, written inline, forEachFile(selector, (file) => { ... }), or imported from a file whose default export is that function (import migrate from \"./scripts/migrate.ts\", then forEachFile(selector, migrate)). In it, parse(file) from \"codemod/ast-grep\" gives the root a jssg transform got, file.write(text) replaces what it returned, and what the callback returns is collected into the step's outputs"
+
+const PARSE_MOVED: str = "parse comes from \"codemod/ast-grep\" now: import { parse } from \"codemod/ast-grep\""
+
+/// Who imports: a workflow, or a file that it imports.
+@derive(Copy, Eq)
+enum Importer { Workflow, Helper }
+
+/// Why `name` cannot be imported from `module` any more, when it moved or was
+/// removed.
+fn import_hint(module: str, name: str, importer: Importer) -> Option<str> {
+    let known = capabilities.codemod_module(module) ?? return .None
+    match known {
+        "workflow" => workflow_hint(name)
+        "ai" if name == "assess" => .Some(ASSESS_RENAMED)
+        "ast-grep" => match name {
+            "jssgTransform" => if importer == .Workflow { .Some(JSSG_TRANSFORM_REMOVED) } else { .None }
+            "createFile" => .Some(CREATE_FILE_MOVED)
+            "callGraph" | "dataflow" | "symbols" | "types" | "entryPoints" | "lookup" | "join" | "crawl" => .Some(moved(name, "codemod/semantic"))
+            _ => .None
+        }
+        "ast-edit" => match name {
+            "createFile" | "moveFile" | "deleteFile" | "FileChange" => .Some(moved(name, "codemod/files"))
+            _ => .None
+        }
+        _ => .None
+    }
+}
+
+/// The same for `codemod/workflow`, also for what is exported from it.
+fn workflow_hint(name: str) -> Option<str> {
+    match name {
+        "installSkill" => .Some(INSTALL_SKILL_REMOVED)
+        "createFile" => .Some(CREATE_FILE_MOVED)
+        "branch" | "commit" | "pullRequest" => .Some(moved(name, "codemod/git"))
+        "dependencyGraph" | "registry" | "semver" => .Some(moved(name, "codemod/deps"))
+        "astGrep" => .Some(moved(name, "codemod/ast-grep"))
+        "agent" => .Some(moved(name, "codemod/ai"))
+        _ => .None
+    }
+}
+
+priv fn moved(name: str, module: str) -> str { "'${name}' moved to \"${module}\": import { ${name} } from \"${module}\"" }
+
+/// Why a workflow cannot use the state that 1.x had.
+fn state_hint(name: str) -> Option<str> {
+    match name {
+        "getState" | "setState" | "unsetState" | "acquireLock" | "setStepOutput" | "getStepOutput" | "getOrSetStepOutput" =>
+            .Some("'${name}' was removed: workflows have no state. Give a step what it needs (a function step's variables, jssg `params`, shell `env`) and read what it found from its result")
+        _ => .None
+    }
+}

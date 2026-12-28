@@ -1,0 +1,128 @@
+namespace edits
+
+priv fn plain_edit(start: u64, end: u64, text: str) -> Edit { Edit { start, end, text: text.clone() } }
+
+priv fn templated(start: u64, end: u64, text: str, holes: Vec<Hole>, origin: str) -> Edit {
+    Edit { start, end, text: text.clone(), holes: holes.clone(), origin: .Some(origin.clone()) }
+}
+
+priv fn hole(start: u64, end: u64, at: u64, len: u64) -> Hole { Hole { from: Range { start, end }, at, len } }
+
+priv fn spliced(old: str, edits: Vec<Edit>) -> str fails { BadEdits } { splice(old, 0, edits, .Refused)?.text }
+
+priv fn refusal(old: str, edits: Vec<Edit>) -> str { try { let _ = spliced(old, edits)?; "none" } catch { BadEdits { why } => why } }
+
+test "an edit inside a copied node lands in the copy" {
+    // render($A, $B) -> createRoot($B).render($A)
+    let outer = templated(0, 18, "createRoot(el).render(app(x))", [hole(7, 13, 22, 6), hole(15, 17, 11, 2)], "t.ts:1")
+    let inner = templated(11, 12, "y", [], "t.ts:2")
+    assert spliced("render(app(x), el)", [outer, inner])? == "createRoot(el).render(app(y))"
+}
+
+test "an edit inside a node copied twice lands in both copies" {
+    // f($X) -> g($X, $X), and x -> y
+    let edits: Vec<Edit> = [templated(0, 4, "g(x, x)", [hole(2, 3, 2, 1), hole(2, 3, 5, 1)], "t.ts:1"), plain_edit(2, 3, "y")]
+    assert spliced("f(x)", edits)? == "g(y, y)"
+    let resolved = resolve("f(x)", edits, .Refused)?
+    assert resolved.len() == 1 && resolved[0].text == "g(y, y)"
+}
+
+test "edits that copy each other's nodes fail instead of vanishing" {
+    let edits: Vec<Edit> = [templated(0, 1, "b", [hole(3, 4, 0, 1)], "t.ts:1"), templated(3, 4, "a", [hole(0, 1, 0, 1)], "t.ts:2")]
+    assert refusal("a; b;", edits).contains("each copy a node the other replaces")
+    assert (try resolve("a; b;", edits, .FirstWins)).is_err()
+}
+
+test "edits that cross an edge fail and name their templates" {
+    let why = refusal("a + b", [templated(0, 3, "x", [], "t.ts:1"), templated(2, 5, "y", [], "t.ts:2")])
+    assert why.contains("overlap") && why.contains("t.ts:1") && why.contains("t.ts:2")
+}
+
+test "edits that overlap fail" {
+    assert refusal("moment(moment(x))", [plain_edit(0, 17, "a"), plain_edit(7, 16, "b")]).contains("edits overlap at 0..17 (\"a\") and 7..16 (\"b\")")
+}
+
+test "the same edit twice is not an overlap" {
+    assert spliced("a = 1;", [plain_edit(4, 5, "2"), plain_edit(4, 5, "2")])? == "a = 2;"
+}
+
+test "the first of two edits that overlap can win" {
+    let edits: Vec<Edit> = [plain_edit(14, 15, "2"), plain_edit(10, 11, "b"), plain_edit(10, 12, "x")]
+    assert splice("a = 1;", 10, edits, .FirstWins)?.text == "b = 2;"
+}
+
+/// mocha-to-node-test-runner replaces `done` with `t, done`, then inserts `t, `
+/// at the start of the parameters. 2.1 dropped the insert.
+test "an insert made after a replace at the same place overlaps it" {
+    let old = "it('a', (done) => {})"
+    let edits: Vec<Edit> = [plain_edit(9, 13, "t, done"), plain_edit(9, 9, "t, ")]
+    assert splice(old, 0, edits, .FirstWins)?.text == "it('a', (t, done) => {})"
+    assert refusal(old, edits).contains("edits overlap at 9..13")
+}
+
+test "an insert made before a replace at the same place lands in front" {
+    let edits: Vec<Edit> = [plain_edit(2, 2, "x, "), plain_edit(2, 3, "b")]
+    assert spliced("f(a)", edits)? == "f(x, b)"
+    assert splice("f(a)", 0, edits, .FirstWins)?.text == "f(x, b)"
+}
+
+/// 2.1.2's `splice_edits`: what the first of two winning must give for plain
+/// edits.
+priv fn splice_2_1_2(old: str, offset: u64, edits: Vec<Edit>) -> str {
+    let sorted = edits.clone()
+    sorted.sort_by_key { edit => edit.start }
+    let text = ""
+    let done: u64 = 0
+    for edit in sorted {
+        if done > edit.start - offset { continue }
+        text.push(old[done..edit.start - offset])
+        text.push(edit.text)
+        done = edit.end - offset
+    }
+    text.push(old[done..])
+    text
+}
+
+test "the first of two winning gives what 2.1.2 gave" {
+    let old = "abcdefg"
+    let random = std.rand.seeded(212)
+    for _ in 0..20_000 {
+        let edits: Vec<Edit> = []
+        for n in 0..random.below(6) {
+            let start = random.below(old.len() + 1)
+            let end = if random.below(3) == 0 { start } else { start + random.below(old.len() + 1 - start) }
+            edits.push(plain_edit(3 + start, 3 + end, "<${n}>"))
+        }
+        let ours = splice(old, 3, edits, .FirstWins)?.text
+        assert ours == splice_2_1_2(old, 3, edits)
+        let from_zero: Vec<Edit> = [plain_edit(edit.start - 3, edit.end - 3, edit.text) for edit in edits]
+        assert apply_resolved(old, resolve(old, from_zero, .FirstWins)?.view_of()).text == ours
+    }
+}
+
+test "a copy takes the indentation of its new place" {
+    let copy = Hole { from: Range { start: 0, end: 19 }, at: 13, len: 19, indent: "  " }
+    let outer = templated(0, 19, "function f() if (a) {\n  run();\n}", [copy], "t.ts:1")
+    let done = splice("if (a) {\n  run();\n}", 0, [outer, templated(11, 14, "go", [], "t.ts:2")], .Refused)?
+    assert done.text == "function f() if (a) {\n    go();\n  }"
+    let .Some(inner) = done.written.find({ one => one.origin == "t.ts:2" }) else { assert false }
+    assert done.text[inner.start..inner.end] == "go"
+}
+
+test "resolving gives each edit with what lands in its copies" {
+    let old = "render(app(x), el); y;"
+    let outer = templated(0, 18, "createRoot(el).render(app(x))", [hole(7, 13, 22, 6), hole(15, 17, 11, 2)], "t.ts:1")
+    let resolved = resolve(old, [plain_edit(20, 21, "w"), outer, templated(11, 12, "z", [], "t.ts:2")], .Refused)?
+    assert resolved.len() == 2
+    assert resolved[0].start == 0 && resolved[0].end == 18 && resolved[0].text == "createRoot(el).render(app(z))"
+    assert resolved[1].start == 20 && resolved[1].end == 21 && resolved[1].text == "w"
+    assert apply_resolved(old, resolved.view_of()).text == "createRoot(el).render(app(z)); w;"
+}
+
+/// The Rust program stops here: it takes the copied range for a part of the
+/// node's text.
+test "a copy of what is outside of the node is refused when an edit lands in it" {
+    let edits: Vec<Edit> = [templated(4, 5, "a b", [hole(0, 7, 0, 3)], "t.ts:1"), plain_edit(6, 7, "x")]
+    let why = try { let _ = splice("b c", 4, edits, .Refused)?; "none" } catch { BadEdits { why } => why }
+    assert why.contains("copies 0..7, which is outside this node (4..7)")
+}

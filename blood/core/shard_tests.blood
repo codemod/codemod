@@ -1,0 +1,77 @@
+namespace core
+
+priv fn numbered_files(count: u64) -> Vec<str> { ["file-${i}.tsx" for i in 0..count] }
+
+priv fn sizes(count: u64, max: u64, min: u64) -> Vec<u64> { [chunk.len() for chunk in chunks(numbered_files(count), max, min)] }
+
+test "files are packed up to the limit, and a last shard that is too small joins the one before" {
+    assert sizes(10, 5, 0) == [5, 5]
+    assert sizes(7, 5, 0) == [5, 2]
+    assert sizes(12, 5, 3) == [5, 7]
+    assert sizes(13, 5, 3) == [5, 5, 3]
+    assert sizes(5, 2, 3) == [2, 3]
+    assert sizes(0, 5, 0).is_empty()
+    assert sizes(1, 5, 3) == [1]
+}
+
+test "a shard's name ends with its number" {
+    assert number_of("components-0") == Option<u64>.Some(0)
+    assert number_of("components-2") == Option<u64>.Some(2)
+    assert number_of("shard-5") == Option<u64>.Some(5)
+    assert number_of("org-frontend-team-1") == Option<u64>.Some(1)
+    assert number_of("no-number-here") == Option<u64>.None
+}
+
+test "globs and targets stay in the workspace" {
+    let glob = try { check_glob("../**/*.ts", "shard.file_pattern")?; "" } catch { e => e.message() }
+    assert glob.contains("shard.file_pattern") && glob.contains("workspace root")
+    provide { std.sys.Host } {
+        let plan = ShardPlan { by: .Directory, max_files: 10, target: .Some("/tmp") }
+        let target = try { shard_files(plan, "/repo", [], [])?; "" } catch { Problem { message } => message }
+        assert target.contains("shard.target") && target.contains("workspace root")
+    }
+}
+
+/// The shards of `files` in the directories below `/repo/src`, given earlier
+/// shards as (name, directory, files), each as "number name: files".
+priv fn sharded_again(max_files: u64, previous: Vec<(str, str, Vec<str>)>, files: Vec<str>) -> Vec<str> fails { Problem, std.sys.IoError } {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/repo/src")?
+        let earlier: Vec<std.json.Value> = []
+        for (name, directory, had) in previous {
+            earlier.push(Shard { name: name.clone(), index: earlier.len(), files: had.clone(), directory: .Some(directory.clone()) }.json())
+        }
+        let shards = shard_files(ShardPlan { by: .Directory, max_files, target: .Some("src") }, "/repo", files, earlier)?
+        ["${shard.index} ${shard.name}: ${std.text.join(shard.files, " ")}" for shard in shards]
+    }
+}
+
+test "files keep their shard, and new ones get new shards with the next number" {
+    let previous: Vec<(str, str, Vec<str>)> = [
+        ("components-0", "components", ["src/components/a.tsx", "src/components/b.tsx"]), ("components-1", "components", ["src/components/c.tsx"]),
+    ]
+    let files: Vec<str> = ["src/components/a.tsx", "src/components/b.tsx", "src/components/c.tsx", "src/components/d.tsx"]
+    assert sharded_again(3, previous, files)? == ["0 components-0: src/components/a.tsx src/components/b.tsx", "1 components-1: src/components/c.tsx", "2 components-2: src/components/d.tsx"]
+}
+
+test "the number after the greatest one is 0" {
+    let previous: Vec<(str, str, Vec<str>)> = [("components-18446744073709551615", "components", ["src/components/a.tsx"])]
+    let files: Vec<str> = ["src/components/a.tsx", "src/components/b.tsx"]
+    assert sharded_again(1, previous, files)? == ["0 components-18446744073709551615: src/components/a.tsx", "1 components-0: src/components/b.tsx"]
+}
+
+test "a new directory starts at number 0" {
+    let previous: Vec<(str, str, Vec<str>)> = [("api-0", "api", ["src/api/handler.ts"])]
+    assert sharded_again(10, previous, ["src/api/handler.ts", "src/hooks/useAuth.ts"])? == ["0 api-0: src/api/handler.ts", "1 hooks-0: src/hooks/useAuth.ts"]
+}
+
+test "deleted files leave their shard, and a shard without files is dropped" {
+    let one: Vec<(str, str, Vec<str>)> = [("api-0", "api", ["src/api/a.ts", "src/api/b.ts", "src/api/c.ts"])]
+    assert sharded_again(10, one, ["src/api/a.ts", "src/api/c.ts"])? == ["0 api-0: src/api/a.ts src/api/c.ts"]
+
+    let two: Vec<(str, str, Vec<str>)> = [("api-0", "api", ["src/api/handler.ts"]), ("utils-0", "utils", ["src/utils/deleted.ts"])]
+    assert sharded_again(10, two, ["src/api/handler.ts"])? == ["0 api-0: src/api/handler.ts"]
+
+    let three: Vec<(str, str, Vec<str>)> = [("api-0", "api", ["src/api/a.ts"]), ("utils-0", "utils", ["src/utils/deleted.ts"]), ("hooks-0", "hooks", ["src/hooks/b.ts"])]
+    assert sharded_again(10, three, ["src/api/a.ts", "src/hooks/b.ts"])? == ["0 api-0: src/api/a.ts", "1 hooks-0: src/hooks/b.ts"]
+}

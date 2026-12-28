@@ -1,0 +1,4 @@
+Package {
+    name: "hints"
+    deps: [Dep { name: "layout", source: .Path { path: "../layout" } }]
+}

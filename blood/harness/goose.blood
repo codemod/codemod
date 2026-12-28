@@ -1,0 +1,54 @@
+/// Goose has no command files: `/codemod` is a recipe that its configuration
+/// registers.
+namespace harness
+
+/// The recipe that runs our command's instructions.
+priv fn goose_recipe() -> str {
+    let lines = text_lines(layout.trimmed(CODEMOD_COMMAND)).map { line => "  ${line}\n" }
+    "version: 1.0.0\ntitle: codemod\ndescription: Search, run, or create codemods with the installed Codemod master skill.\ninstructions: |\n${std.text.join(lines, "")}"
+}
+
+priv fn goose_config_path(runtime: Runtime) -> str fails { HarnessError } { std.path.join(base_dir(.User, runtime)?, ".config/goose/config.yaml") }
+
+priv fn read_goose_config(path: str) -> Option<Yaml> needs { std.sys.Fs } fails { HarnessError } {
+    let .Some(text) = read_text_if_present(path, "Goose config ")? else { return .None }
+    try { .Some(read_yaml(text)?) } catch {
+        yaml.Error { kind, line, col, offset, msg } => fail HarnessError.InstallFailed("Goose config ${path} is not valid YAML: ${yaml_trouble(yaml.Error { kind, line, col, offset, msg })}"),
+    }
+}
+
+/// Whether `/codemod` is registered for another recipe.
+priv fn goose_recipe_conflicts(recipe: str, runtime: Runtime) -> bool needs { std.sys.Fs } fails { HarnessError } {
+    let .Some(config) = read_goose_config(goose_config_path(runtime)?)? else { return false }
+    let .List(commands) = yaml_field(config, "slash_commands") else { return false }
+    for command in commands {
+        if yaml_as_text(yaml_field(command, "command")) == .Some("codemod") { return (yaml_as_text(yaml_field(command, "recipe_path")) ?? "") != recipe }
+    }
+    false
+}
+
+/// Registers the recipe as `/codemod`, and gives the configuration's path.
+priv fn register_goose_recipe(recipe: str, force: bool, runtime: Runtime) -> str needs { std.sys.Fs } fails { HarnessError } {
+    let path = goose_config_path(runtime)?
+    let config = Yaml.Table { keys: [], values: [] }
+    if layout.trimmed(read_text_if_present(path, "Goose config ")? ?? "") != "" { config = read_goose_config(path)? ?? .Null }
+    let Yaml.Table { keys, values } = config else { fail HarnessError.InstallFailed("Goose config ${path} must contain a top-level YAML mapping") }
+    let at = key_place(keys, "slash_commands") ?? keys.len()
+    if at == keys.len() {
+        keys.push(Yaml.Text("slash_commands"))
+        values.push(Yaml.List([]))
+    }
+    let Yaml.List(commands) = values[at].clone() else { fail HarnessError.InstallFailed("Goose config ${path} has non-sequence `slash_commands` entry") }
+    let place = commands.find_index({ command => yaml_as_text(yaml_field(command, "command")) == .Some("codemod") }) ?? commands.len()
+    if place == commands.len() {
+        commands.push(Yaml.Table { keys: [Yaml.Text("command"), Yaml.Text("recipe_path")], values: [Yaml.Text("codemod"), Yaml.Text(recipe.clone())] })
+    } else {
+        if (yaml_as_text(yaml_field(commands[place], "recipe_path")) ?? "") != recipe && !force {
+            fail HarnessError.InstallFailed("Goose config already registers /codemod. Re-run with --force to overwrite.")
+        }
+        commands[place] = with_yaml_text(commands[place], "recipe_path", recipe)
+    }
+    values[at] = Yaml.List(commands)
+    let _ = write_if_changed(path, yaml_text(Yaml.Table { keys, values }))?
+    path
+}

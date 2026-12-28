@@ -1,0 +1,210 @@
+/// Semantic analysis of Python: definitions, references and types from ty,
+/// value flow and calls from package `flow`, and the rest from here.
+namespace semantic_python
+
+/// What to analyze.
+pub struct Scope {
+    /// The directory of the workspace. Without one each file is on its own.
+    pub workspace: Option<str> = .None
+    /// Have ty infer types. Only in a workspace.
+    pub types: bool = false
+    /// Files whose texts are settled at once. Only in a workspace.
+    pub known: Vec<str> = []
+    /// Texts that files have for this run, whatever the disk says.
+    pub texts: Vec<(str, str)> = []
+}
+
+/// Answers any number of questions at a time. All of them are about the
+/// texts that files had when they were first read.
+pub struct Provider { tree: Tree, program: flow.Workspace }
+
+pub fn Provider.new(scope: Scope) -> Provider needs { std.sys.Fs, std.sys.Clock, engines.Python } {
+    let tree = Tree.new(scope.workspace, scope.types)
+    let provider = Provider { program: flow.Workspace.new(flow.Rules { single_file: tree.root.is_none() }), tree: move tree }
+    if provider.tree.root.is_some() {
+        for file in scope.known { if (try std.sys.Fs.read_text(file)).ok() is .Some(text) { provider.tell(file, text) } }
+    }
+    for (file, text) in scope.texts { provider.tell(file, text) }
+    provider
+}
+
+pub fn Provider.release(move p: Provider) needs { engines.Python } {
+    let Provider { tree, program } = move p
+    Tree.release(move tree)
+    flow.Workspace.release(move program)
+}
+
+pub fn Provider.get_definition(p: Provider, file_path: str, range: language_core.ByteRange, options: language_core.DefinitionOptions) -> Option<language_core.DefinitionResult> needs { std.sys.Fs, engines.Python } fails { language_core.SemanticError } {
+    let found = p.tree.definition(file_path, range)?
+    if !options.resolve_external { return found }
+    let .Some(roots) = p.tree.roots() else { return found }
+    // ty can stop at an import that it cannot follow and the rules here can.
+    let place = found?
+    let past = p.tree.follow_import(move roots, place.location.file_path, place.location.range)
+    if past.is_some() { past } else { .Some(place) }
+}
+
+pub fn Provider.find_references(p: Provider, file_path: str, range: language_core.ByteRange) -> language_core.ReferencesResult needs { std.sys.Fs, engines.Python } fails { language_core.SemanticError } {
+    p.tree.references(file_path, range)?
+}
+
+/// The type that ty infers, with types on, else what annotations and literals
+/// say.
+pub fn Provider.get_type(p: Provider, file_path: str, range: language_core.ByteRange) -> Option<str> needs { std.sys.Fs, std.sys.Clock, engines.Python } fails { language_core.SemanticError } {
+    let file = p.current(file_path)?
+    provide { Files(p.tree), Host(p.tree) } {
+        p.type_of(file, range) catch { refused => fail language_core.SemanticError.Internal(refused.why.clone()) }
+    }
+}
+
+pub fn Provider.get_data_flow(p: Provider, file_path: str, range: language_core.ByteRange, options: language_core.FlowOptions) -> language_core.FlowResult needs { std.sys.Fs, std.sys.Clock, engines.Python } fails { language_core.SemanticError } {
+    let file = p.current(file_path)?
+    provide { Files(p.tree), Host(p.tree) } {
+        let found: Result<language_core.FlowResult, language_core.SemanticError> = p.program.ask({ mut program =>
+            let at = flow.Place { file: program.file(file), range }
+            if (try flow.applicable(mut program, at, .Flow)) is .Err(refused) { return .Err(refused.clone()) }
+            .Ok(flow.data_flow(mut program, at, options))
+        })
+        found?
+    }
+}
+
+pub fn Provider.get_call_graph(p: Provider, file_path: str, range: language_core.ByteRange, options: language_core.CallGraphOptions) -> language_core.CallGraphResult needs { std.sys.Fs, std.sys.Clock, engines.Python } fails { language_core.SemanticError } {
+    let file = p.current(file_path)?
+    provide { Files(p.tree), Host(p.tree) } {
+        let found: Result<language_core.CallGraphResult, language_core.SemanticError> = p.program.ask({ mut program =>
+            let at = flow.Place { file: program.file(file), range }
+            if options.direction == .Callers && (try flow.applicable(mut program, at, .Callers)) is .Err(refused) { return .Err(refused.clone()) }
+            .Ok(flow.call_graph(mut program, at, options))
+        })
+        found?
+    }
+}
+
+pub fn Provider.get_mutations(p: Provider, file_path: str, range: language_core.ByteRange, options: language_core.MutationOptions) -> language_core.MutationsResult needs { std.sys.Fs, std.sys.Clock, engines.Python } fails { language_core.SemanticError } {
+    let file = p.current(file_path)?
+    provide { Files(p.tree), Host(p.tree) } {
+        let found: Result<language_core.MutationsResult, language_core.SemanticError> = p.program.ask({ mut program =>
+            let at = flow.Place { file: program.file(file), range }
+            if (try flow.applicable(mut program, at, .Mutations)) is .Err(refused) { return .Err(refused.clone()) }
+            .Ok(flow.mutations(mut program, at, options))
+        })
+        found?
+    }
+}
+
+/// Files are read when a question needs them.
+pub fn Provider.prepare(p: Provider, files: Vec<str>) {}
+
+/// Why the function at a range is called from outside of the workspace's
+/// code: packaging metadata, a `__main__` guard, a framework or a rule.
+pub fn Provider.get_entry_points(p: Provider, file_path: str, range: language_core.ByteRange) -> Vec<language_core.EntryPoint> needs { std.sys.Fs, std.sys.Clock, engines.Python } fails { language_core.SemanticError } {
+    let file = p.current(file_path)?
+    provide { Files(p.tree), Host(p.tree) } {
+        let found: Result<Vec<language_core.EntryPoint>, language_core.SemanticError> = p.program.ask({ mut program =>
+            let at = flow.Place { file: program.file(file), range }
+            if (try flow.applicable(mut program, at, .Callers)) is .Err(refused) { return .Err(refused.clone()) }
+            .Ok(flow.entry_points(mut program, at))
+        })
+        found?
+    }
+}
+
+/// Every function with entry points. The language is not looked at.
+pub fn Provider.list_entry_points(p: Provider, language: str) -> Vec<language_core.FunctionEntryPoints> needs { std.sys.Fs, std.sys.Clock, engines.Python } fails { language_core.SemanticError } {
+    provide { Files(p.tree), Host(p.tree) } {
+        p.program.ask({ mut program =>
+            [language_core.FunctionEntryPoints {
+                file_path: program.path(one.function.file).to_owned()
+                range: one.function.range
+                entry_points: one.entry_points.clone()
+            } for one in flow.all_entry_points(mut program)]
+        })
+    }
+}
+
+pub fn Provider.set_entry_point_rules(p: Provider, rules: Vec<language_core.EntryPointRule>) { p.tree.rules.with_mutex({ mut known => known = rules.clone() }) }
+
+pub fn Provider.entry_point_rules(p: Provider) -> Vec<language_core.EntryPointRule> { p.tree.rules.with_mutex({ known => known.clone() }) }
+
+/// The file that a module name means in `from_file`.
+pub fn Provider.resolve_module(p: Provider, from_file: str, specifier: str) -> Option<str> needs { std.sys.Fs } fails { language_core.SemanticError } {
+    let roots = p.roots_for("resolveModule")?
+    roots.resolve(p.tree, p.tree.texts.canonical(from_file), specifier)
+}
+
+/// Where a module has a name from.
+pub fn Provider.resolve_export(p: Provider, module_path: str, export_name: str) -> Option<language_core.DefinitionResult> needs { std.sys.Fs, engines.Python } fails { language_core.SemanticError } {
+    let roots = p.roots_for("resolveExport")?
+    p.tree.export(move roots, module_path, export_name)
+}
+
+/// A name that `from_file` can import `target` by.
+pub fn Provider.specifier_for(p: Provider, from_file: str, target: str, options: language_core.SpecifierOptions) -> Option<str> needs { std.sys.Fs } fails { language_core.SemanticError } {
+    p.roots_for("specifierFor")?.name_for(p.tree, from_file, target, options)
+}
+
+/// The places in the workspace that name the module `target`.
+pub fn Provider.importers(p: Provider, target: str) -> language_core.ImportersResult needs { std.sys.Fs, engines.Python } fails { language_core.SemanticError } {
+    p.tree.importers_of(p.roots_for("importers")?, target)
+}
+
+/// The workspace modules that a file names.
+pub fn Provider.imports(p: Provider, file: str) -> Vec<language_core.Import> needs { std.sys.Fs, engines.Python } fails { language_core.SemanticError } {
+    p.tree.imports_in(p.roots_for("imports")?, file)
+}
+
+/// The names that other code can import a file by.
+pub fn Provider.public_specifiers(p: Provider, file: str) -> Vec<str> needs { std.sys.Fs } fails { language_core.SemanticError } {
+    p.roots_for("publicSpecifiers")?.public_names(p.tree, file)
+}
+
+priv fn Provider.roots_for(p: Provider, operation: str) -> Roots needs { std.sys.Fs } fails { language_core.SemanticError } {
+    p.tree.roots() ?? fail language_core.SemanticError.Unsupported {
+        operation: operation.clone()
+        reason: "it needs workspace scope (`--semantic-workspace <dir>` with `codemod jssg run`)"
+    }
+}
+
+/// Bring what the flow queries know of a file up to date. The answer is the
+/// path that they know it by.
+priv fn Provider.current(p: Provider, path: str) -> str needs { std.sys.Fs, std.sys.Clock, engines.Python } fails { language_core.SemanticError } {
+    let Text { text, revision } = p.tree.text(path)?
+    let file = p.tree.texts.canonical(path)
+    // In file scope the callers of a function are in the files that were
+    // seen, and this may be one more.
+    let is_current = if p.tree.texts.read_as(file) is .Some(read) { read == revision } else { p.tree.root.is_some() }
+    if !is_current { p.replace(file, move text, revision) }
+    file
+}
+
+/// Give the flow queries another text for a file.
+priv fn Provider.replace(p: Provider, file: str, move text: str, revision: u64) needs { std.sys.Clock, engines.Python } {
+    p.tree.texts.note_read(file, revision)
+    p.program.put(file, p.tree.facts_of(file, move text, revision))
+    p.forget_tables()
+}
+
+/// The run says what the text of a file is.
+priv fn Provider.tell(p: Provider, path: str, text: str) needs { std.sys.Fs, std.sys.Clock, engines.Python } {
+    let file = p.tree.texts.canonical(path)
+    let told = p.tree.texts.tell(file, text)
+    if told.was_read { p.replace(file, text.clone(), Text.new(text.clone()).revision) } else if told.is_news { p.forget_tables() }
+}
+
+/// What was made from the texts of all files is out of date.
+priv fn Provider.forget_tables(p: Provider) needs { std.sys.Clock } {
+    p.program.clear_tables()
+    p.tree.forget_entry_points()
+}
+
+pub fn Provider.notify_file_processed(p: Provider, file_path: str, content: str) needs { std.sys.Fs, std.sys.Clock, engines.Python } fails { language_core.SemanticError } { p.tell(file_path, content) }
+
+pub fn Provider.snapshot_content(p: Provider, file_path: str) -> Option<str> needs { std.sys.Fs, engines.Python } { p.tree.text_of(file_path) }
+
+pub fn Provider.supports_language(p: Provider, language: str) -> bool {
+    let name = std.text.lower(language)
+    name == "python" || name == "py"
+}
+
+pub fn Provider.mode(p: Provider) -> language_core.ProviderMode { if p.tree.root.is_some() { .WorkspaceScope } else { .FileScope } }

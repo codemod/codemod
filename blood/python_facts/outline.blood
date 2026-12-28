@@ -1,0 +1,206 @@
+/// The names a module binds and the modules it names.
+namespace python_facts
+
+pub struct Outline {
+    /// Why the text does not parse. Then there are only the `aliases`.
+    pub failed: Option<str> = .None
+    /// What the top level of the module binds, in the order written.
+    pub bindings: Vec<Binding> = []
+    /// Modules whose public names it takes over: `from x import *`.
+    pub stars: Vec<str> = []
+    /// What all import statements bind, those in functions too.
+    pub imported: Vec<Binding> = []
+    pub imports: Vec<ImportedModule> = []
+    pub calls: Vec<StringCall> = []
+    pub aliases: Vec<Alias> = []
+}
+
+/// The ranges of `x` and `y` in `from m import x as y`.
+@derive(Copy)
+pub struct Alias { pub name: language_core.ByteRange, pub alias: language_core.ByteRange }
+
+pub struct Binding {
+    pub name: str
+    pub range: language_core.ByteRange
+    /// Made in the `except` of an import: another binding goes first.
+    pub fallback: bool
+    pub what: Bound
+}
+
+pub enum Bound {
+    Defined(language_core.SymbolKind)
+    /// `from module import name`.
+    From { module: str, name: str }
+    /// `import module`.
+    Module(str)
+}
+
+/// A module that an import statement names.
+pub struct ImportedModule {
+    /// The whole statement.
+    pub range: language_core.ByteRange
+    /// As written, with its dots.
+    pub module: str
+    /// The names of `from module import …`, `*` included.
+    pub names: Vec<str>
+}
+
+/// A call of `a.b.c` with a string as its first argument.
+pub struct StringCall {
+    pub range: language_core.ByteRange
+    pub callee: str
+    pub argument: str
+    /// The second argument or the keyword `package`, if it is a string.
+    pub package: Option<str>
+}
+
+pub fn outline_of(code: Code) -> Outline {
+    let outline = Outline { failed: code.broken.clone() }
+    for statement in code.import_statements() { code.aliases_of(statement, mut outline) }
+    if code.broken.is_some() { return outline }
+    let top = Bindings {}
+    top.block(code, engines.python.BODY, false)
+    let everywhere = Bindings {}
+    for statement in code.import_statements() {
+        everywhere.statement(code, statement, false)
+        code.modules_of(statement, mut outline)
+    }
+    for call in code.calls_inside(engines.python.MODULE, false) { if code.string_call(call) is .Some(found) { outline.calls.push(found) } }
+    outline.bindings = top.all
+    outline.stars = top.stars
+    outline.imported = everywhere.all
+    outline
+}
+
+priv fn Code.import_statements(c: Code) -> Vec<u32> {
+    [node for node in 0..c.tree.nodes.len().to_u32() if c.kind(node) is .StmtImport | .StmtImportFrom]
+}
+
+priv fn Code.aliases_of(c: Code, statement: u32, mut outline: Outline) {
+    if c.kind(statement) is .StmtImport { return }
+    for alias in c.aliases(statement) {
+        let name = alias + 1
+        if c.as_name(alias) is .Some(other) && c.name(other) != c.name(name) { outline.aliases.push(Alias { name: c.range(name), alias: c.range(other) }) }
+    }
+}
+
+priv fn Code.modules_of(c: Code, statement: u32, mut outline: Outline) {
+    let range = c.range(statement)
+    let named = [c.name(alias + 1).to_owned() for alias in c.aliases(statement)]
+    if c.kind(statement) is .StmtImport {
+        for module in named { outline.imports.push(ImportedModule { range, module: module.clone(), names: [] }) }
+    } else {
+        outline.imports.push(ImportedModule { range, module: c.from_module(statement), names: named })
+    }
+}
+
+priv fn Code.string_call(c: Code, call: u32) -> Option<StringCall> {
+    let given = c.arguments(c.after(call + 1))
+    if given.positional.is_empty() { return .None }
+    let argument = c.string(given.positional[0])?
+    let callee = c.dotted(call + 1)?
+    let package: Option<u32> = if given.positional.len() > 1 { .Some(given.positional[1]) } else { c.keyword(given, "package") }
+    .Some(StringCall { range: c.range(call), callee, argument, package: if package is .Some(node) { c.string(node) } else { .None } })
+}
+
+priv fn Code.keyword(c: Code, given: Arguments, name: str) -> Option<u32> {
+    for keyword in given.keywords { if c.keyword_name(keyword) is .Some(own) && c.name(own) == name { return .Some(c.keyword_value(keyword)) } }
+    .None
+}
+
+priv fn Code.string(c: Code, node: u32) -> Option<str> { if c.kind(node) is .ExprStringLiteral { .Some(c.name(node).to_owned()) } else { .None } }
+
+/// `a.b.c` for a name or names of attributes.
+priv fn Code.dotted(c: Code, node: u32) -> Option<str> {
+    match c.kind(node) {
+        .ExprName => .Some(c.name(node).to_owned())
+        .ExprAttribute => {
+            let object = c.dotted(node + 1)?
+            .Some("$object.${c.name(c.after(node + 1))}")
+        }
+        _ => .None
+    }
+}
+
+/// What statements bind, in the order written.
+priv struct Bindings { all: Vec<Binding> = [], stars: Vec<str> = [] }
+
+priv fn Bindings.block(mut b: Bindings, c: Code, block: u32, fallback: bool) {
+    for statement in c.tree.children(block) { b.statement(c, statement, fallback) }
+}
+
+priv fn Bindings.statement(mut b: Bindings, c: Code, node: u32, fallback: bool) {
+    match c.kind(node) {
+        .StmtFunctionDef => b.name(c, c.definition(node).name, .Defined(.Function), fallback)
+        .StmtClassDef => b.name(c, c.definition(node).name, .Defined(.Class), fallback)
+        .StmtAssign => {
+            let parts = c.tree.children(node)
+            for at in 0..parts.len() - 1 { b.target(c, parts[at], fallback) }
+        }
+        .StmtAnnAssign | .StmtAugAssign => b.target(c, node + 1, fallback)
+        .StmtTypeAlias => if c.kind(node + 1) is .ExprName { b.name(c, node + 1, .Defined(.Type), fallback) }
+        .StmtImport => for alias in c.aliases(node) { b.module(c, alias, fallback) }
+        .StmtImportFrom => b.import_from(c, node, fallback)
+        .StmtFor => {
+            b.target(c, node + 1, fallback)
+            b.blocks(c, node, fallback)
+        }
+        .StmtIf | .StmtTry | .StmtWith | .StmtWhile | .StmtMatch => b.blocks(c, node, fallback)
+        _ => {}
+    }
+}
+
+/// The blocks of a compound statement.
+priv fn Bindings.blocks(mut b: Bindings, c: Code, node: u32, fallback: bool) {
+    for child in c.tree.children(node) {
+        match c.kind(child) {
+            .Suite => b.block(c, child, fallback)
+            .ElifElseClause | .MatchCase => b.blocks(c, child, fallback)
+            .ExceptHandlerExceptHandler => b.blocks(c, child, true)
+            _ => {}
+        }
+    }
+}
+
+priv fn Bindings.name(mut b: Bindings, c: Code, name: u32, move what: Bound, fallback: bool) {
+    b.all.push(Binding { name: c.name(name).to_owned(), range: c.range(name), fallback, what })
+}
+
+/// The names in the target of an assignment.
+priv fn Bindings.target(mut b: Bindings, c: Code, target: u32, fallback: bool) {
+    match c.kind(target) {
+        .ExprName => b.name(c, target, .Defined(.Variable), fallback)
+        .ExprTuple | .ExprList | .ExprStarred => for part in c.tree.children(target) { b.target(c, part, fallback) }
+        _ => {}
+    }
+}
+
+priv fn Bindings.module(mut b: Bindings, c: Code, alias: u32, fallback: bool) {
+    let whole = c.name(alias + 1)
+    if c.as_name(alias) is .Some(name) { return b.name(c, name, .Module(whole.to_owned()), fallback) }
+    // `import a.b` binds `a`.
+    let first = first_part(whole)
+    b.all.push(Binding { name: first.to_owned(), range: c.range(alias + 1), fallback, what: .Module(first.to_owned()) })
+}
+
+priv fn Bindings.import_from(mut b: Bindings, c: Code, node: u32, fallback: bool) {
+    let module = c.from_module(node)
+    for alias in c.aliases(node) {
+        let name = c.name(alias + 1)
+        if name == "*" { b.stars.push(module.clone()) } else { b.name(c, c.as_name(alias) ?? alias + 1, .From { module: module.clone(), name: name.to_owned() }, fallback) }
+    }
+}
+
+/// What the module means by `name`: its last binding, but one of an `except`
+/// only when there is no other.
+pub fn Outline.named(outline: Outline, name: str) -> Option<view Binding> from { outline } {
+    let fallback: Option<u64> = .None
+    let at = outline.bindings.len()
+    while at > 0 {
+        at -= 1
+        if outline.bindings[at].name != name { continue }
+        if !outline.bindings[at].fallback { return outline.bindings.get_view(at) }
+        if fallback.is_none() { fallback = .Some(at) }
+    }
+    if fallback is .Some(at) { outline.bindings.get_view(at) } else { .None }
+}

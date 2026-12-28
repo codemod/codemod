@@ -1,0 +1,157 @@
+namespace repository
+
+priv const REPOSITORY: str = "https://github.com/acme/codemods"
+
+/// Why `url` cannot be a package's repository; empty when it can.
+priv fn refused(url: str) -> str {
+    try { repository_url(url)?; "" } catch { why => why.text() }
+}
+
+test "the manifest keeps what is not about the repository" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("repository", { dir =>
+            let path = "${dir}/codemod.yaml"
+            std.sys.write_text(path, "schemaVersion: 1.0.0\nname: sample\ncustom:\n  nested: true\nrepository: https://example.com/old\nlast: 1\n")?
+            assert update_manifest(path, REPOSITORY, .Some("codemods/rename-foo"))?
+            assert layout.read_text(path)?
+                == "schemaVersion: 1.0.0\nname: sample\ncustom:\n  nested: true\nrepository:\n  url: https://github.com/acme/codemods\n  directory: codemods/rename-foo\nlast: 1\n"
+        })?
+    }
+}
+
+test "the same change again leaves the manifest alone" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("repository", { dir =>
+            let path = "${dir}/codemod.yaml"
+            std.sys.write_text(path, "name: sample\nunknown: keep-me\n")?
+            assert update_manifest(path, REPOSITORY, .Some("packages/foo"))?
+            let first = layout.read_text(path)?
+            assert !update_manifest(path, REPOSITORY, .Some("packages/foo"))?
+            assert layout.read_text(path)? == first
+        })?
+    }
+}
+
+test "at the repository's root only the URL is written" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("repository", { dir =>
+            let path = "${dir}/codemod.yaml"
+            std.sys.write_text(path, "name: sample\n")?
+            let _ = update_manifest(path, REPOSITORY, .None)?
+            assert layout.read_text(path)? == "name: sample\nrepository: https://github.com/acme/codemods\n"
+        })?
+    }
+}
+
+test "the manifest's permissions stay" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("repository", { dir =>
+            let path = std.path.OsPath.from_str("${dir}/codemod.yaml")
+            std.sys.write_text("${dir}/codemod.yaml", "name: sample\n")?
+            layout.set_mode(path, 0o664)?
+            let _ = update_manifest("${dir}/codemod.yaml", REPOSITORY, .None)?
+            assert std.sys.Fs.stat_os(path)?.mode & 0o777 == 0o664
+        })?
+    }
+}
+
+test "a directory in the repository is written one way" {
+    assert directory_in_repository("./packages//foo")? == .Some("packages/foo")
+    assert directory_in_repository(".")?.is_none() && directory_in_repository(" ")?.is_none()
+    for bad in ["../foo", "/foo", "foo\\bar"] { assert (try directory_in_repository(bad)).is_err() }
+}
+
+test "a repository's URL has a host and no secrets" {
+    let not_absolute = "Repository URL is invalid: relative URL without a base"
+    let credentials = "Repository URL must not contain credentials"
+    let query = "Repository URL must not contain a query or fragment"
+    let cases = [
+        ("git@github.com:acme/repo.git", not_absolute), ("https://token@github.com/acme/repo", credentials.clone()),
+        ("https://@github.com/acme/repo", credentials.clone()), ("https://github.com/acme/repo?token=secret", query.clone()), ("https://x.y/#a", query),
+        ("ftp://x.y/z", "Repository URL must be an HTTP(S) URL with a host"), ("https://", "Repository URL is invalid: empty host"),
+        ("https://x.y:99999/", "Repository URL is invalid: invalid port number"), ("http://[1", "Repository URL is invalid: invalid IPv6 address"),
+        ("http://1.2.3.999/", "Repository URL is invalid: invalid IPv4 address"), ("https://a b/", "Repository URL is invalid: invalid international domain name")
+    ]
+    for (url, why) in cases { assert refused(url) == why }
+    assert repository_url(" ${REPOSITORY}// ")? == REPOSITORY
+}
+
+test "the publishing workflow of a package in a folder" {
+    let text = workflow_text("@acme/rename-foo", .Some("codemods/rename-foo"), "main", "12345678")
+    let expected = [
+        "branches:\n      - \"main\"", "- \"codemods/rename-foo/**\"", "PACKAGE_JSON: \"codemods/rename-foo/package.json\"",
+        "path: \"codemods/rename-foo\"", "if: steps.version.outputs.changed == 'true'"
+    ]
+    for part in expected { assert text.contains(part) }
+}
+
+test "the publishing workflow of a package at the root" {
+    let text = workflow_text("rename-foo", .None, "trunk", "12345678")
+    for part in ["- \"**\"", "PACKAGE_JSON: \"package.json\"", "path: \".\""] { assert text.contains(part) }
+}
+
+test "what is filled in is not filled in again" {
+    let text = workflow_text("__PACKAGE_HASH__", .Some("codemods/__DEFAULT_BRANCH__"), "__PACKAGE_DIRECTORY__", "12345678")
+    let expected = [
+        "# Managed by Codemod Builder for __PACKAGE_HASH__.", "branches:\n      - \"__PACKAGE_DIRECTORY__\"",
+        "PACKAGE_JSON: \"codemods/__DEFAULT_BRANCH__/package.json\"", "path: \"codemods/__DEFAULT_BRANCH__\""
+    ]
+    for part in expected { assert text.contains(part) }
+}
+
+test "every package has a workflow file of its own" {
+    let first = workflow_path("@acme/rename-foo")
+    assert first == workflow_path("@acme/rename-foo") && first != workflow_path("@other/rename-foo")
+    assert first.starts_with(".github/workflows/codemod-publish-acme-rename-foo-")
+    assert workflow_path("--A__b.C-").starts_with(".github/workflows/codemod-publish-a-b-c-")
+}
+
+test "only a workflow of ours is written over" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("repository", { dir =>
+            let path = "${dir}/.github/workflows/publish.yml"
+            let text = "# Managed by Codemod Builder for rename-foo.\nworkflow\n"
+            assert write_workflow(path, "rename-foo", text)?
+            assert !write_workflow(path, "rename-foo", text)?
+            assert write_workflow(path, "rename-foo", "${text}more\n")?
+            std.sys.write_text(path, "user workflow\n")?
+            assert (try write_workflow(path, "rename-foo", text)).is_err()
+        })?
+    }
+}
+
+test "a workflow that cannot be read is an error" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("repository", { dir =>
+            let path = "${dir}/.github/workflows/publish.yml"
+            std.sys.Fs.make_dir_all(path)?
+            let why = try { let _ = write_workflow(path, "rename-foo", "workflow\n")?; "" } catch { e => e.text() }
+            assert why == "Failed to read existing workflow ${path}: Is a directory (os error 21)"
+        })?
+    }
+}
+
+test "package names and branches are checked" {
+    assert (try manifest.check_package_name("@acme/rename-foo")).is_ok()
+    assert (try manifest.check_package_name("rename foo")).is_err()
+    assert (try check_branch("feature/source-sync")).is_ok()
+    for bad in ["main\nother", "", " main"] { assert (try check_branch(bad)).is_err() }
+}
+
+test "the commands say what they did" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("repository", { dir =>
+            std.sys.write_text("${dir}/codemod.yaml", "name: sample\n")?
+            provide { std.sys.Stdio.Capture } {
+                set_repository(dir, REPOSITORY, "./a/", .Json)?
+                set_repository(dir, REPOSITORY, "a", .Text)?
+                let w = PublishWorkflow { package: "x", directory: ".", branch: "main" }
+                set_publish_workflow(dir, w, .Text)?
+                set_publish_workflow(dir, w, .Json)?
+                let file = ".github/workflows/codemod-publish-x-2d711642.yml"
+                assert std.sys.Stdio.Capture.stdout_text()?
+                    == "{\"manifestPath\":\"${dir}/codemod.yaml\",\"repositoryUrl\":\"${REPOSITORY}\",\"repositoryDirectory\":\"a\",\"changed\":true}\nAlready up to date: ${dir}/codemod.yaml\nUpdated: ${dir}/${file}\n{\"workflowPath\":\"${file}\",\"repositoryDirectory\":null,\"changed\":false}\n"
+            }
+        })?
+    }
+}

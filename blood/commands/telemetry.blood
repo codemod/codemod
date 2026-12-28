@@ -1,0 +1,50 @@
+/// `codemod telemetry`, and the notice that there is telemetry.
+namespace commands
+
+/// Turns telemetry on or off for this installation, or says which it is.
+@derive(Copy, Eq)
+pub enum Telemetry { On, Off, Status }
+
+/// `opted_out` is for this run only: `DO_NOT_TRACK`, `DISABLE_ANALYTICS` or
+/// `--disable-analytics`.
+pub fn Telemetry.run(action: Telemetry, opted_out: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { auth.Error } {
+    let store = auth.open_store()?
+    if action != .Status { store.set_telemetry(action == .On)? }
+    let status = if store.telemetry_disabled()? { "off" } else if opted_out { "off for this invocation (environment or --disable-analytics)" } else { "on" }
+    say("Telemetry is ${status}.")
+    0
+}
+
+priv const NOTICE: str = "Codemod collects CLI usage (commands, versions, platform and run results) and may include your account email when signed in. Turn it off with DO_NOT_TRACK=1 or codemod telemetry off."
+
+/// Tell the user once that the CLI collects usage, unless they opted out.
+/// `args` are the program's arguments.
+pub fn show_notice(args: Vec<str>, opted_out: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Log } {
+    if opted_out || is_unattended(args) || !console.is_interactive(false) || !std.sys.Stdio.is_tty(1) { return }
+    let wanted = try { claim_notice(auth.open_store()?)? } catch {
+        e => {
+            std.Log.debug("Failed to record the telemetry notice: ${e.message}")
+            return
+        }
+    }
+    if wanted { complain(NOTICE) }
+}
+
+/// Whether the notice is to be shown now. With telemetry off it is not, and
+/// stays for when it is turned on.
+priv fn claim_notice(store: auth.Store) -> bool needs { std.sys.Fs } fails { auth.Error } { !store.telemetry_disabled()? && store.claim_notice()? }
+
+/// Whether a program reads the output. This looks at the arguments themselves,
+/// as a package's name can stand where a command does; behind `--` they are
+/// the package's own.
+priv fn is_unattended(args: Vec<str>) -> bool {
+    let before = ""
+    for arg in args {
+        if arg == "--" { return false }
+        let (name, value) = if arg.starts_with("--format=") { ("--format", arg["--format=".len()..].clone()) } else { (before, arg.clone()) }
+        if name == "--format" && (value == "json" || value == "jsonl" || value == "yaml") { return true }
+        if arg == "--no-interactive" || arg == "--control" || arg == "--jsonl" || arg.starts_with("--control=") { return true }
+        before = arg.clone()
+    }
+    false
+}

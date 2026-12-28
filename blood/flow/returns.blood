@@ -1,0 +1,69 @@
+/// The values a call may return.
+namespace flow
+
+priv const MAX_RETURN_DEPTH: u64 = 8
+
+/// What the workspace functions that a call calls return
+/// (`const [s, setS] = createSignal()`).
+fn returned_origins(mut p: Program, id: NodeId, mut seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    let facts = p.at(id.file)
+    let .Some(index) = facts.call_by_node.lookup(id.node) else { return }
+    let call = CallId { file: id.file, index }
+    let is_new = facts.calls[index].is_new
+    let function = facts.calls[index].function
+    if facts.calls[index].is_jsx || bound_result(mut p, call, seen, mut out) { return }
+    // Resolving the call starts a fresh walk, which can come back here
+    // through chains of factories or construct signatures.
+    let key = ReturnKey { call: id, receiver: p.walk.receiver_in(id.file, function) }
+    if p.walk.returns.len() >= MAX_RETURN_DEPTH || p.walk.returns.contains(key) { return }
+    p.walk.returns.push(key)
+    // `new C()` of a workspace class is handled where its members are looked
+    // up; a construct signature says what other `new`s make.
+    if !is_new { for target in return_targets(mut p, key, call) { target_returns(mut p, call, target, mut seen, mut out) } }
+    if !p.walk.return_declarations.contains(key) {
+        let declared: Vec<Origin> = []
+        declared_results(mut p, call, mut declared)
+        p.walk.return_declarations.insert(key, declared)
+    }
+    out.append_move(p.walk.return_declarations.lookup(key) ?? [])
+    p.walk.returns.retain({ other => other != key })
+    if p.walk.returns.is_empty() {
+        p.walk.return_targets.clear()
+        p.walk.return_declarations.clear()
+    }
+}
+
+/// `f.bind(…)` keeps the function and the arguments. A method named bind on
+/// an ordinary object is called like any other.
+priv fn bound_result(mut p: Program, call: CallId, seen: Set<NodeId>, mut out: Vec<Origin>) -> bool needs { Files, Host } {
+    let .Some(node) = bind_receiver(p, call) else { return false }
+    let found: Vec<Origin> = []
+    let apart = seen.clone()
+    origins(mut p, NodeId { file: call.file, node }, mut apart, mut found)
+    let before = out.len()
+    for origin in found { if bind_origin(p, origin, call) is .Some(bound) { out.push(bound) } }
+    out.len() != before
+}
+
+/// A call met again in the same walk is not resolved again: `q = q.where(…)`
+/// written n times makes each of those calls reach the n others.
+priv fn return_targets(mut p: Program, key: ReturnKey, call: CallId) -> Vec<Invocation> needs { Files, Host } {
+    if p.walk.return_targets.lookup(key) is .Some(known) { return known }
+    let targets = invocations(mut p, call, true)
+    p.walk.return_targets.insert(key, targets.clone())
+    targets
+}
+
+priv fn target_returns(mut p: Program, call: CallId, target: Invocation, mut seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    let file = target.function.file
+    if !p.open(file) { return }
+    let before = p.walk.receiver
+    if receiver_of(mut p, call, target) is .Some(receiver) { p.walk.receiver = .Some(receiver) }
+    let function = NodeId { file, node: p.function(target.function).node }
+    let returned = p.sources(function, .Return)
+    // `def get_repo() -> Repo`: what the declared return type may be.
+    if p.at(file).annotations.lookup(function.node) is .Some(declared) { returned.push(declared) }
+    instance_origins(mut p, function, seen, mut out)
+    for node in returned { origins(mut p, NodeId { file, node }, mut seen, mut out) }
+    p.walk.receiver = before
+}

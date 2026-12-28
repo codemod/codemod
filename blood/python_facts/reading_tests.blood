@@ -1,0 +1,97 @@
+/// The outline and summary of small modules, and the nodes that ty is asked
+/// about.
+namespace python_facts
+
+fn Code.at(c: Code, range: language_core.ByteRange) -> str { c.text[range.start.to_u64()..range.end.to_u64()].clone() }
+
+test "calls come in the order that Python evaluates them" {
+    provide { engines.C, engines.Python.Live } {
+        let c = read("a()[0] = b(c())\n(x() if y() else z())\n[e() for i in f()]\ndef g(p: k() = d()): h()\n")
+        let called = [c.source(call + 1).to_owned() for call in c.calls_inside(engines.python.BODY, false)]
+        assert called == ["b", "c", "a", "y", "x", "z", "f", "e", "d", "k", "h"]
+        let run = [c.source(call + 1).to_owned() for call in c.calls_inside(engines.python.BODY, true)]
+        assert run == ["b", "c", "a", "y", "x", "z", "f", "e"]
+    }
+}
+
+test "an outline has what a module binds, fallbacks marked" {
+    provide { engines.C, engines.Python.Live } {
+        let c = read("import a.b\nfrom .m import x as y\nfrom .m import *\ntry:\n    import fast\nexcept ImportError:\n    fast = None\n")
+        let outline = outline_of(c)
+        assert ["${b.name} ${b.fallback}" for b in outline.bindings] == ["a false", "y false", "fast false", "fast true"]
+        assert outline.stars == [".m"]
+        assert [c.at(alias.alias) for alias in outline.aliases] == ["y"]
+    }
+}
+
+test "a text that does not parse still has its aliases" {
+    provide { engines.C, engines.Python.Live } {
+        let outline = outline_of(read("from m import x as y\ndef (:\n"))
+        assert outline.failed.is_some()
+        assert outline.aliases.len() == 1 && outline.bindings.is_empty()
+    }
+}
+
+test "calls that name a module in a string" {
+    provide { engines.C, engines.Python.Live } {
+        let outline = outline_of(read("importlib.import_module(\".b\", package=\"a\")\nf(1)\n"))
+        assert outline.calls.len() == 1
+        assert outline.calls[0].callee == "importlib.import_module" && outline.calls[0].package == .Some("a")
+    }
+}
+
+test "a list that is added to has all of its parts" {
+    provide { engines.C, engines.Python.Live } {
+        let .Some(s) = summary_of(read("urls = [a]\nurls += [b]\nurls = urls + [c]\n")) else { assert false }
+        let .Some(.Value(value)) = s.scopes[0].names.lookup("urls") else { assert false }
+        let .Add(before, _) = s.exprs[value] else { assert false }
+        assert s.exprs[before] is .Add(_, _)
+    }
+}
+
+test "a marker without arguments depends on the annotation" {
+    provide { engines.C, engines.Python.Live } {
+        let .Some(s) = summary_of(read("def view(user: Params = Depends(), other=Depends(auth)): pass\n")) else { assert false }
+        assert ["${call.context} ${s.shown(s.arg(call.call, 0) ?? 0)}" for call in s.marked_calls] == ["view auth", "view Params"]
+    }
+}
+
+test "what a main guard calls" {
+    provide { engines.C, engines.Python.Live } {
+        let .Some(s) = summary_of(read("if \"__main__\" == __name__:\n    app.run()\n    def f(): skipped()\n")) else { assert false }
+        assert [s.shown(call) for call in s.main_guard_calls] == ["app.run"]
+    }
+}
+
+/// The kind and text of the node that ty is asked about for the last `part`.
+fn target(c: Code, part: str) -> str fails { std.NotFound } {
+    let start = c.text.rfind(part)?.to_u32()
+    let node = type_target(c, language_core.ByteRange { start, end: start + part.len().to_u32() }) ?? fail std.NotFound {}
+    "${node.kind} ${c.at(language_core.ByteRange { start: node.start, end: node.end })}"
+}
+
+test "a type is that of the expression or the definition with a name" {
+    provide { engines.C, engines.Python.Live } {
+        let c = read("import os as system\ndef f(a: int): return a.b + 1\n")
+        assert target(c, "a.b")? == "Kind.ExprAttribute a.b"
+        assert target(c, "b + ")? == "Kind.ExprBinOp a.b + 1"
+        assert target(c, "system")? == "Kind.Alias os as system"
+        assert target(c, "a: int")? == "Kind.Parameter a: int"
+    }
+}
+
+fn declared(c: Code, part: str) -> str {
+    let start = ((try c.text.rfind(part)).ok() ?? 0).to_u32()
+    let node = declared_attribute(c, language_core.ByteRange { start, end: start + part.len().to_u32() }) ?? return "nothing"
+    c.at(language_core.ByteRange { start: node.start, end: node.end })
+}
+
+test "an attribute of self is what its class declares" {
+    provide { engines.C, engines.Python.Live } {
+        let c = read("class C:\n    plain = 1\n    schema: Type[X] = None\n    def m(self, o):\n        return self.schema, self.plain, self.missing, o.schema\n")
+        assert declared(c, "self.schema") == "Type[X]"
+        assert declared(c, "self.plain") == "plain"
+        assert declared(c, "self.missing") == "nothing"
+        assert declared(c, "o.schema") == "nothing"
+    }
+}

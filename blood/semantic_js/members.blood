@@ -1,0 +1,72 @@
+/// Members of classes and objects: `find` of `users.find()`, where it is
+/// declared and used.
+namespace semantic_js
+
+/// The first declaration of the member that is declared at a range, which is
+/// what uses of it lead to. A setter or an overload is not the first.
+priv fn declared_at(facts: flow.Facts, range: language_core.ByteRange) -> Option<flow.MemberDeclaration> {
+    for owner in facts.member_declarations.keys() {
+        let members = facts.member_declarations.of(owner)
+        for member in members {
+            if member.range != range { continue }
+            for first in members { if first.is_static == member.is_static && first.name == member.name { return .Some(first) } }
+        }
+    }
+    .None
+}
+
+/// Whether a member is declared at a range: `x` of `constructor(private x: T)`
+/// is one, and a parameter as well.
+fn declares_member(mut p: flow.Program, path: str, range: language_core.ByteRange) -> bool needs { flow.Files } {
+    let file = p.file(path)
+    p.open(file) && declared_at(p.at(file), range).is_some()
+}
+
+/// The member that is declared or used at a range.
+priv fn member_at(mut p: flow.Program, file: flow.File, range: language_core.ByteRange, from: Option<language_core.CallSite>) -> Option<language_core.SymbolLocation> needs { flow.Files, flow.Host } {
+    if !p.open(file) { return .None }
+    if declared_at(p.at(file), range) is .Some(member) {
+        return .Some(language_core.SymbolLocation { file_path: p.path(file).to_owned(), range: member.range, kind: member.kind, name: p.text(member.name).to_owned() })
+    }
+    let used: Option<flow.MemberAccess> = .None
+    for access in p.at(file).member_accesses { if used is .None && (access.name_range == range || access.range == range) { used = .Some(access) } }
+    flow.member_definition(mut p, file, used ?? return .None, from)
+}
+
+fn member_definition(mut p: flow.Program, path: str, range: language_core.ByteRange, options: language_core.DefinitionOptions) -> Option<language_core.DefinitionResult> needs { flow.Files, flow.Host } {
+    let file = p.file(path)
+    let location = member_at(mut p, file, range, options.from) ?? return .None
+    let kind: language_core.DefinitionKind = .Local
+    if location.file_path != path {
+        if !options.resolve_external { return .None }
+        kind = .External
+    }
+    let home = p.file(location.file_path)
+    if !p.open(home) { return .None }
+    .Some(language_core.DefinitionResult { location, content: p.source(home).to_owned(), kind })
+}
+
+/// The uses of the member at a range, in files that were read. A use counts
+/// when it leads to the same declaration.
+fn member_uses(mut p: flow.Program, path: str, range: language_core.ByteRange) -> Vec<language_core.FileReferences> needs { flow.Files, flow.Host } {
+    let home = p.file(path)
+    let member = member_at(mut p, home, range, .None) ?? return []
+    let name = p.name(member.name)
+    let out: Vec<language_core.FileReferences> = []
+    for user in flow.Host.workspace_files() {
+        let file = p.file(user)
+        if !p.open(file) { continue }
+        let candidates = [access for access in p.at(file).member_accesses if access.name == name]
+        let locations: Vec<language_core.SymbolLocation> = []
+        for access in candidates {
+            if !is_member(flow.member_definition(mut p, file, access, .None), member) { continue }
+            locations.push(language_core.SymbolLocation { file_path: user.clone(), range: access.name_range, kind: member.kind, name: member.name.clone() })
+        }
+        if !locations.is_empty() { out.push(language_core.FileReferences { file_path: user.clone(), content: p.source(file).to_owned(), locations }) }
+    }
+    out
+}
+
+priv fn is_member(found: Option<language_core.SymbolLocation>, member: language_core.SymbolLocation) -> bool {
+    if found is .Some(location) { location == member } else { false }
+}

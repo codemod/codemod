@@ -1,0 +1,370 @@
+/// Changes to a JSON file with comments, laid out exactly as `jsonc-parser`
+/// does it: new properties on their own line, indented like their neighbours,
+/// with a trailing comma where the file uses them.
+namespace harness
+
+/// How new text looks in a file.
+priv struct JsoncStyle {
+    newline: str
+    trailing_commas: bool
+}
+
+/// The white space in front of something, and one level of it.
+priv struct Indents {
+    current: str
+    single: str
+}
+
+priv fn Indents.deeper(indents: Indents) -> Indents { Indents { current: "${indents.current}${indents.single}", single: indents.single.clone() } }
+
+/// The object at the root, which an empty file gets now.
+priv fn root_object(mut tree: JsoncTree) -> u64 {
+    if root_value(tree) is .Some(value) { return value }
+    let newline = file_newline(tree)
+    let at = tree.nodes[0].children.len()
+    if at > 0 { if tree.nodes[tree.nodes[0].children[at - 1]].kind == .Newline { at -= 1 } }
+    if at > 0 {
+        if tree.nodes[tree.nodes[0].children[at - 1]].kind == .Comment { put(mut tree, 0, mut at, .Newline, newline) }
+    }
+    if at == tree.nodes[0].children.len() {
+        let end = at
+        put(mut tree, 0, mut end, .Newline, newline)
+    }
+    put_empty_object(mut tree, 0, mut at)
+}
+
+/// Sets a property of an object; a new one comes last.
+priv fn set_prop(mut tree: JsoncTree, object: u64, name: str, value: std.json.Value) {
+    let .Some(prop) = find_prop(tree, object, name) else { return add_prop(mut tree, object, name, .Some(value.clone()), false) }
+    let old = prop_value(tree, prop)
+    let style = JsoncStyle { newline: file_newline(tree), trailing_commas: has_trailing_commas(tree, old) }
+    let indents = indents_of(tree, prop)
+    let at = drop_node(mut tree, old)
+    put_value(mut tree, prop, mut at, value, style, indents)
+}
+
+/// The object a property holds. Anything else, or nothing, becomes `{}`.
+priv fn object_prop(mut tree: JsoncTree, object: u64, name: str) -> u64 {
+    if find_prop(tree, object, name).is_none() { add_prop(mut tree, object, name, .None, false) }
+    let prop = find_prop(tree, object, name) ?? object
+    let value = prop_value(tree, prop)
+    if tree.nodes[value].kind == .Object { return value }
+    let at = drop_node(mut tree, value)
+    put_empty_object(mut tree, prop, mut at)
+}
+
+/// Adds a property; without a value it gets `{}`.
+priv fn add_prop(mut tree: JsoncTree, object: u64, name: str, value: Option<std.json.Value>, first: bool) {
+    spread_lines(mut tree, object)
+    trim_blank_lines(mut tree, object)
+    let props = items_of(tree, object)
+    let style = JsoncStyle { newline: file_newline(tree), trailing_commas: has_trailing_commas(tree, object) }
+    let outer = indents_of(tree, object)
+    let inner = if props.is_empty() { outer.deeper() } else { indents_of(tree, props[0]) }
+    let previous: Option<u64> = if first || props.is_empty() { .None } else { .Some(props[props.len() - 1]) }
+    let at = if previous is .Some(prop) { after_prop(mut tree, prop) } else if props.is_empty() { before_close(tree, object) } else { 1 }
+    put(mut tree, object, mut at, .Newline, style.newline)
+    put(mut tree, object, mut at, .Indent, inner.current)
+    let prop = put_node(mut tree, object, mut at, .Prop)
+    let end: u64 = 0
+    put(mut tree, prop, mut end, .Literal, jsonc_quoted(name))
+    put(mut tree, prop, mut end, .Mark, ":")
+    put(mut tree, prop, mut end, .Space, " ")
+    if value is .Some(given) { put_value(mut tree, prop, mut end, given, style, inner) } else { let _ = put_empty_object(mut tree, prop, mut end) }
+    if first && !props.is_empty() {
+        put(mut tree, object, mut at, .Mark, ",")
+    } else if previous.is_some() {
+        if style.trailing_commas { put(mut tree, object, mut at, .Mark, ",") }
+        return
+    }
+    if !newline_follows(tree, object, at) {
+        put(mut tree, object, mut at, .Newline, style.newline)
+        put(mut tree, object, mut at, .Indent, outer.current)
+    }
+}
+
+/// Where the line after a property starts, once it has its comma.
+priv fn after_prop(mut tree: JsoncTree, prop: u64) -> u64 {
+    let object = tree.nodes[prop].parent
+    if comma_after(tree, prop).is_none() {
+        let at = place_of(tree, prop) + 1
+        put(mut tree, object, mut at, .Mark, ",")
+    }
+    let children = tree.nodes[object].children.clone()
+    let end = (comma_after(tree, prop) ?? place_of(tree, prop)) + 1
+    // Comments behind the comma belong to the property, unless more follows.
+    let i = end
+    while i < children.len() {
+        let kind = tree.nodes[children[i]].kind
+        if kind == .Newline { return end }
+        if kind == .Comment { end = i + 1 } else if kind != .Space { return (comma_after(tree, prop) ?? 0) + 1 }
+        i += 1
+    }
+    end
+}
+
+/// The place in an empty object for its first property.
+priv fn before_close(tree: JsoncTree, object: u64) -> u64 {
+    let children = tree.nodes[object].children
+    let at = children.len() - 1
+    while at > 1 {
+        let kind = tree.nodes[children[at - 1]].kind
+        if kind != .Space && kind != .Newline { break }
+        at -= 1
+    }
+    at
+}
+
+priv fn newline_follows(tree: JsoncTree, parent: u64, from: u64) -> bool {
+    let children = tree.nodes[parent].children
+    for i in from..children.len() {
+        let kind = tree.nodes[children[i]].kind
+        if kind == .Newline { return true }
+        if !is_trivia(kind) { return false }
+    }
+    false
+}
+
+/// Puts a node without children at that place, which then is the one after it.
+priv fn put(mut tree: JsoncTree, parent: u64, mut at: u64, kind: JsoncKind, text: str) {
+    let node = put_node(mut tree, parent, mut at, kind)
+    tree.nodes[node].text = text.clone()
+}
+
+priv fn put_node(mut tree: JsoncTree, parent: u64, mut at: u64, kind: JsoncKind) -> u64 {
+    tree.nodes.push(JsoncNode { kind, text: "", parent, children: [] })
+    tree.nodes[parent].children.insert(at, tree.nodes.len() - 1) ?? {}
+    at += 1
+    tree.nodes.len() - 1
+}
+
+/// Takes a node out of its parent, and gives the place where it was.
+priv fn drop_node(mut tree: JsoncTree, node: u64) -> u64 {
+    let at = place_of(tree, node)
+    let _ = tree.nodes[tree.nodes[node].parent].children.try_remove(at)
+    at
+}
+
+priv fn place_of(tree: JsoncTree, node: u64) -> u64 { tree.nodes[tree.nodes[node].parent].children.find_index({ child => child == node }) ?? 0 }
+
+priv fn put_empty_object(mut tree: JsoncTree, parent: u64, mut at: u64) -> u64 {
+    let object = put_node(mut tree, parent, mut at, .Object)
+    let end: u64 = 0
+    put(mut tree, object, mut end, .Mark, "{")
+    put(mut tree, object, mut end, .Mark, "}")
+    object
+}
+
+/// A string literal. As in Rust, only quotes are escaped.
+priv fn jsonc_quoted(text: str) -> str { "\"${text.replace("\"", "\\\"")}\"" }
+
+/// Objects have a line for each property, lists are on one line. The lists
+/// we write hold only strings.
+priv fn put_value(mut tree: JsoncTree, parent: u64, mut at: u64, value: std.json.Value, style: JsoncStyle, indents: Indents) {
+    let end: u64 = 0
+    if string_list(value) is .Some(items) {
+        let list = put_node(mut tree, parent, mut at, .Array)
+        put(mut tree, list, mut end, .Mark, "[")
+        for i in 0..items.len() {
+            if i > 0 {
+                put(mut tree, list, mut end, .Mark, ",")
+                put(mut tree, list, mut end, .Space, " ")
+            }
+            put(mut tree, list, mut end, .Literal, jsonc_quoted(items[i]))
+        }
+        put(mut tree, list, mut end, .Mark, "]")
+    } else if value is .Object { keys, values } {
+        let object = put_node(mut tree, parent, mut at, .Object)
+        put(mut tree, object, mut end, .Mark, "{")
+        for i in 0..keys.len() {
+            if i > 0 { put(mut tree, object, mut end, .Mark, ",") }
+            put(mut tree, object, mut end, .Newline, style.newline)
+            put(mut tree, object, mut end, .Space, indents.deeper().current)
+            let prop = put_node(mut tree, object, mut end, .Prop)
+            let inside: u64 = 0
+            put(mut tree, prop, mut inside, .Literal, jsonc_quoted(keys[i]))
+            put(mut tree, prop, mut inside, .Mark, ":")
+            put(mut tree, prop, mut inside, .Space, " ")
+            put_value(mut tree, prop, mut inside, values[i], style, indents.deeper())
+        }
+        if style.trailing_commas { put(mut tree, object, mut end, .Mark, ",") }
+        put(mut tree, object, mut end, .Newline, style.newline)
+        put(mut tree, object, mut end, .Space, indents.current)
+        put(mut tree, object, mut end, .Mark, "}")
+    } else {
+        put(mut tree, parent, mut at, .Literal, if value.as_str() is .Some(text) { jsonc_quoted(text) } else { value.encode() })
+    }
+}
+
+/// Every node with children, level by level.
+priv fn by_level(tree: JsoncTree, from: u64) -> Vec<u64> {
+    let out: Vec<u64> = [from]
+    let i: u64 = 0
+    while i < out.len() {
+        for child in tree.nodes[out[i]].children { if !tree.nodes[child].children.is_empty() { out.push(child) } }
+        i += 1
+    }
+    out
+}
+
+/// The first line break in the file, level by level.
+priv fn file_newline(tree: JsoncTree) -> str {
+    for node in by_level(tree, 0) {
+        for child in tree.nodes[node].children { if tree.nodes[child].kind == .Newline { return tree.nodes[child].text.clone() } }
+    }
+    "\n"
+}
+
+/// Whether the first object or list that has space in it, level by level,
+/// ends in a comma.
+priv fn has_trailing_commas(tree: JsoncTree, from: u64) -> bool {
+    for node in by_level(tree, from) {
+        let kind = tree.nodes[node].kind
+        if kind != .Object && kind != .Array { continue }
+        if !tree.nodes[node].children.any({ child => tree.nodes[child].kind == .Space }) { continue }
+        let items = items_of(tree, node)
+        if !items.is_empty() { return comma_after(tree, items[items.len() - 1]).is_some() }
+    }
+    false
+}
+
+/// The place of the comma after a node.
+priv fn comma_after(tree: JsoncTree, node: u64) -> Option<u64> {
+    let children = tree.nodes[tree.nodes[node].parent].children
+    for i in place_of(tree, node) + 1..children.len() {
+        let next = tree.nodes[children[i]].kind
+        if next == .Mark && tree.nodes[children[i]].text == "," { return .Some(i) }
+        if !is_trivia(next) { return .None }
+    }
+    .None
+}
+
+/// The space before a node, when only comments are before it on its line.
+priv fn indent_before(tree: JsoncTree, node: u64) -> Option<str> {
+    if node == 0 { return .None }
+    let siblings = tree.nodes[tree.nodes[node].parent].children
+    let out: Option<str> = .None
+    let i = place_of(tree, node)
+    while i > 0 {
+        i -= 1
+        let before = tree.nodes[siblings[i]]
+        match before.kind {
+            .Newline => return out,
+            .Space => out = .Some("${before.text}${out ?? ""}"),
+            .Comment => out = .None,
+            _ => return .None,
+        }
+    }
+    out
+}
+
+/// The indentation at a node: from the nodes around it, else from the first
+/// thing in the file that is indented, else two spaces a level.
+priv fn indents_of(tree: JsoncTree, node: u64) -> Indents {
+    let levels: u64 = 0
+    let last = indent_before(tree, node)
+    let at = tree.nodes[node].parent
+    if node != 0 { while tree.nodes[at].kind == .Prop { at = tree.nodes[at].parent } }
+    while at != 0 {
+        let parent = tree.nodes[at].parent
+        if tree.nodes[parent].kind == .Prop {
+            at = parent
+            continue
+        }
+        levels += 1
+        let outer = indent_before(tree, at)
+        if outer is .Some(outer) {
+            if last is .Some(inner) {
+                if inner.starts_with(outer) {
+                    let single = inner[outer.len()..].clone()
+                    return Indents { current: "${inner}${single.repeat(levels - 1)}", single }
+                }
+                last = .None
+            } else {
+                last = .Some(outer.clone())
+            }
+        } else {
+            last = .None
+        }
+        at = parent
+    }
+    if levels == 1 { if indent_before(tree, node) is .Some(indent) { return Indents { current: indent.clone(), single: indent.clone() } } }
+    if root_value(tree) is .Some(root) {
+        for child in tree.nodes[root].children {
+            if indent_before(tree, child) is .Some(single) { return Indents { current: single.repeat(levels), single: single.clone() } }
+        }
+    }
+    Indents { current: "  ".repeat(levels), single: "  " }
+}
+
+/// Takes the empty lines at the start and the end of an object away.
+priv fn trim_blank_lines(mut tree: JsoncTree, object: u64) {
+    let children = tree.nodes[object].children.clone()
+    let inner = children.slice(1, children.len() - 1)
+    let used = drop_blank_lines(mut tree, inner)
+    let rest = inner.slice(used, inner.len())
+    rest.reverse()
+    let _ = drop_blank_lines(mut tree, rest)
+}
+
+/// Drops all but the first line break in front of the first thing that is
+/// not space, and says how many nodes it went through.
+priv fn drop_blank_lines(mut tree: JsoncTree, nodes: Vec<u64>) -> u64 {
+    let i: u64 = 0
+    let blank: Vec<u64> = []
+    let after_first = false
+    while i < nodes.len() {
+        let kind = tree.nodes[nodes[i]].kind
+        i += 1
+        if kind == .Newline {
+            if after_first {
+                blank.push(nodes[i - 1])
+                for node in blank { let _ = drop_node(mut tree, node) }
+            }
+            after_first = true
+            blank.clear()
+        } else if kind == .Space {
+            blank.push(nodes[i - 1])
+        } else {
+            return i
+        }
+    }
+    i
+}
+
+/// Gives each property of an object that is on one line its own line.
+priv fn spread_lines(mut tree: JsoncTree, object: u64) {
+    let children = tree.nodes[object].children.clone()
+    if children.any({ child => tree.nodes[child].kind == .Newline }) { return }
+    let outer = indents_of(tree, object)
+    let inner = outer.deeper()
+    let newline = file_newline(tree)
+    let at: u64 = 1
+    let i: u64 = 1
+    while i < children.len() - 1 {
+        if tree.nodes[children[i]].kind == .Space {
+            let _ = drop_node(mut tree, children[i])
+            i += 1
+            continue
+        }
+        put(mut tree, object, mut at, .Newline, newline)
+        put(mut tree, object, mut at, .Space, inner.current)
+        at += 1
+        i += 1
+        let spaces: Vec<u64> = []
+        while i < children.len() - 1 {
+            let child = children[i]
+            i += 1
+            if tree.nodes[child].kind == .Space {
+                spaces.push(child)
+            } else {
+                at += 1 + spaces.len()
+                spaces.clear()
+                if tree.nodes[child].text == "," && tree.nodes[child].kind == .Mark { break }
+            }
+        }
+        for space in spaces { let _ = drop_node(mut tree, space) }
+    }
+    put(mut tree, object, mut at, .Newline, newline)
+    if !outer.current.is_empty() { put(mut tree, object, mut at, .Space, outer.current) }
+}

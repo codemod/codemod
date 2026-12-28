@@ -1,0 +1,316 @@
+/// What `codemod workflow upgrade` would change in one 1.x package
+/// (`planUpgrade()` of `codemod/compat`), written nowhere. The upgrade
+/// workflow of the CLI makes the changes with `forEachFile` and
+/// `files.create`, so that they go through the engine (dry-run diff, approval,
+/// one commit).
+namespace compat
+
+/// Paths are relative to the target, with `/`. A package that cannot be
+/// upgraded has `problems` and no files, so that every blocked package can be
+/// reported before anything is written.
+pub struct UpgradePlan {
+    /// The package directory (`.` for the target itself).
+    pub package: str
+    /// New files: each workflow.ts, and support files under `__codemod_v1/`.
+    pub create: Vec<PlannedFile> = []
+    /// Files changed in place: transforms with rewritten imports, and
+    /// codemod.yaml pointing at the new workflow files.
+    pub rewrite: Vec<PlannedFile> = []
+    /// The YAML workflow files the TypeScript replaces.
+    pub remove: Vec<str> = []
+    /// Each YAML workflow and the workflow.ts it becomes, in the package.
+    pub converted: Vec<Converted> = []
+    pub warnings: Vec<str> = []
+    pub notes: Vec<str> = []
+    /// Why the package cannot be upgraded.
+    pub problems: Vec<str> = []
+}
+
+@derive(Eq)
+pub struct PlannedFile { pub path: str, pub text: str }
+
+pub struct Converted { pub from: str, pub to: str }
+
+/// As `codemod/compat` hands it to a workflow.
+pub fn UpgradePlan.to_json(plan: UpgradePlan) -> std.json.Value {
+    let out = std.json.object()
+    out.push("package", string_json(plan.package))
+    out.push("create", files_json(plan.create))
+    out.push("rewrite", files_json(plan.rewrite))
+    out.push("remove", strings_json(plan.remove))
+    let converted: Vec<std.json.Value> = []
+    for pair in plan.converted {
+        let item = std.json.object()
+        item.push("from", string_json(pair.from))
+        item.push("to", string_json(pair.to))
+        converted.push(item.finish())
+    }
+    out.push("converted", models.list_json(converted))
+    out.push("warnings", strings_json(plan.warnings))
+    out.push("notes", strings_json(plan.notes))
+    out.push("problems", strings_json(plan.problems))
+    out.finish()
+}
+
+priv fn string_json(text: str) -> std.json.Value { std.json.Value.Str(text.clone()) }
+
+priv fn strings_json(items: Vec<str>) -> std.json.Value { models.list_json([string_json(item) for item in items]) }
+
+priv fn files_json(files: Vec<PlannedFile>) -> std.json.Value {
+    let items: Vec<std.json.Value> = []
+    for file in files {
+        let item = std.json.object()
+        item.push("path", string_json(file.path))
+        item.push("text", string_json(file.text))
+        items.push(item.finish())
+    }
+    models.list_json(items)
+}
+
+/// One workflow file to convert.
+priv struct Conversion {
+    yaml: str
+    typescript: str
+    /// The path as written in codemod.yaml, relative to the package.
+    listed_as: Option<str>
+}
+
+priv struct Package { dir: str, conversions: Vec<Conversion> }
+
+priv fn conversion(yaml: str, listed_as: Option<str>) -> Conversion {
+    Conversion { yaml: yaml.clone(), typescript: "${without_extension(yaml)}.ts", listed_as: listed_as.clone() }
+}
+
+/// Plan the upgrade of `input`, relative to `root` (the target, links
+/// resolved): a package directory, or one workflow file of a package. It is
+/// refused when the path is not there or leaves the target; what stops the
+/// package itself is in `problems`.
+pub fn plan_upgrade(root: str, input: str) -> UpgradePlan needs { PackageFiles, Scripts } fails { Refused } {
+    let path = normalize(join_path(root, input.replace("\\", "/")))
+    if below(path, root).is_none() { fail refused("planUpgrade('${input}'): the path leaves the target") }
+    let package = locate(root, path)?
+    let plan = UpgradePlan { package: relative(root, package.dir) }
+    let translated: Vec<Translated> = []
+    for one in package.conversions {
+        for path in [one.yaml.clone(), one.typescript.clone()] {
+            if !inside(package.dir, path) { plan.problems.push("${relative(root, path)} leaves the package") }
+        }
+        match (try upgrade_file(one.yaml)) {
+            .Ok(done) => {
+                for file in done.files {
+                    if !inside(package.dir, file.path) { plan.problems.push("${relative(root, file.path)} leaves the package") }
+                }
+                translated.push(done)
+            }
+            // The translator names the file by its absolute path.
+            .Err(e) => plan.problems.push(e.why.replace("${root}/", ""))
+        }
+    }
+    if plan.problems.is_empty() { plan.problems = conflicts(root, package.conversions, translated) }
+    if !plan.problems.is_empty() { return plan }
+
+    let manifest_path = join_path(package.dir, "codemod.yaml")
+    let manifest = PackageFiles.read(manifest_path)
+    let updated = manifest.clone() ?? ""
+    for i in 0..translated.len() {
+        let one = package.conversions[i]
+        for file in translated[i].files {
+            let planned = PlannedFile { path: relative(root, file.path), text: file.text.clone() }
+            if !file.added {
+                plan.rewrite.push(planned)
+            } else if PackageFiles.read(file.path) != .Some(file.text.clone()) && !plan.create.contains(planned) {
+                // A support file already there with this text stays.
+                plan.create.push(planned)
+            }
+        }
+        plan.create.push(PlannedFile { path: relative(root, one.typescript), text: translated[i].source.clone() })
+        plan.remove.push(relative(root, one.yaml))
+        plan.converted.push(Converted { from: relative(package.dir, one.yaml), to: relative(package.dir, one.typescript) })
+        plan.warnings.append_move(translated[i].warnings.clone())
+        plan.notes.append_move(translated[i].notes.clone())
+        if one.listed_as is .Some(old) { updated = point_manifest_at(updated, old, file_name(one.typescript)) }
+    }
+    if manifest is .Some(text) && text != updated {
+        plan.rewrite.push(PlannedFile { path: relative(root, manifest_path), text: updated.clone() })
+    }
+    plan
+}
+
+/// The package directory and the workflow files to convert.
+priv fn locate(root: str, path: str) -> Package needs { PackageFiles } fails { Refused } {
+    if PackageFiles.refuses(path) { fail linked(root, path) }
+    if PackageFiles.is_file(path) {
+        // One workflow of a package: its codemod.yaml entry, if it has one,
+        // moves with it.
+        let dir = parent_of(path)
+        while below(dir, root).is_some() {
+            if PackageFiles.is_file(join_path(dir, "codemod.yaml")) {
+                let entries = manifest_entries(dir)? ?? []
+                let at = entries.find_index({ entry => normalize(join_path(dir, entry)) == path })
+                let listed_as: Option<str> = if at is .Some(at) { .Some(entries[at].clone()) } else { .None }
+                return Package { dir, conversions: [conversion(path, listed_as)] }
+            }
+            if dir == "/" { break }
+            dir = parent_of(dir)
+        }
+        return Package { dir: parent_of(path), conversions: [conversion(path, .None)] }
+    }
+    if !PackageFiles.exists(path) { fail refused("${relative(root, path)} does not exist") }
+    let conversions: Vec<Conversion> = []
+    if manifest_entries(path)? is .Some(entries) {
+        for entry in entries {
+            let file = join_path(path, entry)
+            if is_yaml(file) && PackageFiles.refuses(file) { fail linked(root, file) }
+            if is_yaml(file) && PackageFiles.is_file(file) { conversions.push(conversion(file, .Some(entry.clone()))) }
+        }
+        return Package { dir: path.clone(), conversions }
+    }
+    // No codemod.yaml: the workflow a run would pick, if it is YAML.
+    for name in core.DEFAULT_WORKFLOWS {
+        let file = join_path(path, name)
+        if PackageFiles.is_file(file) {
+            if is_yaml(file) { conversions.push(conversion(file, .None)) }
+            break
+        }
+    }
+    Package { dir: path.clone(), conversions }
+}
+
+priv fn linked(root: str, file: str) -> Refused {
+    refused("${relative(root, file)} is a symbolic link: upgrade the file it points to")
+}
+
+/// The workflow paths that a package's codemod.yaml lists, as written there
+/// (as `codemod workflow run` resolves them); `None` without a codemod.yaml.
+priv fn manifest_entries(dir: str) -> Option<Vec<str>> needs { PackageFiles } fails { Refused } {
+    let path = join_path(dir, "codemod.yaml")
+    let .Some(text) = PackageFiles.read(path) else { return .None }
+    let parsed = models.from_yaml(text) catch { e => fail refused("cannot parse ${path}: ${e.text()}") }
+    let manifest = parsed.json()
+    let listed: Vec<str> = []
+    let names: Set<str> = Set.new()
+    if manifest.get_view("workflows") is .Some(.List(entries)) {
+        for i in 0..entries.len() {
+            let name = trimmed(entries[i], "name")
+            let file = trimmed(entries[i], "path")
+            if name.is_empty() || !stays_inside(file) || names.contains(name) { continue }
+            names.insert(name)
+            if !listed.contains(file) { listed.push(file) }
+        }
+    }
+    if !listed.is_empty() { return .Some(listed) }
+    let file = trimmed(manifest, "workflow")
+    .Some([if stays_inside(file) { file } else { "workflow.yaml" }])
+}
+
+priv fn trimmed(value: std.json.Value, key: str) -> str {
+    let .Some(found) = value.get_view(key) else { return "" }
+    trim(found.as_str() ?? "")
+}
+
+/// Whether a path is a relative one without `..`.
+priv fn stays_inside(path: str) -> bool { !path.is_empty() && !path.starts_with("/") && !components(path).contains("..") }
+
+priv fn inside(package: str, path: str) -> bool needs { PackageFiles } {
+    below(normalize(path), package).is_some() && PackageFiles.contains(package, path)
+}
+
+priv fn is_yaml(path: str) -> bool {
+    let ending = extension(path)
+    ending == "yaml" || ending == "yml" || ending == "json"
+}
+
+/// A file that an upgrade writes, and the workflow it is written for.
+priv struct Output { path: str, shown: str, text: str, from: str, added: bool, workflow: bool }
+
+/// No two inputs may produce one file (`build.yaml` and `build.yml` both
+/// becoming `build.ts`, or two texts for one support file), and no new file
+/// may replace one that is already there (a support file with the same text
+/// aside).
+priv fn conflicts(root: str, conversions: Vec<Conversion>, translated: Vec<Translated>) -> Vec<str> needs { PackageFiles } {
+    let problems: Vec<str> = []
+    let outputs: Vec<Output> = []
+    for i in 0..translated.len() {
+        let from = conversions[i].yaml
+        let typescript = conversions[i].typescript
+        let written: Vec<Output> = [Output {
+            path: normalize(typescript), shown: typescript.clone(), text: translated[i].source.clone(), from: from.clone(), added: true, workflow: true
+        }]
+        for file in translated[i].files {
+            written.push(Output {
+                path: normalize(file.path), shown: file.path.clone(), text: file.text.clone(), from: from.clone(), added: file.added, workflow: false
+            })
+        }
+        for output in written {
+            let .Some(at) = outputs.find_index({ known => known.path == output.path }) else {
+                outputs.push(output.clone())
+                continue
+            }
+            let known = outputs[at]
+            if output.workflow || known.workflow || known.text != output.text {
+                problems.push("${relative(root, known.from)} and ${relative(root, from)} would both write ${relative(root, output.shown)}. Rename one of them (or upgrade them one at a time) first")
+            }
+        }
+    }
+    outputs.sort_by({ a, b => path_order(a.path, b.path) })
+    for output in outputs {
+        if !output.added || !PackageFiles.exists(output.path) { continue }
+        if !output.workflow && PackageFiles.read(output.path) == .Some(output.text.clone()) { continue }
+        problems.push("${relative(root, output.path)} already exists (upgrading ${relative(root, output.from)} would replace it). Remove it or move it before upgrading")
+    }
+    problems
+}
+
+/// Point codemod.yaml at the new file, which is next to the old one, keeping
+/// the rest of the file as is. A manifest without a workflow entry gets
+/// `workflow: <new>`.
+pub fn point_manifest_at(text: str, old: str, new: str) -> str {
+    let old_path = without_leading(trim(old), "./")
+    let dir = parent_of(old_path)
+    let new_path = if dir.is_empty() || dir == "." { new.clone() } else { "${dir}/${new}" }
+    let replaced = false
+    let listed = false
+    let changed: Vec<str> = []
+    for line in lines(text) {
+        if line.starts_with("workflow:") || line.starts_with("workflows:") { listed = true }
+        if point_line_at(line, old_path, new_path) is .Some(pointed) {
+            replaced = true
+            changed.push(pointed)
+        } else {
+            changed.push(line.clone())
+        }
+    }
+    let result = std.text.join(changed, "\n")
+    if text.ends_with("\n") { result.push("\n") }
+    if !replaced && !listed {
+        if !result.ends_with("\n") { result.push("\n") }
+        result.push("workflow: ${new}\n")
+    }
+    result
+}
+
+/// A `workflow: <path>` line or, in a `workflows:` list, a `path: <path>` one
+/// with another path, when it has exactly the old one.
+priv fn point_line_at(line: str, old: str, new: str) -> Option<str> {
+    let entry = without_leading(trim_start(line), "- ")
+    let value = without_prefix(entry, "workflow:")
+    if value == entry { value = without_prefix(entry, "path:") }
+    if value == entry { return .None }
+    // The value up to a comment, without quotes: only this exact path is the
+    // entry, not one that merely contains it.
+    let written = trim(value.split(" #")[0])
+    let unquoted = unquote(written)
+    if written.is_empty() || without_leading(trim(unquoted), "./") != old { return .None }
+    let quote = if written.starts_with("\"") { "\"" } else if written.starts_with("'") { "'" } else { "" }
+    let .Some(at) = (try value.find(written)).ok() else { return .None }
+    .Some("${line[..line.len() - value.len()]}${value[..at]}${quote}${new}${quote}${value[at + written.len()..]}")
+}
+
+/// The text without quotes at its start and end.
+priv fn unquote(text: str) -> str {
+    let start: u64 = 0
+    let end = text.len()
+    while start < end && (text.byte(start) == '"' || text.byte(start) == '\'') { start += 1 }
+    while end > start && (text.byte(end - 1) == '"' || text.byte(end - 1) == '\'') { end -= 1 }
+    text[start..end].clone()
+}

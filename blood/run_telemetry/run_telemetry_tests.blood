@@ -1,0 +1,152 @@
+namespace run_telemetry
+
+/// The events so far.
+shareable service Said { fn all() -> Vec<telemetry.Event>; }
+
+layer Kept: Outbox, Said {
+    let events: Shared<Mutex<Vec<telemetry.Event>>> = Shared.new_mutex([])
+
+    fn send(event: telemetry.Event) { events.with_mutex({ mut all => all.push(event.clone()) }) }
+
+    fn all() -> Vec<telemetry.Event> { events.with_mutex({ mut all => all.clone() }) }
+}
+
+priv fn has(event: telemetry.Event, wanted: Vec<(str, str)>) -> bool {
+    for (name, value) in wanted { if (event.properties.get_view(name) ?? "nothing") != value { return false } }
+    true
+}
+
+priv fn named(events: Vec<telemetry.Event>, kind: str) -> telemetry.Event {
+    for event in events { if event.kind == kind { return event.clone() } }
+    telemetry.Event { kind: "nothing" }
+}
+
+priv fn run_of(name: str) -> Run { Run { codemod_name: name.clone(), package_version: "1.2.3", execution_id: "execution-123", cli_version: "2.2.0", arch: "aarch64", dry_run: .Some(true) } }
+
+priv fn failed_step(position: u64, key: str, error: str) -> state.StepRecord {
+    state.StepRecord { position, label: "build", key: key.clone(), status: .Failed, error: .Some(error.clone()) }
+}
+
+priv fn report_of(ending: workflow.Ending, steps: Vec<state.StepRecord>) -> workflow.Report needs { std.sys.Clock } {
+    let run = state.RunRecord { id: "run", workflow_path: "workflow.ts", target: ".", status: .Failed, started_at: std.sys.Clock.wall() }
+    workflow.Report { run, ending: ending.clone(), steps: steps.clone() }
+}
+
+test "a failure is sent as its kind, never its text" {
+    provide { std.sys.Host } {
+        let sentinel = "SENTINEL-telemetry-0007"
+        let step = failed_step(0, "[null,{\"kind\":\"shell\",\"command\":\"${sentinel}\"}]", "the command exited with code 1:\n${sentinel}")
+        let why = failure_of(.Some(report_of(.Failed("step failed: ${sentinel}"), [step])))
+        assert why.message == "failed: shell step (pos 0): exit code 1"
+        assert why.step_kind == .Some("shell") && why.step_position == .Some(0)
+        assert failure_of(.None).message == "the run could not start"
+        assert failure_of(.Some(report_of(.Failed("the workflow failed"), []))).message == "failed: the workflow failed"
+        let unknown = failure_of(.Some(report_of(.Failed("boom"), [failed_step(3, "not-json", "TypeError: x is not a function")])))
+        assert unknown.message == "failed: unknown step (pos 3): TypeError" && unknown.step_kind == .Some("unknown")
+        let ended = report_of(.FailedWithOutput { error: "nope", output: .Null, exit_code: 7 }, [])
+        assert failure_of(.Some(ended)).message == "failed by the workflow (exit code 7)"
+    }
+}
+
+test "a local package is named without its path" {
+    provide { std.sys.Host } {
+        for local in ["./my-codemod", "../codemods/x", "/Users/someone/private/codemod", "~/codemod", ".", "C:\\Users\\someone\\codemod"] {
+            assert package_name(local) == "local package"
+        }
+        for registry in ["@codemod/react/19/migration-recipe", "my-codemod@1.2.3"] { assert package_name(registry) == registry }
+        let started = Run.started_event(run_of("/Users/someone/private/codemod"))
+        assert has(started, [("codemodName", "local package")])
+        for name in started.properties.keys() { assert !(started.properties.get_view(name) ?? "").contains("someone") }
+    }
+}
+
+test "the events of a run name it the same way" {
+    provide { std.sys.Host } { provide { Kept } {
+        let run = run_of("@codemod/react/19/migration-recipe")
+        run.workflow_name = .Some("migration")
+        run.started()
+        run.succeeded(.Some(core.FileCounts { modified: 4, unmodified: 2 }), 1250)
+        run.failed(workflow.Failure { message: "failed: shell step (pos 0): exit code 1", step_kind: .Some("shell"), step_position: .Some(0) }, 500)
+        // Both events of a success have been sent when it returns.
+        let events = Said.all()
+        assert events.len() == 4 && events[0].kind == "codemodRunStarted"
+        for event in events {
+            assert has(event, [("codemodName", "@codemod/react/19/migration-recipe"), ("executionId", "execution-123"), ("packageVersion", "1.2.3")])
+            assert has(event, [("workflowName", "migration"), ("dryRun", "true"), ("isNested", "false")])
+        }
+        let done = named(events, "codemodRunCompleted")
+        assert has(done, [("outcome", "succeeded"), ("durationMs", "1250"), ("filesModified", "4"), ("filesUnmodified", "2"), ("filesWithErrors", "0")])
+        let older = named(events, "codemodExecuted")
+        assert has(older, [("fileCount", "4"), ("durationMs", "1250")])
+        let failed = events[3].clone()
+        assert failed.kind == "codemodRunCompleted" && failed.properties.get_view("failedStepLabel").is_none()
+        assert has(failed, [("outcome", "failed"), ("errorMessage", "failed: shell step (pos 0): exit code 1"), ("failedStepKind", "shell"), ("failedStepPosition", "0")])
+    } }
+}
+
+priv fn nested_run() -> core.NestedRun {
+    core.NestedRun { codemod_name: "@codemod/child-b", package_version: "2.0.0", execution_id: "child-execution", dependency_path: ["@codemod/child-a", "@codemod/child-b"] }
+}
+
+priv fn root(dry_run: Option<bool>) -> Run {
+    Run { codemod_name: "@codemod/root", package_version: "1.0.0", execution_id: "root-execution", cli_version: "2.2.0", arch: "aarch64", dry_run }
+}
+
+test "a codemod run as a step is linked to the run it belongs to" {
+    provide { std.sys.Host } { provide { Kept } {
+        provide { Nested(root(.Some(true))) } {
+            core.NestedRuns.started(nested_run())
+            core.NestedRuns.completed(nested_run(), .Succeeded, 250)
+        }
+        let events = Said.all()
+        assert events.len() == 3
+        for kind in ["codemodRunStarted", "codemodExecuted", "codemodRunCompleted"] {
+            let event = named(events, kind)
+            assert has(event, [("codemodName", "@codemod/child-b"), ("executionId", "child-execution"), ("isNested", "true"), ("dryRun", "true")])
+            assert has(event, [("rootExecutionId", "root-execution"), ("rootCodemodName", "@codemod/root"), ("parentCodemodName", "@codemod/child-a")])
+            assert has(event, [("dependencyDepth", "2"), ("dependencyPath", "@codemod/child-a > @codemod/child-b")])
+            // How many files is not known, so it is not said.
+            assert event.properties.get_view("fileCount").is_none() && event.properties.get_view("filesModified").is_none()
+        }
+        assert has(named(events, "codemodRunCompleted"), [("outcome", "succeeded")])
+
+        let child = nested_run()
+        child.dependency_path = ["@codemod/child-b"]
+        assert has(Run.started_event(Run.step(root(.Some(false)), child)), [("parentCodemodName", "@codemod/root"), ("dependencyDepth", "1")])
+    } }
+}
+
+test "a dry run is not claimed when it is not known" {
+    provide { std.sys.Host } { provide { Kept } {
+        provide { Nested(root(.None)) } {
+            core.NestedRuns.started(nested_run())
+            core.NestedRuns.completed(nested_run(), .Succeeded, 10)
+        }
+        assert Said.all().len() == 3 && Said.all().all({ event => event.properties.get_view("dryRun").is_none() })
+    } }
+}
+
+test "a step that fails sends no event of a success" {
+    provide { std.sys.Host } { provide { Kept } {
+        provide { Nested(root(.Some(false))) } {
+            core.NestedRuns.started(nested_run())
+            let why: core.NestedOutcome = .Failed { error_message: "failed: shell step (pos 1): exit code 1", failed_step_kind: .Some("shell"), failed_step_position: .Some(1) }
+            core.NestedRuns.completed(nested_run(), why, 50)
+        }
+        let events = Said.all()
+        assert events.len() == 2 && events[1].kind == "codemodRunCompleted"
+        assert has(events[1], [("outcome", "failed"), ("errorMessage", "failed: shell step (pos 1): exit code 1"), ("failedStepKind", "shell"), ("failedStepPosition", "1")])
+        assert events[1].properties.get_view("failedStepLabel").is_none()
+    } }
+}
+
+layer Offline: web.Web { fn send(request: web.Request) -> web.Response fails { web.Unreachable } { fail web.Unreachable { url: request.url.clone(), reason: "offline" } } }
+
+test "what cannot be sent does not stop the run" {
+    provide { std.sys.Host, std.Log.Null, Offline } {
+        let origin = telemetry.Origin { distinct_id: "someone", role: "CLI", version: "2.2.0" }
+        let sender = telemetry.Sender { origin, posthog: .Some(telemetry.PostHog.new("http://127.0.0.1:9", "test-key")?) }
+        let environment = std.sys.Env.snapshot()
+        provide { Outbox.Open(sender, environment) } { root(.None).started() }
+    }
+}

@@ -1,0 +1,99 @@
+/// What ast-grep rules find in a text, and the text with their fixes.
+namespace playground
+
+/// The answer of the library to `rules`, JSON as ast-grep's YAML has them.
+priv fn found_by(language: str, text: str, rules: std.json.Value, fix: bool) -> std.json.Value needs { C } fails { Refused } {
+    let head = std.json.object()
+    head.push("language", string(language))
+    head.push("rules", rules)
+    head.push("fix", std.json.Value.Bool(fix))
+    let answer = answered(C.scan(written(head.finish(), std.bytes.of_str(text).view_of()).view_of()))?
+    if answer.head.get_view("found") is .Some(found) { found.to_owned() } else { .Null }
+}
+
+/// `[[rule, matches], ...]`, where a match is `{ id, node, env, message }`, a
+/// node `{ text, range }`, and `env` `[[variable, node], ...]` by name.
+fn find(language: str, text: str, rules: std.json.Value) -> std.json.Value needs { C } fails { Refused } {
+    let found = found_by(language, text, rules, false)?
+    let all: Vec<std.json.Value> = []
+    for i in 0..found.len() {
+        let .Some(rule) = found.at_view(i) else { continue }
+        let matches: Vec<std.json.Value> = []
+        if rule.at_view(1) is .Some(given) { for k in 0..given.len() { if given.at_view(k) is .Some(one) { matches.push(shown_match(one)) } } }
+        all.push(list([rule.at(0) ?? .Null, list(move matches)]))
+    }
+    list(move all)
+}
+
+priv fn shown_match(found: std.json.Value) -> std.json.Value {
+    let env: Vec<(str, std.json.Value)> = []
+    if found.get_view("variables") is .Some(variables) {
+        for i in 0..variables.len() {
+            if variables.at_view(i) is .Some(one) && value_of(one) is .Some(value) { env.push((text_of(one, "name") ?? "", value)) }
+        }
+    }
+    env.sort_by { a, b => a.0.cmp(b.0) }
+    let shape = std.json.object()
+    shape.push("id", found.get("id") ?? .Null)
+    shape.push("node", shown_nodes([found.get("node") ?? .Null]))
+    shape.push("env", list([list([string(name), value.clone()]) for (name, value) in env]))
+    shape.push("message", found.get("message") ?? .Null)
+    shape.finish()
+}
+
+/// What a variable stands for: nodes, unless there are none, or a text that a
+/// transformation made, which is nowhere.
+priv fn value_of(variable: std.json.Value) -> Option<std.json.Value> {
+    if text_of(variable, "text") is .Some(text) { return .Some(shown(text, [0, 0, 0, 0])) }
+    let nodes: Vec<std.json.Value> = []
+    if variable.get_view("nodes") is .Some(all) { for i in 0..all.len() { if all.at_view(i) is .Some(one) { nodes.push(one.to_owned()) } } }
+    if nodes.is_empty() { .None } else { .Some(shown_nodes(nodes.view_of())) }
+}
+
+priv fn shown(text: str, range: [u64]) -> std.json.Value {
+    let node = std.json.object()
+    node.push("text", string(text))
+    node.push("range", list([std.json.Value.from_u64(at) for at in range]))
+    node.finish()
+}
+
+/// Nodes as one: their texts one after the other, from where the first starts
+/// to where the last ends.
+priv fn shown_nodes(nodes: [std.json.Value]) -> std.json.Value {
+    let text = ""
+    for node in nodes { text.push(text_of(node, "text") ?? "") }
+    let start = nodes[0].get("start") ?? .Null
+    let end = nodes[nodes.len() - 1].get("end") ?? .Null
+    shown(text, [number_at(start, 0), number_at(start, 1), number_at(end, 0), number_at(end, 1)])
+}
+
+/// `text` with the first fix of every match, as `ast-grep --update-all` does
+/// it.
+fn fix(language: str, text: str, rules: std.json.Value) -> str needs { C } fails { Refused } {
+    let found = found_by(language, text, rules, true)?
+    let edits: Vec<edits.Edit> = []
+    for i in 0..found.len() {
+        let .Some(one) = found.at_view(i) else { continue }
+        let inserted = if one.at_view(2) is .Some(given) { given.as_str() ?? "" } else { "" }
+        edits.push(edits.Edit { start: number_at(one, 0), end: number_at(one, 0) + number_at(one, 1), text: inserted })
+    }
+    apply(text, move edits)
+}
+
+/// Apply edits in order of position. One that starts inside of one that is
+/// applied already is dropped: matches come with outer nodes first, and the
+/// sort keeps that for edits that start at the same byte, so of two nested
+/// matches the outer one wins.
+fn apply(text: str, move edits: Vec<edits.Edit>) -> str {
+    edits.sort_by { a, b => a.start.cmp(b.start) }
+    let result = ""
+    let done: u64 = 0
+    for edit in edits {
+        if edit.start < done || edit.end > text.len() { continue }
+        result.push(text[done..edit.start])
+        result.push(edit.text)
+        done = edit.end
+    }
+    result.push(text[done..])
+    result
+}

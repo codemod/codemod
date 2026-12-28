@@ -1,0 +1,161 @@
+/// What telemetry hears about runs of codemods, and of the codemods they run
+/// as steps: that one started, and how it ended.
+///
+/// Errors quote command output, HTTP responses, paths and parameters, so their
+/// text is never sent: a failure is `failure_of(..)`, a step's kind and
+/// position and a reason from a fixed list.
+namespace run_telemetry
+
+/// Where events go.
+pub shareable service Outbox {
+    fn send(event: telemetry.Event);
+}
+
+/// Telemetry is off.
+pub layer Outbox.Closed: Outbox {
+    fn send(_event: telemetry.Event) {}
+}
+
+/// `environment` is the process's (`std.sys.Env.snapshot()`). An event that
+/// cannot be sent is only noted in the log.
+pub layer Outbox.Open(sender: telemetry.Sender, environment: std.sys.EnvMap): Outbox
+    needs { web.Web, std.sys.Clock, std.sys.Random, std.sys.Fs, std.Log } {
+    fn send(event: telemetry.Event) {
+        provide { std.sys.Env.Fixed(environment.clone()) } {
+            sender.send(event) catch { why => std.Log.debug("Failed to deliver telemetry event: ${why.message()}") }
+        }
+    }
+}
+
+/// A run of a codemod, as its events name it.
+pub struct Run {
+    pub codemod_name: str
+    pub package_version: str
+    pub execution_id: str
+    /// The version of the CLI.
+    pub cli_version: str
+    /// The machine's: `telemetry.arch_name()`.
+    pub arch: str
+    pub workflow_name: Option<str> = .None
+    /// Unknown when attached to a run that another process started.
+    pub dry_run: Option<bool> = .None
+    /// For a codemod that runs as a step: the run it belongs to.
+    pub parents: Option<Parents> = .None
+}
+
+pub struct Parents {
+    pub root_execution_id: str
+    pub root_codemod_name: str
+    /// The codemods the run was started through, itself last.
+    pub dependency_path: Vec<str>
+}
+
+/// The run started.
+pub fn Run.started(run: Run) needs { Outbox } { Outbox.send(run.started_event()) }
+
+/// The run succeeded; with how many files it looked at, when that is known.
+pub fn Run.succeeded(run: Run, files: Option<core.FileCounts>, duration_ms: u64) needs { Outbox } {
+    Outbox.send(run.executed_event(files, duration_ms))
+    Outbox.send(run.completed_event(.Succeeded, files, duration_ms))
+}
+
+pub fn Run.failed(run: Run, why: workflow.Failure, duration_ms: u64) needs { Outbox } {
+    let outcome: core.NestedOutcome = .Failed { error_message: why.message.clone(), failed_step_kind: why.step_kind.clone(), failed_step_position: why.step_position }
+    Outbox.send(run.completed_event(outcome, .None, duration_ms))
+}
+
+/// What telemetry says about a run that did not succeed. Without a report the
+/// run never began.
+pub fn failure_of(report: Option<workflow.Report>) -> workflow.Failure {
+    if report is .Some(ended) { workflow.Failure.of(ended.ending, ended.steps) } else { workflow.Failure { message: "the run could not start" } }
+}
+
+/// What telemetry calls a package: its registry name, or `local package` for
+/// one run from a directory, whose path may name the person's directories (and
+/// Scarf puts properties in a URL's query string).
+pub fn package_name(name: str) -> str {
+    let drive = name.len() > 1 && std.bytes.of_str(name)[1] == ':'
+    if name.starts_with(".") || name.starts_with("~") || name.starts_with("/") || drive { "local package" } else { name.clone() }
+}
+
+/// Reports the codemods that run as steps of `root`.
+pub layer Nested(root: Run): core.NestedRuns needs { Outbox } {
+    fn started(run: core.NestedRun) { root.step(run).started() }
+
+    fn completed(run: core.NestedRun, outcome: core.NestedOutcome, duration_ms: u64) {
+        let step = root.step(run)
+        match outcome {
+            .Succeeded => step.succeeded(.None, duration_ms)
+            .Failed { .. } => Outbox.send(step.completed_event(outcome, .None, duration_ms))
+        }
+    }
+}
+
+fn Run.step(root: Run, run: core.NestedRun) -> Run {
+    Run {
+        codemod_name: run.codemod_name.clone()
+        package_version: run.package_version.clone()
+        execution_id: run.execution_id.clone()
+        cli_version: root.cli_version.clone()
+        arch: root.arch.clone()
+        dry_run: root.dry_run
+        parents: .Some(Parents {
+            root_execution_id: root.execution_id.clone(), root_codemod_name: root.codemod_name.clone(), dependency_path: run.dependency_path.clone()
+        })
+    }
+}
+
+priv fn Run.properties(run: Run) -> Map<str, str> {
+    let all: Map<str, str> = Map.new()
+    all.insert("codemodName", package_name(run.codemod_name))
+    all.insert("packageVersion", run.package_version.clone())
+    all.insert("executionId", run.execution_id.clone())
+    all.insert("cliVersion", run.cli_version.clone())
+    all.insert("os", telemetry.os_name())
+    all.insert("arch", run.arch.clone())
+    all.insert("isNested", "${run.parents.is_some()}")
+    if run.dry_run is .Some(dry_run) { all.insert("dryRun", "${dry_run}") }
+    if run.workflow_name is .Some(name) { all.insert("workflowName", name.clone()) }
+    if run.parents is .Some(parents) {
+        let path = parents.dependency_path.clone()
+        all.insert("rootExecutionId", parents.root_execution_id.clone())
+        all.insert("rootCodemodName", package_name(parents.root_codemod_name))
+        all.insert("dependencyDepth", "${path.len()}")
+        all.insert("dependencyPath", std.text.join([package_name(name) for name in path], " > "))
+        all.insert("parentCodemodName", package_name(if path.len() > 1 { path[path.len() - 2] } else { parents.root_codemod_name }))
+    }
+    all
+}
+
+fn Run.started_event(run: Run) -> telemetry.Event { telemetry.Event { kind: "codemodRunStarted", properties: run.properties() } }
+
+priv fn Run.completed_event(run: Run, outcome: core.NestedOutcome, files: Option<core.FileCounts>, duration_ms: u64) -> telemetry.Event {
+    let properties = run.properties()
+    properties.insert("durationMs", "${duration_ms}")
+    match outcome {
+        .Succeeded => {
+            properties.insert("outcome", "succeeded")
+            if files is .Some(counts) {
+                properties.insert("filesModified", "${counts.modified}")
+                properties.insert("filesUnmodified", "${counts.unmodified}")
+                properties.insert("filesWithErrors", "${counts.with_errors}")
+            }
+        }
+        .Failed { error_message, failed_step_kind, failed_step_position } => {
+            properties.insert("outcome", "failed")
+            properties.insert("errorMessage", error_message.clone())
+            if failed_step_kind is .Some(kind) { properties.insert("failedStepKind", kind.clone()) }
+            if failed_step_position is .Some(position) { properties.insert("failedStepPosition", "${position}") }
+        }
+    }
+    telemetry.Event { kind: "codemodRunCompleted", properties }
+}
+
+/// The event there was before `codemodRunCompleted`, which dashboards still
+/// read.
+priv fn Run.executed_event(run: Run, files: Option<core.FileCounts>, duration_ms: u64) -> telemetry.Event {
+    let properties = run.properties()
+    if files is .Some(counts) { properties.insert("fileCount", "${counts.modified}") }
+    properties.insert("durationMs", "${duration_ms}")
+    telemetry.Event { kind: "codemodExecuted", properties }
+}

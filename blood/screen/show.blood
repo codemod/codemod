@@ -1,0 +1,72 @@
+namespace screen
+
+/// The bytes that turn a terminal showing `old` into one showing `new`, of
+/// the same size. The cursor stays hidden.
+pub fn Frame.changes(new: Frame, old: Frame, colors: bool) -> str {
+    let out = ""
+    let now = Style {}
+    // The cell after the one written last; its cursor needs no moving.
+    let next: Option<u64> = .None
+    for at in changed_cells(old, new) {
+        if next != .Some(at) { out.push("\u{1b}[${at / new.width + 1};${at % new.width + 1}H") }
+        next = if (at + 1) % new.width == 0 { .None } else { .Some(at + 1) }
+        let style = new.cells[at].style
+        push_attributes(mut out, now, style)
+        if style.fg != now.fg || style.bg != now.bg { push_colors(mut out, style, colors) }
+        now = style
+        out.push(new.cells[at].symbol)
+    }
+    out.push(if colors { "\u{1b}[39m\u{1b}[49m\u{1b}[59m\u{1b}[0m\u{1b}[?25l" } else { "\u{1b}[m\u{1b}[m\u{1b}[m\u{1b}[0m\u{1b}[?25l" })
+    out
+}
+
+/// The cells to write, by their place. A wide character covers the cell after
+/// it, which has to be written again when the character goes.
+priv fn changed_cells(old: Frame, new: Frame) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let uncovered: u64 = 0
+    let covered: u64 = 0
+    for i in 0..new.cells.len() {
+        let size = text_width(new.cells[i].symbol)
+        if (new.cells[i] != old.cells[i] || uncovered > 0) && covered == 0 {
+            out.push(i)
+            // Some terminals do not clear the second cell of these.
+            if size > 1 && new.cells[i].symbol.contains("\u{fe0f}") {
+                for j in i + 1..i + size { if j < new.cells.len() && new.cells[j] != old.cells[j] { out.push(j) } }
+            }
+        }
+        covered = less(size, 1)
+        uncovered = less(std.num.max(std.num.max(size, text_width(old.cells[i].symbol)), uncovered), 1)
+    }
+    out
+}
+
+priv fn push_attributes(mut out: str, from: Style, to: Style) {
+    if from.reversed && !to.reversed { out.push("\u{1b}[27m") }
+    if from.bold && !to.bold { out.push("\u{1b}[22m") }
+    if to.reversed && !from.reversed { out.push("\u{1b}[7m") }
+    if to.bold && !from.bold { out.push("\u{1b}[1m") }
+}
+
+/// Without colors this resets the attributes too, as crossterm has it.
+priv fn push_colors(mut out: str, style: Style, colors: bool) {
+    if !colors {
+        out.push("\u{1b}[;m")
+        return
+    }
+    out.push("\u{1b}[${code("38", "39", style.fg)};${code("48", "49", style.bg)}m")
+}
+
+priv fn code(set: str, unset: str, color: Color) -> str {
+    let number: u64 = match color {
+        .Unset => return unset.clone()
+        .Black => 0
+        .Red => 1
+        .Green => 2
+        .Yellow => 3
+        .Blue => 4
+        .Cyan => 6
+        .Gray => 8
+    }
+    "${set};5;${number}"
+}

@@ -1,0 +1,185 @@
+/// Runs a `forEachFile` callback kept in its own file (the file's default
+/// export, `(file) => ...`) on one file, outside a workflow: what
+/// `codemod jssg test --callback` tests. The callback runs as a step runs it,
+/// and what it did to its file is returned, not written.
+namespace workflow
+
+pub struct CallbackFile {
+    pub callback: str
+    /// The directory that the file's path is relative to (a run's target).
+    pub target: str
+    /// The file, which need not be on disk: its path from `target`, with `/`.
+    pub path: str
+    pub text: str
+    /// `file.language`, and the language that `parse(file)` uses.
+    pub language: Option<str> = .None
+    /// Whether lookups see the whole target, not only this file.
+    pub sees_target: bool = true
+}
+
+/// What the callback did to its file.
+@derive(Eq)
+pub struct CallbackFileRun {
+    /// The text the file was last written with.
+    pub written: Option<str> = .None
+    /// Where the file was renamed to, from the target.
+    pub renamed: Option<str> = .None
+    pub deleted: bool = false
+    /// What the callback returned; none when it returned nothing.
+    pub output: Option<std.json.Value> = .None
+}
+
+/// The callback could not be loaded, threw, or failed the file.
+pub struct CallbackFailed { pub message: str }
+
+/// Run the default export of a callback's file on one file. `tell` gets
+/// what it says: the lines it logs, and notices. Stops when the task it runs in is canceled.
+pub fn run_callback_file(request: CallbackFile, tell: sandbox.Event -> ()) -> CallbackFileRun
+    needs { workflow_build.Builder, step_code.Library, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { CallbackFailed } {
+    let callback = std.sys.Fs.resolve(request.callback) catch { why => fail CallbackFailed { message: "cannot read ${request.callback}: ${wire.io_text(why.kind)}" } }
+    let dir = workflow_dir(callback)
+    let above = ancestors(dir)
+    let texts: Map<str, Option<str>> = Map.new()
+    texts.insert(request.path.clone(), .Some(request.text.clone()))
+    let work = step_code.Step {
+        work: .Files(step_code.EachFile {
+            files: [each_file.File { path: request.path.clone(), file: target.under(request.target, request.path) }]
+            language: request.language.clone()
+        })
+        code: callback_code(callback)?
+        workflow: callback.clone()
+        dir
+        // Outside a workflow, a callback may import data from anywhere.
+        package: above[above.len() - 1].clone()
+        target: request.target.clone()
+        earlier: .Some(texts)
+        file_scope: !request.sees_target
+    }
+    let (outcome, done) = heard(work, tell)?
+    if outcome is .Failed(why) { fail CallbackFailed { message: why.clone() } }
+    let .Ran { outcome: ran, .. } = outcome else { fail CallbackFailed { message: "the callback gave no outcome" } }
+    let out = CallbackFileRun { output: ran.output.clone() }
+    out.transformed(request, done.changes)?
+    for given in ran.effects {
+        match given {
+            .Write { text } => out.written = .Some(text.clone())
+            .Rename { to } => {
+                out.renamed = target.normalize(to)
+                if out.renamed is .None { fail CallbackFailed { message: "cannot rename to '${to}': the path must be relative and stay inside the target" } }
+            }
+            .Delete => out.deleted = true
+        }
+    }
+    let committed = own_commits(request, ran.committed)?
+    if committed is .Some(_) {
+        if out.written.is_some() {
+            fail CallbackFailed { message: "the callback both wrote ${request.path} with file.write and committed edits to it; a workflow fails that callback" }
+        }
+        out.written = committed
+    }
+    out
+}
+
+/// What the build makes of a callback that does nothing, up to the runtime
+/// that it puts after every callback.
+priv const NOTHING: str = "const __make = ({}) => (() => {});\n"
+
+/// The module that the build makes of an imported callback, with a clear error
+/// when the file's default export is not a function.
+priv fn callback_code(callback: str) -> step_code.Code needs { workflow_build.Builder } fails { CallbackFailed } {
+    let name = std.path.file_name(callback) catch { _ => fail CallbackFailed { message: "${callback} is not a file" } }
+    let built = workflow_build.Builder.build("callback.ts", r#"import { forEachFile, step } from "codemod/workflow";
+export default async function main() { await step(forEachFile("**", () => {})); }
+"#) catch { why => fail CallbackFailed { message: why.text() } }
+    let module = built.callbacks.values()[0].clone()
+    if !module.contains(NOTHING) { fail CallbackFailed { message: "the build made something else of an empty callback" } }
+    let imports = r#"import __imported from @FILE@;
+const __make = () => {
+  if (typeof __imported !== "function") throw new TypeError(@WHY@ + typeof __imported);
+  return __imported;
+};
+"#
+        .replace("@FILE@", wire.compact(wire.text_value("./${name}")))
+        .replace("@WHY@", wire.compact(wire.text_value("${name} must default-export a forEachFile callback, (file) => ...; its default export is a ")))
+    // The module is named after the callback's file, so it is never the same
+    // module as that.
+    step_code.Code { id: "codemod_callback_${name}", source: module.replace(NOTHING, imports), captures: no_results() }
+}
+
+/// Run the callback: what became of the file, and what else it did.
+priv fn heard(work: step_code.Step, tell: sandbox.Event -> ()) -> (each_file.Done, step_code.Done)
+    needs { step_code.Library, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { CallbackFailed } {
+    let told: Shared<Mutex<Told>> = Shared.new_mutex(Told {})
+    defer Shared.release_mutex(move told)
+    let done = provide { OnItsOwn(told), Unstopped } { try step_code.run(work) }
+    let all = told.with_mutex({ mut all => std.mem.replace(mut all, Told {}) })
+    for event in all.events { tell(event) }
+    match done {
+        .Ok(done) => (all.outcome, done)
+        .Err(bad) => fail CallbackFailed { message: bad.why }
+    }
+}
+
+/// What a callback on its own said and did.
+priv struct Told { events: Vec<sandbox.Event> = [], outcome: each_file.Done = .Skipped }
+
+priv layer Unstopped: sandbox.Wanted { fn is_canceled() -> bool { std.tasks.scope_cancelled() } }
+
+priv layer OnItsOwn(told: Shared<Mutex<Told>>): step_code.Host, each_file.Report {
+    fn answer(name: str, args: Vec<std.json.Value>) -> Result<str, str> {
+        if name == "semver" { answer_semver(args) } else { .Err("a callback on its own has no '${name}'") }
+    }
+    fn log(line: str) { told.with_mutex({ mut all => all.events.push(.Progress { message: line.clone(), meta: .Some("console") }) }) }
+    fn experimental(api: str) { told.with_mutex({ mut all => all.events.push(.Experimental(api.clone())) }) }
+    fn deprecated(api: str) { told.with_mutex({ mut all => all.events.push(.Deprecated(api.clone())) }) }
+    fn file(_index: u64, done: each_file.Done) { told.with_mutex({ mut all => all.outcome = done.clone() }) }
+}
+
+/// What a 1.x transform, run with `jssgFile` from codemod/compat, did. The
+/// files that `files.create()` made are not kept.
+priv fn CallbackFileRun.transformed(mut out: CallbackFileRun, request: CallbackFile, changes: Vec<target.UnwrittenFile>) needs { std.sys.Fs } fails { CallbackFailed } {
+    let planned = target.plan_unwritten(request.target, changes.view_of()) catch { why => fail CallbackFailed { message: why.message.clone() } }
+    for plan in planned {
+        if plan.change is .Create { .. } { continue }
+        if plan.path != request.path {
+            fail CallbackFailed { message: "a 1.x transform changed other files with jssgTransform, which a callback test does not keep: test the transform itself with codemod jssg test" }
+        }
+        match plan.change {
+            .Edit { text } => out.written = .Some(text.clone())
+            .Move { to, text } => {
+                out.renamed = .Some(to.clone())
+                if text != plan.original { out.written = .Some(text.clone()) }
+            }
+            _ => out.deleted = true
+        }
+    }
+}
+
+/// The file's text with what `commitChanges()` kept for it: none when nothing
+/// was committed. A commit that touches another file is an error.
+priv fn own_commits(request: CallbackFile, committed: Vec<target.Committed>) -> Option<str> fails { CallbackFailed } {
+    let edits: Vec<target.TextEdit> = []
+    for change in committed {
+        if change is .Edits { path, edits: more, .. } && path == request.path { edits.append_cloned(more) } else {
+            fail CallbackFailed { message: "the callback committed a change to ${change.path()} that a callback test does not keep: only edits to the file under test are kept; test the whole workflow with codemod workflow test" }
+        }
+    }
+    if edits.is_empty() { return .None }
+    // Separate commitChanges() calls each checked their own edits; together
+    // they must still not overlap, as the workflow's merge requires.
+    edits.sort_by { a, b => a.start.cmp(b.start).then(a.end.cmp(b.end)) }
+    let out = ""
+    let done = 0u64
+    for i in 0..edits.len() {
+        let edit = edits[i]
+        if edit.start < done {
+            let before = edits[i - 1]
+            fail CallbackFailed { message: "${request.path}: two commitChanges() calls edit overlapping text, at ${before.start}..${before.end} and ${edit.start}..${edit.end}" }
+        }
+        out.push(request.text[done..edit.start])
+        out.push(edit.text)
+        done = edit.end
+    }
+    out.push(request.text[done..])
+    .Some(out)
+}

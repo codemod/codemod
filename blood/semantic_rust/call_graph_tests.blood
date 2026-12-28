@@ -1,0 +1,596 @@
+/// Which functions a function calls, and who calls it: paths, methods and trait
+/// dispatch all land on the function that runs.
+namespace semantic_rust
+
+test "fallible calls keep their targets with manifest only loading" {
+    provide { Live } {
+        in_shop("", [
+            ("rust-toolchain.toml", """
+                [toolchain]
+                channel = "codemod-fixture-missing-toolchain"
+                """),
+            ("Cargo.toml", """
+                cargo-features = ["unknown-codemod-feature"]
+                [package]
+                name = "fallible-test"
+                version = "0.1.0"
+                edition = "2021"
+                """),
+            ("src/lib.rs", """
+                mod client;
+                mod helper;
+                """),
+            ("src/client.rs", """
+                use crate::helper::{self, Builder};
+
+                pub fn direct() -> Result<(), ()> { helper::check()?; Ok(()) }
+                pub async fn awaited(b: Builder) -> Result<(), ()> { b.connect().await?; Ok(()) }
+                pub fn built() -> Result<(), ()> { Builder::new()?.build(); Ok(()) }
+                pub async fn chained(b: Builder) -> Result<(), ()> { (b.connect().await?).build(); Ok(()) }
+                pub fn optional() -> Option<()> { helper::maybe()?.build(); Some(()) }
+                pub fn unknown(b: unknown::Result<Builder, ()>) -> Result<(), ()> { b?.build(); Ok(()) }
+                """),
+            ("src/helper.rs", """
+                pub struct Builder;
+                type Fallible<T> = Result<T, ()>;
+                pub fn check() -> Fallible<()> { Ok(()) }
+                pub fn maybe() -> Option<Builder> { Some(Builder) }
+                impl Builder {
+                    pub fn new() -> Fallible<Self> { Ok(Self) }
+                    pub async fn connect(self) -> Fallible<Self> { Ok(self) }
+                    pub fn build(self) {}
+                }
+                """),
+        ], { shop =>
+            let client = "src/client.rs"
+            let helper = "src/helper.rs"
+            assert shop.callees(client, "helper::check()?")? == ["src/helper.rs:pub fn check() -> Fallible<()> (direct)"]
+            assert shop.callees(client, "b.connect().await?")? == ["src/helper.rs:pub async fn connect(self) -> Fallible<Self> (method)"]
+            for call in [
+                "Builder::new()?.build()",
+                "(b.connect().await?).build()",
+                "helper::maybe()?.build()",
+            ] {
+                assert shop.callees(client, call)? == ["src/helper.rs:pub fn build(self) (method)"]
+            }
+            assert shop.callers(helper, "build(self)")? == ["src/client.rs:pub async fn chained(b: Builder) -> Result<(), ()> (method)", "src/client.rs:pub fn built() -> Result<(), ()> (method)", "src/client.rs:pub fn optional() -> Option<()> (method)"]
+        })?
+    }
+}
+
+test "conditional call candidates include inactive modules and impls" {
+    provide { Live } {
+        for prefix in ["", "cargo-features = [\"unknown-codemod-feature\"]\n"] { in_shop("", [
+            ("Cargo.toml", """
+                $prefix[package]
+                name = "cfg-test"
+                version = "0.1.0"
+                edition = "2021"
+                [features]
+                backend = []
+                caller = []
+                """),
+            ("src/lib.rs", """
+                pub trait Environment { type Key: Signer; }
+                pub trait Signer { fn sign(&self); }
+                pub trait Unrelated { type Key: Signer; }
+                type Projected<E> = <E as Environment>::Key;
+                #[cfg(feature = "backend")]
+                mod backend;
+                #[cfg(feature = "caller")]
+                mod caller;
+                pub struct Common;
+                impl Signer for Common { fn sign(&self) {} }
+                pub struct Unbound;
+                impl Signer for Unbound { fn sign(&self) {} }
+                #[cfg(feature = "backend")]
+                impl Unrelated for Common { type Key = Unbound; }
+                pub fn common<E: Environment>(key: &Projected<E>) { key.sign() }
+                """),
+            ("src/backend.rs", """
+                pub struct Backend;
+                impl crate::Signer for Backend { fn sign(&self) {} }
+                #[cfg(feature = "backend")]
+                impl crate::Environment for Backend { type Key = Backend; }
+                """),
+            ("src/caller.rs", """
+                use crate::{Environment, Projected, Signer};
+                pub fn gated<E: Environment>(key: &Projected<E>) { key.sign() }
+                """),
+        ], { shop =>
+            let expected = ["src/backend.rs:fn sign(&self) (type)"]
+            assert shop.callees("src/lib.rs", "key.sign()")? == expected
+            assert shop.callees("src/caller.rs", "key.sign()")? == expected
+            assert shop.callers("src/backend.rs", "sign")? == ["src/caller.rs:pub fn gated<E: Environment>(key: &Projected<E>) (type)", "src/lib.rs:pub fn common<E: Environment>(key: &Projected<E>) (type)"]
+        })? }
+    }
+}
+
+test "conditional aliases keep both backends at shared call sites" {
+    provide { Live } {
+        in_shop("", [
+            ("Cargo.toml", """
+                [package]
+                name = "cfg-test"
+                version = "0.1.0"
+                edition = "2021"
+                [features]
+                backend = []
+                """),
+            ("src/lib.rs", """
+                mod a;
+                mod b;
+                #[cfg(feature = "backend")]
+                type Key = a::Key;
+                #[cfg(not(feature = "backend"))]
+                type Key = b::Key;
+                pub fn call() { Key::new().run(); }
+                """),
+            ("src/a.rs", "pub struct Key; impl Key { pub fn new() -> Self { Self } pub fn run(&self) {} }"),
+            ("src/b.rs", "pub struct Key; impl Key { pub fn new() -> Self { Self } pub fn run(&self) {} }"),
+        ], { shop =>
+            assert shop.callees("src/lib.rs", "Key::new()")? == ["src/a.rs:pub fn new() -> Self (direct)", "src/b.rs:pub fn new() -> Self (direct)"]
+            assert shop.callees("src/lib.rs", "Key::new().run()")? == ["src/a.rs:pub fn run(&self) (method)", "src/b.rs:pub fn run(&self) (method)"]
+        })?
+    }
+}
+
+test "projected alias dispatch uses only associated type bindings" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                mod api;
+                mod first;
+                mod second;
+                mod unrelated;
+                use api::{Environment, Family, Provider, Signer};
+
+                type Projected<E> = <<<E as Environment>::Provider as Provider>::Family as Family>::Key;
+                type Key<E> = Projected<E>;
+                type Spare<E> = <<<E as Environment>::Provider as Provider>::Family as Family>::Spare;
+                type Plain = unrelated::Plain;
+
+                pub fn make<E: Environment>() -> Key<E> { Key::<E>::new() }
+                pub fn typed<E: Environment>(key: &Key<E>) -> u32 { key.sign() }
+                pub fn inferred<E: Environment>() -> u32 {
+                    let key = Key::<E>::new();
+                    key.sign()
+                }
+                pub fn plain(key: &Plain) -> u32 { key.sign() }
+                pub fn spare<E: Environment>(other: &Spare<E>) -> u32 { other.sign() }
+                pub fn specific(key: &Key<first::Environment>) -> u32 { key.sign() }
+                pub fn inherent() -> Plain { Plain::new() }
+                """),
+            ("src/api.rs", """
+                pub trait Environment { type Provider: Provider; }
+                pub trait Provider { type Family: Family; }
+                pub trait Family { type Key: Signer; type Spare: Signer; }
+                pub trait Signer: Sized {
+                    fn new() -> Self;
+                    fn sign(&self) -> u32;
+                }
+                """),
+            ("src/first.rs", """
+                pub struct Key;
+                impl crate::api::Signer for Key {
+                    fn new() -> Self { Self }
+                    fn sign(&self) -> u32 { 1 }
+                }
+                pub struct Family;
+                impl crate::api::Family for Family {
+                    type Key = Key;
+                    type Spare = crate::unrelated::Unbound;
+                }
+                pub struct Provider;
+                impl crate::api::Provider for Provider { type Family = Family; }
+                pub struct Environment;
+                impl crate::api::Environment for Environment { type Provider = Provider; }
+                """),
+            ("src/second.rs", """
+                pub struct Key;
+                impl crate::api::Signer for Key {
+                    fn new() -> Self { Self }
+                    fn sign(&self) -> u32 { 2 }
+                }
+                pub struct Family;
+                type LocalAlias = Key;
+                impl crate::api::Family for Family {
+                    type Key = LocalAlias;
+                    type Spare = crate::unrelated::Unbound;
+                }
+                """),
+            ("src/unrelated.rs", """
+                pub struct Unbound;
+                impl crate::api::Signer for Unbound {
+                    fn new() -> Self { Self }
+                    fn sign(&self) -> u32 { 3 }
+                }
+                pub struct Plain;
+                impl Plain {
+                    pub fn new() -> Self { Self }
+                    pub fn sign(&self) -> u32 { 4 }
+                }
+                """),
+        ], { shop =>
+            let file = "src/lib.rs"
+            assert shop.callees(file, "Key::<E>::new()")? == ["src/first.rs:fn new() -> Self (type)", "src/second.rs:fn new() -> Self (type)"]
+            for call in ["key.sign()", "key.sign()#2"] {
+                assert shop.callees(file, call)? == ["src/first.rs:fn sign(&self) -> u32 (type)", "src/second.rs:fn sign(&self) -> u32 (type)"]
+                assert shop.definition(file, call)? == .Some("src/api.rs:sign")
+            }
+            assert shop.definition(file, "Key::<E>::new()")? == .Some("src/api.rs:new")
+            assert shop.callees(file, "key.sign()#3")? == ["src/unrelated.rs:pub fn sign(&self) -> u32 (method)"]
+            assert shop.callees(file, "other.sign()")? == ["src/unrelated.rs:fn sign(&self) -> u32 (type)"]
+            assert shop.callees(file, "key.sign()#4")? == ["src/first.rs:fn sign(&self) -> u32 (method)"]
+            assert shop.callees(file, "Plain::new()")? == ["src/unrelated.rs:pub fn new() -> Self (direct)"]
+            assert has_like(shop.references("src/api.rs", "sign")?, "src/lib.rs:sign")
+        })?
+    }
+}
+
+test "a checkout under node modules keeps its rust callers" {
+    provide { Live } {
+        in_shop("node_modules/checkout", [
+            ("node_modules/checkout/src/lib.rs", """
+                mod client;
+                mod helper;
+                """),
+            ("node_modules/checkout/src/client.rs", "pub async fn connect() { crate::helper::configure().await; }"),
+            ("node_modules/checkout/src/helper.rs", "pub async fn configure() {}"),
+        ], { shop =>
+            assert shop.callers("src/helper.rs", "configure")? == ["src/client.rs:pub async fn connect() (direct)"]
+        })?
+    }
+}
+
+test "local crate edges survive incomplete cargo metadata" {
+    provide { Live } {
+        for prefix in ["", "cargo-features = [\"unknown-codemod-feature\"]\n"] { in_shop("", [
+            ("Cargo.toml", """
+                $prefix[workspace]
+                members = ["crates/*"]
+                resolver = "2"
+                [workspace.package]
+                edition = "2024"
+                [workspace.dependencies]
+                shared = { path = "crates/helper", package = "local-helper" }
+                """),
+            ("crates/client/Cargo.toml", """
+                [package]
+                name = "client"
+                version = "0.1.0"
+                edition.workspace = true
+                [dependencies]
+                shared.workspace = true
+                codemod-offline-fixture-unavailable = "1"
+                """),
+            ("crates/client/src/lib.rs", """
+                mod connection;
+                pub use connection::connect;
+                """),
+            ("crates/client/src/connection.rs", """
+                use shared::{Mode, configure};
+                pub async fn connect() { let _ = Box::new(configure(Mode).await); }
+                """),
+            ("crates/helper/Cargo.toml", """
+                [package]
+                name = "local-helper"
+                version = "0.1.0"
+                edition.workspace = true
+                [lib]
+                name = "direct_helper"
+                """),
+            ("crates/helper/src/lib.rs", """
+                mod tls;
+                pub use crate::tls::{Mode, configure};
+                """),
+            ("crates/helper/src/tls/mod.rs", """
+                mod config;
+                pub use self::config::configure;
+                pub struct Mode;
+                """),
+            ("crates/helper/src/tls/config.rs", "pub async fn configure(_: super::Mode) {}"),
+            ("crates/direct/Cargo.toml", """
+                [package]
+                name = "direct"
+                version = "0.1.0"
+                edition = "2024"
+                [dependencies]
+                local-helper = { path = "../helper" }
+                """),
+            ("crates/direct/src/lib.rs", "pub async fn direct() { direct_helper::configure(direct_helper::Mode).await; }"),
+            ("crates/unrelated/Cargo.toml", """
+                [package]
+                name = "unrelated"
+                version = "0.1.0"
+                edition = "2024"
+                [dependencies]
+                shared = "1"
+                """),
+            ("crates/unrelated/src/lib.rs", """
+                pub async fn configure() {}
+                pub async fn local() { configure().await; }
+                pub async fn external() { shared::configure().await; }
+                """),
+        ], { shop =>
+            let helper = "crates/helper/src/tls/config.rs"
+            let client = "crates/client/src/connection.rs"
+            let unrelated = "crates/unrelated/src/lib.rs"
+            assert shop.definition(client, "configure#2")? == .Some("${helper}:configure")
+            assert has_like(shop.references(helper, "configure")?, "${client}:configure")
+            assert shop.callers(helper, "configure")? == ["${client}:pub async fn connect() (direct)", "crates/direct/src/lib.rs:pub async fn direct() (direct)"]
+            assert shop.callers(unrelated, "configure")? == ["${unrelated}:pub async fn local() (direct)"]
+            assert shop.definition(unrelated, "configure#3")? is .None
+        })? }
+    }
+}
+
+test "an external trait call keeps its declaration without a callee edge" {
+    provide { Live } {
+        in_shop("app", [
+            ("app/Cargo.toml", """
+                [package]
+                name = "shop"
+                version = "0.1.0"
+                edition = "2021"
+                [dependencies]
+                signature = { path = "../signature" }
+                """),
+            ("signature/Cargo.toml", """
+                [package]
+                name = "signature"
+                version = "0.1.0"
+                edition = "2021"
+                """),
+            ("signature/src/lib.rs", """
+                pub trait Signer { fn sign(&self, msg: u32) -> u32; }
+                pub struct Key;
+                impl Signer for Key { fn sign(&self, msg: u32) -> u32 { msg } }
+                """),
+            ("app/src/lib.rs", """
+                use signature::{Key, Signer};
+                pub fn generic(key: &impl Signer) -> u32 { key.sign(42) }
+                pub fn concrete(key: &Key) -> u32 { key.sign(43) }
+                """),
+        ], { shop =>
+            for (name, call, declaration) in [("generic", "key.sign(42)", "fn sign(&self, msg: u32) -> u32;"), ("concrete", "key.sign(43)", "fn sign(&self, msg: u32) -> u32 { msg }")] {
+                let entries = shop.graph("src/lib.rs", name, .Callees)?.files[0].entries
+                assert entries.len() == 1 && !entries[0].resolved
+                let declared = there(entries[0].declaration.clone())?
+                assert declared.file_path == layout.join(layout.directory_of(shop.root) ?? "", "signature/src/lib.rs")
+                assert declared.range == shop.range("../signature/src/lib.rs", declaration)?
+                assert shop.definition("src/lib.rs", call)? == .Some("${declared.file_path}:sign")
+            }
+        })?
+    }
+}
+
+test "a call through use lands in the other file" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                mod tax;
+                use tax::vat;
+                pub fn total(net: u32) -> u32 { net + vat(net) }
+                """),
+            ("src/tax.rs", "pub fn vat(net: u32) -> u32 { net / 5 }\n"),
+        ], { shop =>
+            assert shop.callees("src/lib.rs", "total")? == ["src/tax.rs:pub fn vat(net: u32) -> u32 (direct)"]
+        })?
+    }
+}
+
+test "a method call lands on the impl method" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                pub struct Cart { items: Vec<u32> }
+                impl Cart {
+                    pub fn sum(&self) -> u32 { self.items.iter().sum() }
+                }
+                pub fn checkout(cart: &Cart) -> u32 { cart.sum() }
+                """),
+        ], { shop =>
+            assert shop.callees("src/lib.rs", "checkout")? == ["src/lib.rs:pub fn sum(&self) -> u32 (method)"]
+        })?
+    }
+}
+
+test "a trait method on dyn reaches every impl in the workspace" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                mod card;
+                mod cash;
+                pub trait Pay { fn pay(&self) -> u32; }
+                pub fn settle(method: &dyn Pay) -> u32 { method.pay() }
+                """),
+            ("src/card.rs", """
+                pub struct Card;
+                impl crate::Pay for Card { fn pay(&self) -> u32 { 1 } }
+                """),
+            ("src/cash.rs", """
+                pub struct Cash;
+                impl crate::Pay for Cash { fn pay(&self) -> u32 { 2 } }
+                """),
+        ], { shop =>
+            assert shop.callees("src/lib.rs", "settle")? == ["src/card.rs:fn pay(&self) -> u32 (type)", "src/cash.rs:fn pay(&self) -> u32 (type)"]
+        })?
+    }
+}
+
+test "a call into std is unresolved" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", "pub fn size(name: &str) -> usize { name.len() }\n"),
+        ], { shop =>
+            assert shop.callees("src/lib.rs", "size")? == ["src/lib.rs:name.len() (unresolved)"]
+        })?
+    }
+}
+
+test "callers come from every file of the crate" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                mod tax;
+                mod order;
+                """),
+            ("src/tax.rs", "pub fn vat(net: u32) -> u32 { net / 5 }\n"),
+            ("src/order.rs", """
+                use crate::tax;
+                pub fn total(net: u32) -> u32 { net + tax::vat(net) }
+                """),
+        ], { shop =>
+            assert shop.callers("src/tax.rs", "vat")? == ["src/order.rs:pub fn total(net: u32) -> u32 (direct)"]
+        })?
+    }
+}
+
+test "a function passed as a value is called through it" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                fn double(x: u32) -> u32 { x * 2 }
+                pub fn run() -> u32 { let f = double; f(21) }
+                """),
+        ], { shop =>
+            assert has_like(shop.callees("src/lib.rs", "run")?, "fn double(x: u32) -> u32")
+        })?
+    }
+}
+
+test "a constructor is not a call" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                pub struct Id(u32);
+                pub fn make() -> Option<Id> { Some(Id(1)) }
+                """),
+        ], { shop =>
+            assert shop.callees("src/lib.rs", "make")?.is_empty()
+        })?
+    }
+}
+
+test "a generic trait call reaches the impl and the impl lists the call" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                mod soft;
+                pub trait Signer { fn sign(&self, msg: &[u8]) -> u32; }
+                pub fn seal<T: Signer>(k: &T, msg: &[u8]) -> u32 { k.sign(msg) }
+                """),
+            ("src/soft.rs", """
+                pub struct Soft;
+                impl crate::Signer for Soft { fn sign(&self, msg: &[u8]) -> u32 { msg.len() as u32 } }
+                """),
+        ], { shop =>
+            assert shop.callees("src/lib.rs", "seal")? == ["src/soft.rs:fn sign(&self, msg: &[u8]) -> u32 (type)"]
+            assert shop.callers("src/soft.rs", "fn sign")? == ["src/lib.rs:pub fn seal<T: Signer>(k: &T, msg: &[u8]) -> u32 (type)"]
+            // The method name is the trait item, not the impl.
+            assert shop.definition("src/lib.rs", "sign(msg)")? == .Some("src/lib.rs:sign")
+        })?
+    }
+}
+
+test "a generic trait function call reaches the impl" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                mod soft;
+                pub trait Signer { fn random(rng: &mut u8) -> Self; }
+                pub fn make<T: Signer>(rng: &mut u8) -> T { T::random(rng) }
+                """),
+            ("src/soft.rs", """
+                pub struct Soft;
+                impl crate::Signer for Soft { fn random(_rng: &mut u8) -> Self { Soft } }
+                """),
+        ], { shop =>
+            assert shop.callees("src/lib.rs", "make")? == ["src/soft.rs:fn random(_rng: &mut u8) -> Self (type)"]
+            assert shop.callers("src/soft.rs", "fn random")? == ["src/lib.rs:pub fn make<T: Signer>(rng: &mut u8) -> T (type)"]
+            assert shop.definition("src/lib.rs", "T::random(rng)")? == .Some("src/lib.rs:random")
+        })?
+    }
+}
+
+test "a concrete qualified trait call does not reach other impls" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                mod one; mod two;
+                pub trait Signer { fn sign(&self, msg: u32) -> u32; }
+                pub fn seal(key: &one::Key) -> u32 { <one::Key as Signer>::sign(key, 0) }
+                """),
+            ("src/one.rs", "pub struct Key; impl crate::Signer for Key { fn sign(&self, msg: u32) -> u32 { msg } }"),
+            ("src/two.rs", "pub struct Key; impl crate::Signer for Key { fn sign(&self, msg: u32) -> u32 { msg } }"),
+        ], { shop =>
+            assert shop.callees("src/lib.rs", "seal")? == ["src/one.rs:fn sign(&self, msg: u32) -> u32 (method)"]
+            assert shop.definition("src/lib.rs", "<one::Key as Signer>::sign(key, 0)")? == .Some("src/one.rs:sign")
+        })?
+    }
+}
+
+test "a call on an associated type reaches the impl named by that alias" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                mod soft;
+                pub trait Signer { fn sign(&self, msg: &[u8]) -> u32; fn random(rng: &mut u8) -> Self; }
+                pub trait Env { type Sk: Signer; }
+                pub type Sk<E> = <E as Env>::Sk;
+                pub fn seal<E: Env>(k: &Sk<E>, msg: &[u8]) -> u32 { k.sign(msg) }
+                pub fn make<E: Env>(rng: &mut u8) -> Sk<E> { Sk::<E>::random(rng) }
+                """),
+            ("src/soft.rs", """
+                pub struct Soft;
+                impl crate::Signer for Soft {
+                fn sign(&self, msg: &[u8]) -> u32 { msg.len() as u32 }
+                fn random(_rng: &mut u8) -> Self { Soft }
+                }
+                pub struct Hw;
+                impl crate::Env for Hw { type Sk = Soft; }
+                """),
+        ], { shop =>
+            assert shop.callees("src/lib.rs", "seal")? == ["src/soft.rs:fn sign(&self, msg: &[u8]) -> u32 (type)"]
+            assert shop.callees("src/lib.rs", "make")? == ["src/soft.rs:fn random(_rng: &mut u8) -> Self (type)"]
+        })?
+    }
+}
+
+test "a trait impl in another crate of the workspace is a callee" {
+    provide { Live } {
+        in_shop("", [
+            ("Cargo.toml", """
+                [workspace]
+                members = ["caller", "impls"]
+                resolver = "2"
+                """),
+            ("caller/Cargo.toml", """
+                [package]
+                name = "caller"
+                version = "0.1.0"
+                edition = "2021"
+                """),
+            ("caller/src/lib.rs", """
+                pub trait Signer { fn sign(&self, msg: &[u8]) -> u32; }
+                pub fn seal<T: Signer>(k: &T, msg: &[u8]) -> u32 { k.sign(msg) }
+                """),
+            ("impls/Cargo.toml", """
+                [package]
+                name = "impls"
+                version = "0.1.0"
+                edition = "2021"
+
+                [dependencies]
+                caller = { path = "../caller" }
+                """),
+            ("impls/src/lib.rs", """
+                pub struct Hw;
+                impl caller::Signer for Hw { fn sign(&self, msg: &[u8]) -> u32 { msg.len() as u32 } }
+                """),
+        ], { shop =>
+            assert shop.callees("caller/src/lib.rs", "seal")? == ["impls/src/lib.rs:fn sign(&self, msg: &[u8]) -> u32 (type)"]
+        })?
+    }
+}

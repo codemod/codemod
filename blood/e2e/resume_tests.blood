@@ -1,0 +1,383 @@
+/// Runs that stop and go on: at a failure, an event, a question, or because
+/// they were killed.
+namespace e2e
+
+test "a failed run is listed, and goes on after the fix" {
+    provide { Machine } {
+        let failing = r#"
+import { step, forEachFile } from "codemod/workflow";
+import replace from "./scripts/replace.ts";
+export default async function main() {
+  await step("Replace var", forEachFile("src/**/*.ts", replace));
+  await step("Check", () => { throw new Error("not ready"); });
+}
+"#
+        let p = place_with(failing)?
+        defer p.close()
+        let ran = p.run([])?
+        ran.expect_exit(1)
+        ran.expect_says("not ready")
+
+        let id = p.latest_run()?
+        let status = p.codemod(["workflow", "status", "--id", id.clone()])?
+        status.expect_says("failed")
+        status.expect_says("Replace var")
+
+        p.put("package/workflow.ts", failing.replace("throw new Error(\"not ready\");", "return 1;"))?
+        let resumed = p.resume(id, [])?
+        resumed.expect_exit(0)
+        resumed.expect_says("done earlier")
+        assert p.read("target/src/a.ts") == "let a = 1;\n"
+    }
+}
+
+test "an event sent to a run reaches the step that waits for it" {
+    provide { Machine } {
+        let p = place_with(r#"
+import { step, waitForEvent } from "codemod/workflow";
+export default async function main() {
+  const ci = await waitForEvent("ci-finished", { timeout: "300ms" });
+  await step("Report", () => { console.log(`passed: ${ci.passed}`); });
+}
+"#)?
+        defer p.close()
+        let ran = p.run([])?
+        ran.expect_failure()
+        ran.expect_says("no 'ci-finished' event came within 300ms")
+
+        let id = p.latest_run()?
+        let refused = p.codemod(["workflow", "send", "ci finished", "--id", id.clone()])?
+        refused.expect_failure()
+        refused.expect_says("cannot name an event")
+        p.codemod(["workflow", "send", "ci-finished", "--id", id.clone(), "--data", r#"{"passed":true}"#])?.expect_exit(0)
+
+        let resumed = p.resume(id, [])?
+        resumed.expect_exit(0)
+        resumed.expect_says("passed: true")
+    }
+}
+
+test "an approval is waited for until the run is resumed with --approve" {
+    provide { Machine } {
+        let p = place_with(r#"
+import { step, approval, forEachFile } from "codemod/workflow";
+import replace from "./scripts/replace.ts";
+export default async function main() {
+  await step(approval("Apply the change?"));
+  await step(forEachFile("src/**/*.ts", replace));
+}
+"#)?
+        defer p.close()
+        let ran = p.run([])?
+        ran.expect_exit(3)
+        ran.expect_says("Waiting for approval")
+        assert p.read("target/src/a.ts") == "var a = 1;\n"
+
+        let id = p.latest_run()?
+        p.resume(id, ["--approve"])?.expect_exit(0)
+        assert p.read("target/src/a.ts") == "let a = 1;\n"
+        p.codemod(["workflow", "cancel", "--id", id.clone()])?.expect_says("already succeeded")
+    }
+}
+
+test "files.create is shown in a dry run, and not repeated on resume" {
+    provide { Machine } {
+        let p = place_with(r#"
+import { files } from "codemod/files";
+import { approval, forEachFile, step } from "codemod/workflow";
+export default async function main({ dryRun }) {
+  await step("Edit", forEachFile("src/a.ts", (file) => file.write("edited\n")));
+  await step("Create", () => files.create("generated/inventory.txt", files.read("src/a.ts")));
+  if (!dryRun) await step(approval("Continue?"));
+  return step("Check", () => ({
+    contents: files.read("generated/inventory.txt"),
+    paths: files.list("generated/**/*.txt"),
+  }));
+}
+"#)?
+        defer p.close()
+        let dry = p.run(["--format", "jsonl", "--dry-run"])?
+        dry.expect_exit(0)
+        dry.expect_says("generated/inventory.txt")
+        dry.expect_says("+edited")
+        assert !p.has("target/generated")
+        assert said(dry.event("run_finished"), "output.contents") == "edited\n"
+
+        p.run([])?.expect_exit(3)
+        assert p.read("target/generated/inventory.txt") == "edited\n"
+        p.resume(p.latest_run()?, ["--approve"])?.expect_exit(0)
+        assert p.read("target/generated/inventory.txt") == "edited\n"
+    }
+}
+
+test "resume says what replaced the flags that 1.x had" {
+    provide { Machine } {
+        let p = place_of([])?
+        defer p.close()
+        let resume: Vec<str> = ["workflow", "resume", "--id", "some-run"]
+        let tasks = p.codemod(with(resume, ["--tasks_ids", "abc"]))?
+        tasks.expect_exit(1)
+        tasks.expect_says("--tasks_ids was removed")
+        tasks.expect_says("--approve <question-id>")
+
+        let dry = p.codemod(with(resume, ["--dry-run"]))?
+        dry.expect_exit(1)
+        dry.expect_says("workflow run --dry-run")
+
+        // The run remembers its workflow and target: these are still taken.
+        let named = p.codemod(with(resume, ["-w", "workflow.yaml", "-t", "."]))?
+        named.expect_exit(1)
+        named.expect_says("not found")
+    }
+}
+
+/// Two files to change, each followed by a question: `approval:1` and
+/// `approval:3`.
+const TWO_APPROVALS: str = r#"
+import { step, approval, forEachFile } from "codemod/workflow";
+import replace from "./scripts/replace.ts";
+export default async function main() {
+  await step("Replace a", forEachFile("src/a.ts", replace));
+  await step(approval("Go on to b?"));
+  await step("Replace b", forEachFile("src/b.ts", replace));
+  await step(approval("Finish?"));
+  return "done";
+}
+"#
+
+fn approvals_place() -> Place needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    place_of([("package/workflow.ts", TWO_APPROVALS), ("target/src/b.ts", "var b = 2;\n")])?
+}
+
+/// Run until the first question, where a run without a terminal ends.
+priv fn Place.run_to_question(p: Place) -> Ran needs { Bench } fails { std.sys.IoError } {
+    let ran = p.run(["--format", "jsonl"])?
+    ran.expect_exit(3)
+    ran
+}
+
+test "a run that waits for an approval exits with 3 and says how to go on" {
+    provide { Machine } {
+        let p = approvals_place()?
+        defer p.close()
+        let shown = p.run([])?
+        shown.expect_exit(3)
+        assert shown.err.contains("codemod workflow resume --id")
+        assert shown.err.contains("--approve approval:1")
+
+        // With JSONL, standard output stays events.
+        let ran = p.run_to_question()?
+        let id = ran.run_id()
+        assert ran.err.contains("codemod workflow resume --id ${id} --approve approval:1")
+        assert said(p.status(id)?, "status") == "awaiting-approval"
+    }
+}
+
+test "resume approves only the question it names" {
+    provide { Machine } {
+        let p = approvals_place()?
+        defer p.close()
+        let id = p.run_to_question()?.run_id()
+        let first = p.status(id)?
+        assert said(first, "status") == "awaiting-approval"
+        assert said(first, "question") == "approval:1"
+
+        let resumed = p.resume(id, ["--approve", "approval:1"])?
+        resumed.expect_exit(3)
+        resumed.expect_says("--approve approval:3")
+        assert p.read("target/src/b.ts") == "let b = 2;\n"
+        let second = p.status(id)?
+        assert said(second, "status") == "awaiting-approval"
+        assert said(second, "question") == "approval:3"
+
+        p.resume(id, ["--approve", "approval:3"])?.expect_exit(0)
+        assert said(p.status(id)?, "status") == "succeeded"
+    }
+}
+
+test "a canceled run is resumed only with --force" {
+    provide { Machine } {
+        let p = approvals_place()?
+        defer p.close()
+        let id = p.run_to_question()?.run_id()
+        p.codemod(["workflow", "cancel", "--id", id.clone()])?.expect_exit(0)
+        let refused = p.resume(id, ["--approve"])?
+        refused.expect_failure()
+        refused.expect_says("--force")
+        assert said(p.status(id)?, "status") == "canceled"
+
+        p.resume(id, ["--approve", "--force"])?.expect_exit(0)
+        assert said(p.status(id)?, "status") == "succeeded"
+    }
+}
+
+test "the events of a resumed run are numbered on from the last one" {
+    provide { Machine } {
+        let p = approvals_place()?
+        defer p.close()
+        let ran = p.run_to_question()?
+        let events = ran.events()
+        let last = number(events[events.len() - 1], "seq")
+        let resumed = p.resume(ran.run_id(), ["--approve", "--format", "jsonl"])?
+        resumed.expect_exit(0)
+        let first = resumed.events()[0].clone()
+        assert said(first, "event") == "run_started"
+        assert number(first, "seq") > last
+    }
+}
+
+test "send does not stand in for an approval" {
+    provide { Machine } {
+        let p = approvals_place()?
+        defer p.close()
+        let id = p.run_to_question()?.run_id()
+        let sent = p.codemod(["workflow", "send", "approval", "--id", id.clone()])?
+        sent.expect_failure()
+        // It names the question to approve.
+        sent.expect_says("workflow resume")
+        sent.expect_says("approval:1")
+    }
+}
+
+/// `text` with every `cb_` and the 16 hexadecimal digits after it made zeros:
+/// the hashes of functions that another version built differently.
+priv fn other_functions(text: str) -> str {
+    let parts = text.split("cb_")
+    let out = parts[0].clone()
+    for i in 1..parts.len() { out.push("cb_0000000000000000${parts[i][16..]}") }
+    out
+}
+
+test "a run that another version began is resumed only when its steps still match" {
+    provide { Machine } {
+        let p = place_with(r#"
+import { step, approval } from "codemod/workflow";
+export default async function main() {
+  await step("Count", () => 1);
+  await step(approval("Go on?"));
+  return "done";
+}
+"#)?
+        defer p.close()
+        let id = p.run_to_question()?.run_id()
+        let version = said(p.status(id)?, "codemodVersion")
+        assert version != "" && !version.contains("no text")
+        let run_file = "runs/${id}/run.json"
+        let steps_file = "runs/${id}/steps.jsonl"
+
+        // Another version whose functions hash the same: resumed.
+        p.put(run_file, p.read(run_file).replace(version, "0.0.1-older"))?
+        p.resume(id, [])?.expect_exit(3)
+        assert said(p.status(id)?, "codemodVersion") == version
+
+        // One that built them differently: refused, with the version and the
+        // steps, unless forced.
+        p.put(run_file, p.read(run_file).replace(version, "0.0.1-older"))?
+        assert p.read(steps_file).contains("cb_")
+        p.put(steps_file, other_functions(p.read(steps_file)))?
+        let refused = p.resume(id, ["--approve"])?
+        refused.expect_exit(1)
+        refused.expect_says("codemod 0.0.1-older")
+        refused.expect_says("Count")
+        refused.expect_says("--force")
+        assert said(p.status(id)?, "status") == "awaiting-approval"
+
+        let forced = p.resume(id, ["--approve", "--force", "--format", "jsonl"])?
+        forced.expect_exit(0)
+        // The step ran again.
+        assert said(forced.event("step_started"), "label") == "Count"
+        assert said(p.status(id)?, "status") == "succeeded"
+    }
+}
+
+/// A run killed while its shell command ran, which nobody can know the end
+/// of: resuming it asks what to do. Returns the run's id.
+priv fn interrupted(p: Place) -> str needs { Bench } fails { std.sys.IoError } {
+    let run = p.follow(Order { args: p.run_args(["--format", "jsonl"]) })?
+    defer run.close()
+    let id = said(run.event("run_started")?, "run_id")
+    let deadline = std.sys.Clock.now() + PATIENCE
+    let shell: u64 = 0
+    while shell == 0 && std.sys.Clock.now() < deadline {
+        shell = std.num.parse_u64(p.read("target/shell.pid").trim()) ?? 0
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    run.kill()
+    // The command outlives the run.
+    kill_process(shell)
+    let ended = run.finish()?
+    std.r#test.assert_msg(shell > 0, "the command never started:\n${ended.text()}")
+    id
+}
+
+priv fn interrupted_place() -> Place needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    place_with(r#"
+import { step, shell } from "codemod/workflow";
+export default async function main() {
+  await step("Before", () => 42);
+  const result = await step("Publish", shell("if test -e shell.pid; then touch repeated; else echo $$ > shell.pid; exec sleep 30; fi"));
+  await step("After", shell("touch continued"));
+  return result === null;
+}
+"#)?
+}
+
+/// A killed run is resumed only with a choice for the step.
+priv fn expect_choice_needed(p: Place, id: str) needs { Bench } fails { std.sys.IoError } {
+    let status = p.status(id)?
+    std.r#test.assert_eq("the run", said(status, "status"), "interrupted")
+    std.r#test.assert_eq("the step", said(status, "steps.1.status"), "started")
+    let waiting = p.resume(id, ["--approve"])?
+    waiting.expect_exit(3)
+    for part in ["Publish", "--rerun-step 1", "--skip-step 1"] { waiting.expect_says(part) }
+    std.r#test.assert_msg(!p.has("target/repeated") && !p.has("target/continued"), "resuming went on without a choice")
+}
+
+/// The run went on after the choice, and the step ran again or not.
+priv fn expect_went_on(p: Place, id: str, reran: bool) needs { Bench } fails { std.sys.IoError } {
+    std.r#test.assert_eq("ran the command again", p.has("target/repeated"), reran)
+    std.r#test.assert_msg(p.has("target/continued"), "the run did not go on")
+    let status = p.status(id)?
+    std.r#test.assert_eq("the step", said(status, "steps.1.status"), if reran { "succeeded" } else { "skipped" })
+    std.r#test.assert_eq("the output", json(status, "output"), if reran { "false" } else { "true" })
+}
+
+test "a step whose run was killed is run again with --rerun-step" {
+    provide { Machine } {
+        let p = interrupted_place()?
+        defer p.close()
+        let id = interrupted(p)?
+        expect_choice_needed(p, id)?
+        p.resume(id, ["--rerun-step", "1"])?.expect_exit(0)
+        expect_went_on(p, id, true)?
+    }
+}
+
+test "a step whose run was killed is passed over with --skip-step" {
+    provide { Machine } {
+        let p = interrupted_place()?
+        defer p.close()
+        let id = interrupted(p)?
+        expect_choice_needed(p, id)?
+        p.resume(id, ["--skip-step", "1"])?.expect_exit(0)
+        expect_went_on(p, id, false)?
+    }
+}
+
+test "a step whose run was killed is a question over the control channel" {
+    provide { Machine } {
+        let p = interrupted_place()?
+        defer p.close()
+        let id = interrupted(p)?
+        expect_choice_needed(p, id)?
+        let run = p.control(["workflow", "resume", "--id", id.clone(), "--no-interactive", "--approve"])?
+        defer run.close()
+        let question = run.event("question")?
+        assert said(question, "approval.kind") == "interrupted-step"
+        assert said(question, "id") == "interrupted-step:1"
+        run.command(r#"{"command":"answer","question_id":"interrupted-step:1","value":"reject"}"#)
+        let _ = run.event("run_finished")?
+        run.finish()?.expect_exit(0)
+        expect_went_on(p, id, false)?
+    }
+}

@@ -1,0 +1,86 @@
+/// Reading a provider's answer as strictly as serde does, with serde's words
+/// for what is wrong. Positions are those of the end of the answer: only the
+/// outermost object ends there, so for a nested one serde's column is smaller.
+namespace ai
+
+/// A parsed answer and the text it came from.
+struct Reply {
+    text: str
+    json: std.json.Value
+}
+
+priv fn parse_reply(body: [u8]) -> Reply fails { JsonError } {
+    let text = std.text.from_utf8_lossy(body)
+    let json = parse_json(text)?
+    Reply { text, json }
+}
+
+fn Reply.wrong<T>(r: Reply, message: str) -> T fails { JsonError } {
+    let end = std.text.trim_end(r.text).len()
+    let line: u64 = 1
+    let start: u64 = 0
+    for i in 0..end { if r.text.byte(i) == '\n' { line += 1; start = i + 1 } }
+    fail JsonError { message: "$message at line $line column ${end - start}" }
+}
+
+/// What serde calls a value it did not expect.
+pub fn unexpected(found: std.json.Value) -> str {
+    match found {
+        .Null => "null"
+        .Bool { value } => "boolean `$value`"
+        .Number { value } => if value.text.contains(".") || value.text.contains("e") { "floating point `${value.text}`" } else { "integer `${value.text}`" }
+        .Str { value } => "string ${std.text.fmt_quoted(value)}"
+        .List { .. } => "sequence"
+        .Object { .. } => "map"
+    }
+}
+
+fn Reply.mistyped<T>(r: Reply, value: std.json.Value, wanted: str) -> T fails { JsonError } {
+    r.wrong("invalid type: ${unexpected(value)}, expected $wanted")?
+}
+
+fn Reply.field(r: Reply, object: std.json.Value, key: str) -> std.json.Value fails { JsonError } {
+    if object.get_view(key) is .Some(value) { return value.to_owned() }
+    r.wrong("missing field `$key`")?
+}
+
+/// A field that may be left out or null.
+fn Reply.optional(r: Reply, object: std.json.Value, key: str) -> Option<std.json.Value> {
+    if object.get_view(key) is .Some(value) && !value.is_null() { return .Some(value.to_owned()) }
+    .None
+}
+
+fn Reply.need_text(r: Reply, object: std.json.Value, key: str) -> str fails { JsonError } {
+    let value = r.field(object, key)?
+    value.as_str() ?? r.mistyped(value, "a string")?
+}
+
+fn Reply.optional_text(r: Reply, object: std.json.Value, key: str) -> Option<str> fails { JsonError } {
+    if r.optional(object, key) is .Some(value) { return .Some(value.as_str() ?? r.mistyped(value, "a string")?) }
+    .None
+}
+
+fn Reply.need_count(r: Reply, object: std.json.Value, key: str) -> u64 fails { JsonError } {
+    let value = r.field(object, key)?
+    value.as_u64() ?? r.mistyped(value, "u64")?
+}
+
+fn Reply.optional_count(r: Reply, object: std.json.Value, key: str) -> Option<u64> fails { JsonError } {
+    if r.optional(object, key) is .Some(value) { return .Some(value.as_u64() ?? r.mistyped(value, "u64")?) }
+    .None
+}
+
+fn Reply.need_list(r: Reply, object: std.json.Value, key: str) -> Vec<std.json.Value> fails { JsonError } {
+    let value = r.field(object, key)?
+    if value.is_array() { items_of(value) } else { r.mistyped(value, "a sequence")? }
+}
+
+/// One of a fixed set of words.
+fn Reply.need_word(r: Reply, object: std.json.Value, key: str, words: [str]) -> str fails { JsonError } {
+    let found = r.need_text(object, key)?
+    for word in words { if word == found { return found } }
+    let quoted: Vec<str> = []
+    for word in words { quoted.push("`$word`") }
+    let expected = if quoted.len() == 1 { quoted[0].clone() } else if quoted.len() == 2 { std.text.join(quoted, " or ") } else { "one of ${std.text.join(quoted, ", ")}" }
+    r.wrong("unknown variant `$found`, expected $expected")?
+}

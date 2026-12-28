@@ -1,0 +1,484 @@
+namespace grep_proxy
+
+/// An index held in memory that serves two entries or matches per page.
+priv struct Index {
+    /// Each repository's files in the order of their paths, with their
+    /// content.
+    repositories: Vec<(Repository, Vec<(str, str)>)>
+    /// Like a very large index, names only its first `n` repositories and says
+    /// there are more.
+    ranked: Option<u64> = .None
+    /// Leaves the text out of search pages.
+    textless: bool = false
+}
+
+priv fn index_of(repositories: Vec<(str, str, Vec<(str, str)>)>) -> Index {
+    let held: Vec<(Repository, Vec<(str, str)>)> = []
+    for (slug, commit, files) in repositories {
+        held.push((Repository { slug: slug.clone(), commit: commit.clone(), handle: json_text(slug) }, files.clone()))
+    }
+    Index { repositories: held }
+}
+
+priv fn Index.files(index: Index, slug: str) -> Vec<(str, str)> {
+    for (repository, files) in index.repositories { if repository.slug == slug { return files.clone() } }
+    []
+}
+
+priv layer Backend.Index(move index: Index): Backend {
+    fn host() -> str { "github.com" }
+
+    fn repository(slug: str) -> Option<Repository> {
+        for (repository, _) in index.repositories { if repository.slug == slug { return .Some(repository.clone()) } }
+        .None
+    }
+
+    fn repositories(owner: Option<str>) -> Named {
+        let slugs: Vec<str> = []
+        for (repository, _) in index.repositories {
+            let named = if owner is .Some(name) { repository.slug.starts_with("${name}/") } else { true }
+            if named { slugs.push(repository.slug.clone()) }
+        }
+        let shown = index.ranked ?? slugs.len()
+        let more = shown < slugs.len()
+        if more { slugs.truncate(shown) }
+        Named { slugs, more }
+    }
+
+    fn scope_limit() -> u64 { 2 }
+
+    fn search(scope: Option<Vec<str>>, query: Query, directory: str, after: Option<std.json.Value>) -> Option<SearchPage> fails { Error } {
+        let .Regex(pattern) = query else { return .None }
+        let matcher = try { regex.Matcher.compile(pattern, regex.CompileOptions { budget: .Runtime })? } catch { regex.Refused { .. } => fail Error { message: "not a regex: ${pattern}" } }
+        let start = if after is .Some(value) { value.as_u64() ?? 0 } else { 0 }
+        let matches: Vec<MatchedFile> = []
+        for (repository, files) in index.repositories {
+            if scope is .Some(slugs) && !slugs.contains(repository.slug) { continue }
+            for (path, source) in files {
+                if !regex.is_match(matcher, source) || !(directory.is_empty() || path.starts_with("${directory}/")) { continue }
+                let text: Option<str> = if index.textless { .None } else { .Some(source.clone()) }
+                matches.push(MatchedFile { repository: repository.clone(), path: path.clone(), source: text })
+            }
+        }
+        let end = smaller(start + 2, matches.len())
+        let next: Option<std.json.Value> = if end < matches.len() { .Some(json_number(end)) } else { .None }
+        .Some(SearchPage { files: matches.slice(start, end), after: next })
+    }
+
+    fn list(repository: Repository, directory: str, recursive: bool, after: Option<str>) -> ListPage {
+        let prefix = if directory.is_empty() { "" } else { "${directory}/" }
+        let entries: Vec<Entry> = []
+        for (path, _) in index.files(repository.slug) {
+            if !path.starts_with(prefix) { continue }
+            let rest = path[prefix.len()..].clone()
+            let deeper = rest.contains("/") && !recursive
+            let child = rest.split("/")[0].clone()
+            let shown = if deeper { "${prefix}${child}" } else { path.clone() }
+            if after is .Some(last) && shown <= last { continue }
+            if !entries.any({ entry => entry.path == shown }) { entries.push(Entry { path: shown, directory: deeper }) }
+        }
+        let next: Option<str> = if entries.len() > 2 { .Some(entries[1].path.clone()) } else { .None }
+        entries.truncate(2)
+        ListPage { entries, after: next }
+    }
+
+    fn read(repository: Repository, paths: Vec<str>) -> Vec<(str, Vec<u8>)> {
+        let out: Vec<(str, Vec<u8>)> = []
+        for wanted in paths {
+            for (path, source) in index.files(repository.slug) { if path == wanted { out.push((path.clone(), std.bytes.of_str(source))) } }
+        }
+        out
+    }
+}
+
+/// Fails every request, so a fill that sends one fails.
+priv layer Backend.Untouched: Backend {
+    fn host() -> str { "github.com" }
+    fn repository(_slug: str) -> Option<Repository> fails { Error } { fail Error { message: "asked for a repository" } }
+    fn repositories(_owner: Option<str>) -> Named fails { Error } { fail Error { message: "asked for the repositories" } }
+    fn scope_limit() -> u64 { 2 }
+    fn search(_scope: Option<Vec<str>>, _query: Query, _directory: str, _after: Option<std.json.Value>) -> Option<SearchPage> fails { Error } { fail Error { message: "searched" } }
+    fn list(_repository: Repository, _directory: str, _recursive: bool, _after: Option<str>) -> ListPage fails { Error } { fail Error { message: "asked for a listing" } }
+    fn read(_repository: Repository, _paths: Vec<str>) -> Vec<(str, Vec<u8>)> fails { Error } { fail Error { message: "asked for files" } }
+}
+
+priv fn web_files() -> Vec<(str, str)> {
+    [
+        ("README.md", "# web\n"),
+        ("src/a.ts", "export const alpha = 1;\n"),
+        ("src/b.ts", "export const beta = 2;\n"),
+        ("src/deep/c.ts", "const alpha = beta;\n"),
+        ("test/a.test.ts", "alpha();\n"),
+    ]
+}
+
+priv fn web_index() -> Index { index_of([("acme/web", "c1", web_files())]) }
+
+/// An index that names only `acme/web`, and also holds `other/lib`.
+priv fn large_index() -> Index {
+    let index = index_of([("acme/web", "c1", web_files()), ("other/lib", "c1", [("lib.rs", "fn alpha() {}\n")])])
+    index.ranked = .Some(1)
+    index
+}
+
+/// The real file system, with an environment that holds nothing.
+priv bundle Disk = { std.sys.Env.Test, std.sys.SystemFs, std.sys.Clock.Live }
+
+/// A mirror in `directory`, where the tools run: they reach it as `code`.
+priv struct Fixture {
+    directory: str
+    mirror: Mirror
+}
+
+/// Runs `body` with a mirror in a directory of its own.
+priv fn with_fixture(body: (Fixture) -> () fails E) needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, E } {
+    let temporary = std.r#test.TempDir.with_prefix("mirror")?
+    defer std.r#test.TempDir.close_quiet(move temporary)
+    let directory = temporary.path()
+    body(Fixture { directory: directory.clone(), mirror: Mirror { root: "${directory}/code", state: "${directory}/state" } })?
+}
+
+/// The path of a file or directory of `acme/web`.
+priv fn Fixture.web(fixture: Fixture, path: str) -> str { "${fixture.mirror.root}/github.com/acme/web/${path}" }
+
+priv fn Fixture.run(fixture: Fixture, index: Index, tool: str, line: str) -> Outcome needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Error } {
+    fixture.run_with(index, tool, line, Limits {})?
+}
+
+priv fn Fixture.run_with(fixture: Fixture, index: Index, tool: str, line: str, limits: Limits) -> Outcome needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Error } {
+    let invocation = run_line(tool, line)
+    provide { Backend.Index(index.clone()) } { prepare(fixture.mirror, invocation, fixture.directory, limits)? }
+}
+
+/// Every file below the mirror with its content, by path relative to the
+/// mirror.
+priv fn Fixture.files(fixture: Fixture) -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let pending: Vec<str> = [""]
+    let files: Vec<(str, str)> = []
+    while pending.try_pop() is .Some(directory) {
+        for entry in std.sys.Fs.list(join_path(fixture.mirror.root, directory))? {
+            let path = join_path(directory, entry.name)
+            if entry.kind is .Dir { pending.push(path) } else { files.push((path.clone(), std.sys.Fs.read_text(join_path(fixture.mirror.root, path))?)) }
+        }
+    }
+    files.sort_by_key { file => file.0.clone() }
+    files
+}
+
+/// The paths of the files that hold their content.
+priv fn real(files: Vec<(str, str)>) -> Vec<str> {
+    let out: Vec<str> = []
+    for (path, content) in files { if !content.is_empty() { out.push(path.clone()) } }
+    out
+}
+
+/// What the file at `path` holds, or that it is not there.
+priv fn content(files: Vec<(str, str)>, path: str) -> str {
+    for (each, text) in files { if each == path { return text.clone() } }
+    "no such file"
+}
+
+/// What a streamed fill handed over, with the content on disk at that moment.
+priv struct Recorded {
+    found: Vec<Vec<(str, str)>> = []
+    operands: Vec<str> = []
+    notes: Vec<str> = []
+}
+
+/// Streams a ripgrep search, and stops it after `pages` pages.
+priv fn Fixture.stream(fixture: Fixture, index: Index, line: str, pages: u64) -> Recorded needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Error } {
+    let recorded = Recorded {}
+    let invocation = run_line("rg", line)
+    let root = fixture.mirror.root.clone()
+    provide { Backend.Index(index.clone()) } {
+        let outcome = prepare_streaming(fixture.mirror, invocation, fixture.directory, Limits {}, { move handed =>
+            match handed {
+                .Found { paths } => {
+                    let page: Vec<(str, str)> = []
+                    for path in paths { page.push((below(path, root) ?? path.clone(), std.sys.Fs.read_text(path) ?? "unreadable")) }
+                    recorded.found.push(page)
+                    recorded.found.len() < pages
+                }
+                .Operand { path } => {
+                    recorded.operands.push(below(path, root) ?? path.clone())
+                    true
+                }
+            }
+        })?
+        recorded.notes = outcome.notes.clone()
+    }
+    recorded
+}
+
+test "a streamed search hands over each page once its files are on disk" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let recorded = fixture.stream(web_index(), "alpha code/github.com/acme/web", 1000)?
+            assert recorded.found == [
+                [("github.com/acme/web/src/a.ts", "export const alpha = 1;\n"), ("github.com/acme/web/src/deep/c.ts", "const alpha = beta;\n")],
+                [("github.com/acme/web/test/a.test.ts", "alpha();\n")],
+            ]
+        }?
+    }
+}
+
+test "a streamed search stops fetching once the tool needs no more" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let recorded = fixture.stream(web_index(), "alpha code/github.com/acme/web", 1)?
+            assert recorded.found.len() == 1
+            assert real(fixture.files()?) == ["github.com/acme/web/src/a.ts", "github.com/acme/web/src/deep/c.ts"]
+            assert recorded.notes.is_empty()
+        }?
+    }
+}
+
+test "a streamed search hands over a file operand as given even when it is missing" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let recorded = fixture.stream(web_index(), "alpha code/github.com/acme/web/src/a.ts code/github.com/acme/web/src/gone.ts", 1000)?
+            assert recorded.operands == ["github.com/acme/web/src/a.ts", "github.com/acme/web/src/gone.ts"]
+            assert recorded.found.is_empty()
+            assert real(fixture.files()?) == ["github.com/acme/web/src/a.ts"]
+        }?
+    }
+}
+
+test "a recursive search writes the matching files with their content" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let outcome = fixture.run(web_index(), "rg", "alpha code/github.com/acme/web")?
+            let files = fixture.files()?
+            assert real(files) == ["github.com/acme/web/src/a.ts", "github.com/acme/web/src/deep/c.ts", "github.com/acme/web/test/a.test.ts"]
+            assert content(files, "github.com/acme/web/src/a.ts") == "export const alpha = 1;\n"
+            assert outcome.notes.is_empty()
+        }?
+    }
+}
+
+test "a search of a subdirectory stays inside it" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let _ = fixture.run(web_index(), "grep", "-rn alpha code/github.com/acme/web/src")?
+            assert real(fixture.files()?) == ["github.com/acme/web/src/a.ts", "github.com/acme/web/src/deep/c.ts"]
+        }?
+    }
+}
+
+test "a search of the mirror root reaches every repository" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let index = index_of([
+                ("acme/web", "c1", web_files()),
+                ("acme/api", "c1", [("main.go", "var alpha int\n")]),
+                ("other/lib", "c1", [("lib.rs", "fn alpha() {}\n")]),
+            ])
+            let _ = fixture.run(index, "rg", "-l alpha code")?
+            let files = real(fixture.files()?)
+            assert files.contains("github.com/acme/api/main.go")
+            assert files.contains("github.com/other/lib/lib.rs")
+            assert files.contains("github.com/acme/web/src/a.ts")
+        }?
+    }
+}
+
+test "the root of an index too large to name its repositories is still searched" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let outcome = fixture.run(large_index(), "rg", "-l alpha code")?
+            let files = real(fixture.files()?)
+            assert files.contains("github.com/acme/web/src/a.ts")
+            assert files.contains("github.com/other/lib/lib.rs")
+            assert outcome.notes.is_empty()
+        }?
+    }
+}
+
+test "every file of an index too large to name its repositories is not fetched" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let outcome = fixture.run(large_index(), "grep", "-rL alpha code")?
+            assert fixture.files()?.is_empty()
+            assert outcome.notes == ["the index holds too many repositories to read them all; name a repository"]
+        }?
+    }
+}
+
+test "listing the host of a large index shows its top owners and says there are more" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let outcome = fixture.run(large_index(), "ls", "code/github.com")?
+            assert is_directory("${fixture.mirror.root}/github.com/acme")
+            assert followed("${fixture.mirror.root}/github.com/other").is_none()
+            assert outcome.notes.len() == 1
+            assert outcome.notes[0].starts_with("github.com holds too many repositories to list")
+        }?
+    }
+}
+
+test "a match the search page left without text is read separately" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let index = web_index()
+            index.textless = true
+            let _ = fixture.run(index, "rg", "alpha code/github.com/acme/web/src")?
+            let files = fixture.files()?
+            assert content(files, "github.com/acme/web/src/a.ts") == "export const alpha = 1;\n"
+            assert content(files, "github.com/acme/web/src/deep/c.ts") == "const alpha = beta;\n"
+        }?
+    }
+}
+
+test "a file operand gets its content and its siblings stay empty" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let _ = fixture.run(web_index(), "cat", "code/github.com/acme/web/src/b.ts")?
+            let files = fixture.files()?
+            assert content(files, "github.com/acme/web/src/b.ts") == "export const beta = 2;\n"
+            assert content(files, "github.com/acme/web/src/a.ts") == ""
+        }?
+    }
+}
+
+test "listing a directory creates its children without content" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let _ = fixture.run(web_index(), "ls", "-la code/github.com/acme/web")?
+            assert fixture.files()? == [("github.com/acme/web/README.md", "")]
+            assert is_directory(fixture.web("src"))
+        }?
+    }
+}
+
+test "a new snapshot commit discards the files of the old one" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let _ = fixture.run(web_index(), "rg", "alpha code/github.com/acme/web")?
+            let moved = index_of([("acme/web", "c2", [("src/b.ts", "export const alpha = 3;\n")])])
+            let _ = fixture.run(moved, "rg", "alpha code/github.com/acme/web")?
+            assert real(fixture.files()?) == ["github.com/acme/web/src/b.ts"]
+        }?
+    }
+}
+
+test "options that need every file fetch every file" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let _ = fixture.run(web_index(), "grep", "-rL alpha code/github.com/acme/web")?
+            assert real(fixture.files()?).len() == web_files().len()
+        }?
+    }
+}
+
+test "stopping at a limit is reported" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let outcome = fixture.run_with(web_index(), "rg", "alpha code/github.com/acme/web", Limits { matched_files: 2 })?
+            assert real(fixture.files()?).len() == 2
+            assert outcome.notes == ["stopped after 2 matching files; results are incomplete"]
+        }?
+    }
+}
+
+test "paths outside the mirror never reach the backend" {
+    provide { Disk, Backend.Untouched } {
+        with_fixture { fixture =>
+            let _ = prepare(fixture.mirror, run_line("rg", "alpha elsewhere"), fixture.directory, Limits {})?
+            assert followed(fixture.mirror.root).is_none()
+        }?
+    }
+}
+
+test "an unknown repository is reported" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let outcome = fixture.run(web_index(), "rg", "alpha code/github.com/acme/nope")?
+            assert outcome.notes == ["acme/nope is not an indexed repository"]
+        }?
+    }
+}
+
+test "a host the index does not hold is reported" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let outcome = fixture.run(web_index(), "rg", "alpha code/gitlab.com/acme/web")?
+            assert outcome.notes == ["gitlab.com is not indexed; only github.com is"]
+            assert fixture.files()?.is_empty()
+        }?
+    }
+}
+
+test "files deleted from the mirror are fetched again" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let _ = fixture.run(web_index(), "rg", "alpha code/github.com/acme/web")?
+            std.sys.Fs.remove_tree("${fixture.mirror.root}/github.com/acme/web")?
+            let _ = fixture.run(web_index(), "rg", "alpha code/github.com/acme/web")?
+            assert content(fixture.files()?, "github.com/acme/web/src/a.ts") == "export const alpha = 1;\n"
+        }?
+    }
+}
+
+test "a directory deleted from a listed tree is listed again" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let _ = fixture.run(web_index(), "find", "code/github.com/acme/web")?
+            std.sys.Fs.remove_tree(fixture.web("src"))?
+            let _ = fixture.run(web_index(), "cat", "code/github.com/acme/web/src/b.ts")?
+            assert content(fixture.files()?, "github.com/acme/web/src/b.ts") == "export const beta = 2;\n"
+        }?
+    }
+}
+
+test "a directory the proxy did not write is left alone" {
+    provide { Disk } {
+        for existing in ["notes.txt", ".git/HEAD"] {
+            with_fixture { fixture =>
+                let own = fixture.web(existing)
+                make_parent(own)?
+                std.sys.write_text(own, "mine\n")?
+                assert (try fixture.run(web_index(), "rg", "alpha code/github.com/acme/web")).is_err()
+                assert std.sys.Fs.read_text(own)? == "mine\n"
+            }?
+        }
+    }
+}
+
+test "files put where a mirrored repository was are left alone" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let _ = fixture.run(web_index(), "cat", "code/github.com/acme/web/README.md")?
+            std.sys.Fs.remove_tree("${fixture.mirror.root}/github.com/acme/web")?
+            let own = fixture.web("notes.txt")
+            make_parent(own)?
+            std.sys.write_text(own, "mine\n")?
+            let moved = index_of([("acme/web", "c2", web_files())])
+            assert (try fixture.run(moved, "rg", "alpha code/github.com/acme/web")).is_err()
+            assert std.sys.Fs.read_text(own)? == "mine\n"
+        }?
+    }
+}
+
+test "a symbolic link inside a repository is never written through" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let _ = fixture.run(web_index(), "ls", "code/github.com/acme/web")?
+            let elsewhere = "${fixture.directory}/work"
+            std.sys.Fs.make_dir_all(elsewhere)?
+            std.sys.write_text("${elsewhere}/a.ts", "mine\n")?
+            std.sys.Fs.remove_tree(fixture.web("src"))?
+            std.sys.Fs.symlink(elsewhere, fixture.web("src"))?
+            assert (try fixture.run(web_index(), "cat", "code/github.com/acme/web/src/a.ts")).is_err()
+            assert std.sys.Fs.read_text("${elsewhere}/a.ts")? == "mine\n"
+        }?
+    }
+}
+
+test "mirrored files are read-only" {
+    provide { Disk } {
+        with_fixture { fixture =>
+            let _ = fixture.run(web_index(), "cat", "code/github.com/acme/web/README.md")?
+            assert std.sys.Fs.lstat(fixture.web("README.md"))?.mode & 0o222 == 0
+        }?
+    }
+}

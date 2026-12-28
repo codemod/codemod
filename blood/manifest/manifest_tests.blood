@@ -1,0 +1,140 @@
+namespace manifest
+
+priv fn example() -> Manifest { Manifest { schema_version: "1.0", name: "example", version: "0.1.0", description: "", author: "" } }
+
+priv fn listing(workflows: Vec<Workflow>) -> Manifest {
+    let m = example()
+    m.workflows = .Some(workflows.clone())
+    m
+}
+
+priv fn entry(name: str, path: str, default: bool) -> Workflow { Workflow { name: name.clone(), path: path.clone(), default } }
+
+/// Why publishing refuses a manifest; empty when it does not.
+priv fn refusal(m: Manifest) -> str { try { m.check_workflows()?; "" } catch { Problem { message } => message.clone() } }
+
+/// The workflows as `name:path`, the default one with `*`.
+priv fn resolved(m: Manifest) -> str {
+    let shown: Vec<str> = ["${w.name}:${w.path}${if w.default { "*" } else { "" }}" for w in m.resolved_workflows()]
+    std.text.join(shown, " ")
+}
+
+priv const BASE: str = "schema_version: '1.0'\nname: example\nversion: 0.1.0\ndescription: Example\nauthor: Codemod\n"
+
+test "a repository is a URL, or a URL and a folder" {
+    let cases = [
+        ("https://github.com/acme/codemods", Repository.Url("https://github.com/acme/codemods")),
+        (
+            "\n  url: https://github.com/acme/codemods\n  directory: codemods/rename-foo",
+            Repository.Folder { url: "https://github.com/acme/codemods", directory: .Some("codemods/rename-foo") }
+        )
+    ]
+    for (written, wanted) in cases {
+        let read = parse("${BASE}repository: ${written}\n")?
+        assert read.repository == .Some(wanted.clone())
+        // JSON is YAML too.
+        assert parse(wire.compact(read.json()))?.repository == .Some(wanted.clone())
+    }
+}
+
+test "without workflows it is the one in workflow, or workflow.yaml" {
+    let m = example()
+    assert resolved(m) == "default:workflow.yaml*"
+    m.workflow = .Some("flows/main.ts")
+    assert resolved(m) == "default:flows/main.ts*"
+    m.workflow = .Some("../../etc/passwd")
+    assert resolved(m) == "default:workflow.yaml*"
+}
+
+test "the first workflow is the default unless another says so" {
+    let described = entry("sharded", "workflows/sharded.yaml", false)
+    described.description = .Some("Sharded for big repos")
+    let m = listing([entry("plain", "workflow.yaml", false), described])
+    assert resolved(m) == "plain:workflow.yaml* sharded:workflows/sharded.yaml"
+    assert m.find_workflow(.None)?.name == "plain"
+    assert listing([entry("plain", "workflow.yaml", false), entry("sharded", "workflows/sharded.yaml", true)]).find_workflow(.None)?.name == "sharded"
+}
+
+test "publishing refuses workflows that cannot be told apart or found" {
+    let both = listing([entry("plain", "workflow.yaml", true)])
+    both.workflow = .Some("workflow.yaml")
+    assert refusal(both) == "codemod.yaml cannot set both `workflow` and `workflows`. Use one or the other."
+    let legacy = example()
+    legacy.workflow = .Some("../escape.yaml")
+    assert refusal(legacy).contains("Workflow path `../escape.yaml` is invalid.")
+    let cases: Vec<(Vec<Workflow>, str)> = [
+        ([entry("plain", "a.yaml", false), entry("plain", "b.yaml", false)], "Duplicate workflow name `plain`"),
+        ([entry("a", "workflow.yaml", false), entry("b", "workflow.yaml", false)], "Duplicate workflow path `workflow.yaml`"),
+        ([entry("Bad Name", "workflow.yaml", false)], "Workflow name `Bad Name` is invalid."),
+        ([entry("main", "/etc/passwd", true)], "has invalid `path` `/etc/passwd`"),
+        ([entry("main", "../../etc/passwd", true)], "has invalid `path` `../../etc/passwd`"),
+        ([entry("a", "a.yaml", true), entry("b", "b.yaml", true)], "Multiple workflows are marked `default: true`"),
+        ([entry("", "a.yaml", true)], "Workflow entry has empty `name`."),
+        ([entry("a", " ", true)], "Workflow `a` has empty `path`."),
+        ([], "`workflows` must contain at least one entry")
+    ]
+    for (workflows, wanted) in cases { assert refusal(listing(workflows)).contains(wanted) }
+    assert refusal(listing([entry("a", "a.yaml", true), entry("b", "b.yaml", false)])) == ""
+}
+
+test "a published package runs however odd its workflows are" {
+    assert resolved(listing([entry("evil", "../../../etc/passwd", true), entry("ok", "workflow.yaml", false)])) == "ok:workflow.yaml*"
+    let both = listing([entry("Main", "workflow.yaml", true), entry("Sharded", "workflow-sharded.yaml", false)])
+    both.workflow = .Some("workflow.yaml")
+    assert resolved(both) == "Main:workflow.yaml* Sharded:workflow-sharded.yaml"
+    let two = listing([entry("Main", "workflow.yaml", true), entry("Sharded", "workflow-sharded.yaml", true)])
+    assert resolved(two) == "Main:workflow.yaml* Sharded:workflow-sharded.yaml"
+    assert two.find_workflow(.None)?.name == "Main"
+    assert resolved(listing([entry("Main", "workflow.yaml", true)])) == "Main:workflow.yaml*"
+    assert resolved(listing([entry("x", "p", false), entry("y", "p", false), entry("y", "q", false)])) == "x:p*"
+}
+
+test "a workflow is found by its name" {
+    let m = listing([entry("plain", "workflow.yaml", true), entry("sharded", "workflows/sharded.yaml", false)])
+    assert m.find_workflow(.Some("sharded"))?.path == "workflows/sharded.yaml"
+    let why = try { let _ = m.find_workflow(.Some("missing"))?; "" } catch { Problem { message } => message.clone() }
+    assert why == "Workflow `missing` not found in codemod.yaml. Available: plain, sharded"
+    assert m.find_workflow(.None)?.name == "plain"
+}
+
+test "the registry gets every field that says something" {
+    let read = parse("${BASE}license: ~\nkeywords: [a, 5]\nregistry: {access: public}\nvalidation: {min_test_coverage: 80}\ntargets: {versions: {b: 2, a: 1.0}}\nworkflows:\n- {name: a, path: b, default: true}\n- {name: c, path: d}\n")?
+    assert wire.compact(read.json())
+        == "{\"schema_version\":\"1.0\",\"name\":\"example\",\"version\":\"0.1.0\",\"description\":\"Example\",\"author\":\"Codemod\",\"registry\":{\"access\":\"public\"},\"workflows\":[{\"name\":\"a\",\"path\":\"b\",\"default\":true},{\"name\":\"c\",\"path\":\"d\"}],\"targets\":{\"versions\":{\"a\":\"1.0\",\"b\":\"2\"}},\"keywords\":[\"a\",\"5\"],\"validation\":{\"min_test_coverage\":80},\"capabilities\":null}"
+}
+
+test "package names are checked" {
+    assert (try check_package_name("@acme/rename-foo")).is_ok()
+    for name in ["", "rename foo", "@acme", "@/x", "@a/b/c", "a.b", "x".repeat(51)] { assert (try check_package_name(name)).is_err() }
+}
+
+test "capabilities come from the manifest above, the one given and the flags" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("capabilities", { dir =>
+            std.sys.Fs.make_dir_all("${dir}/a/b")?
+            std.sys.write_text("${dir}/codemod.yaml", "${BASE}capabilities: [os, nonsense]\n")?
+            let given = example()
+            given.capabilities = .Some(["fs", "os"])
+            let all = resolve_capabilities(Allowed { fetch: true, child_process: true }, .Some(given), .Some("${dir}/a/b"))
+            assert std.text.join(all, " ") == "os fs fetch child_process"
+            assert resolve_capabilities(Allowed {}, .None, .None).is_empty()
+        })?
+    }
+}
+
+test "the first thing wrong in the document is said, and only then what is missing" {
+    let whole = "schema_version: '1'\nname: a\nversion: '1'\ndescription: d\nauthor: a\n"
+    let cases = [
+        ("keywords: x\nhomepage: [a]\n", "keywords: invalid type: string \"x\", expected a sequence at line 1 column 11"),
+        ("homepage: [a]\nkeywords: x\n", "homepage: invalid type: sequence, expected a string at line 1 column 11"),
+        ("name: a\n", "missing field `schema_version`"),
+        ("${whole}repository: []\n", "data did not match any variant of untagged enum RepositoryMetadata"),
+        ("${whole}validation: { min_test_coverage: -1 }\n", "validation.min_test_coverage: invalid type: integer `-1`, expected u32 at line 6 column 34"),
+        ("${whole}validation: { min_test_coverage: 5000000000 }\n", "validation.min_test_coverage: invalid value: integer `5000000000`, expected u32 at line 6 column 34"),
+        ("${whole}validation: { min_test_coverage: 80 }\n", "")
+    ]
+    for (text, wanted) in cases {
+        let why = try { let _ = parse(text)?; "" } catch { bad => bad.text() }
+        assert why == wanted
+    }
+}

@@ -1,0 +1,97 @@
+/// One update at a time.
+namespace managed_updates
+
+/// How long to wait for another process that updates, and when to stop
+/// believing that there is one.
+@derive(Copy)
+priv struct Patience {
+    timeout_ms: u64 = 3000
+    retry_ms: u64 = 200
+    stale_seconds: u64 = 600
+}
+
+struct Lock {
+    path: str
+    /// That of a process that is gone was in the way.
+    warnings: Vec<str> = []
+}
+
+priv fn patience() -> Patience needs { std.sys.Env } {
+    let usual = Patience {}
+    Patience {
+        timeout_ms: number_in_env("CODEMOD_AGENT_UPDATE_LOCK_TIMEOUT_MS", usual.timeout_ms)
+        retry_ms: number_in_env("CODEMOD_AGENT_UPDATE_LOCK_RETRY_MS", usual.retry_ms)
+        stale_seconds: number_in_env("CODEMOD_AGENT_UPDATE_LOCK_STALE_SECS", usual.stale_seconds)
+    }
+}
+
+priv fn number_in_env(name: str, usual: u64) -> u64 needs { std.sys.Env } { whole_number(layout.trimmed(std.sys.Env.var(name) ?? "")) ?? usual }
+
+priv fn lock_path() -> str needs { std.sys.Env } fails { Problem } {
+    let given = layout.trimmed(std.sys.Env.var("CODEMOD_AGENT_UPDATE_LOCK_PATH") ?? "")
+    if given.is_empty() { paths.join(cache_folder()?, "ai/managed-component-update.lock") } else { given }
+}
+
+/// Waits for the lock at `path`.
+priv fn take_lock(path: str, patience: Patience) -> Lock needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Problem } {
+    if paths.directory_of(path) is .Some(folder) {
+        if !folder.is_empty() {
+            try { make_folders(folder)? } catch {
+                std.sys.IoError { kind, .. } => fail Problem { why: "failed to create auto-safe lock directory ${folder}: ${wire.io_text(kind)}" }
+            }
+        }
+    }
+    let lock = Lock { path: path.clone() }
+    let start = std.sys.Clock.now()
+    loop {
+        let failure = try { write_lock(path)?; return lock } catch { std.sys.IoError { kind, .. } => kind }
+        if !(failure is .Exists) { fail Problem { why: "failed to acquire auto-safe lock ${path}: ${wire.io_text(failure)}" } }
+        if stale_reason(path, patience.stale_seconds)? is .Some(reason) {
+            std.sys.Fs.remove(path) catch {
+                std.sys.IoError { kind, .. } => fail Problem { why: "failed to remove stale auto-safe lock ${path}: ${wire.io_text(kind)}" }
+            }
+            lock.warnings.push("Recovered stale auto-safe lock at ${path} (${reason}).")
+            continue
+        }
+        if std.sys.Clock.now() - start >= std.num.min(patience.timeout_ms, std.u64.MAX / 1_000_000) * 1_000_000 {
+            fail Problem { why: "auto-safe lock acquisition timed out after ${patience.timeout_ms}ms (retry ${patience.retry_ms}ms) at ${path}" }
+        }
+        std.sys.Clock.sleep(std.time.millis(std.num.min(patience.retry_ms, 86_400_000).to_i64()))
+    }
+}
+
+priv fn write_lock(path: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o666)?
+    defer { std.sys.Fs.close_quiet(move file) }
+    std.sys.Fs.write_all(file, "{\"pid\":${std.sys.Process.pid()},\"acquired_at_epoch_secs\":${now_seconds()}}")?
+}
+
+fn Lock.release(lock: Lock) needs { std.sys.Fs } fails { Problem } {
+    remove_if_there(lock.path) catch {
+        std.sys.IoError { kind, .. } => fail Problem { why: "failed to remove auto-safe lock ${lock.path}: ${wire.io_text(kind)}" }
+    }
+}
+
+/// Why the process that holds the lock must be gone, if it must: by the time
+/// in the file, or by the file's own when it has none.
+priv fn stale_reason(path: str, limit: u64) -> Option<str> needs { std.sys.Clock, std.sys.Fs } fails { Problem } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => fail Problem { why: "failed to read auto-safe lock ${path}: ${wire.io_text(kind)}" } }
+    if (try wire.parse<(u64, u64)>(bytes, { mut r => read_lock(mut r)? })) is .Ok((pid, at)) {
+        let age = seconds_between(at, now_seconds())
+        return if age > limit { .Some("age=${age}s exceeds stale threshold ${limit}s (pid=${pid})") } else { .None }
+    }
+    let stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch {
+        std.sys.IoError { kind, .. } => fail Problem { why: "failed to inspect auto-safe lock metadata ${path}: ${wire.io_text(kind)}" }
+    }
+    let age = seconds_between((std.num.max(stat.modified.ns, 0) / 1_000_000_000).to_u64(), now_seconds())
+    if age > limit { .Some("invalid lock metadata with age=${age}s exceeds stale threshold ${limit}s") } else { .None }
+}
+
+/// The process and the time.
+priv fn read_lock(mut r: wire.Reader) -> (u64, u64) fails { wire.BadJson } {
+    let (pid, at): (u64, u64) = (0, 0)
+    r.fields("AutoSafeLockMetadata", [wire.required("pid"), wire.required("acquired_at_epoch_secs")], { mut r, field =>
+        if field == 0 { pid = r.unsigned("u32", 4_294_967_295)? } else { at = r.unsigned("u64", wire.MAX_U64)? }
+    })?
+    (pid, at)
+}

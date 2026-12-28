@@ -1,0 +1,29 @@
+Package {
+    name: "node_addon"
+    deps: [
+        Dep { name: "assess", caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "capabilities" }
+        Dep { name: "compat", allow_ffi: true }
+        Dep { name: "core" }
+        Dep { name: "deps", caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "edits" }
+        Dep { name: "engines", allow_ffi: true }
+        Dep { name: "hosted", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "layout" }
+        Dep { name: "paths" }
+        Dep { name: "running", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "sandbox", caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "staging" }
+        Dep { name: "state" }
+        Dep { name: "step_code", caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "target_fs" }
+        Dep { name: "web" }
+        Dep { name: "wire" }
+        Dep { name: "workflow", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "workflow_build", allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: ["napi_*", "codemod_*", "poll"]
+        common: Link { c_sources: ["addresses.c", "mail.c"] }
+    }
+}

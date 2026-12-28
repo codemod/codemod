@@ -1,0 +1,83 @@
+/// What types add to the answers: calls of methods by the type of the
+/// receiver, and inferred types.
+namespace semantic_python
+
+fn typed() -> Scope { Scope { workspace: .Some(""), types: true } }
+
+fn Provider.type_in(p: Provider, w: Workspace, file: str, context: str, needle: str) -> str needs { std.sys.Fs, std.sys.Clock, engines.Python } fails { language_core.SemanticError } {
+    p.get_type(w.path(file), w.find_in(file, context, needle))? ?? "-"
+}
+
+/// What the function calls and how that is known.
+fn Provider.callees(p: Provider, w: Workspace, file: str, name: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, engines.Python } fails { language_core.SemanticError } {
+    let found: Vec<str> = []
+    for file in p.get_call_graph(w.path(file), w.find_in(file, "def $name(", name), language_core.CallGraphOptions {})?.files {
+        for entry in file.entries { if entry.resolved { found.push("${entry.name ?? ""} ${entry.via.as_str()}") } }
+    }
+    found
+}
+
+const REPO: str = "class Repo:\n    def save(self, order):\n        pass\n"
+const LOOP: str = "from repo import Repo\n\ndef save_all(repos: list[Repo], order):\n    for repo in repos:\n        repo.save(order)\n"
+const FIRST: str = "from repo import Repo\n\ndef first(repos: list[Repo]):\n    head = repos[0]\n    return head\n"
+const LITERALS: str = "allowed = {\"a\", \"b\"}\npair = (1, 2)\n"
+const TOOL: str = "from typing import ClassVar\n\nclass Tool:\n    configuration_schema: ClassVar[dict] = {}\n\n    def schema(self):\n        return self.configuration_schema\n"
+const PLUGIN: str = "from typing import ClassVar, Optional, Type\n\nclass Config:\n    pass\n\nclass Plugin:\n    schema: ClassVar[Optional[Type[Config]]] = None\n\n    def load(self):\n        if self.schema is None:\n            return None\n        return self.schema\n\n    @classmethod\n    def describe(cls):\n        return cls.schema if cls.schema else None\n"
+
+test "a method called on a loop variable resolves by its element type" {
+    provide { Machine } { on_disk([("repo.py", REPO), ("main.py", LOOP)], typed(), { w, p => assert p.callees(w, "main.py", "save_all")? == ["save type"] })? }
+}
+
+test "without types a call only the type explains stays unresolved" {
+    provide { Machine } { on_disk([("repo.py", REPO), ("main.py", LOOP)], whole(), { w, p => assert p.callees(w, "main.py", "save_all")?.is_empty() })? }
+}
+
+test "the type is what ty infers" {
+    provide { Machine } { on_disk([("repo.py", REPO), ("main.py", FIRST)], typed(), { w, p => assert p.type_in(w, "main.py", "head", "head")? == "Repo" })? }
+}
+
+test "without types the type is only what annotations declare" {
+    provide { Machine } {
+        on_disk([("repo.py", REPO), ("main.py", FIRST)], whole(), { w, p =>
+            assert p.type_in(w, "main.py", "head", "head")? == "-"
+            assert p.type_in(w, "main.py", "repos", "repos")? == "list[Repo]"
+        })?
+    }
+}
+
+test "without types a literal has the type of what is written" {
+    provide { Machine } {
+        on_disk([("main.py", LITERALS)], whole(), { w, p =>
+            assert p.type_in(w, "main.py", "{", "{")? == "set"
+            assert p.type_in(w, "main.py", "(1, 2)", "(1, 2)")? == "tuple"
+        })?
+    }
+}
+
+test "a class var read through self is its declared type" {
+    provide { Machine } {
+        on_disk([("tool.py", TOOL)], typed(), { w, p => assert p.type_in(w, "tool.py", "self.configuration_schema", "self.configuration_schema")? == "dict[Unknown, Unknown]" })?
+    }
+}
+
+test "an attribute read past a check is the declared type without none" {
+    provide { Machine } {
+        on_disk([("plugin.py", PLUGIN)], typed(), { w, p =>
+            assert p.type_in(w, "plugin.py", "return self.schema", "self.schema")? == "type[Config]"
+            assert p.type_in(w, "plugin.py", "return cls.schema", "cls.schema")? == "type[Config]"
+        })?
+    }
+}
+
+test "what narrowing an unknown leaves is not known" {
+    for printed in ["Unknown", "Unknown & ~None", "Unknown & ~AlwaysFalsy", "(Unknown & ~None) | Unknown", "@Todo(generics)"] { assert !says_something(printed) }
+    for printed in ["Unknown | ForeignKey", "Order & ~None"] { assert says_something(printed) }
+}
+
+test "a declared type narrowed like the read drops none" {
+    assert narrowed("type[Config] | None", "Unknown & ~None") == .Some("type[Config]")
+    assert narrowed("type[Config] | None", "Unknown & ~AlwaysFalsy") == .Some("type[Config]")
+    assert narrowed("type[Config] | None", "Unknown & ~int").is_none()
+    assert narrowed("None", "Unknown & ~None").is_none()
+    assert narrowed("Unknown", "Unknown").is_none()
+}

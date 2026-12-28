@@ -1,0 +1,129 @@
+/// The functions of a file and what is around each node.
+namespace javascript_facts
+
+fn Builder.collect_functions(mut b: Builder) {
+    for at in 0..b.count() { if b.kind(at) is .Function | .ArrowFunctionExpression { b.add_function(at) } }
+    b.find_enclosing()
+    for index in 0..b.function_nodes.len() { b.place_function(index.to_u32()) }
+}
+
+/// An overload or a `declare function` has no body: nothing runs there, and
+/// it is no function here.
+priv fn Builder.add_function(mut b: Builder, at: u64) {
+    let body = b.script.tree.function_body(at) ?? return
+    let named = b.function_name(at)
+    let node = b.node(at)
+    if b.returned(at, body) is .Some(returned) {
+        let value = b.node(returned)
+        b.facts.simple_returns.insert(node, flow.SimpleReturn { value, awaited: b.script.tree.nodes[at].is_async })
+    }
+    let index = b.facts.functions.len().to_u32()
+    b.facts.functions.push(flow.Function {
+        range: b.range(at), node, name: named.map({ move named => named.0 }), name_range: named.map({ move named => b.range(named.1) })
+        parent: .None, class_node: .None, accessor: b.accessor(b.parent(at))
+    })
+    b.facts.function_by_node.insert(node, index)
+    b.function_at[at] = index
+    b.function_nodes.push(at)
+}
+
+/// The name of a function and where it stands. One without a name of its own
+/// has that of what it is assigned to.
+priv fn Builder.function_name(mut b: Builder, at: u64) -> Option<(flow.Name, u64)> {
+    if b.script.tree.declared_name(at) is .Some(own) { return .Some((b.name_at(own), own)) }
+    let parent = b.parent(at)
+    match b.kind(parent) {
+        .VariableDeclarator => {
+            let binding = b.script.tree.binding(parent + 1) ?? return .None
+            .Some((b.name_at(binding), binding))
+        }
+        .ObjectProperty => .Some((b.static_name(parent + 1) ?? return .None, parent + 1))
+        .MethodDefinition | .PropertyDefinition => {
+            let key = b.script.tree.after_decorators(parent)
+            .Some((b.class_key(key) ?? return .None, key))
+        }
+        .AssignmentExpression => .Some((b.target_name(parent + 1) ?? return .None, parent + 1))
+        _ => .None
+    }
+}
+
+priv fn Builder.target_name(mut b: Builder, target: u64) -> Option<flow.Name> {
+    match b.kind(target) {
+        .IdentifierReference => .Some(b.name_at(target))
+        .StaticMemberExpression => .Some(b.member_name(target))
+        .ComputedMemberExpression => b.written_key(target)
+        _ => .None
+    }
+}
+
+/// The name between the brackets of `object["name"]`.
+fn Builder.written_key(mut b: Builder, member: u64) -> Option<flow.Name> {
+    let key = b.script.tree.after(member + 1)
+    match b.kind(key) {
+        .StringLiteral => .Some(b.name_at(key))
+        .TemplateLiteral => maybe_named(b.script.tree.only_piece(key))
+        .RegExpLiteral => {
+            // As it is written, which the tree does not have. Containers
+            // compare it with names of the tree.
+            let span = b.span(key)
+            let text: str = b.source[span.start..span.end]
+            if b.script.tree.texts.find_index({ known => known == text }) is .Some(known) { .Some(named(known)) } else { .Some(b.name(text)) }
+        }
+        _ => .None
+    }
+}
+
+/// The expression that is all a function returns, after nothing but variables.
+priv fn Builder.returned(b: Builder, function: u64, body: u64) -> Option<u64> {
+    let node = b.script.tree.nodes[function]
+    if node.is_generator() { return .None }
+    let statements = b.script.tree.statements(body)
+    if statements.is_empty() { return .None }
+    let last = statements[statements.len() - 1]
+    if b.kind(last) is .ExpressionStatement { return if node.is_expression() && statements.len() == 1 { .Some(last + 1) } else { .None } }
+    if !(b.kind(last) is .ReturnStatement) { return .None }
+    for at in 0..statements.len() - 1 { if !b.declares_plainly(statements[at]) { return .None } }
+    b.script.tree.first(last)
+}
+
+/// Not with `using`, which runs something at the end.
+priv fn Builder.declares_plainly(b: Builder, statement: u64) -> bool {
+    if !(b.kind(statement) is .VariableDeclaration) { return false }
+    let word: view str = b.text(b.name_at(statement))
+    word == "const" || word == "let" || word == "var"
+}
+
+/// What a member with `get` or `set` is.
+priv fn Builder.accessor(b: Builder, member: u64) -> Option<flow.Accessor> {
+    if !(b.kind(member) is .MethodDefinition | .ObjectProperty) { return .None }
+    let node = b.script.tree.nodes[member]
+    if node.is_getter() { .Some(.Get) } else if node.is_setter() { .Some(.Set) } else { .None }
+}
+
+/// Parents come before their children.
+priv fn Builder.find_enclosing(mut b: Builder) {
+    for at in 1..b.count() {
+        let parent = b.script.tree.nodes[at].parent ?? continue
+        let function = b.function_at[parent]
+        b.enclosing[at] = if function == NONE { b.enclosing[parent] } else { function }
+    }
+}
+
+/// Note what is around a function: another, or the class that has it as a
+/// method. `handle = () => {}` is one as well, as its `this` is the instance.
+priv fn Builder.place_function(mut b: Builder, index: u32) {
+    let at = b.function_nodes[index]
+    let parent = b.enclosing(at)
+    let name = b.facts.functions[index].name
+    b.facts.functions[index].parent = parent
+    let node = b.facts.functions[index].node
+    b.facts.nodes[node].kind = .Function
+    b.facts.nodes[node].name = name
+    b.facts.nodes[node].function = parent
+    let member = b.parent(at)
+    if !(b.kind(member) is .MethodDefinition | .PropertyDefinition) { return }
+    let key = b.class_key(b.script.tree.after_decorators(member)) ?? return
+    let class_node = b.member_class(member) ?? return
+    b.facts.functions[index].class_node = .Some(class_node)
+    b.lists.class_methods.push_entry(class_node, flow.Named { name: key, at: index })
+}

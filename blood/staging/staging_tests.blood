@@ -1,0 +1,197 @@
+namespace staging
+
+/// A folder with these files, and nothing staged.
+priv fn with_files(files: [(str, str)], body: |str| -> () fails E) needs { std.sys.Env, std.sys.Fs, std.r#test.Asserts } fails { std.sys.IoError, E } {
+    std.r#test.with_temp_dir("staging", { made =>
+        let dir = std.sys.Fs.resolve(made)?
+        for (name, text) in files { paths.write("${dir}/${name}", text)? }
+        body(dir)?
+    })?
+}
+
+/// Take the file, add `more` to its text and give it back.
+priv fn append(me: u64, path: str, more: str) needs { Staging } fails { Unavailable } {
+    let had = Staging.take(me, path, false)?
+    let _ = Staging.set(had.taken, "${had.text}${more}")
+    Staging.give_back(had.taken)
+}
+
+priv fn why_not(me: u64, path: str) -> str needs { Staging } {
+    try { let _ = Staging.take(me, path, false)?; "taken" } catch { Unavailable { why, .. } => why }
+}
+
+test "changes to one file from several workers add up" {
+    provide { std.sys.Env.Fixed(provide { std.sys.SystemEnv } { std.sys.Env.snapshot() }), std.sys.SystemFs, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        with_files([("index.ts", "")]) { dir =>
+            let path = "${dir}/index.ts"
+            provide { InMemory(.Disk) } {
+                std.tasks.par_for([0u64, 1, 2, 3, 4, 5, 6, 7]) { line => append(new_worker(), path, "export * from './${line}';\n") catch { _ => () } }
+                let changed = Staging.changed()
+                assert changed.len() == 1 && changed[0].before == ""
+                assert changed[0].after.split("\n").len() == 9
+                assert std.sys.Fs.read_text(path)? == ""
+            }
+        }?
+    }
+}
+
+test "taking a file twice in one worker fails instead of waiting" {
+    provide { std.sys.Host } {
+        with_files([("a.ts", "x")]) { dir =>
+            provide { InMemory(.Disk) } {
+                let _ = Staging.take(1, "${dir}/a.ts", false)?
+                assert why_not(1, "${dir}/a.ts") == "'${dir}/a.ts' is being transformed already; return its new text from that transform instead"
+            }
+        }?
+    }
+}
+
+test "a deleted file is gone until it is created again or the transaction is dropped" {
+    provide { std.sys.Host } {
+        with_files([("a.ts", "x")]) { dir =>
+            let path = "${dir}/a.ts"
+            provide { InMemory(.Disk) } {
+                Staging.begin(1)
+                let first = Staging.take(1, path, false)?
+                assert Staging.delete(first.taken)
+                Staging.give_back(first.taken)
+                assert Staging.presence(1, path) == .Some(false)
+                assert (try Staging.read(1, path)).is_err()
+                assert why_not(1, path) == "entity not found"
+                assert Staging.changed().is_empty()
+                assert Staging.deleted().len() == 1 && Staging.deleted()[0].text == "x"
+                Staging.finish(1, false)
+                assert Staging.deleted().is_empty()
+                assert Staging.read(1, path)? == "x"
+
+                let second = Staging.take(1, path, false)?
+                assert Staging.delete(second.taken)
+                Staging.give_back(second.taken)
+                Staging.begin(1)
+                Staging.create(1, path, "y")?
+                assert Staging.read(1, path)? == "y"
+                assert Staging.deleted().is_empty()
+                assert Staging.changed()[0].after == "y"
+                Staging.finish(1, false)
+                // Deleted again, as the dropped transaction found it.
+                assert Staging.deleted().len() == 1
+
+                // A file the step created and then deleted is no change at all.
+                Staging.create(1, "${dir}/new.ts", "n")?
+                let new = Staging.take(1, "${dir}/new.ts", false)?
+                assert Staging.delete(new.taken)
+                Staging.give_back(new.taken)
+                assert Staging.created().is_empty() && Staging.new_paths(1).is_empty()
+                assert Staging.deleted().len() == 1 && Staging.deleted()[0].path == path
+            }
+        }?
+    }
+}
+
+test "a file left as it was is not a change" {
+    provide { std.sys.Host } {
+        with_files([("a.ts", "x")]) { dir =>
+            provide { InMemory(.Disk) } {
+                append(1, "${dir}/a.ts", "")?
+                assert Staging.changed().is_empty()
+            }
+        }?
+    }
+}
+
+test "a transaction keeps its files until it ends" {
+    provide { std.sys.Env.Fixed(provide { std.sys.SystemEnv } { std.sys.Env.snapshot() }), std.sys.SystemFs, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        with_files([("a.ts", "0")]) { dir =>
+            let path = "${dir}/a.ts"
+            provide { InMemory(.Disk) } {
+                Staging.begin(1)
+                append(1, path, "1")?
+                append(1, path, "2")?
+                scope {
+                    let other = fork { append(2, path, "3") catch { _ => () } }
+                    std.sys.Clock.sleep(std.time.millis(50))
+                    assert Staging.changed()[0].after == "012"
+                    Staging.finish(1, true)
+                    std.tasks.Task.join_ok(move other)
+                }
+                assert Staging.changed()[0].after == "0123"
+            }
+        }?
+    }
+}
+
+test "a transaction that is not kept puts the texts back" {
+    provide { std.sys.Host } {
+        with_files([("a.ts", "a"), ("b.ts", "b")]) { dir =>
+            provide { InMemory(.Disk) } {
+                append(1, "${dir}/a.ts", "1")?
+                Staging.begin(1)
+                append(1, "${dir}/a.ts", "2")?
+                append(1, "${dir}/b.ts", "2")?
+                Staging.finish(1, false)
+                let changed = Staging.changed()
+                assert changed.len() == 1 && changed[0].after == "a1"
+            }
+        }?
+    }
+}
+
+/// Change both files in one transaction; whether it had to give way.
+priv fn cross(me: u64, mine: str, theirs: str, both_hold: std.sync.Barrier) -> bool needs { Staging } fails { Unavailable } {
+    Staging.begin(me)
+    let first = Staging.take(me, mine, false)?
+    let _ = Staging.set(first.taken, "${first.text}${me}")
+    let _ = both_hold.wait()
+    let _ = try append(me, theirs, "${me}")
+    let aborted = Staging.aborted(me)
+    Staging.give_back(first.taken)
+    if aborted { Staging.give_way(me) } else { Staging.finish(me, true) }
+    aborted && Staging.changed().len() == 2
+}
+
+test "a cycle of waits is refused and aborts the transaction that closes it" {
+    provide { std.sys.Env.Fixed(provide { std.sys.SystemEnv } { std.sys.Env.snapshot() }), std.sys.SystemFs, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        with_files([("a.ts", "a"), ("b.ts", "b")]) { dir =>
+            provide { InMemory(.Disk) } {
+                let both_hold = std.sync.Barrier.new(2)
+                let (one, two) = scope {
+                    let one = fork { cross(1, "${dir}/a.ts", "${dir}/b.ts", both_hold) catch { _ => false } }
+                    let two = fork { cross(2, "${dir}/b.ts", "${dir}/a.ts", both_hold) catch { _ => false } }
+                    (std.tasks.Task.join_ok(move one), std.tasks.Task.join_ok(move two))
+                }
+                // One gave way and kept nothing; the other changed both files.
+                assert one != two
+                let mark = if one { "2" } else { "1" }
+                let changed = Staging.changed()
+                assert changed.len() == 2 && changed[0].after == "a${mark}" && changed[1].after == "b${mark}"
+            }
+        }?
+    }
+}
+
+test "a take that outlives its transaction changes nothing" {
+    provide { std.sys.Host } {
+        with_files([("a.ts", "0")]) { dir =>
+            let path = "${dir}/a.ts"
+            provide { InMemory(.Disk) } {
+                Staging.begin(1)
+                let late = Staging.take(1, path, false)?
+                assert Staging.unsettled(1)
+                Staging.finish(1, false)
+                assert !Staging.is_current(late.taken) && !Staging.set(late.taken, "late")
+
+                Staging.begin(1)
+                let had = Staging.take(1, path, false)?
+                assert !Staging.set(late.taken, "late")
+                Staging.give_back(late.taken)
+                // The late one did not free the file for a second take.
+                assert why_not(1, path).contains("being transformed already")
+                assert Staging.set(had.taken, "${had.text}1")
+                Staging.give_back(had.taken)
+                assert !Staging.unsettled(1)
+                Staging.finish(1, true)
+                assert Staging.changed()[0].after == "01"
+            }
+        }?
+    }
+}

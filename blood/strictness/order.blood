@@ -1,0 +1,183 @@
+/// Puts children in one order where their order means nothing.
+namespace strictness
+
+fn ordered(language: Language, kind: str, move children: Vec<Node>) -> Vec<Node> {
+    match language {
+        .JavaScript => match kind {
+            "object" | "object_pattern" => return by_key_unless_spread(move children)
+            _ => ()
+        }
+        .TypeScript | .Tsx => match kind {
+            "object" | "object_pattern" => return by_key_unless_spread(move children)
+            "union_type" | "intersection_type" => return by_key(flattened(move children, kind))
+            "jsx_self_closing_element" | "jsx_opening_element" => return attributes_by_name(move children)
+            "implements_clause" | "extends_type_clause" => return by_key(move children)
+            _ => ()
+        }
+        .Python => match kind {
+            "dictionary" => return by_key_unless_spread(move children)
+            "argument_list" => return keywords_by_name(move children)
+            "import_from_statement" => return imports_by_name(move children)
+            "import_statement" => return sorted(move children, { n => first_child_text(n) ?? "" })
+            "global_statement" | "nonlocal_statement" => return sorted(move children, { n => n.text.clone() ?? "" })
+            "except_clause" => return inside(move children, "tuple")
+            "type" => return unions_by_text(move children)
+            _ => ()
+        }
+        .Go => match kind {
+            "import_spec_list" => return sorted(move children, { n => first_text(n) ?? "" })
+            "literal_value" => return if has(children, "keyed_element") { by_key(move children) } else { children }
+            _ => ()
+        }
+        .Rust => match kind {
+            "attribute" => return if is_derive(children) { inside(move children, "token_tree") } else { children }
+            "or_pattern" => return by_key(flattened(move children, kind))
+            _ => ()
+        }
+        .Json => ()
+    }
+    if language.has_comment_runs(kind) { return comment_runs_by_text(move children) }
+    if language.is_unordered(kind) { by_key(move children) } else { children }
+}
+
+/// Nodes whose first child is the key that they are known by.
+priv fn has_key(kind: str) -> bool {
+    kind is "pair" | "field_initializer" | "keyed_element" | "property_signature" | "import_specifier" | "export_specifier" | "method_elem" | "where_predicate" | "method_signature" | "method_definition" | "type_elem"
+}
+
+/// What a node is sorted by: its key, or else the first text in it that says
+/// something.
+fn sort_key(n: Node) -> str {
+    if has_key(n.kind) && !n.children.is_empty() {
+        let key: view Node = n.children[0]
+        if key.text is .Some(text) { return text.clone() }
+        if first_text(key) is .Some(text) { return text }
+    }
+    if n.text is .Some(text) { return text.clone() }
+    first_text(n) ?? n.kind.clone()
+}
+
+/// The first text in a node that is not only punctuation.
+fn first_text(n: Node) -> Option<str> {
+    if n.kind is "string_start" | "string_end" | "\"" | "'" | "`" | "(" | ")" | "[" | "]" | "{" | "}" | "," | ":" { return .None }
+    if n.text is .Some(text) && (text.len() > 1 || (text.len() == 1 && std.text.is_ascii_alnum(text.byte(0)))) { return .Some(text.clone()) }
+    for child in n.children {
+        if first_text(child) is .Some(text) { return .Some(text) }
+    }
+    .None
+}
+
+priv fn first_child_text(n: Node) -> Option<str> { if n.children.is_empty() { .None } else { n.children[0].text.clone() } }
+
+priv fn text_or_kind(n: Node) -> str { n.text.clone() ?? n.kind.clone() }
+
+/// Equal keys keep their order.
+priv fn sorted(move nodes: Vec<Node>, key: Node -> str) -> Vec<Node> {
+    let keyed: Vec<(str, Node)> = []
+    for n in move nodes { keyed.push((key(n), move n)) }
+    keyed.sort_by { a, b => std.text.cmp(a.0, b.0) }
+    let out: Vec<Node> = []
+    for pair in move keyed {
+        let (_, n) = pair
+        out.push(move n)
+    }
+    out
+}
+
+priv fn by_key(move nodes: Vec<Node>) -> Vec<Node> { sorted(move nodes, { n => sort_key(n) }) }
+
+priv fn has(nodes: Vec<Node>, kind: str) -> bool { nodes.any({ n => n.kind == kind }) }
+
+/// Members of an object by their keys. A spread overrides what stands before
+/// it and not what stands after it, so with one the order counts.
+fn by_key_unless_spread(move members: Vec<Node>) -> Vec<Node> {
+    if has(members, "spread_element") || has(members, "rest_pattern") || has(members, "dictionary_splat") { members } else { by_key(move members) }
+}
+
+/// Attributes of an element, for which a spread counts the same way.
+priv fn attributes_by_name(move parts: Vec<Node>) -> Vec<Node> {
+    if parts.any({ n => n.kind == "jsx_expression" && has(n.children, "spread_element") }) { return parts }
+    sorted(move parts, { n => if n.kind == "jsx_attribute" { first_child_text(n) ?? "" } else { "" } })
+}
+
+/// `A | (B | C)` as one list. The grammar nests it.
+priv fn flattened(move nodes: Vec<Node>, kind: str) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for n in move nodes {
+        if n.kind == kind {
+            let Node { children, .. } = n
+            out.append_move(flattened(move children, kind))
+        } else {
+            out.push(move n)
+        }
+    }
+    out
+}
+
+/// Arguments in their order, and after them the ones with a name, by name.
+fn keywords_by_name(move arguments: Vec<Node>) -> Vec<Node> {
+    let out: Vec<Node> = []
+    let keywords: Vec<Node> = []
+    for n in move arguments { if n.kind == "keyword_argument" { keywords.push(move n) } else { out.push(move n) } }
+    // One whose name is not a plain text comes first.
+    out.append_move(sorted(move keywords, { n => if first_child_text(n) is .Some(name) { "=$name" } else { "" } }))
+    out
+}
+
+/// `from module import names`: the module, and the names in order.
+priv fn imports_by_name(move parts: Vec<Node>) -> Vec<Node> {
+    let out: Vec<Node> = []
+    let names: Vec<Node> = []
+    let seen_module = false
+    for n in move parts {
+        if n.kind == "aliased_import" || (n.kind == "dotted_name" && seen_module) {
+            names.push(move n)
+        } else {
+            if n.kind is "dotted_name" | "relative_import" { seen_module = true }
+            out.push(move n)
+        }
+    }
+    out.append_move(sorted(move names, { n => first_child_text(n) ?? "" }))
+    out
+}
+
+/// What is in the children of one kind, by its text.
+priv fn inside(move nodes: Vec<Node>, kind: str) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for n in move nodes {
+        if n.kind == kind { n.children = sorted(std.mem.take(mut n.children), { c => text_or_kind(c) }) }
+        out.push(move n)
+    }
+    out
+}
+
+/// Annotations like `int | str | None`, which are operators in the grammar.
+priv fn unions_by_text(move nodes: Vec<Node>) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for n in move nodes {
+        if n.kind == "binary_operator" && n.children.len() >= 2 {
+            n.children = sorted(flattened(std.mem.take(mut n.children), "binary_operator"), { c => text_or_kind(c) })
+        }
+        out.push(move n)
+    }
+    out
+}
+
+priv fn is_derive(parts: Vec<Node>) -> bool { !parts.is_empty() && parts[0].kind == "identifier" && parts[0].text == .Some("derive") }
+
+/// Comments that follow each other, by their text. Where they stand between
+/// other nodes stays.
+priv fn comment_runs_by_text(move nodes: Vec<Node>) -> Vec<Node> {
+    let out: Vec<Node> = []
+    let run: Vec<Node> = []
+    for n in move nodes {
+        if is_comment(n.kind) {
+            run.push(move n)
+        } else {
+            out.append_move(sorted(std.mem.take(mut run), { c => c.text.clone() ?? "" }))
+            out.push(move n)
+        }
+    }
+    out.append_move(sorted(move run, { c => c.text.clone() ?? "" }))
+    out
+}

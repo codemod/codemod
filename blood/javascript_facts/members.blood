@@ -1,0 +1,138 @@
+/// Where properties and methods are declared and accessed.
+namespace javascript_facts
+
+fn Builder.collect_members(mut b: Builder, at: u64) {
+    match b.kind(at) {
+        .StaticMemberExpression => b.note_access(at, b.member_name(at), b.script.tree.after(at) - 1)
+        .PrivateFieldExpression => {
+            let field = b.script.tree.after(at) - 1
+            b.note_access(at, b.private_name(field), field)
+        }
+        // `x["m"]` is the same member as `x.m`.
+        .ComputedMemberExpression => {
+            let key = b.inner(b.script.tree.after(at + 1))
+            if b.kind(key) is .StringLiteral { b.note_access(at, b.name_at(key), key) }
+        }
+        .MethodDefinition if !b.script.tree.nodes[at].is_constructor() => b.declare_member(at, .Method)
+        .PropertyDefinition => {
+            let field = b.class_field(at)
+            b.note_instance_type(field, at)
+            b.declare_member(at, .Property)
+        }
+        .AccessorProperty => b.declare_member(at, .Property)
+        .ObjectProperty => b.declare_property(at)
+        .FormalParameter => b.note_parameter(at)
+        .VariableDeclarator => b.note_binding_instance(at, at + 1)
+        .Function | .ArrowFunctionExpression => {
+            let node = b.node(at)
+            b.note_instance_type(node, at)
+        }
+        _ => ()
+    }
+}
+
+priv fn Builder.note_access(mut b: Builder, member: u64, name: flow.Name, name_at: u64) {
+    let receiver = b.node(b.inner(member + 1))
+    b.facts.member_accesses.push(flow.MemberAccess { name, name_range: b.range(name_at), range: b.range(member), receiver })
+}
+
+priv fn Builder.declare_member(mut b: Builder, at: u64, kind: language_core.SymbolKind) {
+    let owner = b.member_class(at)
+    let key = b.script.tree.after_decorators(at)
+    let name = b.class_key(key) ?? return
+    let is_static = b.script.tree.nodes[at].is_static
+    b.lists.members.push_entry(owner ?? return, flow.MemberDeclaration { name, range: b.range(key), kind, is_static })
+}
+
+priv fn Builder.declare_property(mut b: Builder, at: u64) {
+    let object = b.parent(at)
+    if !(b.kind(object) is .ObjectExpression) { return }
+    let owner = b.node(object)
+    let name = b.static_name(at + 1) ?? return
+    let kind: language_core.SymbolKind = if b.script.tree.nodes[at].is_method() { .Method } else { .Property }
+    b.lists.members.push_entry(owner, flow.MemberDeclaration { name, range: b.range(at + 1), kind, is_static: false })
+}
+
+priv fn Builder.note_parameter(mut b: Builder, at: u64) {
+    let pattern = b.script.tree.after_decorators(at)
+    b.note_binding_instance(at, pattern)
+    b.declare_parameter_property(at, pattern)
+    while b.kind(pattern) is .AssignmentPattern { pattern += 1 }
+    if b.kind(pattern) is .BindingIdentifier || !(b.parent_kind(at) is .FormalParameters) { return }
+    b.project_parameter(pattern, .Some([]), b.position(at), b.enclosing(at))
+}
+
+/// `constructor(private p: T)` declares the member `p`, where the parameter
+/// has its name.
+priv fn Builder.declare_parameter_property(mut b: Builder, at: u64, pattern: u64) {
+    if !b.script.tree.nodes[at].has_modifier() { return }
+    let method = b.parent(b.parent(b.parent(at)))
+    if !(b.kind(method) is .MethodDefinition) || !b.script.tree.nodes[method].is_constructor() { return }
+    let identifier = b.script.tree.binding(pattern) ?? return
+    let binding = b.binding(identifier) ?? return
+    let class_node = b.member_class(method) ?? return
+    b.lists.members.push_entry(class_node, flow.MemberDeclaration {
+        name: b.name_at(identifier), range: b.facts.nodes[binding].range, kind: .Property, is_static: false
+    })
+}
+
+/// The node of a class's field, which its class knows then.
+fn Builder.class_field(mut b: Builder, at: u64) -> u32 {
+    let name = b.class_key(b.script.tree.after_decorators(at))
+    let field = b.node(at)
+    b.describe(field, .Member, name, b.enclosing(at))
+    let class_node = b.member_class(at) ?? return field
+    let name = name ?? return field
+    let known = b.lists.class_fields.ensure_default(class_node)
+    if !b.lists.class_fields.values_view()[known].any({ other => other.at == field }) { b.lists.class_fields.push_at(known, flow.Named { name, at: field }) }
+    field
+}
+
+priv fn Builder.note_binding_instance(mut b: Builder, at: u64, pattern: u64) {
+    if b.binding(b.script.tree.binding(pattern) ?? return) is .Some(binding) { b.note_instance_type(binding, at) }
+}
+
+/// `x: C` says that x is an instance of C, not C.
+priv fn Builder.note_instance_type(mut b: Builder, value: u32, at: u64) {
+    let written = b.script.tree.annotation(at) ?? return
+    if !(b.kind(written) is .TSTypeReference) || !(b.kind(written + 1) is .IdentifierReference) { return }
+    let symbol = b.script.tree.nodes[written + 1].symbol ?? return
+    let binding = b.binding(written + 1) ?? return
+    let known: view engines.script.Symbol = b.script.tree.symbols[symbol]
+    if known.is(.Class) || b.facts.imports.contains(binding) { b.facts.instance_types.insert(value, binding) }
+}
+
+/// The class whose instance `this` is, or that it is itself. Arrow functions
+/// have the `this` around them; other functions and methods of objects have
+/// their own.
+fn Builder.class_of_this(mut b: Builder, this: u64) -> Option<flow.ClassReceiver> {
+    let inner = b.span(this)
+    let at = b.parent(this)
+    loop {
+        let member: Option<u64> = match b.kind(at) {
+            .Function => if b.parent_kind(at) is .MethodDefinition { .Some(b.parent(at)) } else { return .None }
+            .PropertyDefinition => if b.script.tree.field_value(at) is .Some(value) && b.span(value).holds(inner) { .Some(at) } else { .None }
+            .StaticBlock => .Some(at)
+            .Class => return .None
+            _ => .None
+        }
+        if member is .Some(member) {
+            let is_constructor = b.kind(member) is .StaticBlock || b.script.tree.nodes[member].is_static
+            return .Some(flow.ClassReceiver { class_node: b.member_class(member) ?? return .None, is_constructor })
+        }
+        at = b.script.tree.nodes[at].parent ?? return .None
+    }
+}
+
+/// The function that has a `this` of its own around a `this`, if it is not a
+/// method of a class.
+fn Builder.function_of_this(b: Builder, this: u64) -> Option<u32> {
+    let at = b.parent(this)
+    loop {
+        match b.kind(at) {
+            .Function => return if b.parent_kind(at) is .MethodDefinition { .None } else { some(b.function_at[at]) }
+            .Class | .StaticBlock | .PropertyDefinition => return .None
+            _ => at = b.script.tree.nodes[at].parent ?? return .None
+        }
+    }
+}

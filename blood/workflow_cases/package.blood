@@ -1,0 +1,21 @@
+Package {
+    name: "workflow_cases"
+    deps: [
+        Dep { name: "assess", caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "capabilities" }
+        Dep { name: "console" }
+        Dep { name: "core" }
+        Dep { name: "deps", caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "engines", allow_ffi: true }
+        Dep { name: "layout" }
+        Dep { name: "manifest" }
+        Dep { name: "running", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "selection" }
+        Dep { name: "state" }
+        Dep { name: "web" }
+        Dep { name: "wire" }
+        Dep { name: "workflow", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+    ]
+    // The tests call the engine library.
+    ffi: Ffi { symbols: ["codemod_*", "poll"] }
+}

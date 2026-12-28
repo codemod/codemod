@@ -42,7 +42,7 @@ struct Totals {
     typed_unmapped: BTreeMap<u32, usize>,
     typed_unmapped_samples: HashMap<u32, HashMap<String, usize>>,
     typed_samples: HashMap<String, usize>,
-    /// Checker round trips by method: count and time.
+    /// Questions to the checker by method: count and time.
     checker_time: Vec<String>,
     callback_only: usize,
     unresolved_why: BTreeMap<&'static str, usize>,
@@ -589,8 +589,8 @@ fn distribution(sizes: &[usize]) -> String {
 
 fn measure_repo(root: &Path, totals: &mut Totals) {
     let analyzer = AccurateAnalyzer::new(root.to_path_buf());
-    // CODEMOD_TS_API set (and not "off"): measure with types on.
-    if std::env::var("CODEMOD_TS_API").is_ok_and(|v| !v.is_empty() && v != "off") {
+    // DATAFLOW_CORPUS_TYPES set: measure with types on.
+    if std::env::var_os("DATAFLOW_CORPUS_TYPES").is_some() {
         analyzer.enable_types();
     }
     let files = analyzer.workspace_files();

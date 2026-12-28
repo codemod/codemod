@@ -1,0 +1,30 @@
+namespace core
+
+priv fn spec_text(package: str) -> str {
+    try {
+        let spec = parse_package_spec(package)?
+        "${spec.scope ?? "-"} ${spec.name} ${spec.version ?? "-"} ${spec.text()}"
+    } catch { e => e.message() }
+}
+
+test "a package is named by scope, name and version" {
+    assert spec_text("react") == "- react - react"
+    assert spec_text("react@1.0.0") == "- react 1.0.0 react@1.0.0"
+    assert spec_text("@codemod/example@codemod-builder") == "@codemod example codemod-builder @codemod/example@codemod-builder"
+    assert spec_text("@org/my-package@2.0.0-alpha.10") == "@org my-package 2.0.0-alpha.10 @org/my-package@2.0.0-alpha.10"
+    assert spec_text("@org/group/recipe@1.0.0") == "@org group/recipe 1.0.0 @org/group/recipe@1.0.0"
+    assert spec_text("@org") == "Invalid scoped package name: @org"
+}
+
+test "each part of a name can be a directory's name" {
+    for value in ["", ".", "..", "/tmp", "one/two", "C:", "a\\b"] {
+        let refused = try { validate_component(value)?; false } catch { why => why is .InvalidComponent }
+        assert refused
+    }
+    for package in ["@org/group/../recipe", "a@", "@/a", "@org/", "", "a@b@c d"] { assert spec_text(package) == "Invalid package cache component" }
+}
+
+test "local sources start with a path" {
+    for source in ["./a", "../a", "/a"] { assert is_local_source(source) }
+    for source in ["a", ".", "a/b", "@a/b"] { assert !is_local_source(source) }
+}

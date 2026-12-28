@@ -1,0 +1,6 @@
+Package {
+    name: "runners"
+    deps: [Dep { name: "models", source: .Path { path: "../models" } }]
+    // `kill`, to stop a command and what it started.
+    ffi: Ffi { symbols: ["kill"] }
+}

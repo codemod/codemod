@@ -1,0 +1,179 @@
+namespace command_line
+
+/// What every command that runs or resumes a workflow takes.
+fn run_flags() -> Vec<args.Arg> {
+    [
+        args.Arg { hidden: true, ..args.flag("allow-fs", "Deprecated, does nothing: workflow callbacks read the target without it") },
+        args.Arg { hidden: true, ..args.flag("allow-fetch", "Deprecated, does nothing: declare requests as steps with http()") },
+        args.Arg { hidden: true, ..args.flag("allow-child-process", "Deprecated, does nothing: run commands as steps with shell()") },
+        args.flag("allow-ai", "Allow ask() of codemod/ai to send files to the decision model (System One by default): asked for interactively, required without a terminal (experimental)"),
+        args.flag("no-interactive", "No interactive mode"),
+        args.option("agent", "AGENT", "Coding agent to use for AI steps (e.g. claude, codex, aider); defaults to the one saved in the launcher (experimental)"),
+        args.Arg { check: "model", ..args.option("model", "PROVIDER/MODEL", "Decision model for decision and assessment calls, as <provider>/<model> (default: the one saved in the launcher, else systemone/jev-latest) (experimental)") },
+        args.flag("install-skill", "Execute install-skill steps when running in non-interactive mode (experimental)"),
+        args.Arg { default: .Some("text"), check: "format", ..args.option("format", "FORMAT", "Output format: \"text\" (default) or \"jsonl\" for structured logging") },
+        args.Arg { choices: [args.Choice { name: "stdio", help: "Commands as JSON lines on stdin (needs `--format jsonl`)" }], ..args.option("control", "CHANNEL", "Let another program drive the run: \"stdio\" reads JSON commands on stdin (answer, approve, reject, stop) and waits at questions instead of exiting. Needs --format jsonl") },
+    ]
+}
+
+/// What `workflow run` and `run` take to start a run.
+fn start_flags() -> Vec<args.Arg> {
+    [
+        args.Arg { takes: .Many, alone: .Some("*"), separator: ",", needs_equals: true, ..args.option("approve", "KINDS", "Give the approvals the workflow asks for: all of them, or only some kinds (--approve=shell,http: shell, agent, http, pull-request, approval). A package from the registry needs it for what it runs and sends in an unattended run") },
+        args.flag("managed-git", "Let branch, commit and pull request steps change the git repository (experimental)"),
+        args.Arg { choices: names(["2.1", "off"]), ..args.option("compat", "MODE", "Run in 2.1 compatibility mode (`2.1`) or not (`off`). By default a package runs in it when its codemod.yaml doesn't declare `engine: \"2.2\"`, and a workflow.yaml always does") },
+    ]
+}
+
+fn workflow_command() -> args.Command {
+    args.Command {
+        name: "workflow",
+        about: "Manage workflows",
+        needs_command: true,
+        commands: [workflow_run_command(), workflow_resume_command(), workflow_validate_command(), workflow_status_command(), workflow_list_command(), workflow_cancel_command(), workflow_send_command(), workflow_attach_command(), workflow_inspect_command(), workflow_upgrade_command(), workflow_harness_command()],
+    }
+}
+
+priv fn workflow_run_command() -> args.Command {
+    let takes: Vec<args.Arg> = [
+        args.Arg { short: "w", required: true, ..args.option("workflow", "PATH", "Path to a workflow file (workflow.ts or workflow.yaml) or a directory") },
+        args.Arg { takes: .Many, ..args.option("param", "KEY=VALUE", "Workflow parameters (format: key=value)") },
+        args.flag("allow-dirty", "Allow dirty git status"),
+        args.Arg { short: "t", check: args.PATH, ..args.option("target", "TARGET_PATH", "Optional target path to run the codemod on (default: current directory)") },
+        args.flag("dry-run", "Dry run mode - don't make actual changes"),
+    ]
+    takes.append_cloned(start_flags())
+    takes.push(args.flag("no-color", "Disable colored output"))
+    takes.push(args.flag("report", "Open a web-based execution report after the run completes"))
+    takes.push(args.option("workflow-name", "NAME", "Name of the workflow to run when codemod.yaml defines multiple workflows"))
+    takes.append_cloned(run_flags())
+    args.Command {
+        name: "run",
+        about: "Run a workflow",
+        args: takes,
+    }
+}
+
+priv fn workflow_resume_command() -> args.Command {
+    let takes: Vec<args.Arg> = [
+        args.Arg { short: "i", required: true, ..args.option("id", "ID", "Workflow run ID") },
+        args.Arg { takes: .Many, alone: .Some("*"), ..args.option("approve", "QUESTION_ID", "Give an approval: the one with this question id (e.g. approval:3, as `workflow status` shows it). Without an id, give the one the run is waiting for and every later one. Repeat it to give several") },
+        args.Arg { hidden: true, ..args.flag("trigger-all", "Same as --approve (kept for existing scripts)") },
+        args.flag("force", "Continue a run that was canceled or rejected, or one another codemod version made whose finished function steps would run again"),
+        args.Arg { takes: .Many, check: "u64", ..args.option("rerun-step", "STEP_ID", "Repeat an interrupted side-effect step, even if it already took effect. Repeat for more steps") },
+        args.Arg { takes: .Many, check: "u64", ..args.option("skip-step", "STEP_ID", "Continue without repeating an interrupted step (its result will be null). Repeat for more steps") },
+        args.Arg { takes: .Many, ..args.option("param", "KEY=VALUE", "Give a secret parameter again (key=value): a run does not store parameters marked secret, so resuming one that has them needs them. Repeat for more") },
+        args.flag("managed-git", "Let branch, commit and pull request steps change the git repository (experimental)"),
+    ]
+    takes.append_cloned(run_flags())
+    takes.push(args.Arg { short: "w", hidden: true, ..args.option("workflow", "WORKFLOW", "Ignored: the run remembers its workflow") })
+    takes.push(args.Arg { short: "t", check: args.PATH, hidden: true, ..args.option("target", "TARGET_PATH", "Ignored: the run remembers its target") })
+    takes.push(args.flag("allow-dirty", "Write even if the target has uncommitted changes, for a run that stopped before it first wrote (a run that already wrote is not checked again)"))
+    takes.push(args.Arg { takes: .Many, hidden: true, ..args.option("tasks_ids", "TASK", "Removed in 2.0 (refused with what replaced it): approvals have question ids") })
+    takes.push(args.Arg { hidden: true, ..args.flag("dry-run", "Removed in 2.0 (refused with what replaced it): dry runs are not saved") })
+    args.Command {
+        name: "resume",
+        about: "Resume a paused workflow",
+        args: takes,
+    }
+}
+
+priv fn workflow_validate_command() -> args.Command {
+    args.Command {
+        name: "validate",
+        about: "Validate a workflow file",
+        args: [
+            args.Arg { short: "w", required: true, check: args.PATH, ..args.option("workflow", "FILE", "Path to workflow file or package directory") },
+        ],
+    }
+}
+
+priv fn workflow_status_command() -> args.Command {
+    args.Command {
+        name: "status",
+        about: "Show workflow run status",
+        args: [
+            args.Arg { short: "i", required: true, ..args.option("id", "ID", "Workflow run ID") },
+            args.Arg { default: .Some("text"), choices: [args.Choice { name: "text" }, args.Choice { name: "json", help: "One JSON document on stdout" }], ..args.option("format", "FORMAT", "Output format: \"text\" (default), or \"json\" with the steps' results and the run's output") },
+        ],
+    }
+}
+
+priv fn workflow_list_command() -> args.Command {
+    args.Command {
+        name: "list",
+        about: "List workflow runs",
+        args: [
+            args.Arg { short: "l", default: .Some("10"), check: "u64", ..args.option("limit", "LIMIT", "Number of workflow runs to show") },
+            args.Arg { default: .Some("text"), choices: [args.Choice { name: "text" }, args.Choice { name: "json", help: "One JSON document on stdout" }], ..args.option("format", "FORMAT", "Output format: \"text\" (default), or \"json\": an array of runs, without their steps") },
+        ],
+    }
+}
+
+priv fn workflow_cancel_command() -> args.Command {
+    args.Command {
+        name: "cancel",
+        about: "Cancel a workflow run",
+        args: [
+            args.Arg { short: "i", required: true, ..args.option("id", "ID", "Workflow run ID") },
+        ],
+    }
+}
+
+priv fn workflow_send_command() -> args.Command {
+    args.Command {
+        name: "send",
+        about: "Send an event to a workflow run that waits for it (experimental)",
+        args: [
+            args.Arg { required: true, ..args.place("event", "EVENT", "The event's name, as the workflow's `waitForEvent(name)` has it") },
+            args.Arg { short: "i", required: true, ..args.option("id", "ID", "Workflow run ID") },
+            args.option("data", "DATA", "What the waiting step resolves to, as JSON (default: null)"),
+        ],
+    }
+}
+
+priv fn workflow_attach_command() -> args.Command {
+    args.Command {
+        name: "attach",
+        about: "Print a run's events, then follow it while it runs elsewhere (experimental)",
+        args: [
+            args.Arg { short: "i", required: true, ..args.option("id", "ID", "Workflow run ID") },
+            args.Arg { default: .Some("jsonl"), choices: [args.Choice { name: "jsonl", help: "One JSON event per line, as `--format jsonl` prints them" }], ..args.option("format", "FORMAT", "Output format: \"jsonl\"") },
+            args.Arg { check: "u64", ..args.option("from-seq", "SEQ", "Skip the events numbered below this (`seq`): the ones already seen") },
+        ],
+    }
+}
+
+priv fn workflow_inspect_command() -> args.Command {
+    args.Command {
+        name: "inspect",
+        about: "Describe a workflow without running it: params, imports, capabilities, steps (experimental)",
+        args: [
+            args.Arg { short: "w", required: true, ..args.option("workflow", "PATH", "Path to a workflow file (workflow.ts or workflow.yaml) or a directory") },
+            args.option("workflow-name", "NAME", "Name of the workflow when codemod.yaml defines several"),
+            args.Arg { default: .Some("text"), choices: [args.Choice { name: "text" }, args.Choice { name: "json", help: "One JSON document on stdout" }], ..args.option("format", "FORMAT", "Output format: \"text\" (default), or \"json\" for programs (experimental)") },
+        ],
+    }
+}
+
+priv fn workflow_upgrade_command() -> args.Command {
+    args.Command {
+        name: "upgrade",
+        about: "Convert workflow.yaml files to workflow.ts",
+        args: [
+            args.Arg { check: args.PATH, ..args.place("path", "PATH", "Package directory or workflow file to upgrade (default: current directory)") },
+            args.flag("keep-yaml", "Keep the YAML files next to the new workflow.ts files"),
+            args.flag("dry-run", "Show the changes as a diff, without writing them"),
+            args.Arg { default: .Some("text"), check: "format", not_with: ["legacy"], ..args.option("format", "FORMAT", "Output format: \"text\" (default) or \"jsonl\" (events)") },
+            args.Arg { hidden: true, ..args.flag("legacy", "The 1.x-era upgrade, without the workflow engine: writes directly, and --dry-run prints the generated TypeScript") },
+        ],
+    }
+}
+
+priv fn workflow_harness_command() -> args.Command {
+    args.Command {
+        name: "harness",
+        about: "Run one workflow test from a JSON spec on stdin (used by `codemod/testing`)",
+        hidden: true,
+    }
+}

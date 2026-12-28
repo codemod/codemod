@@ -1,0 +1,74 @@
+/// JavaScript and TypeScript as oxc reads and prints it.
+namespace engines.script
+
+/// Which of the languages a text is in.
+pub enum Dialect {
+    TypeScript
+    /// What the extension of `path` says, or else of `otherwise`.
+    Of { path: str, otherwise: str }
+}
+
+pub struct Parsed {
+    /// What the parser says is wrong first.
+    pub broken: Option<str>
+    /// As far as the parser got.
+    pub tree: Tree
+}
+
+pub struct Stripped {
+    pub code: str
+    /// For each line of the code, from 0, the line of the text that it came
+    /// from.
+    pub lines: Vec<Option<u64>>
+}
+
+/// Why a text has no version without types.
+pub enum Unstripped {
+    /// It does not parse.
+    Syntax(str)
+    Types(str)
+}
+
+pub shareable service Oxc {
+    fn parse(dialect: Dialect, text: str) -> Parsed;
+    /// TypeScript as the JavaScript that oxc prints for it. `file` is what the
+    /// text is called.
+    fn strip(file: str, text: str, comments: bool) -> Stripped fails { Unstripped };
+}
+
+pub layer Oxc.Live: Oxc needs { engines.C } {
+    fn parse(dialect: Dialect, text: str) -> Parsed {
+        let found = ask(dialect, text, "tree")
+        Parsed { broken: engines.maybe_text(found.head, "broken"), tree: Tree.decode(found.body.view_of()) }
+    }
+
+    fn strip(file: str, text: str, comments: bool) -> Stripped fails { Unstripped } {
+        let head = std.json.object()
+        head.push("file", engines.string(file))
+        head.push("comments", std.json.Value.Bool(comments))
+        let found = engines.answer(engines.C.script_strip(engines.message(head.finish(), std.bytes.of_str(text).view_of())))
+        if engines.maybe_text(found.head, "unparsed") is .Some(why) { fail Unstripped.Syntax(why) }
+        if engines.maybe_text(found.head, "untyped") is .Some(why) { fail Unstripped.Types(why) }
+        Stripped {
+            code: std.text.from_utf8_lossy(found.body.view_of())
+            lines: [line.as_u64() for line in engines.elements(found.head, "lines")]
+        }
+    }
+}
+
+/// Parse a text and say more of it than its tree.
+pub fn read(dialect: Dialect, text: str, detail: Detail) -> Detailed needs { engines.C } {
+    let found = ask(dialect, text, if detail is .Whole { "whole" } else { "module" })
+    Detailed.decode(found, detail)
+}
+
+priv fn ask(dialect: Dialect, text: str, detail: str) -> engines.Message needs { engines.C } {
+    let (path, otherwise) = match dialect { .TypeScript => ("text.ts", ""), .Of { path, otherwise } => (path.clone(), otherwise.clone()) }
+    let by = std.json.object()
+    by.push("path", engines.string(path))
+    by.push("otherwise", engines.string(otherwise))
+    by.push("detail", engines.string(detail))
+    let what = std.json.object()
+    what.push("path", by.finish())
+    engines.answer(engines.C.script_tree(engines.message(what.finish(), std.bytes.of_str(text).view_of())))
+}

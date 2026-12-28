@@ -1,0 +1,177 @@
+/// The assertions of the engine library's tests, on files of a temporary
+/// directory.
+namespace transforms
+
+layer Machine = { std.sys.Host, std.tasks.PoolTasks, engines.C, sandbox.LibraryLive, engines.Syntax.Live }
+
+priv fn transform_in(dir: str, script: str) -> Transform needs { std.sys.Fs } fails { std.sys.IoError } {
+    layout.write_text("${dir}/codemod.ts", script)?
+    Transform { script: "${dir}/codemod.ts", language: "typescript", target: dir.clone(), capabilities: [] }
+}
+
+struct Told { left: Left, unwritten: Vec<str>, errors: Vec<str> }
+
+fn Transform.on_all(t: Transform, files: Vec<str>, threads: Option<u64>, dry_run: bool) -> Told needs { Engine } {
+    let happened: std.sync.Channel<Happened> = std.sync.Channel.unbounded()
+    let left = t.on_files(files, threads, dry_run, happened)
+    let (unwritten, errors): (Vec<str>, Vec<str>) = ([], [])
+    while (try happened.recv()) is .Ok(event) {
+        match event {
+            .Unwritten { path, .. } => unwritten.push(std.path.file_name(path) ?? "")
+            .Done { error: .Some(why), .. } => errors.push(why.clone())
+            _ => {}
+        }
+    }
+    std.sync.Channel.release(move happened)
+    Told { left, unwritten, errors }
+}
+
+test "a run works on as many files at a time as there are processors, unless told otherwise" {
+    assert workers(.None, 8, 100) == 8 && workers(.Some(0), 8, 100) == 8
+    assert workers(.None, 32, 100) == 12
+    assert workers(.None, 8, 3) == 3 && workers(.None, 8, 0) == 1
+    assert workers(.Some(1), 8, 100) == 1 && workers(.Some(20), 8, 100) == 20
+}
+
+test "a run transforms the given files only" {
+    provide { Machine } {
+        std.r#test.with_temp_dir("transforms", { made =>
+            let dir = std.sys.Fs.resolve(made)?
+            for name in ["a.ts", "b.ts", "c.ts"] { layout.write_text("${dir}/${name}", "OLD;")? }
+            let told = transform_in(dir, "export default (root) => root.root().text().replace('OLD', 'NEW');")?.on_all(["${dir}/a.ts", "${dir}/b.ts"], .Some(1), false)
+            assert told.errors.is_empty() && told.unwritten.is_empty()
+            assert told.left.changed.is_empty() && told.left.created.is_empty() && told.left.renamed.is_empty()
+            assert [layout.read_text("${dir}/${name}")? for name in ["a.ts", "b.ts", "c.ts"]] == ["NEW;", "NEW;", "OLD;"]
+        })?
+    }
+}
+
+test "what could not be written is left" {
+    provide { Machine } {
+        std.r#test.with_temp_dir("transforms", { made =>
+            let dir = std.sys.Fs.resolve(made)?
+            for name in ["a.ts", "b.ts"] { layout.write_text("${dir}/${name}", "OLD;")? }
+            layout.set_mode(std.path.OsPath.from_str("${dir}/a.ts"), 0o444)?
+            let told = transform_in(dir, "export default (root) => root.root().text().replace('OLD', 'NEW');")?.on_all(["${dir}/a.ts", "${dir}/b.ts"], .Some(1), false)
+            assert told.unwritten.contains("a.ts") && !told.unwritten.contains("b.ts")
+            assert told.left.changed.len() == 1
+            assert told.left.changed[0].path.ends_with("a.ts") && told.left.changed[0].before == "OLD;" && told.left.changed[0].after == "NEW;"
+            assert layout.read_text("${dir}/b.ts")? == "NEW;"
+        })?
+    }
+}
+
+test "a dry run writes nothing" {
+    provide { Machine } {
+        std.r#test.with_temp_dir("transforms", { made =>
+            let dir = std.sys.Fs.resolve(made)?
+            layout.write_text("${dir}/a.ts", "OLD;")?
+            let told = transform_in(dir, "export default (root) => { root.rename('b.ts'); return 'NEW;'; };")?.on_all(["${dir}/a.ts"], .None, true)
+            assert layout.read_text("${dir}/a.ts")? == "OLD;" && !layout.exists("${dir}/b.ts")
+            assert told.left.changed.len() == 1 && told.left.renamed.len() == 1 && told.left.renamed[0].to.ends_with("b.ts")
+        })?
+    }
+}
+
+test "a transform of one text gives its text and its data, with every digit" {
+    provide { Machine } {
+        std.r#test.with_temp_dir("transforms", { made =>
+            let dir = std.sys.Fs.resolve(made)?
+            let tried = transform_in(dir, "export default (root) => { console.log('hi'); return { edit: 'NEW;', data: [-1.5432835417340557e88, 0.1] }; };")?.on_text("${dir}/not-there.ts", "OLD;")
+            let .Ok(done) = tried.result else { assert false; return }
+            assert tried.events.len() == 1 && tried.events[0] is .Progress { message, meta } && message == "hi" && meta == .Some("console")
+            assert !done.recovered
+            assert done.made.text == .Some("NEW;")
+            assert done.made.data is .Some(data) && wire.compact(data) == "[-1.5432835417340557e88,0.1]"
+        })?
+    }
+}
+
+/// What a script makes of `var a = 1`, or why it failed.
+priv fn made_by(dir: str, script: str) -> str needs { Engine } fails { std.sys.IoError } {
+    match transform_in(dir, script)?.on_text("test_input", "var a = 1").result {
+        .Ok(done) => done.made.text ?? "unchanged"
+        .Err(why) => why.message
+    }
+}
+
+test "a transform gets the text of a file and gives the new one" {
+    provide { Machine } {
+        std.r#test.with_temp_dir("transforms", { dir =>
+            assert made_by(dir, "export default root => root.root().text().replace('var', 'let')")? == "let a = 1"
+            assert made_by(dir, "export default () => null")? == "unchanged"
+            assert made_by(dir, "export default () => { throw new Error('no') }")?.contains("no")
+        })?
+    }
+}
+
+/// From wherever the tests run up to the root, and down to `dir`.
+priv fn relative(dir: str) -> str { "${"../".repeat(40)}${dir[1..]}" }
+
+test "a script given by a relative path imports what is beside it" {
+    provide { Machine } {
+        std.r#test.with_temp_dir("transforms", { dir =>
+            layout.write_text("${dir}/helper.ts", "export const made = 'let';")?
+            assert made_by_relative(dir, "import { made } from './helper'; export default root => root.root().text().replace('var', made)")? == "let a = 1"
+        })?
+    }
+}
+
+test "a script that cannot be loaded is told apart from one that throws" {
+    provide { Machine } {
+        std.r#test.with_temp_dir("transforms", { made =>
+            let dir = std.sys.Fs.resolve(made)?
+            layout.write_text("${dir}/broken.js", "export default function transform( {;")?
+            let unread = made_by_relative(dir, "export { default } from './broken.js';")?
+            assert unread.starts_with("Runtime error Runtime initialization failed: Failed to declare module: Error: Error loading module '${dir}/broken.js': Parse error: ")
+            let gone = made_by_relative(dir, "export { default } from './gone.js';")?
+            assert gone == "Runtime error Runtime initialization failed: Failed to declare module: Error: Error resolving module './gone.js' from '${dir}/codemod.ts'\n"
+            let thrown = made_by_relative(dir, "export default function t() { throw new Error('no') }")?
+            let misused = made_by_relative(dir, "export default root => root.root().commitEdits([{ a: 1 }])")?
+            assert !misused.contains("codemod-internal")
+            assert thrown == "Runtime error JavaScript execution failed: Error: no\n    at t (${dir}/codemod.ts:1:40)\n    at executeCodemod (__codemod_entry.js:8:22)\n"
+        })?
+    }
+}
+
+priv fn made_by_relative(dir: str, script: str) -> str needs { Engine } fails { std.sys.IoError } {
+    let t = transform_in(dir, script)?
+    t.script = relative(t.script)
+    match t.on_text("test_input", "var a = 1").result {
+        .Ok(done) => done.made.text ?? "unchanged"
+        .Err(why) => why.message
+    }
+}
+
+test "a transform that waits, or never stops, can be canceled" {
+    provide { Machine } {
+        std.r#test.with_temp_dir("transforms", { dir =>
+            for script in ["async () => { await new Promise(done => setTimeout(done, 600000)); }", "() => { for (;;) {} }"] {
+                let slow = transform_in(dir, "export default ${script};")?
+                let began = std.sys.Clock.now()
+                scope {
+                    let token = std.tasks.scope_token()
+                    let running = fork { stops(slow, "${dir}/a.ts") }
+                    let _ = try std.tasks.sleep(std.time.millis(300))
+                    token.cancel()
+                    std.tasks.Task.join_ok(move running)
+                }
+                assert std.sys.Clock.now() - began < 60_000_000_000
+            }
+        })?
+    }
+}
+
+priv fn stops(t: Transform, file: str) needs { Engine } { assert t.on_text(file, "").result is .Err(_) }
+
+test "a script runs by itself" {
+    provide { Machine } {
+        std.r#test.with_temp_dir("transforms", { made =>
+            let dir = std.sys.Fs.resolve(made)?
+            layout.write_text("${dir}/good.ts", "const x: number = 1;")?
+            assert (try run_script("${dir}/good.ts")) is .Ok(_)
+            layout.write_text("${dir}/bad.ts", "throw new Error('boom');")?
+            assert (try run_script("${dir}/bad.ts")) is .Err(why) && why.message.contains("boom")
+        })?
+    }
+}

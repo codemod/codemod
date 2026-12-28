@@ -1,0 +1,239 @@
+/// A YAML or JSON document as a tree that knows where each part is, for
+/// messages like `nodes[0].steps[1]: missing field `name` at line 6 column 9`.
+namespace models
+
+pub enum Kind {
+    Null
+    Bool(bool)
+    Number(std.json.Value)
+    Text
+    List
+    Map
+}
+
+pub struct Tree {
+    pub kind: Kind
+    /// A scalar as it is written, without quotes.
+    pub raw: str = ""
+    /// The keys of a map; `items` has their values.
+    pub keys: Vec<str> = []
+    pub items: Vec<Tree> = []
+    /// Where it is: `nodes[0].steps`, empty for the document itself.
+    pub path: str = ""
+    /// Counted from 1, or 0 when it is not known.
+    pub line: u64 = 0
+    pub column: u64 = 0
+    /// Whether a string must be one: YAML reads `name: 5` as text where text
+    /// is wanted, but not inside a step's action or a schema, and JSON never.
+    pub strict: bool = false
+}
+
+/// Why a document is not what was wanted, and where.
+pub struct Bad {
+    pub message: str
+    pub path: str = ""
+    pub line: u64 = 0
+    pub column: u64 = 0
+}
+
+pub fn Bad.text(b: Bad) -> str {
+    let place = if b.line > 1 || b.column > 1 { " at line ${b.line} column ${b.column}" } else { "" }
+    let path = if b.path.is_empty() { "" } else { "${b.path}: " }
+    "${path}${b.message}${place}"
+}
+
+pub fn Tree.bad(t: Tree, message: str) -> Bad {
+    Bad { message: message.clone(), path: t.path.clone(), line: t.line, column: t.column }
+}
+
+/// A tree whose every part is reported as being where the tree is, and
+/// whose strings must be strings.
+pub fn Tree.buffered(t: Tree, at: Tree) -> Tree {
+    Tree {
+        kind: t.kind.clone()
+        raw: t.raw.clone()
+        keys: t.keys.clone()
+        items: [item.buffered(at) for item in t.items]
+        path: at.path.clone()
+        line: at.line
+        column: at.column
+        strict: true
+    }
+}
+
+pub fn Tree.json(t: Tree) -> std.json.Value {
+    match t.kind {
+        .Null => std.json.Value.Null,
+        .Bool(b) => std.json.Value.Bool(b),
+        .Number(n) => n.clone(),
+        .Text => std.json.Value.Str(t.raw.clone()),
+        .List => {
+            let out: Vec<std.json.Value> = [item.json() for item in t.items]
+            list_json(move out)
+        },
+        .Map => {
+            let out = std.json.object()
+            for i in 0..t.keys.len() {
+                // A key given twice has the value it was given last.
+                let last = true
+                for later in i + 1..t.keys.len() { if t.keys[later] == t.keys[i] { last = false } }
+                if last { out.push(t.keys[i], t.items[i].json()) }
+            }
+            out.finish()
+        },
+    }
+}
+
+// YAML
+
+pub fn from_yaml(text: str) -> Tree fails { Bad } {
+    let doc = yaml.parse(text) catch {
+        yaml.Error { kind, line, col, msg, .. } => {
+            let message = if kind is .MultipleDocuments {
+                "deserializing from YAML containing more than one document is not supported"
+            } else {
+                msg
+            }
+            fail Bad { message, line, column: col }
+        }
+    }
+    let starts: Vec<u64> = [0]
+    for i in 0..text.len() { if text.byte(i) == '\n' { starts.push(i + 1) } }
+    let .Some(root) = doc.root_id() else { return Tree { kind: .Null, line: 1, column: 1 } }
+    let whole = Tree { kind: .Null, line: 1, column: 1 }
+    yaml_node(doc, text, starts, root, "", whole)?
+}
+
+fn yaml_node(doc: yaml.Doc, text: str, starts: Vec<u64>, id: yaml.NodeId, path: str, parent: Tree) -> Tree fails { Bad } {
+    let .Some(target) = doc.resolve(id) else { fail Bad { message: "unknown anchor", line: parent.line, column: parent.column } }
+    let raw = doc.as_str(target) ?? ""
+    let (line, column) = position(doc, text, starts, target, raw, parent)
+    let t = Tree { kind: .Null, raw, path: path.clone(), line, column }
+    match doc.kind(target) {
+        .Seq => {
+            t.kind = .List
+            let next = doc.first_child(target)
+            while next is .Some(child) {
+                t.items.push(yaml_node(doc, text, starts, child, "${path}[${t.items.len()}]", t)?)
+                next = doc.next_child(target, child)
+            }
+        },
+        .Map => {
+            t.kind = .Map
+            let next = doc.first_child(target)
+            while next is .Some(key) {
+                let .Some(value) = doc.next_child(target, key) else { break }
+                let name = ""
+                if doc.resolve(key) is .Some(k) {
+                    if doc.kind(k) is .Seq | .Map {
+                        let (line, column) = position(doc, text, starts, k, "", t)
+                        fail Bad { message: "invalid type: ${if doc.kind(k) is .Seq { "sequence" } else { "map" }}, expected a string key", line, column }
+                    }
+                    name = doc.as_str(k) ?? ""
+                }
+                let below = if path.is_empty() { name.clone() } else { "${path}.${name}" }
+                t.items.push(yaml_node(doc, text, starts, value, below, t)?)
+                t.keys.push(name)
+                next = doc.next_child(target, value)
+            }
+        },
+        _ => { t.kind = if doc.scalar_style(target) is .Plain { plain(t.raw) } else { Kind.Text } },
+    }
+    t
+}
+
+/// The line and column of a node. The parser keeps where a node starts in
+/// the source, except for text it had to rewrite (escapes, block text),
+/// which is reported at what it is in.
+fn position(doc: yaml.Doc, text: str, starts: Vec<u64>, id: yaml.NodeId, raw: str, parent: Tree) -> (u64, u64) {
+    let node = doc.nodes[id.idx.to_u64()]
+    let start = node.start.to_u64()
+    if doc.kind(id) is .Scalar {
+        let end = start + raw.len()
+        if end > text.len() || !(text.is_char_boundary(start) && text.is_char_boundary(end) && text[start..end] == raw) { return (parent.line, parent.column) }
+        if !(doc.scalar_style(id) is .Plain) {
+            if start == 0 { return (parent.line, parent.column) }
+            start -= 1
+        }
+    }
+    let (low, high) = (0u64, starts.len())
+    while high - low > 1 {
+        let middle = (low + high) / 2
+        if starts[middle] <= start { low = middle } else { high = middle }
+    }
+    (low + 1, std.text.char_count(text[starts[low]..start]) + 1)
+}
+
+/// What YAML makes of text without quotes.
+fn plain(raw: str) -> Kind {
+    match raw {
+        "" | "~" | "null" | "Null" | "NULL" => { return .Null },
+        "true" | "True" | "TRUE" => { return .Bool(true) },
+        "false" | "False" | "FALSE" => { return .Bool(false) },
+        ".inf" | ".Inf" | ".INF" | "-.inf" | "-.Inf" | "-.INF" | "+.inf" | "+.Inf" | "+.INF" | ".nan" | ".NaN" | ".NAN" => {
+            return .Number(std.json.Value.Null)
+        },
+        _ => {},
+    }
+    let signed = raw.starts_with("-") || raw.starts_with("+")
+    let size = if signed { raw[1..].clone() } else { raw.clone() }
+    if size.starts_with("-") || size.starts_with("+") { return .Text }
+    for (prefix, radix) in [("0x", 16u8), ("0o", 8u8), ("0b", 2u8)] {
+        if size.starts_with(prefix) && !size[2..].starts_with("+") && !size[2..].starts_with("-") {
+            if whole(raw.starts_with("-"), size[2..], radix) is .Some(n) { return .Number(n.clone()) }
+        }
+    }
+    let digits = !size.is_empty()
+    for i in 0..size.len() { if size.byte(i) < '0' || size.byte(i) > '9' { digits = false } }
+    // `007` is text.
+    if digits && size.len() > 1 && size.starts_with("0") { return .Text }
+    if digits { if whole(raw.starts_with("-"), size, 10) is .Some(n) { return .Number(n.clone()) } }
+    if expr.parse_float(raw) is .Some(x) { if x.is_finite() { return .Number(float_json(x)) } }
+    .Text
+}
+
+fn whole(negative: bool, digits: str, radix: u8) -> Option<std.json.Value> {
+    if negative {
+        let n = (try std.num.parse_i64_radix("-${digits}", radix)).ok()
+        if n is .Some(n) { return .Some(std.json.Value.from_i64(n)) }
+        return .None
+    }
+    if (try std.num.parse_u64_radix(digits, radix)).ok() is .Some(n) { .Some(std.json.Value.from_u64(n)) } else { .None }
+}
+
+// JSON
+
+pub fn from_json(text: str) -> Tree fails { Bad } {
+    let value = parse_json(text) catch {
+        b => {
+            let place = b.location(std.bytes.of_str(text))
+            fail Bad { message: "not valid JSON", line: place.line, column: place.column }
+        }
+    }
+    json_node(value, "")
+}
+
+fn json_node(value: std.json.Value, path: str) -> Tree {
+    let t = Tree { kind: .Null, path: path.clone(), strict: true }
+    match value {
+        .Null => {},
+        .Bool(b) => { t.kind = .Bool(b) },
+        .Number(_) => { t.kind = .Number(value.clone()) },
+        .Str(s) => {
+            t.kind = .Text
+            t.raw = s.clone()
+        },
+        .List(items) => {
+            t.kind = .List
+            for i in 0..items.len() { t.items.push(json_node(items[i], "${path}[${i}]")) }
+        },
+        .Object { keys, values } => {
+            t.kind = .Map
+            for i in 0..keys.len() {
+                t.keys.push(keys[i].clone())
+                t.items.push(json_node(values[i], if path.is_empty() { keys[i].clone() } else { "${path}.${keys[i]}" }))
+            }
+        },
+    }
+    t
+}

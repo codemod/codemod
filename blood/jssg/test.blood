@@ -1,0 +1,284 @@
+/// `codemod jssg test`: a transform, or a `forEachFile` callback, on fixture
+/// files.
+namespace jssg
+
+pub struct Test {
+    pub script: str
+    pub tests: str = "tests"
+    pub language: Option<str> = .None
+    pub filter: Option<str> = .None
+    pub update_snapshots: bool = false
+    pub fail_fast: bool = false
+    pub watch: bool = false
+    pub reporter: str = "console"
+    /// In seconds.
+    pub timeout: u64 = DEFAULT_TIMEOUT
+    pub ignore_whitespace: bool = false
+    pub context_lines: u64 = 3
+    /// Names of tests, or parts of them, separated by commas.
+    pub expect_errors: Option<str> = .None
+    pub strictness: str = "strict"
+    pub semantic_workspace: bool = false
+    pub allowed: manifest.Allowed = manifest.Allowed {}
+    /// The script is a `forEachFile` callback, not a transform.
+    pub callback: bool = false
+    /// 2.1 compatibility mode; without, as the script's package declares.
+    pub compat: Option<bool> = .None
+}
+
+/// A flag with this value counts as not given.
+priv const DEFAULT_TIMEOUT: u64 = 30
+
+pub fn Test.run(args: Test, usage: telemetry.Sender) -> u8
+    needs {
+        workflow_build.Builder, sandbox.Library, strictness.Trees, web.Web
+        std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.Log, std.tasks.Tasks
+    }
+    fails { console.Failure } {
+    args.run_tests() catch {
+        why => {
+            let (category, message) = what_to_send(why.message)
+            // The script's path is never sent.
+            send(usage, "failedToExecuteCommand", [
+                ("codemodName", "local file"), ("commandName", "codemod.jssgTest"), ("errorCategory", category), ("errorMessage", message)
+            ])
+            fail why
+        }
+    }
+}
+
+/// An error as it may be sent: other errors can quote paths and file
+/// contents.
+fn what_to_send(error: str) -> (str, str) {
+    if error.contains("Data mismatch:") { return ("data_mismatch", "Data snapshot mismatch") }
+    if error.contains("Data snapshot exists at") { return ("stale_data_snapshot", "Stale data snapshot") }
+    if error.contains("Codemod file '") && error.contains(" does not exist") { return ("codemod_not_found", "Codemod file does not exist") }
+    ("command_error", "Command error")
+}
+
+priv fn Test.run_tests(args: Test) -> u8
+    needs { workflow_build.Builder, sandbox.Library, strictness.Trees, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.tasks.Tasks }
+    fails { console.Failure } {
+    if !layout.exists(args.script) { fail console.failure("Codemod file '${args.script}' does not exist") }
+    let here = current_directory()?
+    let base = config_for(here, .None)?
+    let reporter = testing_utils.reporter_named(args.reporter) catch { testing_utils.UnknownReporter { message } => fail console.failure("Invalid reporter type: ${message}") }
+    let settings = args.over(base)
+    let .Some(name) = settings.language else { fail console.failure("Language must be specified either via --language argument or in a config file") }
+    let language = language_named(name) catch { why => fail console.failure(why.message) }
+    let level = strictness.strictness_named(args.strictness) catch { why => fail console.failure(why.message) }
+    let options = testing_utils.TestOptions {
+        filter: args.filter.clone()
+        update_snapshots: args.update_snapshots
+        fail_fast: args.fail_fast
+        watch: args.watch
+        reporter
+        color: testing_utils.wants_color(std.sys.Stdio.is_tty(1))
+        timeout_ns: nanoseconds(settings.timeout ?? DEFAULT_TIMEOUT)
+        ignore_whitespace: settings.ignore_whitespace ?? false
+        context_lines: args.context_lines
+        expect_errors: settings.expect_errors ?? []
+        strictness: level
+        language: .Some(name.clone())
+        expected_extension: settings.expected_extension.clone()
+    }
+    let fixture = Fixture {
+        args: args.clone()
+        here
+        base
+        capabilities: capabilities_of(args.script, args.allowed)
+        compat: compat_mode(args.compat, args.script)
+        json: reporter == .Json
+    }
+    provide { Terminal, Codemod(fixture) } {
+        let summary = testing_utils.run_tests(.Directory(args.tests.clone()), language.extensions, options) catch {
+            testing_utils.CannotRun { message } => fail console.failure(message)
+        }
+        let recovered = Recovered.files()
+        if recovered > 0 { warn_recovered(recovered) }
+        if summary.is_success() { 0 } else { 1 }
+    }
+}
+
+/// Zero is no limit: the Rust runner only looks at the clock when a transform
+/// waits for something, so with zero what does not wait passes.
+priv fn nanoseconds(seconds: u64) -> u64 { if seconds == 0 { 9_000_000_000_000_000_000 } else { std.num.min(seconds, 9_000_000_000) * 1_000_000_000 } }
+
+fn language_named(name: str) -> selection.Language fails { console.Failure } {
+    selection.language(name) ?? fail console.failure("Unsupported language: ${name}")
+}
+
+/// What a test runs with: the arguments count more than the configuration.
+fn Test.over(args: Test, config: TestConfig) -> TestConfig {
+    TestConfig {
+        language: args.language.clone()
+        timeout: if args.timeout != DEFAULT_TIMEOUT { .Some(args.timeout) } else { .None }
+        ignore_whitespace: if args.ignore_whitespace { .Some(true) } else { .None }
+        expect_errors: if args.expect_errors is .Some(names) { .Some([layout.trimmed(name) for name in names.split(",")]) } else { .None }
+        semantic_workspace: if args.semantic_workspace { .Some(true) } else { .None }
+    }.over(config)
+}
+
+/// Where the tests' report goes.
+layer Terminal: testing_utils.Output needs { std.sys.Stdio } {
+    fn out(text: str) { std.sys.Stdio.write_out(text) ?? () }
+    fn err(text: str) { std.sys.Stdio.write_err_bytes(text) ?? () }
+}
+
+/// How many files were transformed although they have syntax errors.
+shareable service Recovered { fn files() -> u64; }
+
+/// What every file of the tests runs with.
+struct Fixture {
+    args: Test
+    /// The current directory.
+    here: str
+    base: TestConfig
+    capabilities: Vec<str>
+    compat: bool
+    /// Standard output is the report's.
+    json: bool
+}
+
+struct Seen {
+    notices: Notices = Notices {}
+    recovered: u64 = 0
+    /// By the case's directory.
+    data: Map<str, CaseData> = Map.new()
+}
+
+/// The script under test.
+layer Codemod(fixture: Fixture): testing_utils.Subject, Recovered needs { workflow_build.Builder, sandbox.Library, std.sys.Clock, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio } {
+    let seen: Shared<Mutex<Seen>> = Shared.new_mutex(Seen {})
+
+    fn run(file: testing_utils.ExecutionRequest) -> testing_utils.TransformationResult fails { testing_utils.NotRun } {
+        let logical = file.logical_input_path ?? file.input_path.clone()
+        let directory = layout.directory_of(logical) ?? logical.clone()
+        let case = file.test_case_root.clone()
+        // One data.json per case. A directory case's is at its root, next to
+        // input/ and expected/, so it is never among the output files.
+        let data_path = layout.join(if file.workspace_root.is_some() { case } else { directory }, "data.json")
+        seen.with_mutex({ mut s =>
+            let data = s.data.lookup(case) ?? CaseData { path: data_path.clone() }
+            data.unfinished += 1
+            s.data.insert(case.clone(), move data)
+        })
+        let config = config_for(directory, .Some(fixture.here.clone())) catch { why => fail testing_utils.NotRun { message: why.message.clone() } }
+        let one = OneFile {
+            target: file.workspace_root.clone() ?? directory.clone()
+            path: file.input_path.clone()
+            text: file.input_code.clone()
+            settings: fixture.args.over(config.over(fixture.base))
+            in_workspace: file.workspace_root.is_some()
+        }
+        let done = one.run(fixture)?
+        seen.with_mutex({ mut s =>
+            if done.recovered { s.recovered += 1 }
+            if done.result.is_ok() && s.data.lookup(case) is .Some(data) {
+                data.unfinished -= 1
+                if done.data is .Some(value) { data.entries.push((data_file_name(one.path, one.target), value.clone())) }
+                s.data.insert(case.clone(), data)
+            }
+            s.notices.print(layout.below(logical, fixture.here) ?? logical.clone(), done.events, fixture.json)
+        })
+        match done.result { .Ok(result) => result.clone(), .Err(message) => fail testing_utils.NotRun { message: message.clone() } }
+    }
+
+    fn case_ended(case: testing_utils.CaseEnd) -> Option<testing_utils.Assertion> {
+        let data = seen.with_mutex({ mut s => s.data.remove(case.root) })?
+        data.check(case, fixture.args.update_snapshots)
+    }
+
+    fn files() -> u64 { seen.with_mutex({ s => s.recovered }) }
+}
+
+/// A file of a test case, and what its configuration says.
+struct OneFile {
+    target: str
+    path: str
+    text: str
+    settings: TestConfig
+    /// The target is the copy of a case's directory.
+    in_workspace: bool
+}
+
+/// What became of it.
+struct Outcome {
+    events: Vec<sandbox.Event> = []
+    recovered: bool = false
+    data: Option<std.json.Value> = .None
+    result: Result<testing_utils.TransformationResult, str>
+}
+
+priv fn OneFile.run(one: OneFile, fixture: Fixture) -> Outcome needs { std.tasks.Tasks, std.sys.Clock, sandbox.Library, workflow_build.Builder, std.sys.Fs } fails { testing_utils.NotRun } {
+    let .Some(name) = one.settings.language else { fail testing_utils.NotRun { message: "Language must be specified for test case" } }
+    let _ = language_named(name) catch { why => fail testing_utils.NotRun { message: why.message.clone() } }
+    if fixture.args.callback { one.run_callback(fixture.args.script, name) } else { one.run_transform(fixture, name)? }
+}
+
+priv fn OneFile.sees_workspace(one: OneFile) -> bool { one.in_workspace && (one.settings.semantic_workspace ?? false) }
+
+priv fn OneFile.run_transform(one: OneFile, fixture: Fixture, language: str) -> Outcome needs { sandbox.Library, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { testing_utils.NotRun } {
+    let transform = transforms.Transform {
+        script: fixture.args.script.clone()
+        language: language.clone()
+        target: one.target.clone()
+        capabilities: fixture.capabilities.clone()
+        params: one.settings.params.clone() ?? Map.new()
+        compat: if fixture.compat { .Some(one.settings.semantic_workspace ?? false) } else { .None }
+        workspace: if one.sees_workspace() { .Some(transforms.Workspace { root: one.target.clone(), files: files_below(one.target) }) } else { .None }
+    }
+    let tried = transform.on_text(one.path, one.text)
+    if std.tasks.scope_cancelled() { fail testing_utils.NotRun { message: "the test ran out of time" } }
+    match tried.result {
+        .Ok(done) => Outcome {
+            events: tried.events.clone()
+            recovered: done.recovered
+            data: done.made.data.clone()
+            result: .Ok(if done.made.text is .Some(content) { .Changed { content: content.clone(), rename_to: done.made.rename_to.clone() } } else { .Unchanged })
+        }
+        .Err(why) => Outcome { events: tried.events.clone(), result: .Err(with_callback_hint(failure_of(why))) }
+    }
+}
+
+/// A `forEachFile` callback run as a transform fails in `parse(root)`: say to
+/// pass `--callback`.
+priv fn with_callback_hint(why: console.Failure) -> str {
+    if !why.text().contains("parse(file) expects an object with a string `text`") { return why.message.clone() }
+    "${why.message}\n\nIf this file is a forEachFile callback (`export default (file) => ...`), run it with --callback"
+}
+
+/// Run a `forEachFile` callback on the file as a step runs it.
+priv fn OneFile.run_callback(one: OneFile, script: str, language: str) -> Outcome needs { std.tasks.Tasks, std.sys.Clock, sandbox.Library, workflow_build.Builder, std.sys.Fs } {
+    if one.settings.params is .Some(params) && !params.is_empty() {
+        return Outcome { result: .Err("params are not given to a forEachFile callback: a callback file has no options; remove `params` from the test config, or read the value in the workflow and pass it to an inline callback") }
+    }
+    let path = data_file_name(one.path, one.target)
+    let events: Vec<sandbox.Event> = []
+    let request = workflow.CallbackFile {
+        callback: script.clone()
+        target: one.target.clone()
+        path: path.clone()
+        text: one.text.clone()
+        language: .Some(language.clone())
+        sees_target: one.sees_workspace()
+    }
+    let run = workflow.run_callback_file(request, { said => events.push(said.clone()) }) catch {
+        workflow.CallbackFailed { message } => return Outcome { events, result: .Err(message) }
+    }
+    if run.deleted {
+        return Outcome { events, result: .Err("the callback deleted ${path}: jssg test cannot check deleted files; test it with codemod/testing") }
+    }
+    let rename_to = run.renamed.map({ move to => layout.join(one.target, std.text.join(layout.parts_of(to), "/")) })
+    Outcome { events, data: run.output.clone(), result: .Ok(.Changed { content: run.written ?? one.text.clone(), rename_to }) }
+}
+
+/// Every file below a directory, links left out.
+priv fn files_below(directory: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for entry in (try std.sys.Fs.list(directory)).ok() ?? [] {
+        let path = layout.join(directory, entry.name)
+        if entry.kind == .Dir { out.append_cloned(files_below(path)) } else if entry.kind == .File { out.push(path) }
+    }
+    out
+}

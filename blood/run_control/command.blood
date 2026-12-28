@@ -1,0 +1,120 @@
+namespace run_control
+
+/// The commands a run with a control channel reads.
+pub const COMMANDS: [str; 4] = ["answer", "approve", "reject", "stop"]
+
+/// One line on standard input:
+///
+///     {"command": "answer", "question_id": "approval:1", "value": "later"}
+///     {"command": "approve", "question_id": "approval:1"}
+///     {"command": "reject", "question_id": "approval:1"}
+///     {"command": "stop", "mode": "cancel"}
+///
+/// The value for an approval is `"approve"`, `"reject"` or `"later"` (`true`
+/// and `false` too); for an agent question an agent's id, or `null` for the
+/// built-in one. `stop` without a mode pauses the run, which leaves it to
+/// resume. `questionId` is accepted for `question_id`.
+enum Command {
+    Answer { question: str, value: std.json.Value }
+    Stop(workflow.StopReason)
+}
+
+priv fn bad(message: str) -> wire.BadJson { wire.BadJson { message: message.clone() } }
+
+/// The command on a line. A client sees why it is refused, in serde's words:
+/// up to the command's name with the place, about its fields without.
+fn Command.read(line: str) -> Command fails { wire.BadJson } {
+    let bytes = std.bytes.of_str(line)
+    let listed = layout.trimmed(line).starts_with("[")
+    let (name, items): (Option<str>, Vec<std.json.Value>) = (.None, [])
+    if listed {
+        wire.parse<()>(bytes.clone(), { mut r => r.items({ mut r => if name.is_none() { name = .Some(name_of(mut r)?) } else { items.push(r.value()?) } })?; if name.is_none() { fail r.fault("missing field `command`") } })?
+    } else {
+        // The fields are read into memory here, and looked at below.
+        wire.parse<()>(bytes.clone(), { mut r => r.fields("Command", [wire.required("command")], { mut r, _ => { name = .Some(name_of(mut r)?) } })? }) catch {
+            why => fail bad(std.text.replace(why.message, "expected struct Command", "expected internally tagged enum Command"))
+        }
+    }
+    let command = name ?? fail bad("missing field `command`")
+    if listed { return in_order(command, items)? }
+    with_fields(command, wire.parse<std.json.Value>(bytes, { mut r => r.value()? })?, line)?
+}
+
+priv fn name_of(mut r: wire.Reader) -> str fails { wire.BadJson } {
+    let name = r.text_as("variant identifier")?
+    if !COMMANDS.any({ known => known == name }) { fail r.fault("unknown variant `${name}`, expected ${choice(COMMANDS.to_vec())}") }
+    name
+}
+
+priv fn with_fields(command: str, given: std.json.Value, line: str) -> Command fails { wire.BadJson } {
+    let .Object { keys, .. } = given else { fail bad("missing field `command`") }
+    let taken: Vec<str> = match command { "answer" => ["questionId", "question_id", "value"], "stop" => ["mode"], _ => ["questionId", "question_id"] }
+    let (question, reason): (Option<str>, workflow.StopReason) = (.None, .Pause)
+    for i in 0..keys.len() {
+        if keys[i] == "command" { continue }
+        if !taken.contains(keys[i]) { fail bad("unknown field `${keys[i]}`, expected ${choice(taken)}") }
+        let value = given.get(keys[i]) ?? .Null
+        if keys[i] == "mode" { reason = stop_reason(value)? } else if keys[i] != "value" {
+            if question.is_some() { fail bad("duplicate field `question_id`") }
+            question = .Some(id_of(value)?)
+        }
+    }
+    check_twice(line)?
+    if command == "stop" { return .Stop(reason) }
+    let id = question ?? fail bad("missing field `question_id`")
+    if command != "answer" { return .Answer { question: id, value: wire.text_value(command) } }
+    .Answer { question: id, value: given.get("value") ?? fail bad("missing field `value`") }
+}
+
+/// `["answer", "approval:1", "later"]`: serde takes the fields in order too.
+priv fn in_order(command: str, items: Vec<std.json.Value>) -> Command fails { wire.BadJson } {
+    let wanted: u64 = if command == "answer" { 2 } else { 1 }
+    let shape = "struct variant Command::${match command { "answer" => "Answer", "approve" => "Approve", "reject" => "Reject", _ => "Stop" }} with ${wanted} element${if wanted == 1 { "" } else { "s" }}"
+    let read: Command = if command == "stop" { .Stop(if items.is_empty() { .Pause } else { stop_reason(items[0])? }) } else {
+        if items.is_empty() { fail bad("invalid length 0, expected ${shape}") }
+        let question = id_of(items[0])?
+        if items.len() < wanted { fail bad("invalid length ${items.len()}, expected ${shape}") }
+        .Answer { question, value: if command == "answer" { items[1].clone() } else { wire.text_value(command) } }
+    }
+    if items.len() > wanted { fail bad("invalid length ${items.len()}, expected ${wanted} element${if wanted == 1 { "" } else { "s" }} in sequence") }
+    read
+}
+
+priv fn id_of(value: std.json.Value) -> str fails { wire.BadJson } { value.as_str() ?? fail bad("invalid type: ${kind_of(value)}, expected a string") }
+
+priv fn stop_reason(mode: std.json.Value) -> workflow.StopReason fails { wire.BadJson } {
+    let name = match mode {
+        .Str(name) => name.clone()
+        .Object { keys, .. } => if keys.len() == 1 { keys[0].clone() } else { fail bad("invalid value: map, expected map with a single key") }
+        _ => fail bad("invalid type: ${kind_of(mode)}, expected string or map")
+    }
+    match name { "pause" => .Pause, "cancel" => .Cancel, _ => fail bad("unknown variant `${name}`, expected `pause` or `cancel`") }
+}
+
+/// Refuse a field that comes twice, of which a value says nothing.
+priv fn check_twice(line: str) fails { wire.BadJson } {
+    let keys = [wire.optional("question_id"), wire.optional("questionId"), wire.optional("value"), wire.optional("mode")]
+    wire.parse<()>(std.bytes.of_str(line), { mut r => r.fields("Command", keys, { mut r, i => { let value = r.value()?; if i < 2 { let _ = id_of(value)? } } })? }) catch { why => {
+        if !why.message.starts_with("duplicate") { fail move why }
+        for name in ["value", "mode"] { if why.message.starts_with("duplicate field `${name}`") { fail bad("duplicate field `${name}`") } }
+        fail bad("duplicate field `question_id`")
+    } }
+}
+
+/// `a`, `a or b`, `one of a, b, c`.
+priv fn choice(names: Vec<str>) -> str {
+    let quoted: Vec<str> = ["`${name}`" for name in names]
+    match quoted.len() { 1 => quoted[0].clone(), 2 => "${quoted[0]} or ${quoted[1]}", _ => "one of ${std.text.join(quoted, ", ")}" }
+}
+
+/// What serde calls a value of the wrong type.
+priv fn kind_of(value: std.json.Value) -> str {
+    match value {
+        .Null => "null"
+        .Bool(b) => "boolean `${b}`"
+        .Number(_) => "${if value.as_u64().is_some() || value.as_i64().is_some() { "integer" } else { "floating point" }} `${wire.compact(value)}`"
+        .Str(_) => "string ${wire.compact(value)}"
+        .List { .. } => "sequence"
+        .Object { .. } => "map"
+    }
+}

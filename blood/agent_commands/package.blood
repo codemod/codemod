@@ -1,0 +1,19 @@
+Package {
+    name: "agent_commands"
+    deps: [
+        Dep { name: "agent_docs", source: .Path { path: "../agent_docs" } }
+        Dep { name: "auth", source: .Path { path: "../auth" } }
+        Dep { name: "console", source: .Path { path: "../console" } }
+        Dep { name: "engines", source: .Path { path: "../engines" }, allow_ffi: true }
+        Dep { name: "feedback", source: .Path { path: "../feedback" } }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "mcp", source: .Path { path: "../mcp" }, caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "strictness", source: .Path { path: "../strictness" } }
+        Dep { name: "testing_utils", source: .Path { path: "../testing_utils" } }
+        Dep { name: "web", source: .Path { path: "../web" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+        Dep { name: "workflow_build", source: .Path { path: "../workflow_build" }, allow_ffi: true }
+    ]
+    // The engines, for the tests.
+    ffi: Ffi { symbols: ["codemod_*"] }
+}

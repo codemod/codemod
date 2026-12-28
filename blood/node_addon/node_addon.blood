@@ -1,0 +1,145 @@
+/// `codemod.node`: the engine and the `codemod/ast-grep` API for the `codemod`
+/// npm package, for code that runs in Node.js or Bun. What it exports is
+/// `Addon` in `crates/cli/npm/src/runtime/addon.mts`.
+///
+/// Node.js runs the workflow's body, function steps and `forEachFile` callbacks
+/// itself; the engine has the rest, on a thread of its own for each run. There
+/// is no sandbox: code in Node.js has whatever that gives it.
+namespace node_addon
+
+const FUNCTIONS: [str; 8] = ["orchestratorVersion", "resolveWorkflow", "rewriteWorkflow", "yamlModule", "parse", "languageFromPath", "kind", "open"]
+
+/// What a call is of: the place of its name in the list for these, after them.
+const OF_ADDON: u64 = 0
+const OF_ROOT: u64 = 1
+const OF_NODE: u64 = 2
+const OF_RUN: u64 = 3
+const OF_FILES: u64 = 4
+/// `new`, for a class.
+const OF_CLASS: u64 = 5
+priv const PLACES: u64 = 256
+
+@export("napi_register_module_v1")
+pub fn register(env: u64, exports: u64) -> u64 {
+    provide { Napi, Addresses } { let _ = try fill(env, exports) }
+    exports
+}
+
+priv fn fill(env: u64, exports: u64) needs { Napi, Addresses } fails { Thrown } {
+    for i in 0..FUNCTIONS.len() - 1 { set_function(env, exports, FUNCTIONS[i], OF_ADDON * PLACES + i) }
+    let classes = object(env)
+    let run = class(env, "Run", OF_RUN, RUN_METHODS)
+    set_function(env, run, "open", OF_ADDON * PLACES + 7)
+    let _ = Napi.set_member(env, classes, c"Run", run)
+    let _ = Napi.set_member(env, classes, c"SgRoot", class(env, "SgRoot", OF_ROOT, ROOT_METHODS))
+    let _ = Napi.set_member(env, classes, c"SgNode", class(env, "SgNode", OF_NODE, NODE_METHODS))
+    let _ = Napi.set_member(env, classes, c"NativeFiles", class(env, "NativeFiles", OF_FILES, FILES_METHODS))
+    for name in [c"Run", c"SgRoot", c"SgNode", c"NativeFiles"] { let _ = Napi.set_member(env, exports, name, member(env, classes, name)?) }
+    // Each environment has its own: a worker thread loads the add-on again.
+    let kept = [0u64]
+    let _ = Napi.reference(env, classes, 1, mut kept)
+    let _ = Napi.set_instance_data(env, kept[0], 0, 0)
+}
+
+priv fn set_function(env: u64, object: u64, name: str, data: u64) needs { Napi, Addresses } {
+    let made = [0u64]
+    let _ = Napi.function(env, std.bytes.of_str(name), Addresses.call(), data, mut made)
+    let _ = Napi.set_property(env, object, text_value(env, name), made[0])
+}
+
+/// A class with these methods, on its prototype and not listed, as those of
+/// JavaScript's own.
+priv fn class(env: u64, name: str, of: u64, methods: [str]) -> u64 needs { Napi, Addresses } {
+    let members: Vec<u64> = []
+    for i in 0..methods.len() {
+        if methods[i].is_empty() { continue }
+        // `napi_property_descriptor`: a name, a value for it, a method, a
+        // getter, a setter, a value, `napi_writable | napi_configurable`, data.
+        for part in [0u64, text_value(env, methods[i]), Addresses.call(), 0, 0, 0, 5, of * PLACES + i] { members.push(part) }
+    }
+    let out = [0u64]
+    let _ = Napi.define_class(env, std.bytes.of_str(name), Addresses.call(), OF_CLASS * PLACES, members.len() / 8, members, mut out)
+    out[0]
+}
+
+/// A class of ours.
+fn ours(env: u64, name: std.ffi.CStr) -> u64 needs { Napi } fails { Thrown } {
+    let kept = [0u64]
+    let _ = Napi.instance_data(env, mut kept)
+    let classes = [0u64]
+    let _ = Napi.referenced(env, kept[0], mut classes)
+    member(env, classes[0], name)?
+}
+
+/// A new object of a class that has something of the engine's, which `free`
+/// frees when the object is gone.
+fn wrapped(env: u64, class: u64, native: u64, free: u64) -> u64 needs { Napi } fails { Thrown } {
+    let out = [0u64]
+    if Napi.new(env, class, 0, [0u64], mut out) != 0 { fail Thrown { why: "" } }
+    let _ = Napi.wrap(env, out[0], native, free, 0, 0)
+    out[0]
+}
+
+/// Node.js calls anything of ours.
+@c_fn("codemod_addon_call")
+fn call(env: u64, info: u64) -> u64 { provide { std.sys.Host, Napi, Addresses, Trees, Mail, engines.C } { answered(env, info) } }
+
+priv fn answered(env: u64, info: u64) -> u64 needs { Napi, Addresses, Trees, Mail, engines.C, std.sys.Host } {
+    let call = Call.read(env, info)
+    match (try dispatch(call)) {
+        .Ok(value) => value
+        .Err(thrown) => {
+            // Nothing to say means that JavaScript has thrown.
+            if !thrown.why.is_empty() { let _ = Napi.throw(env, error_of(env, thrown)) }
+            0
+        }
+    }
+}
+
+priv fn dispatch(call: Call) -> u64 needs { Napi, Addresses, Trees, Mail, engines.C, std.sys.Host } fails { Thrown } {
+    let at = call.data % PLACES
+    match call.data / PLACES {
+        OF_ADDON => call_addon(call, FUNCTIONS[at])?
+        OF_ROOT => call_root(call, ROOT_METHODS[at])?
+        OF_NODE => call_node(call, NODE_METHODS[at])?
+        OF_RUN => call_run(call, RUN_METHODS[at])?
+        OF_FILES => call_files(call, FILES_METHODS[at])?
+        _ => call.this
+    }
+}
+
+priv fn call_addon(call: Call, name: str) -> u64 needs { Napi, Addresses, Trees, Mail, engines.C, std.sys.Host } fails { Thrown } {
+    let env = call.env
+    match name {
+        "open" => open_run(call)?
+        "parse" => parse(call)?
+        "languageFromPath" => {
+            let path = call.text(0)?
+            optional_text(env, provide { engines.Assets.Live } { engines.Assets.language_of(path) })
+        }
+        "kind" => {
+            let language = call.text(0)?
+            engines.ready(language) catch { why => fail Thrown { why: "Language error: ${why.message}" } }
+            number(env, Trees.kind(std.bytes.of_str(language), std.bytes.of_str(call.text(1)?)))
+        }
+        "resolveWorkflow" => {
+            let source = call.text(0)?
+            let name = call.maybe_text(1)?
+            text_value(env, core.locate_workflow(source, name) catch { problem => fail Thrown { why: problem.message.clone() } })
+        }
+        "yamlModule" => {
+            let text = call.text(0)?
+            text_value(env, sandbox.yaml_module(text) catch { bad => fail Thrown { why: bad.message.clone() } })
+        }
+        "orchestratorVersion" => provide { engines.Assets.Live } { text_value(env, workflow.orchestrator_version()) }
+        _ => {
+            let file = call.text(0)?
+            let source = call.text(1)?
+            let rewritten = provide { workflow_build.Builder.Live } { try workflow_build.Builder.for_node(file, source) }
+            match rewritten {
+                .Ok(text) => optional_text(env, text)
+                .Err(why) => fail Thrown { why: why.text() }
+            }
+        }
+    }
+}

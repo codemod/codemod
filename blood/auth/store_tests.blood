@@ -1,0 +1,322 @@
+namespace auth
+
+priv const HOME_REGISTRY: str = "https://app.codemod.com"
+
+priv fn in_store(body: (Store) -> () fails E) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, Error, E } {
+    let dir = std.r#test.TempDir.with_prefix("codemod-auth")?
+    defer dir.close_quiet()
+    body(store_at("${dir.path()}/codemod")?)?
+}
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { Error } {
+    write_text(path, text) catch { Failed { why, .. } => fail plain(why) }
+}
+
+priv fn json_of(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, wire.BadJson } {
+    wire.compact(wire.parse<std.json.Value>(std.bytes.of_str(std.sys.Fs.read_text(path)?), { mut r => r.value()? })?)
+}
+
+priv fn mode_of(path: str) -> u32 needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.stat(path)?.mode.to_u32() & 0o777
+}
+
+priv fn some_account(registry: str) -> Account {
+    Account {
+        tokens: Tokens { access_token: "access-token", refresh_token: .Some("refresh-token"), scope: ["read"] }
+        user: User { id: "user-id", username: "user", email: "user@example.com" }
+        registry: registry.clone()
+    }
+}
+
+// Settings
+
+test "a file from another tool reads as the defaults, and what it says survives a save" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        in_store({ store =>
+            let path = "${store.dir}/config.json"
+            put(path, r#"{ "decisionModel": { "provider": "openai", "model": "gpt-6-luna" }, "agent": "claude-code", "launcher": { "lastRun": 1 } }"#)?
+            let config = store.config()?
+            assert config.default_registry == HOME_REGISTRY
+            assert config.registry(config.default_registry)?.client_id == CLIENT_ID
+            let _ = store.enable_feedback()?
+            let saved = json_of(path)?
+            assert saved.ends_with(r#","decisionModel":{"provider":"openai","model":"gpt-6-luna"},"agent":"claude-code","launcher":{"lastRun":1}}"#)
+            assert saved.contains(r#""anonymous_feedback":{"enabled":true,"#)
+        })?
+    } }
+}
+
+test "a file with only run preferences keeps them" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        in_store({ store =>
+            let path = "${store.dir}/config.json"
+            put(path, r#"{ "agent": "codex", "decisionModel": { "provider": "systemone", "model": "jev-latest" } }"#)?
+            let config = store.config()?
+            assert config.default_registry == HOME_REGISTRY && config.registries.len() == 1
+            store.save_config(config)?
+            assert json_of(path)?.ends_with(r#","agent":"codex","decisionModel":{"provider":"systemone","model":"jev-latest"}}"#)
+        })?
+    } }
+}
+
+test "an unknown registry and a file that is no configuration are errors" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        in_store({ store =>
+            let said = try { let _ = store.config()?.registry("https://elsewhere.test")?; "" } catch { e => e.text() }
+            assert said == "Unknown registry: https://elsewhere.test"
+            put("${store.dir}/config.json", "{ ")?
+            let said = try { let _ = store.config()?; "" } catch { e => e.text() }
+            assert said == "Failed to parse config file: EOF while parsing an object at line 1 column 2"
+            put("${store.dir}/config.json", "[]")?
+            let said = try { let _ = store.config()?; "" } catch { e => e.text() }
+            assert said == "Failed to parse config file: invalid type: sequence, expected struct Config at line 1 column 0"
+        })?
+    } }
+}
+
+test "the environment names the registry for a file that does not" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("CODEMOD_REGISTRY_URL", "http://127.0.0.1:1")
+        in_store({ store =>
+            assert store.config()?.default_registry == "http://127.0.0.1:1"
+            put("${store.dir}/config.json", r#"{"default_registry":" ","registries":{}}"#)?
+            assert store.config()?.registry("http://127.0.0.1:1")?.token_url == "http://127.0.0.1:1/api/auth/oauth2/token"
+            put("${store.dir}/config.json", r#"{"default_registry":"https://mine.test","registries":{}}"#)?
+            assert store.config()?.default_registry == "https://mine.test"
+        })?
+    } }
+}
+
+// Feedback
+
+test "feedback is off until the user agrees, and then stays on" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        in_store({ store =>
+            put("${store.dir}/config.json", r#"{ "default_registry": "https://app.codemod.com", "registries": {} }"#)?
+            let before = store.config()?.feedback
+            assert !before.enabled && before.consented_at.is_none()
+            let given = store.enable_feedback()?.feedback
+            assert given.enabled
+            let .Some(when) = given.consented_at.clone() else { fail NotFound {} }
+            assert when.ends_with("+00:00") && !when.contains("Z")
+            let after = store.config()?.feedback
+            assert after.enabled && after.consented_at == given.consented_at
+        })?
+    } }
+}
+
+test "agreeing again keeps the first date" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        in_store({ store =>
+            put("${store.dir}/config.json", r#"{
+  "default_registry": "https://app.codemod.com",
+  "registries": {},
+  "anonymous_feedback": { "enabled": true, "consented_at": "2026-06-09T12:00:00Z" }
+}"#)?
+            let feedback = store.enable_feedback()?.feedback
+            assert feedback.enabled && feedback.consented_at == .Some("2026-06-09T12:00:00Z")
+        })?
+    } }
+}
+
+// Accounts
+
+test "an account comes back as it was saved" {
+    provide { std.sys.Host } {
+        in_store({ store =>
+            store.save_account(some_account(HOME_REGISTRY))?
+            let .Some(account) = store.account(HOME_REGISTRY)? else { fail NotFound {} }
+            assert account.tokens.access_token == "access-token"
+            assert account.tokens.refresh_token == .Some("refresh-token")
+            assert account.user.email == "user@example.com"
+            assert account.registry == HOME_REGISTRY
+            store.remove_account(HOME_REGISTRY)?
+            assert store.account(HOME_REGISTRY)?.is_none()
+            assert std.sys.Fs.list("${store.dir}/auth")?.is_empty()
+            store.remove_account(HOME_REGISTRY)?
+        })?
+    }
+}
+
+test "the account of a registry with the same file name is not taken for its own" {
+    provide { std.sys.Host } {
+        in_store({ store =>
+            assert store.account_path("https://example.test/a/b") == store.account_path("https://example.test/a_b")
+            store.save_account(some_account("https://example.test/a/b"))?
+            assert store.account("https://example.test/a_b")?.is_none()
+        })?
+    }
+}
+
+test "only the user may read an account, also when anyone could before" {
+    provide { std.sys.Host } {
+        in_store({ store =>
+            let path = store.account_path(HOME_REGISTRY)
+            store.save_account(some_account(HOME_REGISTRY))?
+            assert mode_of(path)? == 0o600
+            std.sys.Fs.remove(path)?
+            std.sys.Fs.close(std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o644)?)?
+            assert mode_of(path)? == 0o644
+            store.save_account(some_account(HOME_REGISTRY))?
+            assert mode_of(path)? == 0o600
+        })?
+    }
+}
+
+test "an account is not written to what is no file" {
+    provide { std.sys.Host } {
+        in_store({ store =>
+            let path = store.account_path(HOME_REGISTRY)
+            std.sys.Fs.make_dir_all("${store.dir}/auth")?
+            std.sys.Fs.create_dir_mode(path, 0o755)?
+            let said = try { store.save_account(some_account(HOME_REGISTRY))?; "" } catch { e => e.text() }
+            assert said == "Failed to write auth file: ${path}: Is a directory (os error 21)"
+            assert mode_of(path)? == 0o755
+        })?
+    }
+}
+
+test "an account is not written through a link" {
+    provide { std.sys.Host } {
+        in_store({ store =>
+            let path = store.account_path(HOME_REGISTRY)
+            let target = "${store.dir}/target.json"
+            std.sys.Fs.make_dir_all("${store.dir}/auth")?
+            put(target, "do not change")?
+            std.sys.Fs.symlink(target, path)?
+            assert (try store.save_account(some_account(HOME_REGISTRY))).is_err()
+            assert std.sys.Fs.read_text(target)? == "do not change"
+            assert std.sys.Fs.stat(path)?.kind is .Symlink
+        })?
+    }
+}
+
+test "a file that is no account is reported without what is in it" {
+    provide { std.sys.Host } {
+        in_store({ store =>
+            std.sys.Fs.make_dir_all("${store.dir}/auth")?
+            put(store.account_path(HOME_REGISTRY), r#"{"tokens":{"access_token":"s3cret","scope":[],"token_type":7}}"#)?
+            let said = try { let _ = store.account(HOME_REGISTRY)?; "" } catch { e => e.text() }
+            assert said == "Failed to parse auth file: invalid type: integer `7`, expected a string at line 1 column 60"
+        })?
+    }
+}
+
+// Telemetry
+
+test "an empty telemetry id is reported with its path" {
+    provide { std.sys.Host } {
+        in_store({ store =>
+            put("${store.dir}/telemetry_id", "")?
+            let said = try { store.telemetry_id()? } catch { e => e.text() }
+            assert said == "Stored telemetry id is empty: ${store.dir}/telemetry_id"
+        })?
+    }
+}
+
+test "the telemetry id is an UUID and stays the same" {
+    provide { std.sys.Host } {
+        in_store({ store =>
+            let id = store.telemetry_id()?
+            assert std.Uuid.parse(id)?.text() == id
+            assert store_at(store.dir)?.telemetry_id()? == id
+            // No draft is left.
+            assert std.sys.Fs.list(store.dir)?.len() == 1
+        })?
+    }
+}
+
+priv fn id_with_others(dir: str, all_here: std.sync.Barrier) -> str needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    let store = store_at(dir)?
+    let _ = all_here.wait()
+    store.telemetry_id()?
+}
+
+test "commands that start at once get one telemetry id" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("codemod-auth")?
+        defer dir.close_quiet()
+        for round in 0..20 {
+            let at = "${dir.path()}/${round}"
+            let gate = std.sync.Barrier.new(8)
+            let (a, b, c, d, e, f, g, h) = all {
+                id_with_others(at, gate)?, id_with_others(at, gate)?, id_with_others(at, gate)?, id_with_others(at, gate)?
+                id_with_others(at, gate)?, id_with_others(at, gate)?, id_with_others(at, gate)?, id_with_others(at, gate)?
+            }
+            for id in [b, c, d, e, f, g, h] { assert id == a }
+        }
+    }
+}
+
+test "the email that was sent is remembered for each user" {
+    provide { std.sys.Host, std.Log.Null } {
+        in_store({ store =>
+            assert store.sent_email("user-a").is_none()
+            store.save_sent_email("user-a", "a@example.com")?
+            store.save_sent_email("user-b", "b@example.com")?
+            store.save_sent_email("user-a", "a2@example.com")?
+            let again = store_at(store.dir)?
+            assert again.sent_email("user-a") == .Some("a2@example.com")
+            assert again.sent_email("user-b") == .Some("b@example.com")
+            std.sys.Fs.write("${store.dir}/person_traits/user-a", [0xff, 0xfe, 0xfd])?
+            assert store.sent_email("user-a").is_none()
+            store.save_sent_email("user-a", "healed@example.com")?
+            assert store.sent_email("user-a") == .Some("healed@example.com")
+        })?
+    }
+}
+
+priv fn sender() -> telemetry.Sender fails { telemetry.SendError } {
+    let origin = telemetry.Origin { distinct_id: "user-123", role: "CLI", version: VERSION }
+    telemetry.Sender { origin, posthog: .Some(telemetry.PostHog.new("http://posthog", "test-key")?) }
+}
+
+priv fn ada(email: str) -> User { User { id: "user-123", username: "ada", email: email.clone() } }
+
+/// Answers with `status`, and keeps what was sent in a file.
+layer Posted(path: str, status: u16): web.Web needs { std.sys.Fs } {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        let before = std.sys.Fs.read_text(path) ?? ""
+        std.sys.Fs.write(path, std.bytes.of_str("${before}${std.text.from_utf8_lossy(request.body)}\n")) ?? ()
+        web.Response { status }
+    }
+}
+
+priv fn emails(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let all: Vec<str> = []
+    for line in (std.sys.Fs.read_text(path) ?? "").lines() {
+        let from = (line.find("\"email\":\"") ?? continue) + 9
+        let rest = line[from..]
+        all.push(rest[..rest.find("\"") ?? rest.len()].clone())
+    }
+    all
+}
+
+test "an email is sent once, and again when it changes" {
+    provide { std.sys.Host, std.Log.Null } {
+        in_store({ store =>
+            let posts = "${store.dir}/posts"
+            provide { Posted(posts, 200) } {
+                sync_person(store, sender()?, ada("  "))
+                assert emails(posts).is_empty()
+                sync_person(store, sender()?, ada("ada@example.com"))
+                sync_person(store_at(store.dir)?, sender()?, ada("ada@example.com"))
+                assert emails(posts) == ["ada@example.com"]
+                sync_person(store, sender()?, ada("ada@codemod.com"))
+                assert emails(posts) == ["ada@example.com", "ada@codemod.com"]
+            }
+        })?
+    }
+}
+
+test "an email that did not arrive is sent again next time" {
+    provide { std.sys.Host, std.Log.Null } {
+        in_store({ store =>
+            let (refused, taken) = ("${store.dir}/refused", "${store.dir}/taken")
+            provide { Posted(refused, 400) } { sync_person(store, sender()?, ada("ada@example.com")) }
+            assert emails(refused).len() == 1
+            provide { Posted(taken, 200) } { sync_person(store, sender()?, ada("ada@example.com")) }
+            assert emails(taken).len() == 1
+        })?
+    }
+}

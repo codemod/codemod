@@ -1,0 +1,90 @@
+/// CODEOWNERS: which team owns which files.
+namespace core
+
+priv struct OwnerRule {
+    pattern: str
+    owners: Vec<str>
+}
+
+/// The rules of the repository at `root`; none when it has no CODEOWNERS file.
+priv fn codeowners(root: str) -> Vec<OwnerRule> needs { std.sys.Fs } {
+    for place in [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"] {
+        let path = paths.join(root, place)
+        if paths.is_there(path) { return owner_rules((try std.sys.Fs.read_text(path)).ok() ?? "") }
+    }
+    []
+}
+
+priv fn owner_rules(text: str) -> Vec<OwnerRule> {
+    let rules: Vec<OwnerRule> = []
+    for line in text_lines(text) {
+        let words = std.text.split_whitespace(line)
+        // A pattern without owners is no rule.
+        if words.len() < 2 || words[0].starts_with("#") { continue }
+        rules.push(OwnerRule { pattern: words[0].clone(), owners: words.slice(1, words.len()) })
+    }
+    rules
+}
+
+/// The first owner that the last matching rule names.
+priv fn owner_of(file: str, rules: Vec<OwnerRule>) -> Option<str> {
+    let owner: Option<str> = .None
+    for rule in rules { if owner_pattern_matches(rule.pattern, file) { owner = .Some(rule.owners[0].clone()) } }
+    owner
+}
+
+/// Whether a pattern covers a file: about what `.gitignore` patterns do.
+priv fn owner_pattern_matches(given: str, path: str) -> bool {
+    let pattern = without_leading(given, '/')
+    let file = without_leading(path, '/')
+    if pattern == "*" { return true }
+    if pattern.ends_with("/") { return file.starts_with("${without_trailing(pattern, '/')}/") }
+    if pattern.contains("/") {
+        if pattern.contains("*") { return parts_match(pattern.split("/"), file.split("/")) }
+        return file == pattern || file.starts_with("${pattern}/")
+    }
+    // Without a slash it is a name anywhere in the tree.
+    if pattern.contains("*") { return file.split("/").any({ part => name_matches(pattern, part) }) }
+    file == pattern || file.starts_with("${pattern}/") || file.ends_with("/${pattern}")
+}
+
+/// `**` stands for any number of parts.
+priv fn parts_match(pattern: [str], path: [str]) -> bool {
+    if pattern.len() == 0 { return path.len() == 0 }
+    if pattern[0] == "**" {
+        for skipped in 0..=path.len() { if parts_match(pattern[1..], path[skipped..]) { return true } }
+        return false
+    }
+    path.len() > 0 && name_matches(pattern[0], path[0]) && parts_match(pattern[1..], path[1..])
+}
+
+/// `*` stands for any text. `?` stands for one character, but only next to
+/// two or more `*`, as it always has.
+priv fn name_matches(pattern: str, name: str) -> bool {
+    let pieces = pattern.split("*")
+    if pieces.len() == 1 { return pattern == name }
+    if pieces.len() == 2 { return name.len() >= pattern.len() - 1 && name.starts_with(pieces[0]) && name.ends_with(pieces[1]) }
+    let (wanted, given) = (characters(pattern), characters(name))
+    // Whether the pattern so far matches the first characters of the name, for
+    // each number of them.
+    let reached: Vec<bool> = Vec.filled(given.len() + 1, false)
+    reached[0] = true
+    for p in wanted {
+        let before = reached.clone()
+        if p != '*' { reached[0] = false }
+        for i in 1..=given.len() { reached[i] = if p == '*' { before[i] || reached[i - 1] } else { before[i - 1] && (p == given[i - 1] || p == '?') } }
+    }
+    reached[given.len()]
+}
+
+priv fn characters(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in text.chars() {
+        let scalar: u32 = c
+        out.push(scalar)
+    }
+    out
+}
+
+/// A team's name in the names of shards and branches.
+priv fn team_slug(team: str) -> str { std.text.lower(without_leading(team, '@').replace("/", "-").replace(" ", "-")) }

@@ -1,0 +1,54 @@
+namespace templates
+
+priv const SOURCE: str = "crates/cli/src/templates"
+
+/// Templates of others: `codemod ai` has its own, and nothing writes the
+/// other two.
+priv fn is_ours(path: str) -> bool {
+    !path.starts_with("ai-native-cli/") && path != "shell/workflow.yaml" && path != "astgrep-yaml/workflow.yaml"
+}
+
+priv fn add_files(root: str, below: str, mut out: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for entry in std.sys.Fs.list(layout.join(root, below))? {
+        let path = layout.join(below, entry.name)
+        if layout.is_dir(layout.join(root, path)) { add_files(root, path, mut out)? } else if is_ours(path) { out.push(path) }
+    }
+}
+
+/// `files.blood` for the templates in `root`.
+priv fn generated(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, layout.Unreadable } {
+    let paths: Vec<str> = []
+    add_files(root, "", mut paths)?
+    paths.sort()
+    let out = "// Written by the test in templates_tests.blood; see lib.blood.\nnamespace templates\n\n/// The template at `path` in `${SOURCE}`.\npub fn find(path: str) -> Option<str> {\n    .Some(match path {\n"
+    for path in paths {
+        let text = layout.read_text(layout.join(root, path))?
+        let marks = "#"
+        while text.contains("\"${marks}") { marks.push("#") }
+        out.push("        \"${path}\" => r${marks}\"${text}\"${marks}\n")
+    }
+    "${out}        _ => return .None\n    })\n}\n"
+}
+
+test "the templates are the ones in the repository" {
+    provide { std.sys.Host } {
+        let here = std.sys.Fs.resolve(".")?
+        let .Some(root) = layout.find_above(here, SOURCE) else {
+            assert false
+            return
+        }
+        let .Some(written) = layout.find_above(here, "templates/files.blood") else {
+            assert false
+            return
+        }
+        let wanted = generated(root)?
+        if std.sys.Env.var("UPDATE_TEMPLATES").is_some() { std.sys.write_text(written, wanted)? }
+        assert layout.read_text(written)? == wanted
+    }
+}
+
+test "a template keeps every character" {
+    assert text("shell/scripts/setup.sh").starts_with("#!/") && !text("shell/scripts/setup.sh").ends_with("\n")
+    assert text("js-astgrep/tests/fixtures/input.html").contains("\"#")
+    assert find("no/such/file").is_none()
+}

@@ -1,0 +1,289 @@
+/// What a workflow imports that the build reads without running it.
+///
+/// - `forEachFile` takes a callback written in place, or imported from a file
+///   of the package whose default export is the same function; so do `shard`'s
+///   `method.function` and `filter`. The workflow's body never loads such a
+///   file: the module of the callback does.
+/// - `import rules from "./rules.yaml"` gives the content of the file.
+/// - A path to a file, given to any of them, is a mistake: a package would be
+///   published without the file.
+namespace workflow_build
+
+/// A callback given as the default import of a file of the package.
+struct ImportedCallback {
+    symbol: u64
+    /// As it is written, relative to the workflow.
+    specifier: str
+    role: Role
+    /// What a reference to the extracted callback stands in for: the argument,
+    /// or all of a shorthand property (`{ filter }`).
+    argument: engines.script.Span
+    /// The name in it.
+    given: engines.script.Span
+    /// The key of a shorthand property.
+    key: Option<str>
+    /// The name of the import.
+    name: str
+    /// What to cut to import everything but this.
+    cut: engines.script.Span
+}
+
+struct Imported {
+    /// In the order of the source.
+    callbacks: Vec<ImportedCallback>
+    /// The files of the callbacks and the YAML files, relative to the workflow.
+    files: Vec<str>
+    /// The imports of them, which stay imports when the workflow is bundled.
+    externals: Vec<str>
+}
+
+/// Find the callbacks and YAML files that a workflow imports, and check that
+/// the build can read every file it names.
+fn Source.imported(s: Source) -> Imported fails { BuildError } {
+    let reading = Reading {
+        bindings: s.default_imports()
+        found: Imported { callbacks: [], files: [], externals: [] }
+    }
+    reading.yaml_files(s)?
+    // The build inserts names that start with it as text.
+    if s.tree.symbols.find({ symbol => symbol.name.starts_with("__flow") }) is .Some(symbol) {
+        fail s.error(symbol.span.start, "rename '${symbol.name}': names starting with __flow are reserved for the codemod build")
+    }
+    let functions = s.functions_that_take_files()?
+    for node in 0..s.tree.nodes.len() {
+        match s.called(node, functions) ?? continue {
+            "forEachFile" => reading.for_each_file(s, node)?
+            "astGrep" => check_rules(s, node)?
+            "shard" => reading.shard(s, node)?
+            _ => ()
+        }
+    }
+    reading.check_other_uses(s)?
+    reading.found
+}
+
+/// The imports of `codemod/workflow`, and `astGrep`: their names by symbol.
+priv fn Source.functions_that_take_files(s: Source) -> Map<u64, str> fails { BuildError } {
+    let functions: Map<u64, str> = Map.new()
+    for import in s.imports() {
+        let grep = is_module(import.module, "ast-grep")
+        if !grep && !is_module(import.module, "workflow") { continue }
+        for specifier in import.specifiers {
+            if !(s.tree.kind(specifier) is .ImportSpecifier) || s.tree.nodes[specifier].is_type { continue }
+            let name = s.tree.name(specifier + 1)
+            if grep && name != "astGrep" { continue }
+            if name == "jssg" { fail s.error(s.tree.span(specifier).start, JSSG_REMOVED) }
+            functions.insert(s.symbol_of(specifier), name)
+        }
+    }
+    functions
+}
+
+/// An import of values.
+struct ImportStatement { at: engines.script.Span, module: str, module_at: engines.script.Span, specifiers: Vec<u64> }
+
+fn Source.imports(s: Source) -> Vec<ImportStatement> {
+    let found: Vec<ImportStatement> = []
+    for statement in s.tree.body() {
+        if !(s.tree.kind(statement) is .ImportDeclaration) || s.tree.nodes[statement].is_type { continue }
+        let module = s.tree.module(statement) ?? continue
+        found.push(ImportStatement { at: s.tree.span(statement), module: s.tree.name(module), module_at: s.tree.span(module), specifiers: s.tree.specifiers(statement) })
+    }
+    found
+}
+
+/// The symbol that an import declares.
+fn Source.symbol_of(s: Source, specifier: u64) -> u64 { s.tree.nodes[s.tree.local(specifier)].symbol ?? 0 }
+
+/// Which of the functions a node calls, by its name.
+fn Source.called(s: Source, node: u64, functions: Map<u64, str>) -> Option<str> {
+    if !(s.tree.kind(node) is .CallExpression) { return .None }
+    let symbol = s.tree.nodes[node + 1].symbol ?? return .None
+    functions.get_cloned(symbol)
+}
+
+/// What an import gives a name to.
+priv enum Exported { Default, Named(str), Namespace }
+
+priv struct Binding { module: str, exported: Exported, cut: engines.script.Span }
+
+/// Every value that is imported, by symbol.
+priv fn Source.default_imports(s: Source) -> Map<u64, Binding> {
+    let bindings: Map<u64, Binding> = Map.new()
+    for import in s.imports() {
+        let values = import.specifiers.filter { specifier => !s.is_type_import(specifier) }
+        for i in 0..import.specifiers.len() {
+            let specifier = import.specifiers[i]
+            if s.is_type_import(specifier) { continue }
+            let exported: Exported = match s.tree.kind(specifier) {
+                .ImportDefaultSpecifier => .Default
+                .ImportNamespaceSpecifier => .Namespace
+                _ => .Named(s.tree.name(specifier + 1))
+            }
+            // The default comes first: cut up to what follows its comma.
+            let cut = s.tree.span(specifier)
+            if i + 1 < import.specifiers.len() { cut.end = s.after_comma(cut.end, s.tree.span(import.specifiers[i + 1]).start) }
+            bindings.insert(s.symbol_of(specifier), Binding { module: import.module.clone(), exported, cut: if values.len() == 1 { import.at } else { cut } })
+        }
+    }
+    bindings
+}
+
+priv fn Source.is_type_import(s: Source, specifier: u64) -> bool { s.tree.kind(specifier) is .ImportSpecifier && s.tree.nodes[specifier].is_type }
+
+/// Where the first word after a comma starts, between two places.
+priv fn Source.after_comma(s: Source, from: u64, to: u64) -> u64 {
+    let between = s.text[from..to]
+    let start = if (try between.find(",")) is .Ok(comma) { comma + 1 } else { 0 }
+    let rest = between[start..]
+    for (at, c) in rest.char_indices() { if !std.text.is_whitespace(c) { return to - rest.len() + at } }
+    to
+}
+
+priv struct Reading { bindings: Map<u64, Binding>, found: Imported }
+
+/// YAML files are imported by their default export, their content.
+priv fn Reading.yaml_files(mut r: Reading, s: Source) fails { BuildError } {
+    for import in s.imports() {
+        let lower = std.text.ascii_lower_str(import.module)
+        if !lower.ends_with(".yaml") && !lower.ends_with(".yml") { continue }
+        if !is_relative(import.module) {
+            fail s.error(import.module_at.start, "import YAML from the package's own files, with a relative path (\"./...\"): \"${import.module}\" would not be published")
+        }
+        if import.specifiers.find({ specifier => !(s.tree.kind(specifier) is .ImportDefaultSpecifier) }) is .Some(other) {
+            fail s.error(s.tree.span(other).start, "a YAML file is imported as its content, its default export: import rules from \"${import.module}\"")
+        }
+        r.found.add_file(import.module)
+    }
+}
+
+priv fn Imported.add_file(mut found: Imported, specifier: str) {
+    found.files.push(specifier.clone())
+    if !found.externals.contains(specifier) { found.externals.push(specifier.clone()) }
+}
+
+priv fn Reading.for_each_file(mut r: Reading, s: Source, call: u64) fails { BuildError } {
+    let given = s.tree.arguments(call)
+    if given.is_empty() { return }
+    if given.len() > 2 && !s.is_spread(given[2]) { r.callback(s, given[2], .None, .Reducer)? }
+    let callback = callback_of(given)
+    if s.is_spread(callback) { return }
+    if s.tree.string(s.tree.inner(callback)) is .Some(path) {
+        if is_script(path) { fail s.error(s.tree.span(callback).start, "forEachFile takes a callback, not a file path: ${Role.ForEachFile.instead_of(path)}") }
+        return
+    }
+    r.callback(s, callback, .None, .ForEachFile)?
+}
+
+/// The callback among what `forEachFile` is given: before a reducer, or last.
+fn callback_of(given: Vec<u64>) -> u64 { given[if given.len() > 2 { 1 } else { given.len() - 1 }] }
+
+fn Source.is_spread(s: Source, argument: u64) -> bool { s.tree.kind(argument) is .SpreadElement }
+
+/// `astGrep` takes rules, as objects or imported YAML.
+priv fn check_rules(s: Source, call: u64) fails { BuildError } {
+    let given = s.tree.arguments(call)
+    if given.is_empty() || s.is_spread(given[0]) {
+        fail s.error(s.tree.span(call).start, "astGrep takes rules: an object ({ id, language, rule, fix }), an array of them, or a YAML file imported as import rules from \"./rules.yaml\"")
+    }
+    let rules = s.tree.inner(given[0])
+    let at = s.tree.span(given[0]).start
+    if s.tree.string(rules) is .Some(path) {
+        let specifier = import_specifier(path)
+        let name = binding_name(specifier, "rules")
+        fail s.error(at, "astGrep takes rules, not a file path: add import ${name} from \"${specifier}\" at the top of the workflow and write astGrep(${name}), so the build can include the file when publishing")
+    }
+    if s.tree.kind(rules) is .TemplateLiteral {
+        fail s.error(at, "astGrep takes rules, not a file path: import the YAML file (import rules from \"./rules.yaml\") and write astGrep(rules), or write the rules as objects")
+    }
+}
+
+/// `shard` runs functions of its options, so those are written in place.
+priv fn Reading.shard(mut r: Reading, s: Source, call: u64) fails { BuildError } {
+    let options = s.shard_options(call) ?? fail not_in_place(s, call, "options")
+    check_keys(s, options, "options")?
+    if s.tree.property(options, "jssg") is .Some(old) {
+        fail s.error(s.tree.span(old).start, "shard's jssg was removed: to keep only the files your codemod changes, give shard a filter callback, filter: (file) => ..., which keeps the files it returns true for")
+    }
+    if s.tree.property(options, "filePattern") is .Some(old) {
+        fail s.error(s.tree.span(old).start, "shard's filePattern was removed: select the files with files: \"**/*.ts\", or a selector such as { include, exclude, language }")
+    }
+    if s.tree.property(options, "method") is .Some(property) {
+        let method = s.tree.inner(s.tree.value(property))
+        if !(s.tree.kind(method) is .ObjectExpression) { fail not_in_place(s, s.tree.value(property), "method") }
+        check_keys(s, method, "method")?
+        if s.tree.property(method, "function") is .Some(given) { r.option(s, given, "function", .ShardFunction)? }
+    }
+    if s.tree.property(options, "filter") is .Some(given) { r.option(s, given, "filter", .ShardFilter)? }
+}
+
+/// The object that `shard` is given.
+fn Source.shard_options(s: Source, call: u64) -> Option<u64> {
+    let given = s.tree.arguments(call)
+    if given.is_empty() { return .None }
+    let options = s.tree.inner(given[0])
+    if s.tree.kind(options) is .ObjectExpression { .Some(options) } else { .None }
+}
+
+priv fn not_in_place(s: Source, at: u64, what: str) -> BuildError {
+    s.error(s.tree.span(at).start, "write shard's ${what} inline, as an object, so the build can find the functions it runs")
+}
+
+priv fn check_keys(s: Source, object: u64, what: str) fails { BuildError } {
+    let properties = s.tree.children(object)
+    if properties.find({ property => s.is_spread(property) }) is .Some(spread) { fail not_in_place(s, spread, what) }
+    if properties.find({ property => s.tree.nodes[property].is_computed }) is .Some(computed) {
+        fail s.error(s.tree.span(computed).start, "write shard's keys as names, not computed ([...]), so the build can find the functions it runs")
+    }
+}
+
+priv fn Reading.option(mut r: Reading, s: Source, property: u64, name: str, role: Role) fails { BuildError } {
+    let shorthand: Option<str> = if s.tree.nodes[property].is_shorthand { .Some(name.clone()) } else { .None }
+    r.callback(s, s.tree.value(property), shorthand, role)?
+}
+
+/// Note an imported callback, or say why it cannot be one. One that is written
+/// in place is found later, and `forEachFile` gets to say itself what it does
+/// not take.
+priv fn Reading.callback(mut r: Reading, s: Source, argument: u64, shorthand: Option<str>, role: Role) fails { BuildError } {
+    let given = s.tree.inner(argument)
+    if s.tree.is_function(given) { return }
+    let at = s.tree.span(argument).start
+    let what = role.what()
+    if s.tree.string(given) is .Some(path) { fail s.error(at, "${what} takes a function, not a file path: ${role.instead_of(path)}") }
+    let symbol: Option<u64> = if s.tree.kind(given) is .IdentifierReference { s.tree.nodes[given].symbol } else { .None }
+    let known: Option<Binding> = if symbol is .Some(of) { r.bindings.get_cloned(of) } else { .None }
+    let .Some(binding) = known else {
+        if role.is_isolated() { fail s.error(at, role.takes()) }
+        return
+    }
+    let name = s.tree.name(given)
+    let specifier = binding.module.clone()
+    match binding.exported {
+        .Default => ()
+        .Named(export) => fail s.error(at, "${what} takes a file's default export, and '${name}' is the export '${export}' of \"${specifier}\": export the function as the file's default, and import it as import ${name} from \"${specifier}\"")
+        .Namespace => fail s.error(at, "${what} takes a file's default export: import it as import ${name} from \"${specifier}\", not as a namespace")
+    }
+    if !is_relative(specifier) {
+        fail s.error(at, "${what} takes a function from the package's own files, and \"${specifier}\" is a package: import a file of this package with a relative path (\"./...\"), or run that codemod with codemod(...)")
+    }
+    if !is_script(specifier) {
+        fail s.error(at, "write the file extension in the import of '${name}' (\"${specifier}.ts\"): the build reads the file the import names")
+    }
+    r.found.add_file(specifier)
+    // A shorthand property is the parent of its value.
+    let replaced = if shorthand.is_some() { s.tree.nodes[argument].parent ?? argument } else { argument }
+    r.found.callbacks.push(ImportedCallback { symbol: symbol ?? 0, specifier, role, argument: s.tree.span(replaced), given: s.tree.span(given), key: shorthand.clone(), name, cut: binding.cut })
+}
+
+/// The workflow does not load an imported callback, so its name means nothing
+/// anywhere else.
+priv fn Reading.check_other_uses(r: Reading, s: Source) fails { BuildError } {
+    for node in s.tree.nodes {
+        if !(node.kind is .IdentifierReference) || !node.is_value { continue }
+        let symbol = node.symbol ?? continue
+        let callback = r.found.callbacks.find({ callback => callback.symbol == symbol }) ?? continue
+        if r.found.callbacks.any({ accepted => accepted.given == node.span }) { continue }
+        fail s.error(node.span.start, "'${callback.name}' is the callback imported from \"${callback.specifier}\": only give it to forEachFile(...) as its callback or reducer, or as shard's method.function or filter. The workflow body does not load it; it runs where callbacks run")
+    }
+}

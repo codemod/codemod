@@ -1,0 +1,42 @@
+/// Text as Rust reads it, where Blood's `std.text` differs.
+namespace core
+
+/// The lines of `text`. Unlike `std.text.lines`, a carriage return at the very
+/// end, with no line feed after it, stays.
+priv fn text_lines(text: str) -> Vec<str> {
+    let lines = text.split("\n")
+    let last = lines.len() - 1
+    let out: Vec<str> = []
+    for i in 0..lines.len() {
+        if i < last { out.push(lines[i].strip_suffix("\r") ?? lines[i].clone()) } else if !lines[i].is_empty() { out.push(lines[i].clone()) }
+    }
+    out
+}
+
+/// `text` without the `c`s it starts with.
+priv fn without_leading(text: str, c: u8) -> str {
+    let from: u64 = 0
+    while from < text.len() && text.byte(from) == c { from += 1 }
+    text[from..].clone()
+}
+
+/// `text` without the `c`s it ends with.
+priv fn without_trailing(text: str, c: u8) -> str {
+    let to = text.len()
+    while to > 0 && text.byte(to - 1) == c { to -= 1 }
+    text[..to].clone()
+}
+
+/// The text of a file, or why it cannot be read, in Rust's words.
+priv fn read_text(path: str) -> str needs { std.sys.Fs } fails { Unreadable } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, .. } => fail Unreadable { why: wire.io_text(kind), missing: kind == .NotFound }
+        std.Malformed { .. } => fail Unreadable { why: "stream did not contain valid UTF-8" }
+    }
+}
+
+priv struct Unreadable {
+    why: str
+    /// Whether nothing stands at the path.
+    missing: bool = false
+}

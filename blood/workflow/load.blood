@@ -1,0 +1,20 @@
+/// Workflow files, ready to run.
+namespace workflow
+
+pub struct Loaded {
+    pub path: str
+    pub built: workflow_build.Built
+}
+
+/// Read and build a workflow file: TypeScript or JavaScript (`.ts`, `.mts`,
+/// `.js`, `.mjs`), or `.yaml`, `.yml` or `.json` through the compatibility
+/// layer.
+pub fn load(path: str) -> Loaded needs { workflow_build.Builder, std.sys.Fs } fails { EngineError } {
+    let source = read_text(path) catch { why => fail EngineError.Read { path: path.clone(), reason: why.text } }
+    let typescript = if params.is_typescript(path) { source } else {
+        let translated = compat.translate_file(path) catch { why => fail EngineError.Compat(why.why.clone()) }
+        translated.source
+    }
+    let built = workflow_build.Builder.build(path, typescript) catch { why => fail EngineError.Build(why) }
+    Loaded { path: path.clone(), built }
+}

@@ -1,0 +1,27 @@
+namespace workflow_build
+
+/// Why it does not build, as the program says it.
+priv fn refusal(file: str, source: str) -> str needs { Builder } { match (try Builder.build(file, source)) { .Ok(_) => "it built", .Err(why) => why.text() } }
+
+test "mistakes in a workflow name their place" {
+    provide { std.sys.Host, Builder.Live } {
+        let why = refusal("workflow.ts", "import { files } from \"codemod/files\";\nconst data = files.read(\"x\");\nexport default async function main() { return data; }")
+        assert why.starts_with("workflow.ts:2:")
+        assert why.contains("uses 'files' from 'codemod/files' outside a step")
+    }
+}
+
+test "a workflow is read without running it" {
+    provide { std.sys.Host, Builder.Live } {
+        let found = Builder.inspect("workflow.ts", "import { shell, step } from \"codemod/workflow\";\nexport default async function main() { await step(\"one\", shell(\"true\")); }")?
+        assert found.calls == ["step", "shell"] && found.steps.len() == 1
+        assert found.steps[0].label == .Some("one") && found.steps[0].kind == .Some("shell")
+    }
+}
+
+test "a callback has the id that runs were recorded with" {
+    provide { std.sys.Host, Builder.Live } {
+        let source = "import { step, forEachFile } from 'codemod/workflow';\nimport { jssgFile } from 'codemod/compat';\nimport * as t from './e.ts';\nexport default async function main() { await forEachFile('*', (f) => jssgFile(t, f)); }\n"
+        assert Builder.build("workflow.ts", source)?.callbacks.keys() == ["cb_235f6718dc7dc9b8"]
+    }
+}

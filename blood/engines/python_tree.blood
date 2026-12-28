@@ -1,0 +1,301 @@
+/// The syntax tree of a Python text, as `crates/engines/src/python/tree.rs`
+/// writes it. A node is a number: its place in the tree, where each comes
+/// before its children and those in the order that they are written.
+namespace engines.python
+
+/// ruff's name for a node.
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    ModModule
+    /// A block, also an empty one. It is not a node of ruff's, and neither is
+    /// the next.
+    Suite
+    /// A key and its value, or only a value: `**value`.
+    DictItem
+    StmtFunctionDef
+    StmtClassDef
+    StmtReturn
+    StmtDelete
+    StmtTypeAlias
+    StmtAssign
+    StmtAugAssign
+    StmtAnnAssign
+    StmtFor
+    StmtWhile
+    StmtIf
+    StmtWith
+    StmtMatch
+    StmtRaise
+    StmtTry
+    StmtAssert
+    StmtImport
+    StmtImportFrom
+    StmtGlobal
+    StmtNonlocal
+    StmtExpr
+    StmtPass
+    StmtBreak
+    StmtContinue
+    StmtIpyEscapeCommand
+    ExprBoolOp
+    ExprNamed
+    ExprBinOp
+    ExprUnaryOp
+    ExprLambda
+    ExprIf
+    ExprDict
+    ExprSet
+    ExprListComp
+    ExprSetComp
+    ExprDictComp
+    ExprGenerator
+    ExprAwait
+    ExprYield
+    ExprYieldFrom
+    ExprCompare
+    ExprCall
+    ExprFString
+    ExprTString
+    ExprStringLiteral
+    ExprBytesLiteral
+    ExprNumberLiteral
+    ExprBooleanLiteral
+    ExprNoneLiteral
+    ExprEllipsisLiteral
+    ExprAttribute
+    ExprSubscript
+    ExprStarred
+    ExprName
+    ExprList
+    ExprTuple
+    ExprSlice
+    ExprIpyEscapeCommand
+    ExceptHandlerExceptHandler
+    InterpolatedElement
+    InterpolatedStringLiteralElement
+    PatternMatchValue
+    PatternMatchSingleton
+    PatternMatchSequence
+    PatternMatchMapping
+    PatternMatchClass
+    PatternMatchStar
+    PatternMatchAs
+    PatternMatchOr
+    TypeParamTypeVar
+    TypeParamTypeVarTuple
+    TypeParamParamSpec
+    PatternArguments
+    PatternKeyword
+    Comprehension
+    Arguments
+    Parameters
+    Parameter
+    ParameterWithDefault
+    Keyword
+    Alias
+    WithItem
+    MatchCase
+    Decorator
+    ElifElseClause
+    TypeParams
+    FString
+    TString
+    StringLiteral
+    BytesLiteral
+    Identifier
+    Other
+}
+
+fn Kind.name(kind: Kind) -> str { (try "$kind".strip_prefix("Kind.")).ok() ?? "" }
+
+priv fn kind_of(name: str) -> Kind {
+    match name {
+        "ModModule" => .ModModule
+        "Suite" => .Suite
+        "DictItem" => .DictItem
+        "StmtFunctionDef" => .StmtFunctionDef
+        "StmtClassDef" => .StmtClassDef
+        "StmtReturn" => .StmtReturn
+        "StmtDelete" => .StmtDelete
+        "StmtTypeAlias" => .StmtTypeAlias
+        "StmtAssign" => .StmtAssign
+        "StmtAugAssign" => .StmtAugAssign
+        "StmtAnnAssign" => .StmtAnnAssign
+        "StmtFor" => .StmtFor
+        "StmtWhile" => .StmtWhile
+        "StmtIf" => .StmtIf
+        "StmtWith" => .StmtWith
+        "StmtMatch" => .StmtMatch
+        "StmtRaise" => .StmtRaise
+        "StmtTry" => .StmtTry
+        "StmtAssert" => .StmtAssert
+        "StmtImport" => .StmtImport
+        "StmtImportFrom" => .StmtImportFrom
+        "StmtGlobal" => .StmtGlobal
+        "StmtNonlocal" => .StmtNonlocal
+        "StmtExpr" => .StmtExpr
+        "StmtPass" => .StmtPass
+        "StmtBreak" => .StmtBreak
+        "StmtContinue" => .StmtContinue
+        "StmtIpyEscapeCommand" => .StmtIpyEscapeCommand
+        "ExprBoolOp" => .ExprBoolOp
+        "ExprNamed" => .ExprNamed
+        "ExprBinOp" => .ExprBinOp
+        "ExprUnaryOp" => .ExprUnaryOp
+        "ExprLambda" => .ExprLambda
+        "ExprIf" => .ExprIf
+        "ExprDict" => .ExprDict
+        "ExprSet" => .ExprSet
+        "ExprListComp" => .ExprListComp
+        "ExprSetComp" => .ExprSetComp
+        "ExprDictComp" => .ExprDictComp
+        "ExprGenerator" => .ExprGenerator
+        "ExprAwait" => .ExprAwait
+        "ExprYield" => .ExprYield
+        "ExprYieldFrom" => .ExprYieldFrom
+        "ExprCompare" => .ExprCompare
+        "ExprCall" => .ExprCall
+        "ExprFString" => .ExprFString
+        "ExprTString" => .ExprTString
+        "ExprStringLiteral" => .ExprStringLiteral
+        "ExprBytesLiteral" => .ExprBytesLiteral
+        "ExprNumberLiteral" => .ExprNumberLiteral
+        "ExprBooleanLiteral" => .ExprBooleanLiteral
+        "ExprNoneLiteral" => .ExprNoneLiteral
+        "ExprEllipsisLiteral" => .ExprEllipsisLiteral
+        "ExprAttribute" => .ExprAttribute
+        "ExprSubscript" => .ExprSubscript
+        "ExprStarred" => .ExprStarred
+        "ExprName" => .ExprName
+        "ExprList" => .ExprList
+        "ExprTuple" => .ExprTuple
+        "ExprSlice" => .ExprSlice
+        "ExprIpyEscapeCommand" => .ExprIpyEscapeCommand
+        "ExceptHandlerExceptHandler" => .ExceptHandlerExceptHandler
+        "InterpolatedElement" => .InterpolatedElement
+        "InterpolatedStringLiteralElement" => .InterpolatedStringLiteralElement
+        "PatternMatchValue" => .PatternMatchValue
+        "PatternMatchSingleton" => .PatternMatchSingleton
+        "PatternMatchSequence" => .PatternMatchSequence
+        "PatternMatchMapping" => .PatternMatchMapping
+        "PatternMatchClass" => .PatternMatchClass
+        "PatternMatchStar" => .PatternMatchStar
+        "PatternMatchAs" => .PatternMatchAs
+        "PatternMatchOr" => .PatternMatchOr
+        "TypeParamTypeVar" => .TypeParamTypeVar
+        "TypeParamTypeVarTuple" => .TypeParamTypeVarTuple
+        "TypeParamParamSpec" => .TypeParamParamSpec
+        "PatternArguments" => .PatternArguments
+        "PatternKeyword" => .PatternKeyword
+        "Comprehension" => .Comprehension
+        "Arguments" => .Arguments
+        "Parameters" => .Parameters
+        "Parameter" => .Parameter
+        "ParameterWithDefault" => .ParameterWithDefault
+        "Keyword" => .Keyword
+        "Alias" => .Alias
+        "WithItem" => .WithItem
+        "MatchCase" => .MatchCase
+        "Decorator" => .Decorator
+        "ElifElseClause" => .ElifElseClause
+        "TypeParams" => .TypeParams
+        "FString" => .FString
+        "TString" => .TString
+        "StringLiteral" => .StringLiteral
+        "BytesLiteral" => .BytesLiteral
+        "Identifier" => .Identifier
+        _ => .Other
+    }
+}
+
+@derive(Copy)
+pub struct Node {
+    pub kind: Kind
+    pub start: u32
+    pub end: u32
+    /// The number after the last node inside.
+    pub after: u32
+    /// Which of the tree's texts it has: a name, the value of a string, an
+    /// operator (of a comparison with only one), or how a parameter is
+    /// passed, if not by position and name: `/`, `*`, `**`.
+    pub text: Option<u32>
+}
+
+pub struct Tree {
+    pub nodes: Vec<Node>
+    /// No two are the same.
+    pub texts: Vec<str>
+}
+
+/// A text as the parser reads it.
+pub struct Parsed {
+    /// What the parser says is wrong first.
+    pub broken: Option<str>
+    /// As far as the parser got.
+    pub tree: Tree
+}
+
+/// The module, and the block of its statements.
+pub const MODULE: u32 = 0
+pub const BODY: u32 = 1
+
+/// Words of a node in the encoded tree.
+priv const NODE: u64 = 5
+
+fn Tree.decode(bytes: [u8]) -> Tree {
+    if bytes.len() < 8 { return Tree { nodes: [], texts: [] } }
+    let count = std.bytes.load_u32_le(bytes, 0).to_u64()
+    let words = 8 + count * 4
+    let at = words + std.bytes.load_u32_le(bytes, 4).to_u64() * 4
+    let texts: Vec<str> = Vec.with_capacity(count)
+    for text in 0..count {
+        let next = at + std.bytes.load_u32_le(bytes, 8 + text * 4).to_u64()
+        texts.push(std.text.from_utf8_lossy(bytes[at..next]))
+        at = next
+    }
+    let kinds: Vec<Kind> = [kind_of(texts[std.bytes.load_u32_le(bytes, words + 4 + kind * 4)]) for kind in 0..std.bytes.load_u32_le(bytes, words).to_u64()]
+    at = words + 4 + kinds.len() * 4
+    let total = std.bytes.load_u32_le(bytes, at).to_u64()
+    let nodes: Vec<Node> = Vec.with_capacity(total)
+    for node in 0..total {
+        let from = at + 4 + node * NODE * 4
+        let text = std.bytes.load_u32_le(bytes, from + 16)
+        nodes.push(Node {
+            kind: kinds[std.bytes.load_u32_le(bytes, from)]
+            start: std.bytes.load_u32_le(bytes, from + 4)
+            end: std.bytes.load_u32_le(bytes, from + 8)
+            after: std.bytes.load_u32_le(bytes, from + 12)
+            text: if text == 0 { .None } else { .Some(text - 1) }
+        })
+    }
+    Tree { nodes, texts }
+}
+
+pub fn Tree.kind(t: Tree, node: u32) -> Kind { t.nodes[node].kind }
+
+/// The number after the last node inside: that of the next child of its
+/// parent, if there is one.
+pub fn Tree.after(t: Tree, node: u32) -> u32 { t.nodes[node].after }
+
+/// The text of a node, which is empty if it has none.
+pub fn Tree.text(t: Tree, node: u32) -> view str from { t } { if t.nodes[node].text is .Some(at) { t.texts[at] } else { "" } }
+
+pub fn Tree.children(t: Tree, node: u32) -> Vec<u32> {
+    let found: Vec<u32> = []
+    let child = node + 1
+    while child < t.nodes[node].after {
+        found.push(child)
+        child = t.nodes[child].after
+    }
+    found
+}
+
+/// The first child of a kind.
+pub fn Tree.child(t: Tree, node: u32, kind: Kind) -> Option<u32> {
+    let child = node + 1
+    while child < t.nodes[node].after {
+        if t.nodes[child].kind == kind { return .Some(child) }
+        child = t.nodes[child].after
+    }
+    .None
+}

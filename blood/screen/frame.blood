@@ -1,0 +1,194 @@
+namespace screen
+
+@derive(Copy, Eq)
+pub struct Rect {
+    pub x: u64 = 0
+    pub y: u64 = 0
+    pub width: u64
+    pub height: u64
+}
+
+/// The area inside a border.
+pub fn Rect.inside(r: Rect) -> Rect { Rect { x: r.x + 1, y: r.y + 1, width: less(r.width, 2), height: less(r.height, 2) } }
+
+/// `a - b`, or 0.
+fn less(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+
+@derive(Eq)
+pub struct Cell { pub symbol: str = " ", pub style: Style = Style {} }
+
+/// One picture of the screen.
+pub struct Frame {
+    pub width: u64
+    pub height: u64
+    /// Row by row.
+    pub cells: Vec<Cell>
+}
+
+pub fn Frame.new(width: u64, height: u64) -> Frame { Frame { width, height, cells: [Cell {} for _ in 0..width * height] } }
+
+pub fn Frame.area(f: Frame) -> Rect { Rect { width: f.width, height: f.height } }
+
+pub fn Frame.cell(f: Frame, x: u64, y: u64) -> view Cell { f.cells[y * f.width + x] }
+
+fn Frame.put(mut f: Frame, x: u64, y: u64, symbol: str, style: Style) {
+    let at = y * f.width + x
+    let under = f.cells[at].style
+    f.cells[at] = Cell { symbol: symbol.clone(), style: under.with(style) }
+}
+
+/// Erase an area.
+pub fn Frame.clear(mut f: Frame, area: Rect) {
+    for y in area.y..area.y + area.height { for x in area.x..area.x + area.width { f.cells[y * f.width + x] = Cell {} } }
+}
+
+/// Lines from the top of `area` down; what does not fit is cut off.
+pub fn Frame.lines(mut f: Frame, area: Rect, lines: Vec<Line>) {
+    if area.width == 0 { return }
+    for i in 0..lines.len() {
+        if i == area.height { return }
+        f.row(area, i, fitting(lines[i].glyphs(), area.width))
+    }
+}
+
+/// Lines from the top of `area` down, going on in the next row where they do
+/// not fit, between words when possible.
+pub fn Frame.wrapped(mut f: Frame, area: Rect, lines: Vec<Line>) {
+    if area.width == 0 { return }
+    let y: u64 = 0
+    for line in lines {
+        for row in wrap(line.glyphs(), area.width) {
+            if y == area.height { return }
+            f.row(area, y, row)
+            y += 1
+        }
+    }
+}
+
+priv fn Frame.row(mut f: Frame, area: Rect, y: u64, glyphs: Vec<Glyph>) {
+    let x = area.x
+    for glyph in glyphs {
+        if glyph.width == 0 { continue }
+        f.put(x, area.y + y, glyph.symbol, glyph.style)
+        x += glyph.width
+    }
+}
+
+/// The first of `glyphs`, as many as fit. One that is wider than the area on
+/// its own is left out.
+priv fn fitting(glyphs: Vec<Glyph>, width: u64) -> Vec<Glyph> {
+    let out: Vec<Glyph> = []
+    let used: u64 = 0
+    for glyph in glyphs {
+        if glyph.width > width { continue }
+        if used + glyph.width > width { break }
+        used += glyph.width
+        out.push(glyph.clone())
+    }
+    out
+}
+
+/// White space where a line may break.
+priv fn is_space(symbol: str) -> bool {
+    if symbol == "\u{200b}" { return true }
+    if symbol == "\u{a0}" { return false }
+    for c in symbol.chars() { if !std.text.is_whitespace(c) { return false } }
+    true
+}
+
+priv struct Glyphs { all: Vec<Glyph> = [], width: u64 = 0 }
+
+priv fn Glyphs.add(mut g: Glyphs, glyph: Glyph) {
+    g.width += glyph.width
+    g.all.push(glyph.clone())
+}
+
+/// Move all of `more` to the end.
+priv fn Glyphs.take(mut g: Glyphs, mut more: Glyphs) {
+    let Glyphs { all, width } = std.mem.replace(mut more, Glyphs {})
+    g.all.append_move(move all)
+    g.width += width
+}
+
+/// `glyphs` in rows of at most `width` cells. Spaces stay, except those that
+/// a row ends before.
+priv fn wrap(glyphs: Vec<Glyph>, width: u64) -> Vec<Vec<Glyph>> {
+    let rows: Vec<Vec<Glyph>> = []
+    let row = Glyphs {}
+    let spaces = Glyphs {}
+    let word = Glyphs {}
+    let in_word = false
+    for glyph in glyphs {
+        if glyph.width > width { continue }
+        let space = is_space(glyph.symbol)
+        let too_long = row.all.is_empty() && word.width + spaces.width + glyph.width > width
+        if (in_word && space) || too_long {
+            row.take(mut spaces)
+            row.take(mut word)
+        }
+        if row.width >= width || (glyph.width > 0 && row.width + spaces.width + word.width >= width) {
+            let left = less(width, row.width)
+            let Glyphs { all, width: _ } = std.mem.replace(mut row, Glyphs {})
+            rows.push(move all)
+            // The spaces that would have been at the row's end.
+            let gone: u64 = 0
+            while gone < spaces.all.len() && spaces.all[gone].width <= left {
+                left -= spaces.all[gone].width
+                spaces.width -= spaces.all[gone].width
+                gone += 1
+            }
+            spaces.all = spaces.all[gone..].to_vec()
+            if space && spaces.all.is_empty() { continue }
+        }
+        if space { spaces.add(glyph) } else { word.add(glyph) }
+        in_word = !space
+    }
+    row.take(mut spaces)
+    row.take(mut word)
+    if !row.all.is_empty() || rows.is_empty() { rows.push(row.all) }
+    rows
+}
+
+/// A border around `area`, with a title on it.
+pub fn Frame.border(mut f: Frame, area: Rect, style: Style, title: Line) {
+    if area.width == 0 || area.height == 0 { return }
+    let (right, bottom) = (area.x + area.width - 1, area.y + area.height - 1)
+    for y in area.y..bottom + 1 { f.put(area.x, y, "│", style) }
+    for x in area.x..right + 1 { f.put(x, area.y, "─", style) }
+    for y in area.y..bottom + 1 { f.put(right, y, "│", style) }
+    for x in area.x..right + 1 { f.put(x, bottom, "─", style) }
+    f.put(right, bottom, "┘", style)
+    f.put(right, area.y, "┐", style)
+    f.put(area.x, bottom, "└", style)
+    f.put(area.x, area.y, "┌", style)
+    f.title(area.x + 1, area.y, less(area.width, 2), title)
+}
+
+/// A line in one row that covers what is there. Unlike in `Frame.lines`,
+/// characters without a width stay, with the one before them.
+priv fn Frame.title(mut f: Frame, x: u64, y: u64, width: u64, title: Line) {
+    let start = x
+    let end = x + width
+    for span in title.spans {
+        if start >= end { return }
+        let glyphs: Vec<Glyph> = []
+        span_glyphs(span.text, title.style.with(span.style), mut glyphs)
+        let at = start
+        for i in 0..glyphs.len() {
+            let glyph = glyphs[i].clone()
+            if at + glyph.width > end { break }
+            if i > 0 && (at == start || glyph.width == 0) {
+                f.append(if at == start { at } else { at - 1 }, y, glyph)
+            } else { f.put(at, y, glyph.symbol, glyph.style) }
+            for hidden in at + 1..at + glyph.width { f.cells[y * f.width + hidden] = Cell {} }
+            at += glyph.width
+        }
+        start += text_width(span.text)
+    }
+}
+
+priv fn Frame.append(mut f: Frame, x: u64, y: u64, glyph: Glyph) {
+    let symbol = f.cell(x, y).symbol.clone()
+    symbol.push(glyph.symbol)
+    f.put(x, y, symbol, glyph.style)
+}

@@ -1,0 +1,55 @@
+/// The type of what is at a range.
+namespace semantic_rust
+
+/// The type of the expression, pattern, name or type at a range, as text, or
+/// the signature of a function.
+fn type_of(asked: Asked, range: language_core.ByteRange) -> Option<str> needs { engines.Rust } {
+    for part in engines.Rust.parts(asked.analysis, asked.file, [range], []) {
+        let nodes = (part ?? return .None).nodes()
+        let (values, has_signature) = values_in(nodes, range)
+        if engines.Rust.type_of(asked.analysis, asked.file, values) is .Some(found) { return .Some(found) }
+        if has_signature { return .None }
+        let written = written_type(asked, nodes) ?? return .None
+        return engines.Rust.type_of(asked.analysis, asked.file, [(.Written, written)])
+    }
+    .None
+}
+
+/// What can have the type among the nodes that a range is, from the inside
+/// out, and whether that ends with a function.
+priv fn values_in(nodes: Vec<engines.RustNode>, range: language_core.ByteRange) -> (Vec<(engines.RustTyped, engines.RustNode)>, bool) {
+    let found: Vec<(engines.RustTyped, engines.RustNode)> = []
+    for at in 0..nodes.len() {
+        let node = nodes.view_of()[at]
+        if !holds(range, node.range) { break }
+        let kind = node.kind()
+        if kind.is_expression() { found.push((.Expression, node.clone())) }
+        if kind is .IdentPat { found.push((.Binding, node.clone())) }
+        if kind.is_pattern() { found.push((.Pattern, node.clone())) }
+        if kind is .SelfParam { found.push((.Receiver, node.clone())) }
+        // The name of a `let`, a parameter or a function.
+        let named = nodes.view_of()[if kind is .Name { std.num.min(at + 1, nodes.len() - 1) } else { at }]
+        if kind is .Name && named.kind() is .IdentPat { found.push((.Binding, named.clone())) }
+        if named.kind() is .Fn {
+            found.push((.Function, named.clone()))
+            return (found, true)
+        }
+    }
+    (found, false)
+}
+
+/// The innermost type that is written around, also as what an alias stands
+/// for.
+priv fn written_type(asked: Asked, nodes: Vec<engines.RustNode>) -> Option<engines.RustNode> needs { engines.Rust } {
+    for node in nodes {
+        match node.kind() {
+            .Type => return .Some(node.clone())
+            .TypeAlias => for part in engines.Rust.parts(asked.analysis, asked.file, [node.range], ["TYPE_ALIAS"]) {
+                let .Some(engines.RustPart { tree, .. }) = part else { continue }
+                if tree.type_in(0) is .Some(at) { return .Some(engines.RustNode { kind_name: tree.kind_name(at), range: tree.range(at) }) }
+            }
+            _ => ()
+        }
+    }
+    .None
+}

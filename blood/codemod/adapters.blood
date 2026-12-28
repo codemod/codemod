@@ -1,0 +1,39 @@
+/// What some commands leave to the program: questions, names of packages and
+/// YAML.
+namespace codemod
+
+layer TerminalQuestions: commands.Questions needs { console.Prompts } {
+    fn confirm(question: str) -> bool fails { commands.NoAnswer } {
+        console.Prompts.confirm(console.YesNo { message: question.clone() }) catch { why => {
+            let declined = why is .Canceled || why is .Interrupted
+            fail commands.NoAnswer { declined, why: why.text() }
+        } }
+    }
+}
+
+layer Names: commands.PackageNames {
+    fn parse(text: str) -> commands.PackageName fails { auth.Error } {
+        let spec = core.parse_package_spec(text) catch { why => fail auth.plain(why.message()) }
+        commands.PackageName { scope: spec.scope.clone(), name: spec.name.clone(), version: spec.version.clone() }
+    }
+}
+
+layer Signatures: managed_updates.Signatures needs { engines.Ed25519 } {
+    fn is_key(key: [u8; 32]) -> bool { engines.Ed25519.is_key(key) }
+    fn is_signed(key: [u8; 32], message: [u8], signature: [u8; 64]) -> bool { engines.Ed25519.is_signed(key, message, signature) }
+}
+
+layer Yaml: commands.Yaml {
+    fn text(value: std.json.Value) -> str { yaml_value.write(yaml_of(value)) }
+}
+
+fn yaml_of(value: std.json.Value) -> yaml_value.Value {
+    match value {
+        .Null => .Null
+        .Bool(yes) => .Bool(yes)
+        .Number { .. } => .Number(value.encode())
+        .Str { value: text } => yaml_value.text(text)
+        .List { items } => .List([yaml_of(items[i]) for i in 0..items.len()])
+        .Object { keys, values } => .Map([yaml_value.entry(keys[i], yaml_of(values[i])) for i in 0..keys.len()])
+    }
+}

@@ -1,0 +1,55 @@
+/// The commands around an account: signing in and out, the settings and the
+/// cache of an installation, searching and unpublishing packages, and the
+/// proxy for search tools.
+///
+/// Each command is a struct of its arguments with a `run`, which returns the
+/// process's exit code. All output goes through `say` and `complain`.
+namespace commands
+
+/// A line on standard output. A reader that went away is no reason to fail.
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("${line}\n") ?? () }
+
+/// A line on standard error.
+priv fn complain(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_err_bytes("${line}\n") ?? () }
+
+priv fn say_json(value: std.json.Value) needs { std.sys.Stdio } { say(wire.compact(value)) }
+
+/// What a command that prints for people or for programs is asked for.
+@derive(Copy, Eq)
+pub enum Format { Text, Json }
+
+/// Asks the user a question.
+pub service Questions {
+    /// Whether the user says yes; no is the default.
+    fn confirm(question: str) -> bool fails { NoAnswer };
+}
+
+pub struct NoAnswer {
+    /// The user left the question; otherwise it could not be asked.
+    pub declined: bool = false
+    pub why: str = ""
+}
+
+priv const LOGO: [str; 9] = [
+    "      __                  __                                    __         "
+    "     / /                 /\\ \\                                  /\\ \\        "
+    "    / /   ___     ___    \\_\\ \\      __     ___ ___      ___    \\_\\ \\       "
+    "   / /   /'___\\  / __`\\  /'_` \\   /'__`\\ /' __` __`\\   / __`\\  /'_` \\      "
+    "  / /   /\\ \\__/ /\\ \\L\\ \\/\\ \\L\\ \\ /\\  __/ /\\ \\/\\ \\/\\ \\ /\\ \\L\\ \\/\\ \\L\\ \\  __ "
+    " /_/    \\ \\____\\\\ \\____/\\ \\___,_\\\\ \\____\\\\ \\_\\ \\_\\ \\_\\\\ \\____/\\ \\___,_\\/\\_\\"
+    "/_/      \\/____/ \\/___/  \\/__,_ / \\/____/ \\/_/\\/_/\\/_/ \\/___/  \\/__,_ /\\/_/"
+    "                                                                           "
+    "                                                                           "
+]
+
+priv fn say_logo() needs { std.sys.Stdio, std.sys.Env } {
+    let green = in_color()
+    for line in LOGO { say(if green { "\u{1b}[32m${line}\u{1b}[0m" } else { line }) }
+}
+
+/// Whether standard output takes colors, as the Rust crate `console` decides.
+priv fn in_color() -> bool needs { std.sys.Stdio, std.sys.Env } {
+    if (std.sys.Env.var("CLICOLOR_FORCE") ?? "0") != "0" { return true }
+    let able = std.sys.Stdio.is_tty(1) && std.sys.Env.var("NO_COLOR").is_none() && (std.sys.Env.var("TERM") ?? "dumb") != "dumb"
+    able && (std.sys.Env.var("CLICOLOR") ?? "1") != "0"
+}

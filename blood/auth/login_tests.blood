@@ -1,0 +1,240 @@
+namespace auth
+
+priv const REGISTRY: str = "http://registry.test"
+
+priv fn body_of(head: str) -> (u16, str) {
+    let (page, _) = respond(head)
+    (page.status, page.body)
+}
+
+test "only the return from the registry is answered with a page" {
+    let (page, returned) = respond("GET /callback?code=a%2Bb+c&state=s&state=t#top HTTP/1.1\r\nHost: localhost")
+    assert page.status == 200 && page.html && page.body.contains("<h1>You're signed in</h1>")
+    assert returned is .Some(Returned { code: "a+b c", state: "t" })
+    for target in ["/", "/callback", "/callback?", "/callback?code=a", "/callback?state=a", "/callback/?code=a&state=b", "/other?code=a&state=b"] {
+        assert body_of("GET ${target} HTTP/1.1") == (404, "Not Found")
+    }
+    assert body_of("POST /callback?code=a&state=b HTTP/1.1") == (405, "Method Not Allowed")
+}
+
+test "what the registry refuses for is on the page" {
+    let (page, returned) = respond("GET /callback?error=access_denied&error_description=The+user%20said+no HTTP/1.1")
+    assert page.status == 400 && returned.is_none()
+    assert page.body.contains("<h1>Authentication Failed</h1>")
+    assert page.body.contains("<p>Error: access_denied<br>Description: The user said no</p>")
+    assert body_of("GET /callback?error=x HTTP/1.1").1.contains("Error: x<br>Description: Unknown error")
+}
+
+test "nothing the browser brings can become part of the page" {
+    let (page, _) = respond("GET /callback?error=%3Cscript%3Ealert(1)%3C/script%3E&error_description=%22%26' HTTP/1.1")
+    assert page.body.contains("Error: &lt;script&gt;alert(1)&lt;/script&gt;<br>Description: &quot;&amp;&#39;</p>")
+}
+
+/// The example of RFC 7636, appendix B.
+test "the challenge is the hash of the verifier" {
+    let secret: Vec<u8> = [116, 24, 223, 180, 151, 153, 224, 37, 79, 250, 96, 125, 216, 173, 187, 186, 22, 212, 37, 77, 105, 214, 191, 240, 91, 88, 5, 88, 83, 132, 141, 121]
+    let pkce = pkce_of(secret)
+    assert pkce.verifier == "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    assert pkce.challenge == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+}
+
+test "every sign-in has secrets of its own" {
+    provide { std.sys.Host } {
+        let (a, b) = (new_pkce()?, new_pkce()?)
+        assert a.verifier.len() == 43 && a.verifier != b.verifier
+        let state = random_letters(32)?
+        assert state.len() == 32 && state != random_letters(32)?
+        for i in 0..state.len() { assert LETTERS.contains(state[i..i + 1]) }
+    }
+}
+
+priv fn registry_at(url: str) -> Registry {
+    Registry { auth_url: "${url}/authorize", token_url: "${url}/token", client_id: "cli", scopes: ["read", "email"] }
+}
+
+test "the sign-in address keeps what the registry's has" {
+    let r = registry_at(REGISTRY)
+    let query = "response_type=code&client_id=cli&state=s&code_challenge=c&code_challenge_method=S256&redirect_uri=http%3A%2F%2Flocalhost%3A8090%2Fcallback&scope=read+email"
+    assert authorize_url(r, "s", "c", "http://localhost:8090/callback")? == "http://registry.test/authorize?${query}"
+    r.auth_url = "http://registry.test/authorize?tenant=a#top"
+    assert authorize_url(r, "s", "c", "http://localhost:8090/callback")? == "http://registry.test/authorize?tenant=a&${query}#top"
+    r.auth_url = "registry"
+    let said = try { authorize_url(r, "s", "c", "x")? } catch { e => e.text() }
+    assert said == "relative URL without a base"
+}
+
+/// The registry: tokens for a code or a refresh token, and whose they are.
+/// Every request is added to the file `log`.
+layer FakeRegistry(log: str, token_status: u16): web.Web needs { std.sys.Fs } {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        let said = std.sys.Fs.read_text(log) ?? ""
+        said.push("${request.method} ${request.url} ${std.text.from_utf8_lossy(request.body)}\n")
+        for (name, value) in request.headers { said.push("  ${name}: ${value}\n") }
+        std.sys.Fs.write(log, std.bytes.of_str(said)) ?? ()
+        if request.url.ends_with("/token") {
+            let grant = r#"{"access_token":"new-access","token_type":"bearer","expires_in":3600,"refresh_token":"new-refresh"}"#
+            return web.Response { status: token_status, headers: [("content-type", "application/json")], body: std.bytes.of_str(if token_status == 200 { grant } else { r#"{"error":"invalid_grant","error_description":"s3cret"}"# }) }
+        }
+        web.Response { status: 200, body: std.bytes.of_str(r#"{"id":"u1","username":"ada","email":"ada@example.com","organizations":[{"name":"acme","role":"admin"}]}"#) }
+    }
+}
+
+priv fn request_to(port: u16, target: str) needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, "GET ${target} HTTP/1.1\r\nHost: localhost\r\n\r\n")?
+}
+
+/// A user who agrees: the browser is sent back with a code. Before that it
+/// asks for an icon, and is refused once.
+/// `state` replaces the one of the sign-in, if there is one.
+layer Agreeing(log: str, state: str): Browser needs { std.sys.Net, std.sys.Fs } {
+    fn open(url: str) fails { NoBrowser } {
+        std.sys.Fs.write(log, std.bytes.of_str("${url}\n")) ?? ()
+        let given = parameters(url[(url.find("?") ?? 0) + 1..])
+        let redirect = given.lookup("redirect_uri") ?? ""
+        let port_text = redirect.replace("http://localhost:", "").replace("/callback", "")
+        let port = (std.text.parse_u64(port_text) ?? 0).to_u16()
+        let back = if state.is_empty() { given.lookup("state") ?? "" } else { state }
+        try {
+            request_to(port, "/favicon.ico")?
+            request_to(port, "/callback?error=access_denied")?
+            request_to(port, "/callback?code=the-code&state=${back}")?
+        } catch { std.sys.IoError { kind, .. } => fail NoBrowser { why: wire.io_text(kind) } }
+    }
+}
+
+test "a connection the browser does not use keeps nobody waiting" {
+    provide { std.sys.Host } {
+        let listener = listen_locally()?
+        defer std.sys.Net.close_quiet(move listener)
+        let here = std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: std.sys.Net.local_port(listener)? }
+        let idle = std.sys.Net.connect(here, .None)?
+        defer std.sys.Net.close_quiet(move idle)
+        let used = std.sys.Net.connect(here, .None)?
+        defer std.sys.Net.close_quiet(move used)
+        std.sys.Net.send(used, "GET /callback?code=c&state=s HTTP/1.1\r\nHost: localhost\r\n\r\n")?
+        let returned = wait_for_return(listener)?
+        assert returned.code == "c" && returned.state == "s"
+        let got = std.bytes.Bytes.new()
+        while std.sys.Net.recv(used, mut got)? > 0 {}
+        let text = std.text.from_utf8_lossy(got.view_of())
+        assert text.starts_with("HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: ")
+        assert text.ends_with("</html>\n")
+    }
+}
+
+/// Signs in, and says how it went.
+priv fn sign_in(store: Store) -> str
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.Log, web.Web, Browser } {
+    try {
+        let account = login(store, REGISTRY, registry_at(REGISTRY), { _ => })?
+        "${account.user.username} ${account.tokens.access_token}"
+    } catch { e => e.text() }
+}
+
+test "signing in brings an account, with the code and the verifier of this sign-in" {
+    provide { std.sys.Host, std.Log.Null } {
+        in_store({ store =>
+            let (opened, asked) = ("${store.dir}/opened", "${store.dir}/asked")
+            provide { FakeRegistry(asked, 200), Agreeing(opened, "") } { assert sign_in(store) == "ada new-access" }
+            let .Some(account) = store.account(REGISTRY)? else { fail NotFound {} }
+            assert account.tokens.refresh_token == .Some("new-refresh")
+            assert account.tokens.scope == ["read", "email"]
+            assert account.tokens.token_type == "Bearer"
+            let .Some(expires) = account.tokens.expires_at else { fail NotFound {} }
+            let left = std.time.between(std.sys.Clock.wall(), expires).ns / 1_000_000_000
+            assert left > 3500 && left <= 3600
+            let requests = std.sys.Fs.read_text(asked)?.lines()
+            let form = parameters(requests[0]["POST http://registry.test/token ".len()..])
+            assert form.lookup("grant_type") == .Some("authorization_code") && form.lookup("code") == .Some("the-code")
+            let url = std.sys.Fs.read_text(opened)?.trim()
+            let sent = parameters(url[(url.find("?") ?? 0) + 1..])
+            let verifier = form.lookup("code_verifier") ?? ""
+            assert sent.lookup("code_challenge") == .Some(std.enc.base64_str(std.crypto.sha256(verifier), .UrlNoPad))
+            assert form.lookup("redirect_uri") == sent.lookup("redirect_uri")
+        })?
+    }
+}
+
+test "requests to the registry name the version of the CLI" {
+    provide { std.sys.Host, std.Log.Null } {
+        in_store({ store =>
+            let asked = "${store.dir}/asked"
+            provide { FakeRegistry(asked, 200) } {
+                let _ = ask_token(registry_at(REGISTRY), refresh_form(registry_at(REGISTRY), "r"), "x")?
+                let _ = user_of(REGISTRY, "key")?
+            }
+            assert std.sys.Fs.read_text(asked)? == "POST http://registry.test/token grant_type=refresh_token&refresh_token=r&client_id=cli
+  user-agent: codemod-cli/2.2.0
+  accept: application/json
+  content-type: application/x-www-form-urlencoded
+GET http://registry.test/api/auth/oauth2/userinfo${" "}
+  user-agent: codemod-cli/2.2.0
+  authorization: Bearer key
+"
+        })?
+    }
+}
+
+test "a return that is not of this sign-in ends it" {
+    provide { std.sys.Host, std.Log.Null } {
+        in_store({ store =>
+            provide { FakeRegistry("${store.dir}/asked", 200), Agreeing("${store.dir}/opened", "someone-elses") } {
+                assert sign_in(store) == "Invalid state parameter - possible CSRF attack"
+            }
+            assert !is_there("${store.dir}/asked") && store.account(REGISTRY)?.is_none()
+        })?
+    }
+}
+
+test "a code that is refused is reported without what the registry says" {
+    provide { std.sys.Host, std.Log.Null } {
+        in_store({ store =>
+            provide { FakeRegistry("${store.dir}/asked", 400), Agreeing("${store.dir}/opened", "") } {
+                assert sign_in(store) == "Failed to exchange authorization code for token: Server returned error response"
+            }
+        })?
+    }
+}
+
+layer Absent: Browser { fn open(url: str) fails { NoBrowser } { fail NoBrowser { why: "none" } } }
+
+test "an account that runs out within five minutes is renewed, without a browser" {
+    provide { std.sys.Host, std.Log.Null, Absent } {
+        in_store({ store =>
+            let asked = "${store.dir}/asked"
+            provide { FakeRegistry(asked, 200) } { provide { std.sys.Clock.Test } {
+                let now = std.sys.Clock.wall()
+                let account = some_account(REGISTRY)
+                account.tokens.expires_at = .Some(std.time.add(now, std.time.seconds(301))?)
+                store.save_account(account)?
+                assert sign_in(store) == "user access-token" && !is_there(asked)
+                account.tokens.expires_at = .Some(std.time.add(now, std.time.seconds(300))?)
+                store.save_account(account)?
+                assert sign_in(store) == "user new-access"
+            } }
+            let .Some(kept) = store.account(REGISTRY)? else { fail NotFound {} }
+            // The user and the scope are as before.
+            assert kept.user.id == "user-id" && kept.tokens.scope == ["read"] && kept.tokens.refresh_token == .Some("new-refresh")
+        })?
+    }
+}
+
+priv fn refusal(status: u16, headers: Vec<(str, str)>, body: str) -> str {
+    try { read_grant(web.Response { status, headers: headers.clone(), body: std.bytes.of_str(body) })?.access_token } catch { BadGrant { causes } => std.text.join(causes, " / ") }
+}
+
+test "an answer that holds no tokens is an error" {
+    let ok = r#"{"access_token":"a","token_type":"b","scope":"x y","expires_in":null}"#
+    assert refusal(200, [], ok) == "a"
+    assert refusal(200, [("content-type", "Application/JSON; charset=utf-8")], ok) == "a"
+    assert refusal(200, [("content-type", "text/html")], ok) == "Other error: Unexpected response Content-Type: \"text/html\", should be `application/json`"
+    assert refusal(200, [], "") == "Other error: Server returned empty response body"
+    assert refusal(201, [], ok).starts_with("Failed to parse server response / missing field `error`")
+    assert refusal(200, [], r#"{"expires_in":"6"}"#).starts_with("Failed to parse server response / expires_in: invalid type: string \"6\"")
+    assert refusal(200, [], "[]").contains("invalid type: sequence, expected struct StandardTokenResponse")
+    assert refusal(500, [], "") == "Other error: Server returned empty error response"
+    assert refusal(400, [], r#"{"error":"invalid_grant"}"#) == "Server returned error response"
+    assert refusal(200, [], r#"{"token_type":"b"}"#).starts_with("Failed to parse server response / missing field `access_token`")
+}

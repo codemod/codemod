@@ -1,0 +1,76 @@
+/// Questions about the syntax of one text.
+namespace engines
+
+/// A named piece of code.
+pub struct Declaration {
+    pub kind: str
+    pub name: str
+    /// Lines from 1, and bytes.
+    pub start_line: u64
+    pub end_line: u64
+    pub start: u64
+    pub end: u64
+}
+
+pub shareable service Syntax {
+    /// The nodes of these kinds that have an identifier right below them.
+    /// `None` without a grammar of the language.
+    fn declarations(language: str, kinds: Vec<str>, text: str) -> Option<Vec<Declaration>>;
+    /// The whole tree: `kinds` are the kinds of node in it, and `nodes` has
+    /// five numbers for each, parents before their children: its kind's place
+    /// in `kinds`, 1 when it is named, its first byte, the byte after its
+    /// last, and how many children it has. Otherwise `error`: `parser` when
+    /// there is none for the language, or `parse`.
+    fn tree(language: str, text: str) -> std.json.Value;
+    /// What the parser could not read: `[start, end]` of each piece it did not
+    /// expect, and `[at, kind]` of each that is missing. `None` without a
+    /// grammar of the language.
+    fn faults(language: str, text: str) -> Option<Vec<std.json.Value>>;
+    /// The kind of each node of `text`, unnamed ones too: a line for each,
+    /// below its parent and one space further in.
+    fn kinds(language: str, text: str) -> str fails { UnknownLanguage };
+}
+
+pub layer Syntax.Live: Syntax needs { C, std.sys.Clock, std.sys.Fs } {
+    fn declarations(language: str, kinds: Vec<str>, text: str) -> Option<Vec<Declaration>> {
+        let head = std.json.object()
+        head.push("what", string("declarations"))
+        head.push("language", string(language))
+        head.push("kinds", list([string(kind) for kind in kinds]))
+        let found = answer(C.syntax(message(head.finish(), std.bytes.of_str(text).view_of()))).head
+        if maybe_text(found, "error") is .Some(_) { return .None }
+        .Some([Declaration {
+            kind: text_at(one, 0) ?? ""
+            name: text_at(one, 5) ?? ""
+            start_line: number_at(one, 1)
+            end_line: number_at(one, 2)
+            start: number_at(one, 3)
+            end: number_at(one, 4)
+        } for one in elements(found, "value")])
+    }
+
+    fn tree(language: str, text: str) -> std.json.Value {
+        let head = std.json.object()
+        head.push("what", string("tree"))
+        head.push("language", string(language))
+        let found = answer(C.syntax(message(head.finish(), std.bytes.of_str(text).view_of()))).head
+        found.get("value") ?? found
+    }
+
+    fn faults(language: str, text: str) -> Option<Vec<std.json.Value>> {
+        let _ = try ready(language)
+        let head = std.json.object()
+        head.push("what", string("faults"))
+        head.push("language", string(language))
+        let found = answer(C.syntax(message(head.finish(), std.bytes.of_str(text).view_of()))).head
+        if found.get_view("value") is .Some(.List(_)) { .Some(elements(found, "value")) } else { .None }
+    }
+
+    fn kinds(language: str, text: str) -> str fails { UnknownLanguage } {
+        ready(language)?
+        let head = std.json.object()
+        head.push("what", string("kinds"))
+        head.push("language", string(language))
+        engines.text(answer(C.syntax(message(head.finish(), std.bytes.of_str(text).view_of()))).head, "value")
+    }
+}

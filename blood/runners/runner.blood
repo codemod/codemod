@@ -1,0 +1,258 @@
+/// Running a workflow's `run:` steps on this machine.
+namespace runners
+
+priv const MS: u64 = 1_000_000
+/// How often a silent command is looked at.
+priv const POLL: u64 = 10 * MS
+/// How long a stopped command gets to exit before it is killed.
+priv const STOP: u64 = 3_000 * MS
+
+priv const SIGTERM: i32 = 15
+priv const SIGKILL: i32 = 9
+
+/// How much of each stream is kept: its end, where a command usually
+/// reports its result.
+pub const KEPT_OUTPUT: u64 = 1024 * 1024
+
+@derive(Copy, Eq)
+pub enum Stream { Stdout, Stderr }
+
+/// The command of a step.
+pub struct Run {
+    /// Shell text, or a script with a `#!/` line.
+    pub command: str
+    /// All the environment it gets.
+    pub env: Map<str, str>
+    /// Where it runs, when that is not the current directory.
+    pub cwd: Option<str> = .None
+    /// Whether it gets no input, instead of sharing this program's.
+    pub no_input: bool = false
+}
+
+/// What a command printed, and how it exited. A command that exits with an
+/// error is not an error here; the caller decides.
+/// The text has its line endings, and U+FFFD for what is not UTF-8.
+pub struct CommandOutput {
+    pub stdout: str = ""
+    pub stderr: str = ""
+    /// `-1` when the command was ended by a signal.
+    pub exit_code: i32 = 0
+    /// Whether either stream was longer than `KEPT_OUTPUT` and lost its start.
+    pub cut: bool = false
+}
+
+/// Run a command, giving `on_line` each line it prints. When `canceled`
+/// becomes true, the command and everything it started are stopped, and this
+/// fails with `Canceled`.
+pub fn Run.run(r: Run, canceled: || -> bool, on_line: |Stream, str| -> ()) -> CommandOutput
+    needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.ProcSys } fails { models.Error } {
+    if !r.command.starts_with("#!/") {
+        if std.os.target() is .Windows { return r.run_cmd(canceled, on_line)? }
+        let shell = std.sys.command("sh")
+        shell.args = ["-c", r.command.clone()]
+        return r.start(shell, canceled, on_line)?
+    }
+    let path = temporary("sh")?
+    defer { std.sys.Fs.remove(path) ?? () }
+    save(path, r.command, 0o755)?
+    r.start(std.sys.command(path), canceled, on_line)?
+}
+
+/// `cmd /C` runs only the first line of its argument, so the step is written
+/// to a batch file.
+priv fn Run.run_cmd(r: Run, canceled: || -> bool, on_line: |Stream, str| -> ()) -> CommandOutput
+    needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.ProcSys } fails { models.Error } {
+    let path = temporary("cmd")?
+    defer { std.sys.Fs.remove(path) ?? () }
+    save(path, script_for(r.command, r.env, r.cwd ?? "."), 0o644)?
+    // With /S, cmd drops only the outer quotes and keeps the quoted path
+    // whole, so a temporary directory containing `&` or `^` still works.
+    r.start(std.sys.Command.win_shell("cmd", "/S /C \"\"${path}\"\""), canceled, on_line)?
+}
+
+/// A path for a script that does not exist yet.
+priv fn temporary(extension: str) -> str needs { std.sys.Env, std.sys.Random } fails { models.Error } {
+    let name = try { std.enc.hex_str(std.sys.Random.bytes(16)?) } catch {
+        _ => fail models.Error.Runtime("Failed to name a temporary file")
+    }
+    std.path.join(std.sys.temp_dir(), "butterflow-script-${name}.${extension}")
+}
+
+priv fn save(path: str, text: str, mode: u32) needs { std.sys.Fs } fails { models.Error } {
+    try {
+        let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode)?
+        defer { std.sys.Fs.close_quiet(move file) }
+        std.sys.Fs.write_all(file, std.bytes.of_str(text))?
+    } catch {
+        e => fail models.Error.Runtime("Failed to write script to temporary file: ${e}")
+    }
+}
+
+priv fn Run.start(r: Run, move command: std.sys.Command, canceled: || -> bool, on_line: |Stream, str| -> ()) -> CommandOutput
+    needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.ProcSys } fails { models.Error } {
+    let entries: Vec<str> = []
+    for key in r.env.keys_view() { entries.push("${key}=${r.env.lookup(key) ?? ""}") }
+    command.env = .Some(entries)
+    if r.cwd is .Some(cwd) { command.cwd = cwd.clone() }
+    // The command shares this program's terminal: it can ask a question, and
+    // Ctrl-C reaches it.
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = if r.no_input { .Null } else { .Inherit }
+    options.own_group = false
+    let child = std.sys.spawn_io(command, options) catch {
+        e => fail models.Error.Runtime("Failed to spawn command: ${e}")
+    }
+    let pid = child.pid().to_i32()
+    let out = Capture { stream: .Stdout }
+    let err = Capture { stream: .Stderr }
+    let exited: Option<std.sys.Exit> = .None
+    loop {
+        if canceled() {
+            stop_tree(move child, pid)
+            fail models.Error.Canceled
+        }
+        if exited.is_none() {
+            let waited = try child.try_wait()
+            match waited {
+                .Ok(status) => { exited = status },
+                .Err(why) => {
+                    child.abort()
+                    fail models.Error.Runtime("Failed to wait for command: ${why}")
+                },
+            }
+        }
+        // Something it started may still print after it has exited.
+        if exited.is_some() && !out.open && !err.open { break }
+        let got = out.read(mut child, 0) + err.read(mut child, 0)
+        if got == 0 {
+            if out.open {
+                out.read(mut child, POLL)
+            } else if err.open {
+                err.read(mut child, POLL)
+            } else {
+                std.sys.Clock.sleep(std.time.millis(10))
+            }
+        }
+        out.take(on_line)
+        err.take(on_line)
+    }
+    child.close_exit() ?? std.sys.Exit.Unknown
+    CommandOutput {
+        stdout: out.text()
+        stderr: err.text()
+        exit_code: if exited is .Some(.Code(code)) { code.to_i32() } else { -1 }
+        cut: out.cut || err.cut
+    }
+}
+
+/// One of a command's streams.
+struct Capture {
+    stream: Stream
+    open: bool = true
+    /// What has arrived of the lines that are not taken yet.
+    pending: std.bytes.Bytes = std.bytes.Bytes.new()
+    lines: std.VecDeque<str> = std.VecDeque.new()
+    kept: u64 = 0
+    cut: bool = false
+}
+
+/// Take in what arrives within `wait` nanoseconds; how much that was.
+fn Capture.read(mut c: Capture, mut child: std.sys.IoChild, wait: u64) -> u64 {
+    if !c.open { return 0 }
+    try {
+        let got = if c.stream == .Stdout { child.read_stdout_within(mut c.pending, wait)? } else { child.read_stderr_within(mut c.pending, wait)? }
+        if got == 0 { c.open = false }
+        got
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .TimedOut | .WouldBlock) { c.open = false }
+            0
+        }
+    }
+}
+
+/// Keep the lines that are complete, and tell `on_line` about them.
+fn Capture.take(mut c: Capture, on_line: |Stream, str| -> ()) {
+    let total = c.pending.len()
+    let from: u64 = 0
+    while from < total {
+        let end = std.bytes.find_byte(c.pending.view_of(), from, total, 10)
+        if end == total && c.open { break }
+        let after = if end == total { end } else { end + 1 }
+        let line = std.text.from_utf8_lossy(c.pending.view_range(from, after))
+        from = after
+        let shown = line.clone()
+        if shown.ends_with("\r\n") {
+            shown = shown[..shown.len() - 2].clone()
+        } else if shown.ends_with("\n") {
+            shown = shown[..shown.len() - 1].clone()
+        }
+        on_line(c.stream, shown)
+        c.keep(line)
+    }
+    c.pending.consume(from)
+}
+
+fn Capture.keep(mut c: Capture, line: str) {
+    while c.kept + line.len() > KEPT_OUTPUT {
+        let .Some(oldest) = c.lines.pop_front() else { break }
+        c.kept -= oldest.len()
+        c.cut = true
+    }
+    // A single line longer than the limit keeps its end, cut at a character
+    // boundary.
+    let start = if line.len() > KEPT_OUTPUT { line.len() - KEPT_OUTPUT } else { 0 }
+    if start > 0 { c.cut = true }
+    while !line.is_char_boundary(start) { start += 1 }
+    c.kept += line.len() - start
+    c.lines.push_back(line[start..].clone())
+}
+
+fn Capture.text(c: Capture) -> str {
+    let out = ""
+    for i in 0..c.lines.len() { out.push(c.lines.get(i) ?? "") }
+    out
+}
+
+/// Stop a command and every process it started: ask them to exit, then kill
+/// what is left after a while.
+priv fn stop_tree(move child: std.sys.IoChild, pid: i32) needs { std.sys.Process, std.sys.Clock, std.sys.ProcSys } {
+    if !(std.os.target() is .Windows) {
+        let tree = process_tree(pid)
+        signal_all(tree, SIGTERM)
+        let deadline = std.sys.Clock.now() + STOP
+        while std.sys.Clock.now() < deadline {
+            let gone = try { child.try_wait()?.is_some() } catch { std.sys.IoError { .. } => true }
+            if gone { break }
+            std.sys.Clock.sleep(std.time.millis(50))
+        }
+        signal_all(tree, SIGKILL)
+    }
+    child.abort()
+}
+
+priv fn signal_all(pids: Vec<i32>, signal: i32) needs { std.sys.ProcSys } {
+    for pid in pids {
+        // 0 and below are groups, this program's own among them.
+        if pid > 1 { let _ = std.sys.ProcSys.kill(pid, signal) }
+    }
+}
+
+/// `root` and its descendants, parents before children.
+priv fn process_tree(root: i32) -> Vec<i32> needs { std.sys.Process } {
+    let ps = std.sys.command("ps")
+    ps.args = ["-A", "-o", "pid=,ppid="]
+    let tree: Vec<i32> = [root]
+    // Without a listing, only the command itself is known.
+    let listing = try { std.sys.Process.run_status(ps)?.stdout } catch { std.sys.IoError { .. } => return tree }
+    let next: u64 = 0
+    while next < tree.len() {
+        for line in listing.split("\n") {
+            let ids: Vec<i32> = []
+            for word in line.split(" ") { if (try std.num.parse_i64(word)).ok() is .Some(id) { ids.push(id.to_i32()) } }
+            if ids.len() == 2 && ids[1] == tree[next] && !tree.contains(ids[0]) { tree.push(ids[0]) }
+        }
+        next += 1
+    }
+    tree
+}

@@ -1,0 +1,97 @@
+/// `jssgTransform`: a transform that runs another on a file of the target. The
+/// file's text is what earlier ones made of it, and what this one makes is
+/// kept for the end of the step.
+namespace sandbox
+
+priv struct Transform {
+    path: str
+    before: str
+    taken: staging.Taken
+}
+
+fn Sandbox.transform_call(mut s: Sandbox, name: str, args: Args) -> js.Value needs { Machine } fails { js.Throw } {
+    match name {
+        "transform.start" => s.start_transform(args.text(0), args.text(1))?
+        "transform.finish" => js.maybe(s.finish_transform(args.number(0), args.root(1), args.at(2))?)
+        _ => {
+            if s.transforms.remove(args.number(0)) is .Some(one) { staging.Staging.give_back(one.taken) }
+            js.Value.Undefined
+        }
+    }
+}
+
+/// What the transform is called with: a root, and options.
+priv fn Sandbox.start_transform(mut s: Sandbox, path: str, language: str) -> js.Value needs { Machine } fails { js.Throw } {
+    if s.refuses_transforms is .Some(why) { fail error(why) }
+    if s.setting.transforms_nothing { return js.Value.Null }
+    s.check_inside(path, "jssgTransform()")?
+    let found = staging.Staging.take(s.me, path, false) catch { bad => fail error("Failed to read file '${path}': ${bad.why}") }
+    let given = s.given(language, found.text, path, s.setting.target) catch { why => {
+        staging.Staging.give_back(found.taken)
+        fail error("Failed to parse: Unsupported language: ${language}. Error: ${why.message}")
+    } }
+    s.last_transform += 1
+    let _ = s.transforms.insert(s.last_transform, Transform { path: path.clone(), before: found.text, taken: found.taken })
+    let _ = s.transformed.insert(given.root)
+    let answer = js.fields()
+    answer.push("id", js.number(s.last_transform))
+    answer.push("root", js.Value.Root(given.root))
+    answer.push("options", given.options)
+    answer.done()
+}
+
+/// What a transform is called with.
+pub struct CalledWith { pub root: u32, options: js.Value }
+
+pub fn CalledWith.value(g: CalledWith) -> js.Value {
+    let answer = js.fields()
+    answer.push("root", js.Value.Root(g.root))
+    answer.push("options", g.options)
+    answer.done()
+}
+
+/// The root and the options for a file with this text.
+pub fn Sandbox.given(s: Sandbox, language: str, text: str, path: str, target_dir: str) -> CalledWith needs { engines.Isolates, std.sys.Fs } fails { engines.UnknownLanguage } {
+    let root = engines.Isolates.parse(s.isolate.id, language, text, .Some(path.clone()), from_target(s.root, path))?
+    let parsed_as = if engines.Isolates.tree(s.isolate.id, root) is .Some(tree) { tree.language } else { language.clone() }
+    CalledWith { root, options: s.setting.options(parsed_as, target_dir) }
+}
+
+priv fn Setting.options(s: Setting, language: str, target_dir: str) -> js.Value {
+    let options = js.fields()
+    options.push("params", js.json(if s.params.is_null() { std.json.object().finish() } else { s.params }))
+    options.push("language", js.text(language))
+    options.push("matches", js.Value.Undefined)
+    options.push("matrixValues", if s.matrix is .Some(values) { js.json(values) } else { js.Value.Undefined })
+    options.push("dryRun", js.Value.Bool(s.dry_run))
+    options.push("targetDir", js.text(target_dir))
+    options.done()
+}
+
+/// The new text, or none when the transform changed nothing.
+priv fn Sandbox.finish_transform(mut s: Sandbox, id: u64, root: u32, returned: js.Value) -> Option<str> needs { staging.Staging } fails { js.Throw } {
+    let one = s.transforms.remove(id) ?? fail error("the transform is over")
+    defer staging.Staging.give_back(one.taken)
+    let made = result_of(returned, one.before, s.renamed(root)) catch { bad => fail error("Transform result error: ${bad.message}") }
+    let kept = if made.text is .Some(text) { staging.Staging.set(one.taken, text) } else { staging.Staging.is_current(one.taken) }
+    if !kept { fail error("jssgTransform() on '${one.path}' finished after the transform that called it; await it") }
+    s.effects.transformed.push(Transformed { path: one.path.clone(), changed: made.text.is_some(), rename_to: made.rename_to })
+    made.text
+}
+
+/// What a transform made of a file.
+pub struct Made {
+    /// The text of the file, when it or its path is another now.
+    pub text: Option<str>
+    pub rename_to: Option<str>
+    /// What it returned as `data`.
+    pub data: Option<std.json.Value>
+}
+
+/// Read what `returned.ts` made of a transform's result.
+pub fn result_of(returned: js.Value, before: str, rename_to: Option<str>) -> Made fails { js.Throw } {
+    if returned.get("why") is .Some(.Text(why)) { fail error(why) }
+    let edit = if returned.get("edit") is .Some(.Text(text)) { text.clone() } else { before.clone() }
+    let data: Option<std.json.Value> = if returned.get("data") is .Some(.Text(json)) { (try std.json.Value.parse(json)).ok() } else { .None }
+    Made { text: if edit != before || rename_to.is_some() { .Some(edit) } else { .None }, rename_to: rename_to.clone(), data }
+}

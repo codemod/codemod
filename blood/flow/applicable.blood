@@ -1,0 +1,44 @@
+/// Whether a question makes sense where it is asked.
+namespace flow
+
+@derive(Copy, Eq)
+pub enum Question { Flow, Mutations, Callers }
+
+/// Fails with the reason when a question does not apply to a range. The
+/// answers themselves are lenient: a range around a value gets the answer
+/// for the largest value in it.
+pub fn applicable(mut p: Program, at: Place, question: Question) needs { Files, Host } fails { language_core.SemanticError } {
+    if !p.open(at.file) { return }
+    let facts = p.at(at.file)
+    // A name that is not a value (`x` of `f(x=1)`) gets no answer, instead
+    // of the one for the call around it.
+    if facts.is_not_value(at.range) && question != .Callers { return }
+    match question {
+        .Flow => if value_at(facts, at.range) is .None { fail not_applicable("there is no value here. Ask about an expression, a variable or parameter name, or a call, not a statement or declaration") }
+        .Mutations => {
+            let .Some(node) = value_at(facts, at.range) else { fail not_applicable("there is no variable here. Ask about a variable's name or a use of it") }
+            if !facts.nodes[node].binding && first_source(facts.in_edges.of(node), .Read) is .None {
+                fail not_applicable("this is not a variable. Ask about a variable's name or a use of it (for `a.b`, ask about `a`)")
+            }
+        }
+        .Callers => {
+            let is_known = facts.function_at(at.range).is_some() || is_top_level_call(facts, at.range)
+            if !is_known && functions_at(mut p, at, true).is_empty() { fail not_applicable("there is no function here. Ask about a function, its name, a call to it, or code inside it") }
+        }
+    }
+}
+
+priv fn not_applicable(reason: str) -> language_core.SemanticError { .NotApplicable { reason: reason.clone() } }
+
+/// The value at a range, or around it.
+priv fn value_at(facts: Facts, range: language_core.ByteRange) -> Option<u32> {
+    let .Some(node) = facts.locate(range) else { return .None }
+    if range.is_within(facts.nodes[node].range) { .Some(node) } else { .None }
+}
+
+/// Whether a range is a call that top-level code makes, or a node that
+/// starts with it (a Python decorator runs on to the end of its line). The
+/// module runs it, so it has no callers.
+priv fn is_top_level_call(facts: Facts, range: language_core.ByteRange) -> bool {
+    facts.calls.any({ call => call.function.is_none() && call.range.start == range.start && call.range.is_within(range) })
+}

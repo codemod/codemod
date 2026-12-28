@@ -1,0 +1,158 @@
+namespace local_server
+
+/// A request and the connection it came on. It is answered once, whole or in
+/// parts, and then the connection is over.
+pub linear struct Visit {
+    pub request: Request
+    priv fd: std.os.Fd
+    /// What came after the head.
+    priv more: std.bytes.Bytes
+}
+
+pub struct Answer {
+    pub status: u16
+    pub headers: Vec<(str, str)> = []
+    pub body: str = ""
+}
+
+@derive(Copy, Eq)
+pub enum NoBody {
+    TooLarge
+    /// It ended early, or is not sent as the headers say.
+    Broken
+}
+
+/// The body of the request, of at most `limit` bytes.
+pub fn Visit.body(mut v: Visit, limit: u64) -> Vec<u8> needs { std.sys.Net } fails { NoBody } {
+    let framing = v.request.framing() ?? fail NoBody.Broken
+    if !v.request.all("expect").is_empty() && v.more.is_empty() { put(v.fd, "HTTP/1.1 100 Continue\r\n\r\n") ?? () }
+    match framing {
+        .Length(length) => {
+            if length > limit { fail NoBody.TooLarge }
+            v.take(length)?
+        }
+        .Chunked => {
+            let out: Vec<u8> = []
+            loop {
+                let size = chunk_size(v.line()?) ?? fail NoBody.Broken
+                if size == 0 { break }
+                if out.len() + size > limit { fail NoBody.TooLarge }
+                out.append_move(v.take(size)?)
+                if !v.line()?.is_empty() { fail NoBody.Broken }
+            }
+            while !v.line()?.is_empty() {}
+            out
+        }
+    }
+}
+
+priv fn chunk_size(line: str) -> Option<u64> {
+    let digits = (line.split(";"))[0].trim()
+    if digits.is_empty() || digits.len() > 8 { return .None }
+    let at = 0u64
+    let size = (try std.bytes.parse_u64(digits, 16, mut at)).ok()
+    if at == digits.len() { size } else { .None }
+}
+
+/// The next `count` bytes.
+priv fn Visit.take(mut v: Visit, count: u64) -> Vec<u8> needs { std.sys.Net } fails { NoBody } {
+    while v.more.len() < count { v.hear()? }
+    let out: Vec<u8> = v.more.view_of()[0..count].to_vec()
+    v.more.consume(count)
+    out
+}
+
+/// The next line, without its end.
+priv fn Visit.line(mut v: Visit) -> str needs { std.sys.Net } fails { NoBody } {
+    loop {
+        let at = std.bytes.find(v.more.view_of(), 0, v.more.len(), "\r\n")
+        if at < v.more.len() {
+            let line = std.text.from_utf8_lossy(v.more.view_of()[0..at])
+            v.more.consume(at + 2)
+            return line
+        }
+        if v.more.len() > MAX_HEAD { fail NoBody.Broken }
+        v.hear()?
+    }
+}
+
+priv fn Visit.hear(mut v: Visit) needs { std.sys.Net } fails { NoBody } {
+    let got = std.sys.Net.recv_upto(v.fd, mut v.more, 16384) catch { std.sys.IoError { .. } => fail NoBody.Broken }
+    if got == 0 { fail NoBody.Broken }
+}
+
+/// Answer all at once. Whether it arrives is up to the other side.
+pub fn Visit.answer(v: Visit, answer: Answer) needs { std.sys.Net } {
+    let text = head_of(answer.status, answer.headers, .Some(answer.body.len()))
+    if v.request.method != "HEAD" { text.push(answer.body) }
+    put(v.fd, text) ?? ()
+}
+
+/// Begin an answer that comes in parts: `send` each, then `finish`.
+pub fn Visit.begin(v: Visit, answer: Answer) needs { std.sys.Net } { put(v.fd, head_of(answer.status, answer.headers, .None)) ?? () }
+
+/// Send a part that is not empty; whether the other side still listens.
+pub fn Visit.send(v: Visit, part: str) -> bool needs { std.sys.Net } {
+    let chunk = std.bytes.Bytes.new()
+    chunk.push_hex(part.len(), 8, .Lower)
+    chunk.push_str("\r\n${part}\r\n")
+    (try std.sys.Net.send(v.fd, chunk.view_of())).is_ok()
+}
+
+pub fn Visit.finish(v: Visit) needs { std.sys.Net } { put(v.fd, "0\r\n\r\n") ?? () }
+
+/// Whether the other side went away without waiting for the answer.
+pub fn Visit.is_gone(v: Visit) -> bool needs { std.sys.Net } {
+    try {
+        std.sys.Net.set_nonblocking(v.fd, true)?
+        let ignored = std.bytes.Bytes.new()
+        let got = try std.sys.Net.recv_upto(v.fd, mut ignored, 1024)
+        std.sys.Net.set_nonblocking(v.fd, false)?
+        match got { .Ok(count) => count == 0, .Err(why) => !(why.kind is .WouldBlock) }
+    } catch { std.sys.IoError { .. } => true }
+}
+
+fn head_of(status: u16, headers: Vec<(str, str)>, length: Option<u64>) -> str {
+    let out = "HTTP/1.1 ${status} ${reason(status)}\r\n"
+    for (name, value) in headers { out.push("${name}: ${value}\r\n") }
+    out.push(if length is .Some(bytes) { "content-length: ${bytes}\r\n" } else { "transfer-encoding: chunked\r\n" })
+    out.push("connection: close\r\n\r\n")
+    out
+}
+
+fn put(fd: std.os.Fd, text: str) needs { std.sys.Net } fails { std.sys.IoError } { std.sys.Net.send(fd, text)? }
+
+priv fn reason(status: u16) -> str {
+    match status {
+        200 => "OK"
+        400 => "Bad Request"
+        401 => "Unauthorized"
+        403 => "Forbidden"
+        404 => "Not Found"
+        405 => "Method Not Allowed"
+        415 => "Unsupported Media Type"
+        421 => "Misdirected Request"
+        500 => "Internal Server Error"
+        _ => "Unknown"
+    }
+}
+
+/// The most that is read of a body nobody asked for.
+priv const MAX_UNREAD: u64 = 1024 * 1024
+
+/// End the connection. What the other side still sends is read first: closing
+/// on top of it could take the answer away from under it.
+fn leave(move v: Visit) needs { std.sys.Net } {
+    let Visit { fd, request, more } = move v
+    let left = match request.framing() { .Some(.Length(length)) => length > more.len(), .Some(.Chunked) => true, .None => true }
+    if (try std.sys.Net.shutdown_write(fd)).is_ok() && left {
+        let read = 0u64
+        while read < MAX_UNREAD {
+            more.clear()
+            let got = std.sys.Net.recv_upto(fd, mut more, 16384) ?? 0
+            if got == 0 { break }
+            read += got
+        }
+    }
+    std.sys.Net.close_quiet(move fd)
+}

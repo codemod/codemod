@@ -1,0 +1,6 @@
+Package {
+    name: "grep_proxy",
+    deps: [Dep { name: "layout", source: .Path { path: "../layout" } }, Dep { name: "regex", source: .Blood }, Dep { name: "web", source: .Path { path: "../web" } }],
+    // `poll`, to see that nobody reads this process's output any more.
+    ffi: Ffi { symbols: ["poll"] },
+}

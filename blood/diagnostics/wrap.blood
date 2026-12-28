@@ -1,0 +1,183 @@
+/// Wrapping text into lines (as the crate `textwrap` does): between words,
+/// so that the lines are about as long as each other.
+namespace diagnostics
+
+/// A word and the spaces after it, from `at`.
+@derive(Copy)
+priv struct Word { at: u64, end: u64, spaces: u64, width: u64 }
+
+/// `text` in lines of at most `width` columns, behind `first` and, from the
+/// second line on, `rest`.
+priv fn wrapped(text: str, width: u64, first: str, rest: str) -> str {
+    let out = ""
+    for line in text.split("\n") {
+        for part in broken(line, words_of(line, width), width) { out.push("${if out.is_empty() { first } else { "\n${rest}" }}${part}") }
+    }
+    out
+}
+
+/// The cheapest way to break: a line costs 1000 and the square of the room it
+/// leaves, except the last; one that is too long costs 2500 a column.
+priv fn broken(line: str, words: Vec<Word>, width: u64) -> Vec<str> {
+    if words.is_empty() { return [""] }
+    // For the first n words: the least cost, and where their last line starts.
+    let cost: Vec<u64> = [0]
+    let start: Vec<u64> = [0]
+    for n in 1..words.len() + 1 {
+        let (best, from): (u64, u64) = (0xFFFF_FFFF_FFFF, n - 1)
+        let taken: u64 = 0
+        let i = n
+        while i > 0 {
+            i -= 1
+            taken += words[i].width + (if i + 1 < n { words[i].spaces } else { 0 })
+            let excess = if taken > width { (taken - width) * 2500 } else { 0 }
+            if excess > best { break }
+            let room = width - std.num.min(taken, width)
+            let own = if excess > 0 { excess } else if n < words.len() { room * room } else if i + 1 == n && taken * 4 < width { 25 } else { 0 }
+            let total = cost[i] + 1000 + own
+            if total <= best { best = total; from = i }
+        }
+        cost.push(best)
+        start.push(from)
+    }
+    let lines: Vec<str> = []
+    let n = words.len()
+    while n > 0 {
+        let from = start[n]
+        lines.push(line[words[from].at..words[n - 1].end].clone())
+        n = from
+    }
+    lines.reverse()
+    lines
+}
+
+/// The words of a line, those wider than `width` in pieces.
+priv fn words_of(line: str, width: u64) -> Vec<Word> {
+    let cells = cells_of(line)
+    let words: Vec<Word> = []
+    let start: u64 = 0
+    // What a break depends on: the last character that is not a space or a
+    // combining mark, and whether spaces follow it.
+    let (kind, spaced): (Kind, bool) = (.Space, false)
+    for i in 0..cells.len() {
+        let next = kind_of(cells[i].c)
+        let splits = if i == 0 { false } else if cells[i - 1].c == '-' {
+            i > 1 && std.text.is_alphanumeric(cells[i - 2].c) && std.text.is_alphanumeric(cells[i].c)
+        } else { cells[i - 1].c != 0xAD && breaks(kind, spaced, next) }
+        if splits { push_word(mut words, line, start, cells[i].from, width); start = cells[i].from }
+        if next == .Space { spaced = true } else if next != .Combining || spaced { kind = if next == .Combining { .Letter } else { next }; spaced = false }
+    }
+    if start < line.len() { push_word(mut words, line, start, line.len(), width) }
+    words
+}
+
+priv fn push_word(mut words: Vec<Word>, line: str, from: u64, to: u64, width: u64) {
+    let end = to
+    while end > from && byte(line, end - 1) == ' ' { end -= 1 }
+    let (start, taken): (u64, u64) = (from, 0)
+    for cell in cells_of(line[from..end]) {
+        let own = std.text.char_width(cell.c)
+        if taken > 0 && taken + own > width {
+            words.push(Word { at: start, end: from + cell.at, spaces: 0, width: taken })
+            start = from + cell.at
+            taken = 0
+        }
+        taken += own
+    }
+    words.push(Word { at: start, end, spaces: to - end, width: taken })
+}
+
+/// A character at `at`; the escape sequences before it start at `from`.
+priv struct Cell { from: u64, at: u64, c: std.text.Char }
+
+priv fn cells_of(line: str) -> Vec<Cell> {
+    let cells: Vec<Cell> = []
+    let (from, skip): (u64, u64) = (0, 0)
+    for (at, c) in line.char_indices() {
+        if at < skip { continue }
+        // The sequences just skipped belong to this character.
+        if skip == 0 || at > skip { from = at }
+        if c == 27 { let start = from; skip = escape_end(line, at); from = start; continue }
+        cells.push(Cell { from, at, c })
+        skip = 0
+    }
+    cells
+}
+
+/// Where the escape sequence at `at` ends: colors (`[31m`) or links (`]8;;`).
+priv fn escape_end(line: str, at: u64) -> u64 {
+    let end = at + 1
+    if end >= line.len() { return end }
+    let kind = byte(line, end)
+    end += 1
+    while !line.is_char_boundary(end) { end += 1 }
+    if kind != '[' && kind != ']' { return end }
+    while end < line.len() {
+        let c = byte(line, end)
+        end += 1
+        if kind == '[' && c >= 0x40 && c <= 0x7E { break }
+        if kind == ']' && (c == 7 || (c == 92 && byte(line, end - 2) == 27)) { break }
+    }
+    while !line.is_char_boundary(end) { end += 1 }
+    end
+}
+
+/// How a character behaves at line ends: the classes of Unicode's line
+/// breaking (UAX #14) that error messages, paths and code need. Letters of
+/// all scripts written with spaces are `Letter`, wide characters are `Wide`.
+@derive(Copy, Eq)
+priv enum Kind {
+    Space, End, Combining, Glue, After, Before, Exclamation, Quote, Letter, Prefix, Postfix, Open, Close, CloseParen, Separator, Hyphen, Slash, Digit, Dots
+    Dash, Small, Wide
+}
+
+priv fn kind_of(c: std.text.Char) -> Kind {
+    match c {
+        9 | 0x7C | 0xAD | 0x2010 | 0x2012 | 0x2013 | 0x3000 => .After
+        10 | 11 | 12 | 13 | 0x85 | 0x2028 | 0x2029 => .End
+        32 => .Space
+        0xA0 | 0x202F | 0x2007 => .Glue
+        0xB4 => .Before
+        0x21 | 0x3F | 0xFF01 | 0xFF1F => .Exclamation
+        0x22 | 0x27 | 0xAB | 0xBB | 0x2018 | 0x2019 | 0x201C | 0x201D => .Quote
+        0x24 | 0x2B | 0x5C | 0xA3 | 0xA4 | 0xA5 | 0xB1 | 0x20AC | 0x2116 => .Prefix
+        0x25 | 0xA2 | 0xB0 | 0x2030 | 0x2032 | 0x2033 => .Postfix
+        0x28 | 0x5B | 0x7B | 0xA1 | 0xBF | 0x201E | 0x300C | 0xFF08 => .Open
+        0x7D | 0x3001 | 0x3002 | 0x300D | 0xFF09 | 0xFF0C => .Close
+        0x29 | 0x5D => .CloseParen
+        0x2C | 0x2E | 0x3A | 0x3B => .Separator
+        0x2D => .Hyphen
+        0x2F => .Slash
+        0x2024 | 0x2025 | 0x2026 => .Dots
+        0x2014 => .Dash
+        0x30FC | 0x3005 => .Small
+        // Of the older symbols only these behave as wide ones: `❌` does not.
+        0x231A | 0x231B | 0x2614 | 0x2615 | 0x270A | 0x270B | 0x2757 => .Wide
+        _ => match std.text.char_width(c) {
+            0 => .Combining
+            2 => if c > 0x2100 && c < 0x2E80 { .Letter } else { .Wide }
+            _ => if c >= 0x30 && c <= 0x39 { .Digit } else { .Letter }
+        }
+    }
+}
+
+/// Whether a line may end between two characters, `spaced` by spaces.
+priv fn breaks(a: Kind, spaced: bool, second: Kind) -> bool {
+    if second == .Space || second == .End { return false }
+    if a == .End { return true }
+    if second == .Combining && !spaced { return false }
+    let b: Kind = if second == .Combining { .Letter } else { second }
+    if b == .Close || b == .CloseParen || b == .Exclamation || b == .Separator || b == .Slash || a == .Open { return false }
+    if (a == .Quote && b == .Open) || ((a == .Close || a == .CloseParen) && b == .Small) || (a == .Dash && b == .Dash) { return false }
+    if spaced { return true }
+    if a == .Glue || (b == .Glue && a != .After && a != .Hyphen) || a == .Quote || b == .Quote { return false }
+    if b == .After || b == .Hyphen || b == .Small || a == .Before || b == .Dots { return false }
+    match (a, b) {
+        (.Letter, .Letter) | (.Letter, .Digit) | (.Digit, .Letter) | (.Separator, .Letter) | (.CloseParen, .Letter) => false
+        (.Letter, .Prefix) | (.Letter, .Postfix) | (.Prefix, .Letter) | (.Postfix, .Letter) | (.Prefix, .Wide) | (.Wide, .Postfix) => false
+        (.Digit, .Digit) | (.Hyphen, .Digit) | (.Separator, .Digit) | (.Slash, .Digit) | (.CloseParen, .Digit) | (.Prefix, .Digit) | (.Postfix, .Digit) => false
+        (.Digit, .Prefix) | (.Digit, .Postfix) | (.Close, .Prefix) | (.Close, .Postfix) | (.CloseParen, .Prefix) | (.CloseParen, .Postfix) => false
+        (.Prefix, .Open) | (.Postfix, .Open) | (.Letter, .Open) | (.Digit, .Open) => false
+        _ => true
+    }
+}

@@ -1,0 +1,185 @@
+namespace codemod
+
+/// Run the command that was typed.
+fn dispatch(typed: args.Typed, sender: telemetry.Sender) -> i32 needs { World } fails { console.Failure } {
+    if typed.commands.is_empty() { return without_command(typed, sender)? }
+    match typed.commands[0] {
+        "workflow" => workflow_command(typed, typed.commands[1])?
+        "jssg" => jssg_command(typed, sender)?
+        "init" => {
+            init.run(init_options(typed), workflow.VERSION)?
+            0
+        }
+        "run" => ended(run_commands.run_package(typed, typed.has("disable-analytics"))?, typed)
+        "login" | "logout" | "whoami" | "search" | "unpublish" | "cache" => account_command(typed) catch { why => fail failure_of(why) }
+        "manifest" => manifest_command(typed)?
+        "publish" => publishing.Publish {
+            path: typed.one("path"), tag: typed.text("tag"), format: if typed.text("format") == "json" { .Json } else { .Text }
+        }.run(sender)?.to_i32()
+        "mcp" => (agent_commands.Mcp { usage_log: typed.one("usage-log"), allow_feedback: typed.has("allow-feedback") }.run() catch { why => fail failure_of(why) }).to_i32()
+        "ai" if typed.commands.len() > 1 && is_agent_tool(typed.commands[1]) => {
+            ai_commands.begin(typed.has("allow-feedback")) catch { why => fail failure_of(why) }
+            let code = agent_tool(typed) catch { why => fail failure_of(why) }
+            if code == 0 { ai_commands.note_use(typed.commands[1].replace("-", "_")) }
+            code.to_i32()
+        }
+        _ => {
+            let .Some(command) = ai_commands.command(typed) else { fail console.failure("unknown command") }
+            (command.run(typed.has("allow-feedback"), sender) catch { why => fail failure_of(why) }).to_i32()
+        }
+    }
+}
+
+fn is_agent_tool(name: str) -> bool { ["dump-ast", "node-types", "docs", "tools", "tool", "call", "resources", "resource"].to_vec().contains(name) }
+
+/// A tool of the MCP server as a command.
+priv fn agent_tool(typed: args.Typed) -> u8 needs { World } fails { auth.Error } {
+    let json = typed.has("json")
+    match typed.commands[1] {
+        "dump-ast" => agent_commands.DumpAst { source: typed.one("source"), language: typed.one("language"), json }.run()?
+        "node-types" => agent_commands.NodeTypes { language: typed.text("language"), json }.run()?
+        "docs" => agent_commands.Docs { query: typed.all("query"), json }.run()
+        "tools" => agent_commands.Tools { json }.run()
+        "tool" => agent_commands.ShowTool { name: typed.text("name"), json }.run()?
+        "call" => agent_commands.CallTool { name: typed.text("name"), input: typed.one("input") }.run()?
+        "resources" => agent_commands.Resources { json }.run()
+        _ => agent_commands.ReadResource { uri: typed.text("uri"), json }.run()?
+    }
+}
+
+/// The exit code of a run, after what its output did not say.
+fn ended(exit: running.Exit, typed: args.Typed) -> i32 needs { std.sys.Stdio, std.sys.Env } {
+    let jsonl = typed.text("format") == "jsonl"
+    match exit {
+        .FailedFiles { .. } => if !jsonl { console.warn("\n${console.paint(exit.text(), console.Look { color: .Yellow, bold: true })}") }
+        // The text output already showed the question and the command.
+        .Waiting { .. } => if jsonl { console.warn(exit.text()) }
+        _ => {}
+    }
+    exit.code()
+}
+
+priv fn workflow_command(typed: args.Typed, name: str) -> i32 needs { World } fails { console.Failure } {
+    match name {
+        "run" => ended(run_commands.run_workflow(typed)?, typed)
+        "resume" => {
+            let exit = run_commands.resume_workflow(typed) catch {
+                workflow.EngineError.InterruptedStep { position, label } => {
+                    console.warn(workflow.EngineError.InterruptedStep { position, label }.message())
+                    return 3
+                }
+                console.Failure { message, causes } => fail console.Failure { message, causes }
+                why => fail runs.engine_failure(why)
+            }
+            ended(exit, typed)
+        }
+        "validate" => {
+            behavior.validate(typed.text("workflow"))?
+            0
+        }
+        "status" => runs.Status.read(typed).run()?.to_i32()
+        "list" => runs.List.read(typed).run()?.to_i32()
+        "cancel" => runs.Cancel.read(typed).run()?.to_i32()
+        "send" => runs.Send.read(typed).run()?.to_i32()
+        "attach" => runs.Attach.read(typed).run()?.to_i32()
+        "inspect" => runs.Inspect.read(typed).run()?.to_i32()
+        "upgrade" => upgrade_command(typed)?
+        _ => {
+            workflow_cases.harness()?
+            0
+        }
+    }
+}
+
+/// The upgrade is a run of its own: trusted, with everything approved, and on
+/// uncommitted changes too.
+priv fn upgrade_command(typed: args.Typed) -> i32 needs { World } fails { console.Failure } {
+    let wanted = upgrade.Upgrade { path: typed.one("path"), keep_yaml: typed.has("keep-yaml"), dry_run: typed.has("dry-run") }
+    if typed.has("legacy") {
+        wanted.run_legacy()?
+        return 0
+    }
+    let request = wanted.request()?
+    let settings = running.settings_of(typed)
+    settings.approvals.all = true
+    settings.trusted = true
+    settings.allow_dirty = true
+    // Its workflow is written for this engine, and has no codemod.yaml to say so.
+    settings.compat = .Some(false)
+    let outcome = running.start(running.Request {
+        workflow: request.workflow.clone(), target: request.target.clone(), params: request.params.clone(), name: .Some(request.name.clone())
+        dry_run: request.dry_run, settings
+    }) catch {
+        console.Failure { message, causes } => fail console.Failure { message, causes }
+        why => fail runs.engine_failure(why)
+    }
+    if outcome.format == .Text { request.report(outcome.report.ending) }
+    ended(outcome.exit(), typed)
+}
+
+priv fn number(typed: args.Typed, id: str) -> u32 { ((try std.num.parse_u64(typed.text(id))).ok() ?? 0).to_u32() }
+
+priv fn account_command(typed: args.Typed) -> i32 needs { World } fails { auth.Error } {
+    let registry = typed.one("registry")
+    let format: commands.Format = if typed.text("format") == "json" { .Json } else { .Text }
+    let code = match typed.commands[0] {
+        "login" => commands.Login { registry, scope: typed.one("scope"), api_key: typed.one("api-key"), format }.run()?
+        "logout" => commands.Logout { registry, all: typed.has("all") }.run()?
+        "whoami" => commands.Whoami { registry, detailed: typed.has("detailed"), format }.run()?
+        "unpublish" => commands.Unpublish {
+            package: typed.text("package"), version: typed.one("version"), force: typed.has("force"), registry, dry_run: typed.has("dry-run"), yes: typed.has("yes")
+        }.run()?
+        "search" => commands.Search {
+            query: typed.one("query"), language: typed.one("language"), framework: typed.one("framework"), category: typed.one("category")
+            size: number(typed, "size"), from: number(typed, "from"), scope: typed.one("scope"), registry
+            format: match typed.text("format") { "json" => .Json, "yaml" => .Yaml, _ => .Table }
+        }.run()?
+        _ => {
+            let cache: commands.Cache = match typed.commands[1] {
+                "info" => .Info
+                "list" => .List { detailed: typed.has("detailed") }
+                "clear" => .Clear { package: typed.one("package"), all: typed.has("all") }
+                _ => .Prune { max_age: number(typed, "max-age"), dry_run: typed.has("dry-run") }
+            }
+            cache.run()?
+        }
+    }
+    code.to_i32()
+}
+
+fn telemetry_command(typed: args.Typed, opted_out: bool) -> i32 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { console.Failure } {
+    let action: commands.Telemetry = match typed.commands[1] { "on" => .On, "off" => .Off, _ => .Status }
+    (action.run(opted_out) catch { why => fail failure_of(why) }).to_i32()
+}
+
+fn proxy(typed: args.Typed, opted_out: bool) -> i32 needs { Outside } fails { console.Failure } {
+    let hook: Option<commands.Harness> = match typed.text("hook") {
+        "claude" | "codex" => .Some(.Claude)
+        "cursor" => .Some(.Cursor)
+        "gemini" => .Some(.Gemini)
+        "opencode" => .Some(.Opencode)
+        _ => .None
+    }
+    (commands.Proxy { hook, command: typed.all("command") }.run(opted_out) catch { why => fail failure_of(why) }).to_i32()
+}
+
+priv fn manifest_command(typed: args.Typed) -> i32 needs { std.sys.Fs, std.sys.Stdio } fails { console.Failure } {
+    let output: repository.Output = if typed.text("output") == "json" { .Json } else { .Text }
+    if typed.commands[1] == "set-repository" {
+        repository.set_repository(typed.text("path"), typed.text("url"), typed.text("directory"), output)?
+    } else {
+        let wanted = repository.PublishWorkflow { package: typed.text("package-name"), directory: typed.text("directory"), branch: typed.text("default-branch") }
+        repository.set_publish_workflow(typed.text("repository-root"), wanted, output)?
+    }
+    0
+}
+
+fn init_options(typed: args.Typed) -> init.Options {
+    init.Options {
+        path: typed.one("path"), name: typed.one("name"), git_repository_url: typed.one("git-repository-url")
+        project_type: match typed.text("project-type") { "ast-grep-js" => .Some(.AstGrepJs), "hybrid" => .Some(.Hybrid), "shell" => .Some(.Shell), "ast-grep-yaml" => .Some(.AstGrepYaml), _ => .None }
+        skill: typed.has("skill"), package_manager: typed.one("package-manager"), language: typed.one("language"), description: typed.one("description")
+        author: typed.one("author"), license: typed.one("license"), private: typed.has("private"), force: typed.has("force")
+        no_interactive: typed.has("no-interactive"), github_action: typed.has("github-action"), workspace: typed.has("workspace")
+    }
+}

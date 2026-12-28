@@ -1,0 +1,284 @@
+/// The steps one edge away from a node.
+namespace flow
+
+/// A step that an answer has.
+@derive(Copy)
+priv struct Hop {
+    id: NodeId
+    via: language_core.FlowEdgeKind
+    index: Option<u32> = .None
+    boundary: bool = false
+    stop: bool = false
+    crossing: Option<language_core.Crossing> = .None
+}
+
+/// The hops from a node. Files are in the order they came up, also those
+/// that no step ends up in.
+priv struct Hops { start: NodeId, files: Set<File> = Set.new(), found: Vec<Hop> = [], summaries: Summaries = Summaries {} }
+
+priv fn Hops.add(mut hops: Hops, hop: Hop) {
+    hops.files.insert(hop.id.file)
+    hops.found.push(hop)
+}
+
+/// The file's own edges, each with depth 1. With `across_calls` they are cut
+/// where a callee's summary says that the value does not come back. With
+/// `call_steps`, only the steps into callees and out to callers.
+fn one_hop(mut p: Program, at: Place, options: language_core.FlowOptions) -> language_core.FlowResult needs { Files, Host } {
+    if !p.open(at.file) { return language_core.FlowResult {} }
+    let .Some(node) = p.at(at.file).locate(at.range) else { return language_core.FlowResult {} }
+    let hops = Hops { start: NodeId { file: at.file, node } }
+    hops.files.insert(at.file)
+    if !options.call_steps {
+        hops.own_steps(mut p, options)
+    } else {
+        if options.direction is .Backward { hops.origins_elsewhere(mut p, options) } else { hops.uses_elsewhere(mut p, options) }
+        hops.through_heap(mut p, options.direction is .Backward)
+        hops.settle_boundaries(mut p)
+    }
+    hops.result(p, options)
+}
+
+priv fn Hops.own_steps(mut hops: Hops, mut p: Program, options: language_core.FlowOptions) needs { Files, Host } {
+    let NodeId { file, node: start } = hops.start
+    let backward = options.direction is .Backward
+    let edges = taken_edges(p.at(file), start, options)
+    for edge in edges {
+        let ends = edge_ends(start, edge.node, backward)
+        let facts = p.at(file)
+        let node = facts.nodes[edge.node]
+        let call = facts.call_by_node.lookup(ends.to)
+        let indexes: Vec<Option<u32>> = if edge.kind is .Argument { positions_of(facts, ends) } else { [node.index] }
+        if indexes.is_empty() { indexes.push(.None) }
+        // Stored or returned: the value leaves this walk here.
+        let stop = !backward && edge.kind is .Return | .Store
+        if options.across_calls && is_call_edge(edge.kind) && call is .Some(index) {
+            // The result only carries what the callees let through.
+            let argument: Option<u32> = if edge.kind is .Argument { .Some(ends.from) } else { .None }
+            if !hops.summaries.through_call(mut p, CallId { file, index }, argument).returns {
+                if backward { continue }
+                stop = true
+            }
+        }
+        for index in indexes { hops.add(Hop { id: NodeId { file, node: edge.node }, via: edge.kind, index, boundary: backward && is_boundary(node.kind), stop }) }
+    }
+}
+
+priv fn taken_edges(facts: Facts, node: u32, options: language_core.FlowOptions) -> Vec<Edge> {
+    let edges = if options.direction is .Backward { facts.in_edges.of(node) } else { facts.out_edges.of(node) }
+    [edge for edge in edges if takes_edge(facts, node, edge, options)]
+}
+
+/// Every position of an argument in its call.
+priv fn positions_of(facts: Facts, ends: Pair) -> Vec<Option<u32>> {
+    let positions: Vec<Option<u32>> = []
+    if facts.call_by_node.lookup(ends.to) is .Some(index) {
+        for position in 0..facts.calls[index].args.len() { if facts.calls[index].args[position] == ends.from { positions.push(.Some(position.to_u32())) } }
+    }
+    positions
+}
+
+/// Forward: into the parameters of callees, and out to where the function is
+/// called.
+priv fn Hops.uses_elsewhere(mut hops: Hops, mut p: Program, options: language_core.FlowOptions) needs { Files, Host } {
+    let NodeId { file, node: start } = hops.start
+    let edges = taken_edges(p.at(file), start, options)
+    for edge in edges {
+        if edge.kind is .Return {
+            let .Some(index) = p.at(file).function_by_node.lookup(edge.node) else { continue }
+            for site in call_sites(mut p, FunctionId { file, index }, false) {
+                let facts = p.at(site.call.file)
+                let .Some(node) = facts.exact(facts.calls[site.call.index].range) else { continue }
+                hops.add(Hop { id: NodeId { file: site.call.file, node }, via: .Return, crossing: .Some(.Out) })
+            }
+        } else if is_call_edge(edge.kind) && p.at(file).call_by_node.lookup(edge.node) is .Some(index) {
+            let call = CallId { file, index }
+            if edge.kind is .Argument { hops.into_bound(mut p, call) }
+            for target in workspace_targets(mut p, call) { hops.into_target(p, call, target, edge.kind) }
+        }
+    }
+}
+
+/// `f.bind(object, value)`: into the function that is bound.
+priv fn Hops.into_bound(mut hops: Hops, mut p: Program, call: CallId) needs { Files, Host } {
+    let start = hops.start
+    let args = p.call(call).args.clone()
+    let is_receiver = args.get_cloned(0) == .Some(start.node)
+    let is_argument = args.len() > 1 && args.slice(1, args.len()).contains(start.node)
+    for BoundFunction { function, bound } in bind_invocations(mut p, call) {
+        let id = function
+        let captured = bound.clone()
+        if !p.open(id.file) || p.rules.single_file && id.file != start.file || Host.is_installed(p.path(id.file).to_owned()) { continue }
+        // A captured receiver is only `this` if a call runs this bound
+        // function.
+        if is_receiver && captured.receiver == .Some(start) && receiver_inputs(mut p, id).contains(start) { hops.into_receiver(p, id) }
+        if !is_argument { continue }
+        let earlier = captured.args ?? []
+        for position in 0..earlier.len() { if earlier[position] == start { hops.into_parameter(p, id, position.to_u32()) } }
+    }
+}
+
+priv fn Hops.into_target(mut hops: Hops, p: Program, call: CallId, target: Invocation, via: language_core.FlowEdgeKind) {
+    let start = hops.start.node
+    let id = target.function
+    if via is .Argument && target.mode.receiver(p.call(call)) == .Some(start) {
+        hops.files.insert(id.file)
+        hops.into_receiver(p, id)
+    }
+    let .Some(landing) = land(p, call, target) else { return }
+    let positions: Vec<Option<u32>> = if via is .Receiver { [landing.receiver] } else { [passed.position for passed in landing.args if passed.node == start] }
+    for position in positions {
+        let .Some(position) = position else { continue }
+        hops.files.insert(id.file)
+        hops.into_parameter(p, id, position)
+    }
+}
+
+priv fn Hops.into_receiver(mut hops: Hops, p: Program, id: FunctionId) {
+    for node in p.at(id.file).receiver_nodes(id.index) { hops.add(Hop { id: NodeId { file: id.file, node }, via: .Receiver, crossing: .Some(.Into) }) }
+}
+
+priv fn Hops.into_parameter(mut hops: Hops, p: Program, id: FunctionId, position: u32) {
+    let facts = p.at(id.file)
+    for node in facts.parameters_at(id.index, position) {
+        // Which part a pattern takes is known from the read, not from here.
+        if facts.parameter_properties.contains(node) { continue }
+        hops.add(Hop { id: NodeId { file: id.file, node }, via: .Parameter, index: .Some(position), crossing: .Some(.Into) })
+    }
+}
+
+/// Backward: to what callees return, and to what callers pass.
+priv fn Hops.origins_elsewhere(mut hops: Hops, mut p: Program, options: language_core.FlowOptions) needs { Files, Host } {
+    let NodeId { file, node: start } = hops.start
+    if p.at(file).call_by_node.lookup(start) is .Some(index) { hops.to_returns(mut p, CallId { file, index }) }
+    // A parameter has no property to read, but a language can give it fields.
+    // Then the files of its callers come up first, as the steps through
+    // fields expect.
+    if options.skip_caller_steps && !p.at(file).field_accesses.has(start) { return }
+    let node = p.at(file).nodes[start]
+    if node.binding && node.kind is .Parameter && node.function is .Some(index) && node.index is .Some(position) {
+        let inputs = passed_by_callers(mut p, hops.start, FunctionId { file, index }, position)
+        for input in project_arguments(mut p, hops.start, inputs) { hops.to_input(mut p, input, .Parameter, .Some(position)) }
+    }
+    if p.at(file).explicit_this.lookup(start) is .Some(index) {
+        for input in receiver_inputs(mut p, FunctionId { file, index }) { hops.to_caller(mut p, input, .Receiver, .None) }
+    }
+}
+
+priv fn Hops.to_returns(mut hops: Hops, mut p: Program, call: CallId) needs { Files, Host } {
+    let targets = workspace_targets(mut p, call)
+    if p.call(call).is_new || targets.any({ target => target.via is .Constructor }) { return }
+    for target in targets {
+        let id = target.function
+        hops.files.insert(id.file)
+        for node in p.sources(NodeId { file: id.file, node: p.function(id).node }, .Return) {
+            let found = NodeId { file: id.file, node }
+            hops.add(Hop { id: found, via: .Return, boundary: is_boundary(p.kind(found)), crossing: .Some(.Into) })
+        }
+    }
+}
+
+priv fn Hops.to_input(mut hops: Hops, mut p: Program, input: NodeId, via: language_core.FlowEdgeKind, index: Option<u32>) needs { Files } {
+    if p.rules.single_file && input.file != hops.start.file { return }
+    hops.to_caller(mut p, input, via, index)
+}
+
+priv fn Hops.to_caller(mut hops: Hops, mut p: Program, input: NodeId, via: language_core.FlowEdgeKind, index: Option<u32>) needs { Files } {
+    if p.open(input.file) { hops.add(Hop { id: input, via, index, boundary: is_boundary(p.kind(input)), crossing: .Some(.Out) }) }
+}
+
+/// What the calls of a function pass as a parameter, before its pattern
+/// takes a part of it.
+priv fn passed_by_callers(mut p: Program, parameter: NodeId, function: FunctionId, position: u32) -> Vec<NodeId> needs { Files, Host } {
+    let inputs = if p.rules.parameter_inputs { parameter_inputs(mut p, parameter) } else { [] }
+    for site in call_sites(mut p, function, false) {
+        // Only languages that bind arguments need to ask again how the call
+        // passes them.
+        let targets: Vec<Invocation> = [Invocation { function, via: site.via, bound: BoundCall {}, mode: .Direct }]
+        if p.rules.parameter_inputs { targets = workspace_targets(mut p, site.call) }
+        for target in targets {
+            if target.function != function { continue }
+            let bound = target.bound.args.clone() ?? []
+            if bound.get_cloned(position.to_u64()) is .Some(argument) { inputs.push(argument) }
+            let .Some(landing) = land(p, site.call, target) else { continue }
+            for passed in landing.args { if passed.position == .Some(position) { inputs.push(NodeId { file: site.call.file, node: passed.node }) } }
+            if landing.receiver == .Some(position) && p.call(site.call).callee is .Member { object, .. } { inputs.push(NodeId { file: site.call.file, node: object }) }
+        }
+    }
+    inputs
+}
+
+/// From a stored value to the reads of the same member, and from a read to
+/// where that member is stored.
+priv fn Hops.through_heap(mut hops: Hops, mut p: Program, backward: bool) needs { Files, Host } {
+    let start = hops.start
+    let projections = if backward { member_inputs(mut p, start) } else { projected_reads(mut p, start) }
+    let crossing: language_core.Crossing = if backward { .Out } else { .Into }
+    for id in projections {
+        if p.rules.single_file && id.file != start.file || !p.open(id.file) { continue }
+        let node = p.node(id)
+        hops.add(Hop { id, via: .Property, index: node.index, boundary: backward && is_boundary(node.kind), crossing: .Some(crossing) })
+    }
+    let sites = if backward { reaching_stores(mut p, start) } else { reached_reads(mut p, start) }
+    sites.append_move(field_sites(mut p, start, backward))
+    let facts = p.at(start.file)
+    for node in facts.container_hops(start.node, backward) { sites.push(NodeId { file: start.file, node }) }
+    if !backward {
+        for node in facts.aggregate_reads.of(start.node) { sites.push(NodeId { file: start.file, node }) }
+    } else if facts.aggregate_sources.lookup(start.node) is .Some(node) {
+        sites.push(NodeId { file: start.file, node })
+    }
+    for id in sites { if id != start { hops.add(Hop { id, via: if backward { .Store } else { .Property } }) } }
+}
+
+priv fn reaching_stores(mut p: Program, read: NodeId) -> Vec<NodeId> needs { Files, Host } {
+    let .Some(slot) = read_slot(mut p, read) else { return [] }
+    let stores = stores_of(mut p, read.file, slot)
+    [store for store in stores if reaches_read(p, read, store)]
+}
+
+priv fn reached_reads(mut p: Program, store: NodeId) -> Vec<NodeId> needs { Files, Host } {
+    let found: Vec<NodeId> = []
+    for slot in stored_slots(mut p, store) {
+        for read in reads_of(mut p, store.file, slot) { if reaches_read(p, read, store) { found.push(read) } }
+    }
+    found
+}
+
+/// A parameter with callers, or a call into the workspace, is not where the
+/// value ends for a walk that takes these steps.
+priv fn Hops.settle_boundaries(mut hops: Hops, mut p: Program) needs { Files, Host } {
+    for at in 0..hops.found.len() {
+        let hop = hops.found[at]
+        if hop.boundary { hops.found[at].boundary = ends_at(mut p, hop.id) }
+    }
+}
+
+priv fn ends_at(mut p: Program, id: NodeId) -> bool needs { Files, Host } {
+    let node = p.node(id)
+    if node.kind is .Parameter && node.binding && node.function is .Some(index) { return !has_call_site(mut p, FunctionId { file: id.file, index }) }
+    if !(node.kind is .Call) { return true }
+    let .Some(index) = p.at(id.file).call_by_node.lookup(id.node) else { return true }
+    workspace_targets(mut p, CallId { file: id.file, index }).is_empty()
+}
+
+priv fn Hops.result(hops: Hops, p: Program, options: language_core.FlowOptions) -> language_core.FlowResult {
+    let steps: Map<File, Vec<language_core.FlowStep>> = Map.new()
+    for file in hops.files.items_view() { steps.insert(file, []) }
+    let seen: Set<(File, StepKey)> = Set.new()
+    for hop in hops.found {
+        let key = StepKey { node: hop.id.node, via: hop.via, index: hop.index }
+        if !seen.insert((hop.id.file, key)) || options.skip_caller_steps && hop.crossing == .Some(.Out) { continue }
+        let step = step_at(p, hop.id.file, key, 1)
+        step.boundary = hop.boundary
+        step.stop = hop.stop
+        step.crossing = hop.crossing
+        steps.push_entry(hop.id.file, step)
+    }
+    let files: Vec<language_core.FileFlowSteps> = []
+    for file in steps.keys_view() {
+        let found = steps.lookup(file) ?? []
+        if file == hops.start.file || !found.is_empty() { files.push(file_steps(p, file, found)) }
+    }
+    language_core.FlowResult { files, truncated: false }
+}

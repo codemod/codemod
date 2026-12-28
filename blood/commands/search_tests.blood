@@ -1,0 +1,147 @@
+namespace commands
+
+priv fn sample() -> Listing {
+    Listing {
+        id: "pkg-123"
+        name: "jest-to-vitest"
+        scope: .Some("codemod")
+        display_name: .Some("Jest to Vitest")
+        description: .Some("Migrate test runner")
+        author: "codemod"
+        license: .Some("MIT")
+        keywords: ["jest", "vitest"]
+        category: .Some("testing")
+        latest_version: .Some("1.0.0")
+        downloads: 100
+        stars: 10
+        created_at: "2026-01-01T00:00:00Z"
+        owner: Owner { id: "owner-1", handle: "codemod", name: "Codemod" }
+        organization: .Some(Owner { id: "org-1", handle: "codemod", name: "Codemod" })
+    }
+}
+
+/// A package of which everything is known.
+priv fn ready(id: str, quality: f32, maintenance: f32, adoption: f32) -> Listing {
+    let p = sample()
+    p.id = id.clone()
+    p.frameworks = .Some(["react"])
+    p.languages = .Some(["typescript"])
+    p.version_ranges = .Some(["react=>=18"])
+    p.confidence_hints = .Some(["targets declared"])
+    p.known_limits = .Some(["none"])
+    p.quality = .Some(quality)
+    p.maintenance = .Some(maintenance)
+    p.adoption = .Some(adoption)
+    p.pro_required = .Some(false)
+    p.login_required = .Some(true)
+    p
+}
+
+priv fn number_at(value: std.json.Value, key: str) -> u64 { if value.get_view(key) is .Some(n) { n.as_u64() ?? 999 } else { 999 } }
+
+test "of a plain package nothing is known that a program needs" {
+    let coverage = coverage_json(sample())
+    assert coverage.get("present_fields")?.len() == 0 && coverage.get("missing_fields")?.len() == 10
+    assert coverage.get("completeness_ratio")?.encode() == "0.0" && coverage.get("ready_for_threshold_routing")? == .Bool(false)
+}
+
+test "a package with every field is ready" {
+    let coverage = coverage_json(ready("a", 0.92, 0.87, 0.76))
+    assert coverage.get("missing_fields")?.len() == 0 && coverage.get("present_fields")?.len() == 10
+    assert coverage.get("completeness_ratio")?.encode() == "1.0" && coverage.get("ready_for_threshold_routing")? == .Bool(true)
+}
+
+test "the summary counts the packages and what they miss" {
+    let summary = coverage_summary([ready("a", 0.9, 0.8, 0.7), sample()])
+    assert number_at(summary, "total_packages") == 2
+    assert number_at(summary, "packages_ready_for_threshold_routing") == 1
+    assert number_at(summary, "packages_missing_contract_fields") == 1
+    let missing = summary.get("missing_field_counts")?
+    assert number_at(missing, "frameworks") == 1 && number_at(missing, "login_required") == 1
+    let .Object { keys, .. } = missing else { fail NotFound {} }
+    assert keys.get(0) == "adoption_score" && keys.get(9) == "version_ranges"
+}
+
+test "without a package of which enough is known there is no route" {
+    assert route_for([]).to_json().encode() == r#"{"band":"degraded","score":null,"reason":"no_candidates","packageId":null}"#
+    assert route_for([sample()]).to_json().encode() == r#"{"band":"degraded","score":null,"reason":"insufficient_metadata","packageId":null}"#
+}
+
+test "the score decides what to do with a package" {
+    let direct = route_for([ready("pkg-direct", 0.99, 0.98, 0.97)])
+    assert direct.band == "direct" && direct.score == .Some(98)
+    assert direct.reason == "best_candidate:pkg-direct score:98 thresholds:direct>=95 adapt>=80"
+    let adapt = route_for([ready("pkg-adapt", 0.85, 0.82, 0.80)])
+    assert adapt.band == "adapt" && adapt.score == .Some(82)
+    let build = route_for([ready("pkg-build", 0.70, 0.68, 0.66)])
+    assert build.band == "build" && build.score == .Some(68)
+    assert ready("high", 3.0, 3.0, 3.0).score() == .Some(100) && ready("low", -1.0, 0.0, 0.0).score() == .Some(0)
+}
+
+test "of two with the same score the more used one is better" {
+    let (a, b, c) = (ready("a", 0.9, 0.9, 0.9), ready("b", 0.9, 0.9, 0.9), ready("c", 0.9, 0.9, 0.9))
+    assert route_for([c.clone(), b.clone(), a.clone()]).package == .Some("a")
+    b.stars = 11
+    assert route_for([a.clone(), b.clone(), c.clone()]).package == .Some("b")
+    c.downloads = 101
+    assert route_for([a.clone(), b.clone(), c.clone()]).package == .Some("c")
+}
+
+test "an offset becomes a page" {
+    assert page_of(20, 40) == (3, 20)
+    assert page_of(0, 0) == (1, 1)
+}
+
+test "the output has the coverage of the packages" {
+    let output = Found { total: 1, packages: [sample()] }.to_json()
+    assert number_at(output.get("metadata_coverage")?, "total_packages") == 1
+    assert number_at(output.get("metadata_coverage")?, "packages_missing_contract_fields") == 1
+    assert output.get("threshold_route_preview")?.get("reason")? == .Str("insufficient_metadata")
+    assert output.get("packages")?.at(0)?.get("metadata_coverage")?.get("ready_for_threshold_routing")? == .Bool(false)
+}
+
+/// Shows what it was given, as JSON.
+layer AsJson: Yaml { fn text(value: std.json.Value) -> str { "yaml: ${wire.compact(value)}" } }
+
+/// Answers a search with one package of three, and fails for any other request
+/// than the one expected.
+layer OnePackage(url: str): web.Web {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        if request.url != url { fail web.Unreachable { url: request.url.clone(), reason: "asked for ${request.url}" } }
+        let body = r#"{"total":3,"packages":[{"id":"p","name":"jest-to-vitest","scope":"codemod","author":"ada","download_count":1500,"star_count":7,"created_at":"x","owner":{"id":"o","username":"ada","name":"Ada"},"quality_score":0.92}]}"#
+        web.Response { status: 200, body: std.bytes.of_str(body) }
+    }
+}
+
+test "a search prints a table, JSON or YAML" {
+    provide { std.sys.Host, AsJson } { provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        at_home({ =>
+            provide { OnePackage("https://app.codemod.com/api/v1/registry/search?q=jest+%26+co&language=ts&page=2&limit=1") } {
+                let search = Search { query: .Some("jest & co"), language: .Some("ts"), size: 1, from: 1 }
+                assert printed({ => try search.run() })? == "Found 3 packages:
+
+╭─────────────────────────┬──────────────┬──────────┬───────────╮
+│ 📦 Name                 │ 📊 Downloads │ ⭐ Stars │ 👤 Author │
+├─────────────────────────┼──────────────┼──────────┼───────────┤
+│ @codemod/jest-to-vitest │ 1.5K         │ 7        │ ada       │
+╰─────────────────────────┴──────────────┴──────────┴───────────╯
+
+Showing 2 of 3 packages
+Use --from 2 to see more results
+= 0"
+                search.format = .Json
+                let said = printed({ => try search.run() })?
+                assert said.starts_with("{\n  \"total\": 3,\n  \"packages\": [\n    {\n      \"id\": \"p\",\n")
+                assert said.contains("\"quality_score\": 0.92,") && said.contains("\"completeness_ratio\": 0.1,")
+                search.format = .Yaml
+                assert printed({ => try search.run() })?.starts_with("yaml: {\"total\":3,")
+            }
+            for (status, body, says) in [
+                (200u16, "{\"total\":0,\"packages\":[]}", "No packages found.\n= 0")
+                (500u16, "why", "= Search failed with status 500 Internal Server Error: why")
+                (200u16, "{}", "= error decoding response body: missing field `total` at line 1 column 2")
+            ] { provide { Always(status, body) } { assert printed({ => try Search {}.run() })? == says } }
+            provide { Always(200, "") } { assert printed({ => try Search { registry: .Some("nowhere") }.run() })? == "= builder error: relative URL without a base" }
+        })?
+    } }
+}

@@ -1,0 +1,179 @@
+/// The paths a wildcard matches, with the rules of Rust's `glob` crate: `*`
+/// and `?` also match a leading dot, `**` any number of directories, and the
+/// matches come in alphabetical order.
+namespace grep_proxy
+
+@derive(Copy)
+priv struct CharRange {
+    from: u32
+    to: u32
+}
+
+priv enum GlobToken {
+    Char(u32)
+    AnyChar
+    AnySequence
+    AnyWithin(Vec<CharRange>)
+    AnyExcept(Vec<CharRange>)
+}
+
+/// One component of a pattern.
+priv struct GlobPart {
+    text: str
+    tokens: Vec<GlobToken>
+    /// `**`: any number of directories, none included.
+    recursive: bool = false
+    has_wildcard: bool = false
+}
+
+/// `None` for a malformed pattern.
+priv fn GlobPart.parse(text: str) -> Option<GlobPart> {
+    if text == "**" { return .Some(GlobPart { text: text.clone(), tokens: [], recursive: true, has_wildcard: true }) }
+    // `**` stands only for whole components.
+    if text.contains("**") { return .None }
+    let chars = scalars(text)
+    let part = GlobPart { text: text.clone(), tokens: [] }
+    let i: u64 = 0
+    while i < chars.len() {
+        let c = chars[i]
+        if c == '?' || c == '*' {
+            part.has_wildcard = true
+            part.tokens.push(if c == '?' { GlobToken.AnyChar } else { GlobToken.AnySequence })
+            i += 1
+        } else if c == '[' {
+            part.has_wildcard = true
+            let except = i + 1 < chars.len() && chars[i + 1] == '!'
+            let first = if except { i + 2 } else { i + 1 }
+            // The first character of a set can be `]` itself.
+            let end = first + 1
+            while end < chars.len() && chars[end] != ']' { end += 1 }
+            if end >= chars.len() { return .None }
+            let set = char_ranges(chars.slice(first, end))
+            part.tokens.push(if except { GlobToken.AnyExcept(set) } else { GlobToken.AnyWithin(set) })
+            i = end + 1
+        } else {
+            part.tokens.push(GlobToken.Char(c))
+            i += 1
+        }
+    }
+    .Some(part)
+}
+
+priv fn char_ranges(chars: Vec<u32>) -> Vec<CharRange> {
+    let out: Vec<CharRange> = []
+    let i: u64 = 0
+    while i < chars.len() {
+        if i + 3 <= chars.len() && chars[i + 1] == '-' {
+            out.push(CharRange { from: chars[i], to: chars[i + 2] })
+            i += 3
+        } else {
+            out.push(CharRange { from: chars[i], to: chars[i] })
+            i += 1
+        }
+    }
+    out
+}
+
+priv fn GlobPart.matches(part: GlobPart, name: str) -> bool {
+    let chars = scalars(name)
+    let at: u64 = 0
+    let token: u64 = 0
+    // Where to go on when what follows the last `*` does not match: the `*`
+    // then takes one character more.
+    let star: Option<u64> = .None
+    let taken: u64 = 0
+    loop {
+        if token < part.tokens.len() && part.tokens[token] is .AnySequence {
+            star = .Some(token)
+            taken = at
+            token += 1
+            continue
+        }
+        if token == part.tokens.len() && at == chars.len() { return true }
+        if token < part.tokens.len() && at < chars.len() && token_matches(part.tokens[token], chars[at]) {
+            token += 1
+            at += 1
+            continue
+        }
+        let .Some(back) = star else { return false }
+        if taken >= chars.len() { return false }
+        taken += 1
+        at = taken
+        token = back + 1
+    }
+}
+
+priv fn token_matches(token: GlobToken, c: u32) -> bool {
+    match token {
+        .Char(only) => c == only
+        .AnyChar | .AnySequence => true
+        .AnyWithin(set) => set.any { range => c >= range.from && c <= range.to }
+        .AnyExcept(set) => !set.any { range => c >= range.from && c <= range.to }
+    }
+}
+
+/// A pattern cut into components.
+priv struct Glob {
+    parts: Vec<GlobPart> = []
+    /// The pattern ends with a slash.
+    only_directories: bool = false
+}
+
+/// What `pattern`, an absolute path with wildcards, matches on disk; nothing
+/// when it is malformed.
+priv fn glob_paths(pattern: str) -> Vec<str> needs { std.sys.Fs } {
+    let glob = Glob { only_directories: pattern.ends_with("/") }
+    for text in pattern.split("/") {
+        if text.is_empty() { continue }
+        let .Some(part) = GlobPart.parse(text) else { return [] }
+        glob.parts.push(part.clone())
+    }
+    let out: Vec<str> = []
+    if !glob.parts.is_empty() { glob_in(glob, "/", 0, mut out) }
+    out
+}
+
+/// Adds what the parts from `index` on match in `directory`.
+priv fn glob_in(glob: Glob, directory: str, index: u64, mut out: Vec<str>) needs { std.sys.Fs } {
+    let part = glob.parts[index]
+    if !part.has_wildcard {
+        let path = join_path(directory, part.text)
+        if itself(path).is_some() { glob_matched(glob, path, index, mut out) }
+        return
+    }
+    if !is_directory(directory) { return }
+    if !part.tokens.is_empty() && part.tokens[0] is .Char('.') {
+        for special in ["..", "."] {
+            if part.matches(special) { glob_matched(glob, join_path(directory, special), index, mut out) }
+        }
+    }
+    for entry in std.sys.Fs.list(directory) ?? [] { glob_entry(glob, directory, entry.name, index, mut out) }
+}
+
+/// Adds what an entry of `directory` and the paths below it match.
+priv fn glob_entry(glob: Glob, directory: str, name: str, index: u64, mut out: Vec<str>) needs { std.sys.Fs } {
+    let path = join_path(directory, name)
+    if !glob.parts[index].recursive {
+        if glob.parts[index].matches(name) { glob_matched(glob, path, index, mut out) }
+        return
+    }
+    let last = index
+    while last + 1 < glob.parts.len() && glob.parts[last + 1].recursive { last += 1 }
+    let descend = is_directory(path)
+    if last + 1 == glob.parts.len() {
+        // At the end, `**` names the directories themselves.
+        if descend { out.push(path.clone()) }
+    } else if glob.parts[last + 1].matches(name) {
+        glob_matched(glob, path, last + 1, mut out)
+    }
+    if descend {
+        for entry in std.sys.Fs.list(path) ?? [] { glob_entry(glob, path, entry.name, last, mut out) }
+    }
+}
+
+/// Adds `path`, which the part at `index` matches, or what the parts after it
+/// match below `path`.
+priv fn glob_matched(glob: Glob, path: str, index: u64, mut out: Vec<str>) needs { std.sys.Fs } {
+    if index + 1 < glob.parts.len() { return glob_in(glob, path, index + 1, mut out) }
+    if !glob.only_directories || is_directory(path) { out.push(path.clone()) }
+}

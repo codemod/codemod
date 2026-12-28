@@ -1,0 +1,386 @@
+/// Why functions are called from outside of the workspace's code. Each test
+/// is one rule.
+namespace semantic_python
+
+fn Provider.reasons(p: Provider, w: Workspace, file: str, name: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, engines.Python } fails { language_core.SemanticError } {
+    let range = w.find_in(file, "def $name(", name)
+    ["${found.kind} ${found.label}" for found in p.get_entry_points(w.path(file), range)?]
+}
+
+/// Each function has these entry points.
+fn expect_reasons(files: Vec<(str, str)>, expected: Vec<(str, str, Vec<str>)>) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, engines.Python } fails { std.sys.IoError, language_core.SemanticError } {
+    on_disk(files, whole(), { w, p => for (file, name, reasons) in expected { assert p.reasons(w, file, name)? == reasons } })?
+}
+
+test "a project script is a script entry point named after the script" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("pyproject.toml", "[project]\nname = \"tool\"\n[project.scripts]\ntool-run = \"tool.cli:main\"\n")
+            ("src/tool/__init__.py", "")
+            ("src/tool/cli.py", "def main():\n    pass\n")
+        ]
+        expect_reasons(files, [("src/tool/cli.py", "main", ["script tool-run"])])?
+    }
+}
+
+test "a project entry point group is a plugin labelled group and name" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("pyproject.toml", "[project.entry-points.\"pytest11\"]\nmine = \"plug.hooks:setup\"\n")
+            ("plug/__init__.py", "")
+            ("plug/hooks.py", "def setup():\n    pass\n")
+        ]
+        expect_reasons(files, [("plug/hooks.py", "setup", ["plugin pytest11:mine"])])?
+    }
+}
+
+test "a poetry script naming a class method marks the method" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("pyproject.toml", "[tool.poetry.scripts]\nserve = \"app.server:Server.run\"\n")
+            ("app/__init__.py", "")
+            ("app/server.py", "class Server:\n    def run(self):\n        pass\n")
+        ]
+        expect_reasons(files, [("app/server.py", "run", ["script serve"])])?
+    }
+}
+
+test "a setup cfg console script is a script entry point" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("setup.cfg", "[metadata]\nname = tool\n\n[options.entry_points]\nconsole_scripts =\n    tool = tool.cli:main\n")
+            ("tool/__init__.py", "")
+            ("tool/cli.py", "def main():\n    pass\n")
+        ]
+        expect_reasons(files, [("tool/cli.py", "main", ["script tool"])])?
+    }
+}
+
+test "a function called from the main guard is a main entry point of its module" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("pkg/__init__.py", "")
+            ("pkg/cli.py", "import sys\n\ndef main():\n    return 0\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n")
+        ]
+        expect_reasons(files, [("pkg/cli.py", "main", ["main python -m pkg.cli"])])?
+    }
+}
+
+test "a script outside any package runs as python and its path" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("manage.py", "def main():\n    pass\n\nif __name__ == '__main__':\n    main()\n")
+        ]
+        expect_reasons(files, [("manage.py", "main", ["main python manage.py"])])?
+    }
+}
+
+test "a function called at the top level of dunder main is a main entry point of the package" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("pkg/__init__.py", "")
+            ("pkg/app.py", "def run():\n    pass\n")
+            ("pkg/__main__.py", "from pkg.app import run\n\nrun()\n")
+        ]
+        expect_reasons(files, [("pkg/app.py", "run", ["main python -m pkg"])])?
+    }
+}
+
+test "a function only defined next to a main guard is not an entry point" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("tool.py", "def helper():\n    pass\n\ndef main():\n    pass\n\nif __name__ == '__main__':\n    main()\n")
+        ]
+        expect_reasons(files, [("tool.py", "helper", [])])?
+    }
+}
+
+test "a django view function is an http entry point under the including route" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("site/__init__.py", "")
+            ("site/settings.py", "ROOT_URLCONF = \"site.urls\"\n")
+            ("site/urls.py", "from django.urls import include, path\n\nurlpatterns = [\n    path(\"api/\", include(\"shop.urls\")),\n]\n")
+            ("shop/__init__.py", "")
+            ("shop/urls.py", "from django.urls import path\nfrom . import views\n\nurlpatterns = [path(\"orders/<int:pk>/\", views.order)]\n")
+            ("shop/views.py", "def order(request, pk):\n    pass\n")
+        ]
+        expect_reasons(files, [("shop/views.py", "order", ["http path api/orders/<int:pk>/"])])?
+    }
+}
+
+test "a django urlconf included at two prefixes routes under both" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("site/__init__.py", "")
+            ("site/settings.py", "ROOT_URLCONF = \"site.urls\"\n")
+            ("site/urls.py", "from django.urls import include, path\n\nurlpatterns = [\n    path(\"api/\", include(\"shop.urls\")),\n    path(\"v1/\", include(\"shop.urls\")),\n]\n")
+            ("shop/__init__.py", "")
+            ("shop/urls.py", "from django.urls import include, path\nfrom . import views\n\nurlpatterns = [path(\"orders/\", views.order), path(\"again/\", include(\"shop.urls\"))]\n")
+            ("shop/views.py", "def order(request):\n    pass\n")
+        ]
+        expect_reasons(files, [("shop/views.py", "order", ["http path api/orders/", "http path v1/orders/"])])?
+    }
+}
+
+test "a regex route is shown without its anchors" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("shop/__init__.py", "")
+            ("shop/urls.py", "from django.conf.urls import url\nfrom shop.views import health\n\nurlpatterns = [url(r\"^health/$$\", health)]\n")
+            ("shop/views.py", "def health(request):\n    pass\n")
+        ]
+        expect_reasons(files, [("shop/views.py", "health", ["http path health/"])])?
+    }
+}
+
+test "an as view class answers with its http method handlers" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("shop/__init__.py", "")
+            ("shop/urls.py", "from django.urls import path\nfrom shop.views import Me\n\nurlpatterns = [path(\"me/\", Me.as_view())]\n")
+            ("shop/views.py", "from rest_framework.views import APIView\n\nclass Me(APIView):\n    def get(self, request):\n        pass\n\n    def patch(self, request):\n        pass\n")
+        ]
+        expect_reasons(files, [("shop/views.py", "get", ["http GET me/"]), ("shop/views.py", "patch", ["http PATCH me/"])])?
+    }
+}
+
+test "a router registered viewset routes its standard actions" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("shop/__init__.py", "")
+            ("shop/urls.py", "from rest_framework.routers import DefaultRouter\nfrom shop import views\n\nrouter = DefaultRouter()\nrouter.register(\"orders\", views.OrderViewSet)\n\nurlpatterns = [] + router.urls\n")
+            ("shop/views.py", "from rest_framework import viewsets\n\nclass OrderViewSet(viewsets.ModelViewSet):\n    def list(self, request):\n        pass\n\n    def retrieve(self, request, pk=None):\n        pass\n")
+        ]
+        expect_reasons(files, [("shop/views.py", "list", ["http GET orders/"]), ("shop/views.py", "retrieve", ["http GET orders/<pk>/"])])?
+    }
+}
+
+test "a viewset action method is routed under the detail route" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("shop/__init__.py", "")
+            ("shop/urls.py", "from rest_framework.routers import DefaultRouter\nfrom shop import views\n\nrouter = DefaultRouter()\nrouter.register(\"orders\", views.OrderViewSet)\n\nurlpatterns = [] + router.urls\n")
+            ("shop/views.py", "from rest_framework import viewsets\nfrom rest_framework.decorators import action\n\nclass OrderViewSet(viewsets.ModelViewSet):\n    @action(detail=True, methods=[\"post\"])\n    def cancel(self, request, pk=None):\n        pass\n")
+        ]
+        expect_reasons(files, [("shop/views.py", "cancel", ["http POST orders/<pk>/cancel/"])])?
+    }
+}
+
+test "a view class no route reaches is marked unrouted" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("shop/__init__.py", "")
+            ("shop/views.py", "from django.views import View\n\nclass Ping(View):\n    def get(self, request):\n        pass\n")
+        ]
+        expect_reasons(files, [("shop/views.py", "get", ["http GET (unrouted) shop.views.Ping"])])?
+    }
+}
+
+test "a management command handle is a cli entry point" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("shop/__init__.py", "")
+            ("shop/management/__init__.py", "")
+            ("shop/management/commands/__init__.py", "")
+            ("shop/management/commands/reindex.py", "from django.core.management.base import BaseCommand\n\nclass Command(BaseCommand):\n    def handle(self, *args, **options):\n        pass\n")
+        ]
+        expect_reasons(files, [("shop/management/commands/reindex.py", "handle", ["cli manage.py reindex"])])?
+    }
+}
+
+test "a django receiver is a signal entry point" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("signals.py", "from django.db.models.signals import post_save\nfrom django.dispatch import receiver\nfrom models import Order\n\n@receiver(post_save, sender=Order)\ndef on_save(sender, instance, **kwargs):\n    pass\n")
+        ]
+        expect_reasons(files, [("signals.py", "on_save", ["signal post_save sender=Order"])])?
+    }
+}
+
+test "connecting to a django signal makes a signal entry point" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("signals.py", "from django.db.models import signals\n\ndef on_delete(sender, **kwargs):\n    pass\n\nsignals.post_delete.connect(on_delete)\n")
+        ]
+        expect_reasons(files, [("signals.py", "on_delete", ["signal post_delete"])])?
+    }
+}
+
+test "an overridden framework hook is a hook entry point" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("views.py", "from rest_framework import generics\n\nclass Orders(generics.ListAPIView):\n    def get_queryset(self):\n        pass\n")
+        ]
+        expect_reasons(files, [("views.py", "get_queryset", ["hook get_queryset of rest_framework.generics.ListAPIView"])])?
+    }
+}
+
+test "a fastapi router get handler is an http entry point under the router prefix" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("orders.py", "from fastapi import APIRouter\n\nrouter = APIRouter(prefix=\"/orders\")\n\n@router.get(\"/{order_id}\")\ndef get_order(order_id: int):\n    pass\n")
+        ]
+        expect_reasons(files, [("orders.py", "get_order", ["http GET /orders/{order_id}"])])?
+    }
+}
+
+test "include router prefixes go before the route" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("app/__init__.py", "")
+            ("app/orders.py", "from fastapi import APIRouter\n\nrouter = APIRouter()\n\n@router.post(\"\")\ndef create_order():\n    pass\n")
+            ("app/main.py", "from fastapi import FastAPI\nfrom app.orders import router as orders\n\nPREFIX = \"/api\"\napp = FastAPI()\napp.include_router(orders, prefix=PREFIX + \"/orders\")\n")
+        ]
+        expect_reasons(files, [("app/orders.py", "create_order", ["http POST /api/orders"])])?
+    }
+}
+
+test "add api route registers an http entry point" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("main.py", "from fastapi import FastAPI\n\ndef health():\n    pass\n\napp = FastAPI()\napp.add_api_route(\"/health\", health, methods=[\"GET\", \"HEAD\"])\n")
+        ]
+        expect_reasons(files, [("main.py", "health", ["http GET /health", "http HEAD /health"])])?
+    }
+}
+
+test "a depends argument is a dependency entry point" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("api.py", "from fastapi import Depends, FastAPI\n\napp = FastAPI()\n\ndef current_user():\n    pass\n\n@app.get(\"/me\")\ndef me(user=Depends(current_user)):\n    pass\n")
+        ]
+        expect_reasons(files, [("api.py", "current_user", ["dependency Depends api:me"])])?
+    }
+}
+
+test "a decorator named get on an unrelated object is not an entry point" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("cache.py", "class Cache:\n    def get(self, key):\n        return lambda f: f\n\ncache = Cache()\n\n@cache.get(\"/x\")\ndef compute():\n    pass\n")
+        ]
+        expect_reasons(files, [("cache.py", "compute", [])])?
+    }
+}
+
+test "a router from a module that is not fastapi is not a receiver" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("orders.py", "from mylib.routing import APIRouter\n\nrouter = APIRouter()\n\n@router.get(\"/orders\")\ndef list_orders():\n    pass\n")
+        ]
+        expect_reasons(files, [("orders.py", "list_orders", [])])?
+    }
+}
+
+test "a blueprint route is prefixed by the blueprints url prefix" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("shop.py", "from flask import Blueprint\n\nbp = Blueprint(\"shop\", __name__, url_prefix=\"/shop\")\n\n@bp.route(\"/cart\", methods=[\"GET\", \"POST\"])\ndef cart():\n    pass\n")
+        ]
+        expect_reasons(files, [("shop.py", "cart", ["http GET /shop/cart", "http POST /shop/cart"])])?
+    }
+}
+
+test "register blueprint url prefix replaces the blueprints own" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("web/__init__.py", "")
+            ("web/shop.py", "from flask import Blueprint\n\nbp = Blueprint(\"shop\", __name__, url_prefix=\"/shop\")\n\n@bp.get(\"/cart\")\ndef cart():\n    pass\n")
+            ("web/app.py", "from flask import Flask\nfrom web.shop import bp\n\ndef create_app():\n    app = Flask(__name__)\n    app.register_blueprint(bp, url_prefix=\"/store\")\n    return app\n")
+        ]
+        expect_reasons(files, [("web/shop.py", "cart", ["http GET /store/cart"])])?
+    }
+}
+
+test "add url rule registers the view function" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("app.py", "from flask import Flask\n\napp = Flask(__name__)\n\ndef index():\n    pass\n\napp.add_url_rule(\"/\", \"index\", index)\n")
+        ]
+        expect_reasons(files, [("app.py", "index", ["http GET /"])])?
+    }
+}
+
+test "a shared task is a task named after its module" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("shop/__init__.py", "")
+            ("shop/tasks.py", "from celery import shared_task\n\n@shared_task\ndef reindex():\n    pass\n")
+        ]
+        expect_reasons(files, [("shop/tasks.py", "reindex", ["task shop.tasks.reindex"])])?
+    }
+}
+
+test "a task of a celery app from another module is a task with its given name" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("shop/__init__.py", "")
+            ("shop/worker.py", "from celery import Celery\n\ncelery_app = Celery(\"shop\")\n")
+            ("shop/tasks.py", "from shop.worker import celery_app\n\n@celery_app.task(name=\"shop.sync\", bind=True)\ndef sync(self):\n    pass\n")
+        ]
+        expect_reasons(files, [("shop/tasks.py", "sync", ["task shop.sync"])])?
+    }
+}
+
+test "a shared task decorator defined in the workspace is not celerys" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("tasks.py", "def shared_task(f):\n    return f\n\n@shared_task\ndef reindex():\n    pass\n")
+        ]
+        expect_reasons(files, [("tasks.py", "reindex", [])])?
+    }
+}
+
+test "a package module named like a library does not shadow the library" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("shop/__init__.py", "")
+            ("shop/celery.py", "app = None\n")
+            ("shop/tasks.py", "from celery import shared_task\n\n@shared_task\ndef reindex():\n    pass\n")
+        ]
+        expect_reasons(files, [("shop/tasks.py", "reindex", ["task shop.tasks.reindex"])])?
+    }
+}
+
+test "a click command in a group is labelled with the group" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("cli.py", "import click\n\n@click.group()\ndef cli():\n    pass\n\n@cli.command()\ndef init_db():\n    pass\n")
+        ]
+        expect_reasons(files, [("cli.py", "init_db", ["cli click cli init-db"])])?
+    }
+}
+
+test "a typer command is a cli entry point" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("cli.py", "import typer\n\napp = typer.Typer()\n\n@app.command(\"sync\")\ndef sync_all():\n    pass\n")
+        ]
+        expect_reasons(files, [("cli.py", "sync_all", ["cli typer sync"])])?
+    }
+}
+
+test "an entry point adds no callers" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("pyproject.toml", "[project.scripts]\ntool = \"tool.cli:main\"\n")
+            ("tool/__init__.py", "")
+            ("tool/cli.py", "def main():\n    pass\n")
+        ]
+        on_disk(files, whole(), { w, p =>
+            let range = w.find("tool/cli.py", "main")
+            let callers = p.get_call_graph(w.path("tool/cli.py"), range, language_core.CallGraphOptions { direction: .Callers })?
+            assert callers.files.is_empty()
+            assert p.get_entry_points(w.path("tool/cli.py"), range)?.len() == 1
+        })?
+    }
+}
+
+test "declared rules add to built in entry points" {
+    provide { Machine } {
+        on_disk([("tasks.py", "from celery import shared_task\n\n@shared_task\ndef reindex():\n    pass\n")], whole(), { w, p =>
+            p.set_entry_point_rules([language_core.EntryPointRule { decorators: ["shared_task"], kind: "job" }])
+            assert p.reasons(w, "tasks.py", "reindex")? == ["job @shared_task tasks.py:reindex", "task tasks.reindex"]
+        })?
+    }
+}

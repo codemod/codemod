@@ -1,0 +1,66 @@
+/// What a `SKILL.md` has to say about itself.
+namespace harness
+
+priv const COMPATIBILITY: str = "codemod-compatibility:"
+priv const VERSION: str = "codemod-skill-version:"
+
+/// The marker of our own skills.
+priv const CORE_MARKER: str = "codemod-compatibility: mcs-v1"
+
+/// The marker of skills that come with a package.
+priv const PACKAGE_MARKER: str = "codemod-compatibility: skill-package-v1"
+
+/// The YAML between the `---` lines at the top.
+priv fn frontmatter(content: str) -> Option<str> {
+    if !content.starts_with("---") { return .None }
+    let rest = content[3..].clone()
+    let .Some(end) = position(rest, "\n---") else { return .None }
+    .Some(layout.trimmed(rest[..end]))
+}
+
+priv fn missing_key(frontmatter: str) -> Option<str> {
+    let lines = text_lines(frontmatter)
+    for key in ["name:", "description:", "allowed-tools:"] {
+        if !lines.any({ line => layout.trimmed(line).starts_with(key) }) { return .Some(key.clone()) }
+    }
+    .None
+}
+
+/// The first line that starts with the prefix.
+priv fn marker_line(content: str, prefix: str) -> Option<str> {
+    for line in text_lines(content) {
+        let line = layout.trimmed(line)
+        if line.starts_with(prefix) { return .Some(line) }
+    }
+    .None
+}
+
+/// The version a skill says it has.
+priv fn skill_version(content: str) -> Option<str> {
+    for line in text_lines(content) {
+        let line = layout.trimmed(line)
+        if line.starts_with(VERSION) {
+            let version = layout.trimmed(line[VERSION.len()..])
+            if !version.is_empty() { return .Some(version) }
+        }
+    }
+    .None
+}
+
+/// The entries of `allowed-tools`.
+priv fn allowed_tools(frontmatter: str) -> Vec<str> {
+    let tools: Vec<str> = []
+    let inside = false
+    for line in text_lines(frontmatter) {
+        let entry = layout.trimmed(line)
+        if !inside {
+            inside = entry == "allowed-tools:"
+        } else if entry.starts_with("- ") {
+            while entry.starts_with("- ") { entry = entry[2..].clone() }
+            tools.push(layout.trimmed(entry))
+        } else if !entry.is_empty() && !line.starts_with(" ") && !line.starts_with("\t") {
+            break
+        }
+    }
+    tools
+}

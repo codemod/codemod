@@ -1,0 +1,183 @@
+/// OpenAI's Responses API.
+namespace ai
+
+priv const IMAGE_RESULT: str = "This thing only supports text!"
+
+priv fn openai_body(request: CompletionRequest) -> std.json.Value fails { CompletionError } {
+    let input: Vec<std.json.Value> = []
+    if request.preamble is .Some(preamble) { input.push(openai_message("system", "input_text", preamble)) }
+    for message in all_messages(request) {
+        for item in openai_items(message)? { input.push(item.clone()) }
+    }
+    let body: Vec<(str, std.json.Value)> = [("input", json_list(move input)), ("model", json_text(request.model))]
+    if request.max_tokens is .Some(limit) { body.push(("max_output_tokens", std.json.Value.from_u64(limit))) }
+    if !request.tools.is_empty() { body.push(("tools", json_list([openai_tool(tool) for tool in request.tools]))) }
+    if request.output_schema is .Some(schema) {
+        body.push(("text", json_object([("format", json_object([
+            ("type", json_text("json_schema"))
+            ("name", json_text(text_at(schema, "title") ?? "response_schema"))
+            ("schema", sanitize_schema(schema, .OpenAi))
+            ("strict", json_bool(true))
+        ]))])))
+    }
+    json_object(move body)
+}
+
+priv fn openai_message(role: str, kind: str, text: str) -> std.json.Value {
+    json_object([("type", json_text("message")), ("role", json_text(role)), ("content", json_list([typed_text(kind, "text", text)]))])
+}
+
+priv fn openai_tool(tool: ToolSpec) -> std.json.Value {
+    json_object([
+        ("name", json_text(tool.name))
+        ("parameters", sanitize_schema(tool.parameters, .OpenAi))
+        ("strict", json_bool(true))
+        ("type", json_text("function"))
+        ("description", json_text(tool.description))
+    ])
+}
+
+/// Every part of a message is an input item of its own here.
+priv fn openai_items(message: Message) -> Vec<std.json.Value> fails { CompletionError } {
+    let items: Vec<std.json.Value> = []
+    match message {
+        .User { content } => for part in content {
+            match part {
+                .Text(text) => items.push(openai_message("user", "input_text", text))
+                .Document(text) => items.push(openai_message("user", "input_text", text))
+                .ToolResult(result) => for output in result.content {
+                    let .Text(text) = output else { fail CompletionError.Provider(IMAGE_RESULT) }
+                    let .Some(call_id) = result.call_id else { fail missing_call_id("Tool result") }
+                    items.push(json_object([
+                        ("type", json_text("function_call_output"))
+                        ("call_id", json_text(call_id))
+                        ("output", json_text(text))
+                        ("status", json_text("completed"))
+                    ]))
+                }
+            }
+        }
+        .Assistant { id, content } => {
+            // Reasoning has to come before what it led to.
+            for part in content { if part is .Reasoning(reasoning) { items.push(openai_reasoning(reasoning)?) } }
+            for part in content {
+                match part {
+                    .Text(text) => {
+                        let said = fields_of(openai_message("assistant", "output_text", text))
+                        if id is .Some(known) && !known.is_empty() { said.push(("id", json_text(known))) }
+                        said.push(("status", json_text("completed")))
+                        items.push(json_object(move said))
+                    }
+                    .ToolCall(call) => {
+                        let .Some(call_id) = call.call_id.clone() else { fail missing_call_id("Assistant tool call") }
+                        items.push(json_object([
+                            ("type", json_text("function_call"))
+                            ("id", json_text(call.id))
+                            ("arguments", json_text(to_json(call.arguments)))
+                            ("call_id", json_text(call_id))
+                            ("name", json_text(call.name))
+                            ("status", json_text("completed"))
+                        ]))
+                    }
+                    .Reasoning(_) => ()
+                }
+            }
+        }
+    }
+    items
+}
+
+priv fn missing_call_id(what: str) -> CompletionError { CompletionError.Request("$what `call_id` is required for OpenAI Responses API") }
+
+priv fn openai_reasoning(reasoning: ReasoningPart) -> std.json.Value fails { CompletionError } {
+    let .Some(id) = reasoning.id.clone() else {
+        fail CompletionError.Provider("Message conversion error: An OpenAI-generated ID is required when using OpenAI reasoning items")
+    }
+    let summary: Vec<std.json.Value> = []
+    // There is room for one opaque payload: the first.
+    let payload: Option<str> = .None
+    for part in reasoning.content {
+        match part {
+            .Text { text, .. } => summary.push(typed_text("summary_text", "text", text))
+            .Summary(text) => summary.push(typed_text("summary_text", "text", text))
+            .Encrypted(data) => if payload.is_none() { payload = .Some(data.clone()) }
+            .Redacted(data) => if payload.is_none() { payload = .Some(data.clone()) }
+        }
+    }
+    json_object([
+        ("type", json_text("reasoning"))
+        ("id", json_text(id))
+        ("summary", json_list(move summary))
+        ("encrypted_content", if payload is .Some(data) { json_text(data) } else { std.json.Value.Null })
+    ])
+}
+
+priv const RESPONSE_STATES: [str; 6] = ["in_progress", "completed", "failed", "cancelled", "queued", "incomplete"]
+priv const ITEM_STATES: [str; 3] = ["in_progress", "completed", "incomplete"]
+
+priv fn openai_completion(reply: Reply) -> Completion fails { JsonError, CompletionError } {
+    let json = reply.json
+    let _ = reply.need_text(json, "id")?
+    let _ = reply.need_word(json, "object", ["response"])?
+    let _ = reply.need_count(json, "created_at")?
+    let _ = reply.need_word(json, "status", RESPONSE_STATES)?
+    if reply.optional(json, "error") is .Some(error) {
+        let _ = reply.need_text(error, "code")?
+        let _ = reply.need_text(error, "message")?
+    }
+    let model = reply.need_text(json, "model")?
+    let usage: Option<TokenUsage> = .None
+    let total_tokens: u64 = 0
+    if reply.optional(json, "usage") is .Some(counts) {
+        let input = reply.need_count(counts, "input_tokens")?
+        let cached: Option<u64> = if reply.optional(counts, "input_tokens_details") is .Some(details) { .Some(reply.need_count(details, "cached_tokens")?) } else { .None }
+        total_tokens = reply.need_count(counts, "total_tokens")?
+        usage = .Some(TokenUsage {
+            uncached_input_tokens: .Some(input.saturating_sub(cached ?? 0))
+            cache_read_input_tokens: cached
+            cache_write_input_tokens: .None
+            output_tokens: .Some(reply.need_count(counts, "output_tokens")?)
+            reasoning_tokens: .Some(reply.need_count(reply.field(counts, "output_tokens_details")?, "reasoning_tokens")?)
+            total_tokens: .Some(total_tokens)
+        })
+    }
+    let output = reply.need_list(json, "output")?
+    let content: Vec<AssistantContent> = []
+    let message_id: Option<str> = .None
+    for item in output {
+        match reply.need_word(item, "type", ["message", "function_call", "reasoning"])? {
+            "message" => {
+                let id = reply.need_text(item, "id")?
+                if message_id.is_none() { message_id = .Some(id) }
+                let _ = reply.need_word(item, "role", ["assistant"])?
+                let _ = reply.need_word(item, "status", RESPONSE_STATES)?
+                for part in reply.need_list(item, "content")? {
+                    let kind = reply.need_word(part, "type", ["output_text", "refusal"])?
+                    content.push(AssistantContent.Text(reply.need_text(part, if kind == "refusal" { "refusal" } else { "text" })?))
+                }
+            }
+            "function_call" => {
+                let id = reply.need_text(item, "id")?
+                let written = reply.need_text(item, "arguments")?
+                let arguments = parse_json(written) ?? reply.wrong<std.json.Value>("invalid function call arguments")?
+                let call_id = reply.need_text(item, "call_id")?
+                let name = reply.need_text(item, "name")?
+                let _ = reply.need_word(item, "status", ITEM_STATES)?
+                content.push(AssistantContent.ToolCall(ToolCallPart { id, call_id: .Some(call_id), name, arguments }))
+            }
+            _ => {
+                let id = reply.need_text(item, "id")?
+                let parts: Vec<ReasoningContent> = []
+                for part in reply.need_list(item, "summary")? {
+                    let _ = reply.need_word(part, "type", ["summary_text"])?
+                    parts.push(ReasoningContent.Summary(reply.need_text(part, "text")?))
+                }
+                if reply.optional_text(item, "encrypted_content")? is .Some(data) { parts.push(ReasoningContent.Encrypted(data)) }
+                content.push(AssistantContent.Reasoning(ReasoningPart { id: .Some(id), content: parts }))
+            }
+        }
+    }
+    if output.is_empty() { fail CompletionError.Response("Response contained no parts") }
+    if content.is_empty() { fail CompletionError.Response(EMPTY_ANSWER) }
+    Completion { content, message_id, model, total_tokens, usage }
+}

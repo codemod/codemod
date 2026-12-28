@@ -1,0 +1,123 @@
+/// The configuration files of fixture tests: `test.config.json` and its other
+/// names, in a case's directory and those above it.
+namespace jssg
+
+/// What the files say. A file nearer to the case counts more.
+struct TestConfig {
+    language: Option<str> = .None
+    /// In seconds.
+    timeout: Option<u64> = .None
+    ignore_whitespace: Option<bool> = .None
+    expect_errors: Option<Vec<str>> = .None
+    params: Option<Map<str, std.json.Value>> = .None
+    expected_extension: Option<str> = .None
+    semantic_workspace: Option<bool> = .None
+}
+
+/// The first of these in a directory is its configuration.
+priv const CONFIG_FILES: [str; 4] = ["test.config.json", "test.config.yaml", "codemod-test.config.json", "codemod-test.config.yaml"]
+
+/// The configuration for `directory`: what it and the directories above it
+/// say, up to `stop`, which does not count.
+fn config_for(directory: str, stop: Option<str>) -> TestConfig needs { std.sys.Fs } fails { console.Failure } {
+    let found: Vec<TestConfig> = []
+    let at = directory.clone()
+    loop {
+        if stop is .Some(end) && layout.is_absolute(at) == layout.is_absolute(end) && layout.parts_of(at) == layout.parts_of(end) { break }
+        if config_in(at)? is .Some(config) { found.push(config) }
+        let .Some(above) = layout.directory_of(at) else { break }
+        at = above.clone()
+    }
+    let out = TestConfig {}
+    for i in 0..found.len() { out = found[found.len() - 1 - i].over(out) }
+    out
+}
+
+/// What this configuration says, and `other` where it says nothing.
+fn TestConfig.over(c: TestConfig, other: TestConfig) -> TestConfig {
+    TestConfig {
+        language: either(c.language, other.language)
+        timeout: either(c.timeout, other.timeout)
+        ignore_whitespace: either(c.ignore_whitespace, other.ignore_whitespace)
+        expect_errors: either(c.expect_errors, other.expect_errors)
+        params: either(c.params, other.params)
+        expected_extension: either(c.expected_extension, other.expected_extension)
+        semantic_workspace: either(c.semantic_workspace, other.semantic_workspace)
+    }
+}
+
+priv fn either<T: std.Clone>(first: Option<T>, second: Option<T>) -> Option<T> { if first.is_some() { first.clone() } else { second.clone() } }
+
+priv fn config_in(directory: str) -> Option<TestConfig> needs { std.sys.Fs } fails { console.Failure } {
+    for name in CONFIG_FILES {
+        let path = layout.join(directory, name)
+        if !layout.exists(path) { continue }
+        let text = layout.read_text(path) catch { layout.Unreadable { why } => fail console.because("Failed to read config file: ${path}", why) }
+        if name.ends_with(".json") {
+            return .Some(read_json(text) catch { wire.BadJson { message } => fail console.because("Failed to parse JSON config file: ${path}", message) })
+        }
+        return .Some(read_yaml(text) catch { why => fail console.because("Failed to parse YAML config file: ${path}", why.text()) })
+    }
+    .None
+}
+
+priv const FIELDS: [str; 7] = ["language", "timeout", "ignore_whitespace", "expect_errors", "params", "expected_extension", "semantic_workspace"]
+
+fn read_json(text: str) -> TestConfig fails { wire.BadJson } {
+    let keys = [wire.optional(name) for name in FIELDS]
+    wire.parse(std.bytes.of_str(text), { mut r =>
+        let c = TestConfig {}
+        r.fields("TestConfig", keys, { mut r, field =>
+            if r.null()? { return }
+            match field {
+                0 => c.language = .Some(r.text()?)
+                1 => c.timeout = .Some(r.unsigned("u64", wire.MAX_U64)?)
+                2 => c.ignore_whitespace = .Some(r.boolean()?)
+                3 => c.expect_errors = .Some(r.texts()?)
+                4 => c.params = .Some(members(mut r)?)
+                5 => c.expected_extension = .Some(r.text()?)
+                _ => c.semantic_workspace = .Some(r.boolean()?)
+            }
+        })?
+        c
+    })?
+}
+
+priv fn members(mut r: wire.Reader) -> Map<str, std.json.Value> fails { wire.BadJson } {
+    let out: Map<str, std.json.Value> = Map.new()
+    let start = r.fault("invalid type: sequence, expected a map")
+    let value = r.value()?
+    let what = match value {
+        .Object { keys, values } => {
+            for i in 0..keys.len() { out.insert(keys[i].clone(), values[i].clone()) }
+            return out
+        }
+        .Null => "null"
+        .Bool(on) => "boolean `${on}`"
+        .Number(number) => if value.as_u64().is_some() || value.as_i64().is_some() { "integer `${number.text}`" } else { "floating point `${number.text}`" }
+        .Str(text) => "string ${wire.compact(wire.text_value(text))}"
+        .List(_) => fail start
+    }
+    fail r.fault("invalid type: ${what}, expected a map")
+}
+
+fn read_yaml(text: str) -> TestConfig fails { models.Bad } {
+    let t = models.from_yaml(text)?
+    models.fields(t, "TestConfig", [name.clone() for name in FIELDS])?
+    let c = TestConfig {}
+    for i in 0..t.keys.len() {
+        let value = t.items[i]
+        if value.kind is .Null { continue }
+        match t.keys[i] {
+            "language" => c.language = .Some(models.text(value)?)
+            "timeout" => c.timeout = .Some(models.count(value, "u64")?)
+            "ignore_whitespace" => c.ignore_whitespace = .Some(models.boolean(value)?)
+            "expect_errors" => c.expect_errors = .Some(models.texts(value)?)
+            "params" => c.params = .Some(models.jsons(value)?)
+            "expected_extension" => c.expected_extension = .Some(models.text(value)?)
+            "semantic_workspace" => c.semantic_workspace = .Some(models.boolean(value)?)
+            _ => {}
+        }
+    }
+    c
+}

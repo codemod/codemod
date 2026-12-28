@@ -1,0 +1,103 @@
+/// Where names are used.
+namespace semantic_js
+
+/// Locations by file, in the order the files were met.
+struct Usages { files: Map<str, Vec<language_core.SymbolLocation>> = Map.new() }
+
+fn Usages.add(mut usages: Usages, path: str, range: language_core.ByteRange, kind: language_core.SymbolKind, name: str) {
+    usages.files.push_entry(path.clone(), language_core.SymbolLocation { file_path: path.clone(), range, kind, name: name.clone() })
+}
+
+fn Usages.add_all(mut usages: Usages, more: Vec<language_core.FileReferences>) {
+    for file in more { for location in file.locations { usages.files.push_entry(file.file_path.clone(), location.clone()) } }
+}
+
+/// The answer, with `text` for the file that was asked about.
+fn Usages.result(usages: Usages, files: Shared<Mutex<Files>>, asked: str, text: str) -> language_core.ReferencesResult {
+    let found: Vec<language_core.FileReferences> = []
+    for path in usages.files.keys_view() {
+        let content = if path == asked { text.clone() } else { see(files, path, { file => file.text.clone() }) ?? "" }
+        found.push(language_core.FileReferences { file_path: path.clone(), content, locations: usages.files.lookup(path) ?? [] })
+    }
+    language_core.ReferencesResult { files: found }
+}
+
+fn Usages.add_uses(mut usages: Usages, path: str, symbols: javascript_facts.Symbols, id: u32, kind: language_core.SymbolKind) {
+    let symbol: view javascript_facts.Symbol = symbols.all[id]
+    for range in symbol.references { usages.add(path, range, kind, symbol.name) }
+}
+
+/// The declared symbol that a question about references is about.
+struct Subject { path: str, id: u32, kind: language_core.SymbolKind, name: str, is_exported: bool }
+
+fn subject_at(files: Shared<Mutex<Files>>, path: str, range: language_core.ByteRange) -> Option<Subject> { see(files, path, { file => subject_in(file, range) }) ?? .None }
+
+priv fn subject_in(file: Parsed, range: language_core.ByteRange) -> Option<Subject> {
+    let id = file.symbols.at(range) ?? return .None
+    let symbol: view javascript_facts.Symbol = file.symbols.all[id]
+    .Some(Subject { path: file.path.clone(), id, kind: symbol.kind, name: symbol.name.clone(), is_exported: file.symbols.is_exported(id) })
+}
+
+/// The declaration in another file that `export { a } from "./x"` at a range
+/// passes on.
+fn Workspace.forwarded_declaration(w: Workspace, path: str, range: language_core.ByteRange) -> Option<Declared> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    see(w.files, path, { file => w.forwarded_in(file, range) }) ?? .None
+}
+
+priv fn Workspace.forwarded_in(w: Workspace, file: Parsed, range: language_core.ByteRange) -> Option<Declared> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    let at = file.symbols.forwarded_at(range) ?? return .None
+    let seen: Set<str> = Set.new()
+    let landing = w.follow_export(file, at, mut seen) ?? return .None
+    if landing.symbol.is_none() || landing.path == file.path { .None } else { .Some(landing.declared()) }
+}
+
+/// The uses of an exported symbol in the other files: imports that lead to it
+/// and what they bind, members of namespaces, and re-exports.
+fn Workspace.uses_elsewhere(w: Workspace, subject: Subject) -> Usages needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let others = [path.clone() for path in read_paths(w.files) if path != subject.path]
+    let landings: Shared<Mutex<Map<str, bool>>> = Shared.new_mutex(Map.new())
+    let parts = std.tasks.par_map_dynamic(others.view_of(), 16, { path =>
+        see(w.files, path, { file => w.uses_in(file, subject, landings) }) ?? Usages {}
+    })
+    Shared.release_mutex(move landings)
+    let all = Usages {}
+    for part in parts { for path in part.files.keys_view() { all.files.insert(path.clone(), part.files.lookup(path) ?? []) } }
+    all
+}
+
+priv fn Workspace.uses_in(w: Workspace, file: Parsed, subject: Subject, landings: Shared<Mutex<Map<str, bool>>>) -> Usages needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    let usages = Usages {}
+    let symbols: view javascript_facts.Symbols = file.symbols
+    for import in symbols.imports {
+        let module = w.resolve_from(file.path, import.module) ?? continue
+        let binding = symbols.binding_of(import)
+        if import.is_namespace {
+            for use in symbols.all[binding ?? continue].references {
+                let (name, range) = member_after(file.text, use.end) ?? continue
+                if w.leads_to(module, name, subject, landings) { usages.add(file.path, range, subject.kind, name) }
+            }
+            continue
+        }
+        if !w.leads_to(module, import.asked_name(), subject, landings) { continue }
+        usages.add(file.path, import.range, .Import, import.local_name)
+        if binding is .Some(id) { usages.add_uses(file.path, symbols, id, subject.kind) }
+    }
+    for export in symbols.exports {
+        let module = w.resolve_from(file.path, export.from.clone() ?? continue) ?? continue
+        let name = export.local_name.clone() ?? continue
+        let range = export.local_range ?? continue
+        if w.leads_to(module, name, subject, landings) { usages.add(file.path, range, .Export, name) }
+    }
+    usages
+}
+
+/// Whether an export of a module is the symbol; the answers are kept in
+/// `landings`, because many files import the same.
+priv fn Workspace.leads_to(w: Workspace, module: str, name: str, subject: Subject, landings: Shared<Mutex<Map<str, bool>>>) -> bool needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    let key = "${module}\0${name}"
+    let known: Option<bool> = landings.with_mutex({ known => known.lookup(key) })
+    if known is .Some(answer) { return answer }
+    let answer = if w.export_of(module, name) is .Some(landing) { landing.path == subject.path && landing.symbol == .Some(subject.id) } else { false }
+    landings.with_mutex({ mut known => known.insert(key.clone(), answer) })
+    answer
+}

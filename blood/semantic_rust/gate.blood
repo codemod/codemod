@@ -1,0 +1,42 @@
+/// Any number of questions at a time, but changes only between them: what a
+/// question is told of one file has to fit what it is told of the next.
+namespace semantic_rust
+
+@derive(Copy)
+struct Gate { questions: u32 = 0, changing: bool = false }
+
+/// Ask, once no change is under way. A question that asks another one through
+/// the gate would wait for a change that waits for the question.
+fn asking<R>(gate: view Shared<Mutex<Gate>>, question: () -> R fails E) -> R needs { std.sys.Clock } fails { E } {
+    until({ => gate.with_mutex({ mut gate =>
+        if !gate.changing { gate.questions += 1 }
+        !gate.changing
+    }) })
+    defer asked(gate)
+    question()?
+}
+
+priv fn asked(gate: view Shared<Mutex<Gate>>) { gate.with_mutex({ mut gate => gate.questions -= 1 }) }
+
+/// Change something, once all questions have their answers.
+fn changing(gate: view Shared<Mutex<Gate>>, change: () -> ()) needs { std.sys.Clock } {
+    until({ => gate.with_mutex({ mut gate =>
+        let is_free = !gate.changing
+        gate.changing = true
+        is_free
+    }) })
+    until({ => gate.with_mutex({ gate => gate.questions == 0 }) })
+    change()
+    gate.with_mutex({ mut gate => gate.changing = false })
+}
+
+priv const SHORTEST_PAUSE: i64 = 20_000
+priv const LONGEST_PAUSE: i64 = 2_000_000
+
+priv fn until(is_so: () -> bool) needs { std.sys.Clock } {
+    let pause = SHORTEST_PAUSE
+    while !is_so() {
+        std.sys.Clock.sleep(std.time.Duration { ns: pause })
+        if pause < LONGEST_PAUSE { pause = pause * 2 }
+    }
+}

@@ -1,0 +1,99 @@
+/// Module paths: from `crate::billing::invoice` to the file with the module,
+/// from a file to a path that reaches it, and what names a module.
+namespace semantic_rust
+
+priv fn Projects.crate_at(projects: Projects, asked: Asked, number: u64) -> Option<engines.RustCrate> needs { engines.Rust } {
+    let found = projects.at(asked.file, { mut p => p.crate(number) })
+    found.clone()
+}
+
+priv fn child_of(crate: engines.RustCrate, module: u64, name: str) -> Option<u64> {
+    for at in 0..crate.modules.len() { if crate.modules[at].parent == .Some(module) && crate.modules[at].name is .Some(known) && known == name { return .Some(at) } }
+    .None
+}
+
+priv fn root_of(crate: engines.RustCrate) -> u64 {
+    for at in 0..crate.modules.len() { if crate.modules[at].parent.is_none() { return at } }
+    0
+}
+
+fn Projects.resolve_module(projects: Projects, asked: Asked, specifier: str) -> Option<str> needs { engines.Rust } {
+    let from = engines.Rust.module(asked.analysis, asked.file) ?? return .None
+    let crate = projects.crate_at(asked, from.crate) ?? return .None
+    let path = [segment.clone() for segment in layout.trimmed(specifier).split("::") if !segment.is_empty()]
+    if path.is_empty() { return .None }
+    let module = from.number
+    let next: u64 = 1
+    if path[0] == "crate" { module = root_of(crate) } else if path[0] == "super" || child_of(crate, module, path[0]).is_some() { next = 0 } else if path[0] != "self" {
+        // `serde::de`: the root of a crate that this one can name.
+        let number = dependency_of(crate, path[0]) ?? return .None
+        crate = projects.crate_at(asked, number) ?? return .None
+        module = root_of(crate)
+    }
+    for segment in path.view_of()[next..] { module = (if segment == "super" { crate.modules[module].parent } else { child_of(crate, module, segment) }) ?? return .None }
+    crate.modules[module].file.clone()
+}
+
+priv fn dependency_of(crate: engines.RustCrate, name: str) -> Option<u64> {
+    for (known, number) in crate.dependencies { if known == name { return .Some(number) } }
+    .None
+}
+
+/// `crate::a::b` in one crate, `other_crate::a::b` across crates.
+fn Projects.specifier_for(projects: Projects, asked: Asked, target: str) -> Option<str> needs { engines.Rust } {
+    let wanted = engines.Rust.module(asked.analysis, target) ?? return .None
+    let from = engines.Rust.module(asked.analysis, asked.file) ?? return .None
+    let crate = projects.crate_at(asked, wanted.crate) ?? return .None
+    let names: Vec<str> = []
+    let module: Option<u64> = .Some(wanted.number)
+    while module is .Some(at) {
+        if crate.modules[at].name is .Some(name) { names.push(name.clone()) }
+        module = crate.modules[at].parent
+    }
+    names.push(if wanted.crate == from.crate { "crate" } else { crate_name(crate.name.clone() ?? return .None) })
+    names.reverse()
+    .Some(std.text.join(names, "::"))
+}
+
+/// What names the module of a file: its `mod` item first, then `use` items.
+fn Projects.uses_of(projects: Projects, asked: Asked) -> language_core.ImportersResult needs { engines.Rust } {
+    let result = language_core.ImportersResult {}
+    let module = engines.Rust.module(asked.analysis, asked.file) ?? return result
+    let name = module.name.clone() ?? return result
+    let (declared_in, place) = module.item.clone() ?? return result
+    let (item, offset) = declaration_at(asked, declared_in, place) ?? return result
+    let by_file: Map<str, Vec<language_core.Importer>> = Map.new()
+    by_file.push_entry(declared_in.clone(), language_core.Importer { range: item, kind: .Import, specifier: "mod $name" })
+    for uses in engines.Rust.references(asked.analysis, declared_in, offset) {
+        for (file, ranges) in uses.places {
+            let path = file.clone() ?? continue
+            if !projects.is_own(asked, path) { continue }
+            for part in engines.Rust.parts(asked.analysis, path, ranges, ["USE"]) { if part is .Some(part) { by_file.push_entry(path.clone(), importer(part.tree)) } }
+        }
+    }
+    for file_path in in_order(by_file.keys()) {
+        let importers: Vec<language_core.Importer> = by_file.lookup(file_path) ?? []
+        importers.sort_by({ a, b => a.range.cmp(b.range) })
+        importers.dedup_by({ a, b => a.range == b.range })
+        result.files.push(language_core.ImportersFile { content: engines.Rust.text(asked.analysis, file_path) ?? "", file_path: file_path.clone(), importers })
+    }
+    result
+}
+
+/// The range of the `mod` item that is at a place, and where its name begins.
+priv fn declaration_at(asked: Asked, file: str, place: language_core.ByteRange) -> Option<(language_core.ByteRange, u32)> needs { engines.Rust } {
+    for part in engines.Rust.parts(asked.analysis, file, [place], ["MODULE"]) {
+        let .Some(engines.RustPart { tree, .. }) = part else { continue }
+        return .Some((tree.range(0), tree.range(tree.name(0) ?? return .None).start))
+    }
+    .None
+}
+
+/// A `use` item. One with a visibility gives the module on to others.
+priv fn importer(item: engines.ra.Tree) -> language_core.Importer {
+    language_core.Importer {
+        range: item.range(0)
+        kind: if item.child(0, .Visibility).is_some() { .Export } else { .Import }
+        specifier: if item.child(0, .UseTree) is .Some(names) { item.written(names).to_owned() } else { "" }
+    }
+}

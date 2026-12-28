@@ -1,0 +1,6 @@
+namespace report_server
+
+/// The report's page as `pnpm --filter codemod-report-ui build` makes it: one
+/// file of about 800 KB. Building it for a release puts it here:
+/// `UPDATE_REPORT_PAGE=1 blood test report_server`. It is not committed.
+fn built_page() -> Option<str> { .None }

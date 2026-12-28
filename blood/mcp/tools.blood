@@ -1,0 +1,110 @@
+/// The tools, as they are offered to agents and listed by `codemod ai tools`.
+namespace mcp
+
+pub struct Tool {
+    pub name: str
+    does: Kind
+    /// For a server's clients.
+    description: str
+    /// For the command line.
+    pub summary: str
+}
+
+enum Kind {
+    Ast
+    NodeTypes
+    Tests
+    Package
+    /// Reads this guide. These tools are older than resources, and stay for
+    /// agents that were told of them.
+    Guide(agent_docs.Guide)
+}
+
+/// Guides whose tool also has a name without `_instructions`.
+priv const TWO_NAMES: [str; 4] = [
+    "get_jssg_runtime_capabilities", "get_codemod_troubleshooting", "get_codemod_creation_workflow", "get_codemod_maintainer_monorepo"
+]
+
+pub fn tools() -> Vec<Tool> {
+    let out: Vec<Tool> = [
+        Tool {
+            name: "dump_ast"
+            does: .Ast
+            description: "Dump AST nodes in an AI-friendly format for the given source code and language"
+            summary: "Dump AST nodes in an AI-friendly format for the given source code and language"
+        }
+        Tool {
+            name: "get_node_types"
+            does: .NodeTypes
+            description: "Get compressed tree-sitter node types for a specific programming language in AI-friendly format"
+            summary: "Get compressed tree-sitter node types for a specific programming language in AI-friendly format"
+        }
+        Tool {
+            name: "run_jssg_tests"
+            does: .Tests
+            description: "Run tests for a jssg (JavaScript ast-grep) codemod with given test cases"
+            summary: "Run tests for a jssg (JavaScript ast-grep) codemod with given test cases"
+        }
+        Tool {
+            name: "validate_codemod_package"
+            does: .Package
+            description: "Validate whether a codemod package is real and complete, including publish-safe registry names (no dots in the name segment). Use this before stopping work on a codemod package."
+            summary: "Validate whether a codemod package is real and complete (including publish-safe registry names: no dots in the name segment)"
+        }
+    ]
+    for guide in agent_docs.guides() {
+        let name = "get_${guide.name.replace("-", "_")}"
+        out.push(Tool {
+            name: name.clone()
+            does: .Guide(guide.clone())
+            description: "Deprecated compatibility alias for ${topic_of(guide.name)}. Prefer the ${guide.name} resource."
+            summary: "Deprecated compatibility alias for the ${guide.name} resource"
+        })
+        let older = name.strip_suffix("_instructions") ?? ""
+        if TWO_NAMES.to_vec().contains(older) {
+            let summary = "Deprecated compatibility alias for ${name}"
+            out.push(Tool { name: older.clone(), does: .Guide(guide.clone()), description: "${summary}.", summary })
+        }
+    }
+    out
+}
+
+priv fn topic_of(guide: str) -> str {
+    match guide {
+        "ast-grep-gotchas" => "ast-grep gotchas"
+        "jssg-runtime-capabilities-instructions" => "JSSG runtime capabilities instructions"
+        "codemod-cli-instructions" => "codemod CLI instructions"
+        _ => guide.replace("-", " ")
+    }
+}
+
+/// The tool that a person means: `node-types` is short for `get_node_types`.
+pub fn tool_named(name: str) -> Option<Tool> {
+    let wanted = std.text.lower(name.replace("-", "_"))
+    if wanted == "node_types" { wanted = "get_node_types" }
+    for tool in tools() { if tool.name == wanted { return .Some(tool.clone()) } }
+    .None
+}
+
+/// A tool as a server's client gets it.
+fn Tool.offer(t: Tool) -> std.json.Value {
+    let schema = match t.does { .Ast => ARGUMENTS_OF_AST, .NodeTypes => ARGUMENTS_OF_NODE_TYPES, .Tests => ARGUMENTS_OF_TESTS, .Package => ARGUMENTS_OF_PACKAGE, .Guide(_) => ARGUMENTS_OF_GUIDES }
+    record([("name", text(t.name)), ("description", text(t.description)), ("inputSchema", parsed(schema))])
+}
+
+/// The JSON schema of the arguments, as `codemod ai tool` shows it.
+pub fn Tool.input_schema(t: Tool) -> std.json.Value {
+    parsed(match t.does { .Ast => SHORT_OF_AST, .NodeTypes => SHORT_OF_NODE_TYPES, .Tests => SHORT_OF_TESTS, .Package => SHORT_OF_PACKAGE, .Guide(_) => SHORT_OF_GUIDES })
+}
+
+priv fn parsed(schema: str) -> std.json.Value { wire.parse(std.bytes.of_str(schema), { mut reader => reader.value()? }) ?? std.json.Value.Null }
+
+pub fn Tool.json(t: Tool) -> std.json.Value { record([("name", text(t.name)), ("description", text(t.summary)), ("input_schema", t.input_schema())]) }
+
+/// A guide as `codemod ai resources` lists it, and as a server's client gets
+/// it, without the kind of text it is.
+pub fn guide_json(guide: agent_docs.Guide) -> std.json.Value {
+    record([("uri", text(guide.uri)), ("name", text(guide.name)), ("description", text(guide.description)), ("mimeType", text("text/markdown"))])
+}
+
+fn resource_of(guide: agent_docs.Guide) -> std.json.Value { record([("uri", text(guide.uri)), ("name", text(guide.name)), ("description", text(guide.description))]) }

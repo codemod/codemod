@@ -1,0 +1,131 @@
+/// The `json_edit_tool`: look into JSON files and change them.
+namespace ai
+
+fn edit_json(call: std.json.Value) -> str needs { std.sys.Fs } fails { ToolFailure } {
+    let operation = text_param(call, "operation")?
+    let file = text_param(call, "file_path")?
+    let path = text_or_none(call, "json_path")
+    let pretty = bool_or(call, "pretty_print", true)
+    need_absolute(file)?
+    if operation == "view" { return view_json(file, path, pretty)? }
+    if operation != "set" && operation != "add" && operation != "remove" { return refusal("Unknown operation: $operation. Supported operations: view, set, add, remove") }
+
+    let .Some(at) = path else { fail failure("json_path parameter is required for $operation operation") }
+    if operation == "remove" {
+        let data = load_json(file)?
+        try { remove_at(mut data, json_keys(at)?)? } catch { ToolFailure { message } => return refusal("Failed to remove value: $message") }
+        save_json(file, data, pretty)?
+        return "Successfully removed element(s) at JSONPath '$at'"
+    }
+    let .Some(value) = call.get_view("value") else { fail failure("value parameter is required for $operation operation") }
+    let data = load_json(file)?
+    try { set_at(mut data, json_keys(at)?, 0, value.to_owned())? } catch { ToolFailure { message } => return refusal("Failed to $operation value: $message") }
+    save_json(file, data, pretty)?
+    if operation == "set" { "Successfully updated JSONPath '$at' with value: ${to_json(value)}" } else { "Successfully added value at JSONPath '$at'" }
+}
+
+priv fn view_json(file: str, path: Option<str>, pretty: bool) -> str needs { std.sys.Fs } fails { ToolFailure } {
+    let data = load_json(file)?
+    let .Some(wanted) = path else { return "JSON content of $file:\n${written(data, pretty)}" }
+    let query = try { JsonPath.parse(wanted)? } catch { ToolFailure { message } => return refusal("Invalid JSONPath expression '$wanted': $message") }
+    "JSONPath '$wanted' matches:\n${written(query.find(data), pretty)}"
+}
+
+priv fn written(data: std.json.Value, pretty: bool) -> str { if pretty { to_json_pretty(data) } else { to_json(data) } }
+
+priv fn load_json(file: str) -> std.json.Value needs { std.sys.Fs } fails { ToolFailure } {
+    if !exists(file) { fail failure("File does not exist: $file") }
+    let content = read_file(file)?
+    if is_blank(content) { fail failure("File is empty: $file") }
+    try { parse_json(content)? } catch { JsonError { message } => fail failure("Invalid JSON in file $file: $message") }
+}
+
+priv fn save_json(file: str, data: std.json.Value, pretty: bool) needs { std.sys.Fs } fails { ToolFailure } {
+    try { write_file(file, written(data, pretty))? } catch { ToolFailure { message } => fail failure("Error writing to file $file: $message") }
+}
+
+/// The keys that lead to one value: `$$.key`, `$$["key"]`, `$$['key']`. The path
+/// of a change is simpler than the one of a `view`: `[0]` is the key `0`.
+priv fn json_keys(path: str) -> Vec<str> fails { ToolFailure } {
+    if !path.starts_with("$$") { fail failure("JSONPath must start with '$$'") }
+    let keys: Vec<str> = []
+    let at: u64 = 1
+    let size = path.len()
+    while at < size {
+        let opener = path.byte(at)
+        at += 1
+        if opener == '.' {
+            let from = at
+            while at < size && path.byte(at) != '.' && path.byte(at) != '[' { at += 1 }
+            if at > from { keys.push(path[from..at].clone()) }
+        } else if opener != '[' {
+            fail failure("Invalid JSONPath syntax")
+        } else if at < size && (path.byte(at) == '"' || path.byte(at) == '\'') {
+            let quote = path.byte(at)
+            at += 1
+            let key = ""
+            while at < size {
+                let c = path.byte(at)
+                at += 1
+                if c == quote { break }
+                if c == '\\' {
+                    if at == size { break }
+                    key.push(path[at..at + std.text.scalar_len(path.byte(at))])
+                    at += std.text.scalar_len(path.byte(at))
+                } else {
+                    let end = at - 1 + std.text.scalar_len(c)
+                    key.push(path[at - 1..end])
+                    at = end
+                }
+            }
+            if at < size && path.byte(at) == ']' { at += 1 }
+            keys.push(key)
+        } else {
+            let from = at
+            while at < size && path.byte(at) != ']' { at += 1 }
+            keys.push(path[from..at].clone())
+            at += 1
+        }
+    }
+    keys
+}
+
+/// Put `value` where the keys from `from` on lead. Objects missing on the way
+/// are made.
+priv fn set_at(mut data: std.json.Value, keys: Vec<str>, from: u64, value: std.json.Value) fails { ToolFailure } {
+    if from == keys.len() {
+        data = value.clone()
+        return
+    }
+    let key = keys[from]
+    let last = from + 1 == keys.len()
+    if !data.is_object() { fail failure(if last { "Cannot set property '$key' on non-object" } else { "Cannot navigate to '$key' on non-object" }) }
+    let inner = if last { std.json.Value.Null } else if data.get_view(key) is .Some(found) { found.to_owned() } else { json_object([]) }
+    set_at(mut inner, keys, from + 1, value)?
+    let fields: Map<str, std.json.Value> = Map.new()
+    for (name, field) in fields_of(data) { fields.insert(name.clone(), field.clone()) }
+    fields.insert(key.clone(), inner)
+    data = json_object(fields.into_entries())
+}
+
+priv fn remove_at(mut data: std.json.Value, keys: Vec<str>) fails { ToolFailure } {
+    if keys.is_empty() { fail failure("Cannot remove root element") }
+    remove_from(mut data, keys, 0)?
+}
+
+priv fn remove_from(mut data: std.json.Value, keys: Vec<str>, from: u64) fails { ToolFailure } {
+    let key = keys[from]
+    let last = from + 1 == keys.len()
+    if !data.is_object() { fail failure(if last { "Cannot remove key '$key' from non-object" } else { "Cannot navigate to '$key' on non-object" }) }
+    let fields: Map<str, std.json.Value> = Map.new()
+    for (name, field) in fields_of(data) { fields.insert(name.clone(), field.clone()) }
+    if !fields.contains(key) { fail failure(if last { "Key '$key' not found" } else { "Path '$key' not found" }) }
+    if last {
+        let _ = remove_field(mut fields, key)
+    } else {
+        let inner = if data.get_view(key) is .Some(found) { found.to_owned() } else { std.json.Value.Null }
+        remove_from(mut inner, keys, from + 1)?
+        fields.insert(key.clone(), inner)
+    }
+    data = json_object(fields.into_entries())
+}

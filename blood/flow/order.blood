@@ -1,0 +1,47 @@
+/// The order of files: by path, one component after the other, so what is
+/// in `a` comes before `a-b`.
+namespace flow
+
+fn compare_paths(a: str, b: str) -> std.Ordering {
+    let left: [u8] = a
+    let right: [u8] = b
+    let at: u64 = 0
+    while at < left.len && at < right.len {
+        if left[at] != right[at] { return path_rank(left[at]).cmp(path_rank(right[at])) }
+        at += 1
+    }
+    left.len.cmp(right.len)
+}
+
+priv fn path_rank(byte: u8) -> u32 { if byte == '/' { 0 } else { byte.to_u32() + 1 } }
+
+fn Program.compare_files(p: Program, a: File, b: File) -> std.Ordering {
+    if a == b { .Equal } else { compare_paths(p.path(a), p.path(b)) }
+}
+
+fn Program.compare_places(p: Program, a: Place, b: Place) -> std.Ordering {
+    match p.compare_files(a.file, b.file) {
+        .Equal => a.range.cmp(b.range)
+        order => order
+    }
+}
+
+fn Program.compare_nodes(p: Program, a: NodeId, b: NodeId) -> std.Ordering {
+    match p.compare_files(a.file, b.file) {
+        .Equal => a.node.cmp(b.node)
+        order => order
+    }
+}
+
+fn Program.compare_functions(p: Program, a: FunctionId, b: FunctionId) -> std.Ordering {
+    match p.compare_files(a.file, b.file) {
+        .Equal => a.index.cmp(b.index)
+        order => order
+    }
+}
+
+/// The files of the workspace, in the host's order.
+fn Program.workspace_files(mut p: Program) -> Vec<File> needs { Host } { [p.file(path) for path in Host.workspace_files()] }
+
+/// The same without installed dependencies.
+fn Program.own_files(mut p: Program) -> Vec<File> needs { Host } { [p.file(path) for path in Host.workspace_files() if !Host.is_installed(path)] }

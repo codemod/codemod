@@ -1,0 +1,80 @@
+namespace workflow_build
+
+/// A mistake in a workflow's source.
+pub struct BuildError {
+    pub file: str
+    pub line: u64
+    pub column: u64
+    pub message: str
+}
+
+pub fn BuildError.text(e: BuildError) -> str { "${e.file}:${e.line}:${e.column}: ${e.message}" }
+
+/// A workflow's text and what it says.
+struct Source {
+    /// What messages name.
+    file: str
+    text: str
+    tree: engines.script.Tree
+}
+
+fn Source.parse(file: str, text: str) -> Source needs { engines.script.Oxc } fails { BuildError } {
+    let parsed = engines.script.Oxc.parse(.TypeScript, text)
+    if parsed.broken is .Some(why) { fail error_at(file, text, 0, why) }
+    Source { file: file.clone(), text: text.clone(), tree: parsed.tree }
+}
+
+fn Source.error(s: Source, at: u64, message: str) -> BuildError { error_at(s.file, s.text, at, message) }
+
+/// A mistake at a place of the text; its line and column count from 1, and
+/// the column in bytes.
+fn error_at(file: str, text: str, at: u64, message: str) -> BuildError {
+    let column: u64 = 1
+    while column <= at && text.byte(at - column) != '\n' { column += 1 }
+    BuildError { file: file.clone(), line: line_breaks(text[..at]) + 1, column, message: message.clone() }
+}
+
+fn line_breaks(text: str) -> u64 { text.count("\n") }
+
+fn cut(text: str, span: engines.script.Span) -> str { text[span.start..span.end].clone() }
+
+/// Where the workflow's own files are looked for.
+fn Source.directory(s: Source) -> str { layout.directory_of(s.file) ?? "." }
+
+/// A symbol's name.
+fn Source.name(s: Source, symbol: u64) -> str { s.tree.symbols[symbol].name.clone() }
+
+/// Another text for a part of a source.
+pub struct Splice { pub at: engines.script.Span, pub text: str }
+
+/// A text with parts of it replaced. Of two at the same place, the one given
+/// first is put in first.
+pub fn spliced(text: str, splices: Vec<Splice>) -> str {
+    let last_first = splices.clone()
+    last_first.sort_by { a, b => b.at.start.cmp(a.at.start) }
+    let out = text.clone()
+    for splice in last_first { out = "${out[..splice.at.start]}${splice.text}${out[splice.at.end..]}" }
+    out
+}
+
+/// The part of a text at `span`, with the splices inside of it.
+fn spliced_part(text: str, span: engines.script.Span, splices: Vec<Splice>) -> str {
+    let inside: Vec<Splice> = []
+    for splice in splices {
+        if span.holds(splice.at) {
+            let at = engines.script.Span { start: splice.at.start - span.start, end: splice.at.end - span.start }
+            inside.push(Splice { at, text: splice.text.clone() })
+        }
+    }
+    spliced(cut(text, span), inside)
+}
+
+fn is_relative(specifier: str) -> bool { specifier.starts_with("./") || specifier.starts_with("../") }
+
+/// The extensions of files that code is imported from.
+priv const SCRIPT_EXTENSIONS: [str; 8] = ["ts", "mts", "cts", "tsx", "js", "mjs", "cjs", "jsx"]
+
+fn is_script(path: str) -> bool {
+    let extension = layout.extension(path) ?? return false
+    SCRIPT_EXTENSIONS.any { known => known == extension }
+}

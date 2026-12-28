@@ -1,0 +1,233 @@
+/// `.gitignore` rules, as the `ignore` crate reads them. Like ripgrep, and
+/// unlike git, it understands `{a,b}`.
+namespace ai
+
+struct IgnoreRule {
+    glob: Vec<GlobToken>
+    /// A `!` rule: what it matches is kept.
+    keeps: bool
+    dirs_only: bool
+}
+
+enum GlobToken {
+    Byte(u8)
+    /// `?`: one byte that is no `/`.
+    Any
+    /// `*`: any number of them.
+    Star
+    /// `**/` at the start: any folders, or none.
+    AnyFolders
+    /// `/**/`: a `/`, or one with folders after it.
+    Between
+    /// `/**` at the end.
+    Inside
+    /// One byte in (or, negated, out of) these ranges.
+    Class { negated: bool, ranges: Vec<(u8, u8)> }
+    OneOf(Vec<Vec<GlobToken>>)
+}
+
+/// Whether the last rule that matches says to ignore `path`, which is relative
+/// to the folder the rules are for.
+fn is_ignored(rules: Vec<IgnoreRule>, path: str, is_dir: bool) -> bool {
+    let at = rules.len()
+    while at > 0 {
+        at -= 1
+        if (is_dir || !rules[at].dirs_only) && glob_matches(rules[at].glob, path) { return !rules[at].keeps }
+    }
+    false
+}
+
+/// The rule in a line; none for a comment, an empty line or a broken glob.
+fn ignore_rule(line: str) -> Option<IgnoreRule> {
+    if line.starts_with("#") { return .None }
+    let text = if line.ends_with("\\ ") { line.clone() } else { trimmed_end(line) }
+    if text.is_empty() { return .None }
+    let keeps = false
+    let rooted = false
+    if text.starts_with("\\!") || text.starts_with("\\#") {
+        text = text[1..].clone()
+    } else {
+        if text.starts_with("!") {
+            keeps = true
+            text = text[1..].clone()
+        }
+        if text.starts_with("/") {
+            rooted = true
+            text = text[1..].clone()
+        }
+    }
+    let dirs_only = text.ends_with("/")
+    if dirs_only {
+        text = text[..text.len() - 1].clone()
+        if text.ends_with("\\") { text = text[..text.len() - 1].clone() }
+    }
+    // Without a `/` the rule is for any depth.
+    if !rooted && !text.contains("/") && text != "**" { text = "**/$text" }
+    // `folder/**` is what is in the folder, not the folder itself.
+    if text.ends_with("/**") { text = "$text/*" }
+    .Some(IgnoreRule { glob: glob_tokens(text)?, keeps, dirs_only })
+}
+
+/// Reads a glob. Inside `{...}` the choices are further token lists on top of
+/// the outer one.
+struct GlobReader { text: str, at: u64 = 0, lists: Vec<Vec<GlobToken>> }
+
+/// None for a glob that does not parse.
+fn glob_tokens(text: str) -> Option<Vec<GlobToken>> {
+    let first: Vec<GlobToken> = []
+    let r = GlobReader { text: text.clone(), lists: [first] }
+    while r.at < text.len() {
+        let b = text.byte(r.at)
+        r.at += 1
+        match b {
+            '?' => r.add(.Any)
+            '*' => r.star()
+            '[' => r.class()?
+            '{' => {
+                if r.lists.len() > 1 { return .None }
+                r.lists.push([])
+            }
+            '}' => {
+                let choices = r.lists[1..].to_vec()
+                r.lists.truncate(1)
+                r.add(GlobToken.OneOf(choices))
+            }
+            ',' => if r.lists.len() > 1 { r.lists.push([]) } else { r.add(GlobToken.Byte(b)) }
+            '\\' => {
+                if r.at >= text.len() { return .None }
+                r.add(GlobToken.Byte(text.byte(r.at)))
+                r.at += 1
+            }
+            _ => r.add(GlobToken.Byte(b))
+        }
+    }
+    if r.lists.len() == 1 { .Some(r.lists[0].clone()) } else { .None }
+}
+
+priv fn GlobReader.add(mut r: GlobReader, token: GlobToken) {
+    let last = r.lists.len() - 1
+    r.lists[last].push(token.clone())
+}
+
+/// After a `*`: another one next to it means folders when they stand alone
+/// between separators.
+priv fn GlobReader.star(mut r: GlobReader) {
+    let peek = r.next()
+    if peek != .Some('*') { return r.add(.Star) }
+    let before: Option<u8> = if r.at >= 2 { .Some(r.text.byte(r.at - 2)) } else { .None }
+    r.at += 1
+    let after = r.next()
+    let last = r.lists.len() - 1
+    let in_choice = last > 0
+    if r.lists[last].is_empty() {
+        if after is .Some(b) && b != '/' {
+            r.add(.Star)
+        } else {
+            r.add(.AnyFolders)
+            if after.is_some() { r.at += 1 }
+        }
+        return
+    }
+    let opens = before == .Some('/') || (in_choice && (before == .Some(',') || before == .Some('{')))
+    let ends = after.is_none() || (in_choice && (after == .Some(',') || after == .Some('}')))
+    if !opens || !(ends || after == .Some('/')) { return r.add(.Star) }
+    if !ends { r.at += 1 }
+    // The separator before the stars is part of what they stand for.
+    let replaced = r.lists[last].try_pop()
+    r.add(if replaced is .Some(GlobToken.AnyFolders) { GlobToken.AnyFolders } else if replaced is .Some(GlobToken.Inside) || ends { GlobToken.Inside } else { GlobToken.Between })
+}
+
+priv fn GlobReader.next(r: GlobReader) -> Option<u8> { if r.at < r.text.len() { .Some(r.text.byte(r.at)) } else { .None } }
+
+/// After a `[`. Fails without its `]`, or with a range that runs backwards.
+priv fn GlobReader.class(mut r: GlobReader) -> Option<()> {
+    let negated = r.next() == .Some('!') || r.next() == .Some('^')
+    if negated { r.at += 1 }
+    let ranges: Vec<(u8, u8)> = []
+    let first = true
+    let in_range = false
+    loop {
+        let b = r.next()?
+        r.at += 1
+        if b == ']' && !first { break }
+        if b == '-' && !first && !in_range {
+            in_range = true
+        } else if in_range {
+            let last = ranges.len() - 1
+            if b < ranges[last].0 { return .None }
+            ranges[last] = (ranges[last].0, b)
+            in_range = false
+        } else {
+            ranges.push((b, b))
+        }
+        first = false
+    }
+    if in_range { ranges.push(('-', '-')) }
+    r.add(GlobToken.Class { negated, ranges })
+    .Some(())
+}
+
+/// Whether the glob matches all of `text`.
+fn glob_matches(glob: Vec<GlobToken>, text: str) -> bool {
+    let start = Vec.filled(text.len() + 1, false)
+    start[0] = true
+    advance(glob, text, start)[text.len()]
+}
+
+/// Where in `text` a match can be after the tokens, given where it can be
+/// before them. Following all matches at once keeps a glob with many stars
+/// from taking exponential time.
+priv fn advance(glob: Vec<GlobToken>, text: str, from: Vec<bool>) -> Vec<bool> {
+    let at = from.clone()
+    for token in glob {
+        let to = Vec.filled(text.len() + 1, false)
+        // Whether a match may have begun this token earlier.
+        let begun = false
+        for i in 0..text.len() + 1 {
+            let b: u8 = if i < text.len() { text.byte(i) } else { 0 }
+            let more = i < text.len()
+            match token {
+                .Byte(wanted) => if at[i] && more && b == wanted { to[i + 1] = true }
+                .Any => if at[i] && more && b != '/' { to[i + 1] = true }
+                .Star => {
+                    if at[i] { to[i] = true }
+                    if to[i] && more && b != '/' { to[i + 1] = true }
+                }
+                .AnyFolders => {
+                    if at[i] {
+                        to[i] = true
+                        begun = true
+                    }
+                    if begun && more && b == '/' { to[i + 1] = true }
+                }
+                .Between => {
+                    if at[i] && more && b == '/' { begun = true }
+                    if begun && more && b == '/' { to[i + 1] = true }
+                }
+                .Inside => {
+                    if at[i] && more && b == '/' { begun = true }
+                    if begun && more { to[i + 1] = true }
+                }
+                .Class { negated, ranges } => if at[i] && more && in_ranges(ranges, b) != negated { to[i + 1] = true }
+                .OneOf(_) => ()
+            }
+        }
+        if token is .OneOf(choices) {
+            let any = false
+            for choice in choices {
+                if choice.is_empty() { continue }
+                any = true
+                let reached = advance(choice, text, at)
+                for i in 0..reached.len() { if reached[i] { to[i] = true } }
+            }
+            if !any { to = at.clone() }
+        }
+        at = to
+    }
+    at
+}
+
+priv fn in_ranges(ranges: Vec<(u8, u8)>, b: u8) -> bool {
+    for (low, high) in ranges { if b >= low && b <= high { return true } }
+    false
+}

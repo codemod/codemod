@@ -1,0 +1,13 @@
+Package {
+    name: "behavior_live"
+    deps: [
+        Dep { name: "behavior", source: .Path { path: "../behavior" } }
+        Dep { name: "compat", source: .Path { path: "../compat" }, allow_ffi: true }
+        Dep { name: "core", source: .Path { path: "../core" } }
+        Dep { name: "engines", source: .Path { path: "../engines" }, allow_ffi: true }
+        Dep { name: "manifest", source: .Path { path: "../manifest" } }
+        Dep { name: "models", source: .Path { path: "../models" } }
+        Dep { name: "workflow", source: .Path { path: "../workflow" }, caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "workflow_build", source: .Path { path: "../workflow_build" }, allow_ffi: true }
+    ]
+}

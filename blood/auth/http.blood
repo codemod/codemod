@@ -1,0 +1,63 @@
+/// Requests to a registry.
+namespace auth
+
+/// The version of the CLI, which the registry learns with every request.
+pub const VERSION: str = "2.2.0"
+
+pub fn user_agent() -> str { "codemod-cli/${VERSION}" }
+
+/// A request with the registry's token.
+pub fn authorized(move request: web.Request, token: str) -> web.Request {
+    request.headers.push(("user-agent", user_agent()))
+    request.headers.push(("authorization", "Bearer ${token}"))
+    request
+}
+
+/// Appends `key=value`, as a form has it.
+priv fn push_pair(mut text: str, key: str, value: str) {
+    if !text.is_empty() { text.push("&") }
+    std.url.encode_form(mut text, key)
+    text.push("=")
+    std.url.encode_form(mut text, value)
+}
+
+/// An address with more parameters behind those it has.
+pub fn with_query(url: str, pairs: Vec<(str, str)>) -> str fails { Error } {
+    let base = address(url)?
+    if pairs.is_empty() { return base }
+    let query = ""
+    for (key, value) in pairs { push_pair(mut query, key, value) }
+    let end = base.find("#") ?? base.len()
+    let before = base[..end].clone()
+    let mark = if !before.contains("?") { "?" } else if before.ends_with("?") || before.ends_with("&") { "" } else { "&" }
+    "${before}${mark}${query}${base[end..]}"
+}
+
+/// The address in WHATWG's form, or why it is none.
+priv fn address(text: str) -> str fails { Error } {
+    let url = std.url.parse(text) catch { std.Malformed { .. } => fail plain("relative URL without a base") }
+    url.href()
+}
+
+/// Why a token did not lead to a user.
+pub enum NoUser {
+    Unreachable(web.Unreachable)
+    Status(u16)
+    /// The answer is not a user.
+    Unreadable(str)
+}
+
+/// Whose token this is.
+pub fn user_of(registry: str, token: str) -> User needs { web.Web } fails { NoUser } {
+    let request = authorized(web.get("${registry}/api/auth/oauth2/userinfo"), token)
+    let answer = try web.Web.send(request)
+    let response = match answer {
+        .Ok(response) => response
+        .Err(why) => fail NoUser.Unreachable(why)
+    }
+    if !response.ok() { fail NoUser.Status(response.status) }
+    wire.parse<User>(response.body, { mut r => read_user(mut r)? }) catch { wire.BadJson { message } => fail NoUser.Unreadable(message) }
+}
+
+/// What reqwest says of a body that is not what it should be.
+pub const BAD_BODY: str = "error decoding response body"

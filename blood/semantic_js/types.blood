@@ -1,0 +1,410 @@
+/// Answers of TypeScript's checker: the types of expressions, and the
+/// declarations of what is called on them. It takes one question at a time.
+/// One that fails has no answer.
+///
+/// The checker counts in UTF-16 units and names nodes by their place in the
+/// file, `index.kind.#file.path`.
+namespace semantic_js
+
+struct Checker {
+    /// None when types are off.
+    number: Option<u64>
+    /// The state of the files that the questions are about. 0 before the first.
+    snapshot: u64 = 0
+    /// File -> its project. None: it is in no project.
+    projects: Map<str, Option<str>> = Map.new()
+    /// The checker's path of a file that a project lists -> the project.
+    listed_in: Map<str, str> = Map.new()
+    /// Project -> the number that questions name it by, which changes when the
+    /// files outside of every project get another one.
+    numbers: Map<str, u64> = Map.new()
+    /// The checker's paths -> as the disk spells them.
+    real_paths: Map<str, str> = Map.new()
+    /// Lowercase names in a directory -> as the disk spells them.
+    names: Map<str, Map<str, str>> = Map.new()
+    trees: Map<str, Tree> = Map.new()
+    /// Project number and path -> the key of the file in `trees`.
+    tree_keys: Map<str, str> = Map.new()
+    implementations: Map<NodeName, Vec<Declaration>> = Map.new()
+    /// The declarations of the member called at a file and byte.
+    called: Map<str, Vec<NodeName>> = Map.new()
+    /// Files whose calls were all asked about.
+    seen: Set<str> = Set.new()
+}
+
+/// A property that more objects than this write is not worth a call edge for
+/// each: the call stays unresolved.
+priv const MOST_IMPLEMENTATIONS: u64 = 16
+
+/// A node, as the checker names it.
+@derive(Eq, Ord, Hash)
+struct NodeName { index: u32, kind: u32, file: u64, path: str }
+
+/// Where the checker says something is declared.
+struct Declaration {
+    path: str
+    /// In UTF-16 units, with the white space and comments before it.
+    start: u32
+    end: u32
+    /// In an installed package or a declaration file.
+    is_library: bool
+    node: NodeName
+}
+
+fn Declaration.range_in(declaration: Declaration, text: str) -> language_core.ByteRange {
+    language_core.ByteRange { start: skip_trivia(text, byte_of(text, declaration.start)), end: byte_of(text, declaration.end) }
+}
+
+/// The type of what is at exactly this range, as TypeScript prints it.
+fn Checker.type_at(mut c: Checker, path: str, text: str, range: language_core.ByteRange) -> Option<str> needs { engines.JavaScript } {
+    (try c.ask_type(path, text, range)).ok() ?? .None
+}
+
+priv fn Checker.ask_type(mut c: Checker, path: str, text: str, range: language_core.ByteRange) -> Option<str> needs { engines.JavaScript } fails { engines.NoAnswer } {
+    let project = c.project_of(path)? ?? return .None
+    let key = c.tree_of(project, path)? ?? return .None
+    let tree = c.trees.get_view(key) ?? return .None
+    let index = tree.node_at(text, range) ?? return .None
+    let node = "${index}.#${key}"
+    let asked = c.about(project)
+    asked.push("location", std.json.Value.Str(node.clone()))
+    let found = c.ask("getTypeAtLocation", asked.finish())?
+    let id = found.get_view("id") ?? return .None
+    if id.as_u64().is_none() { return .None }
+    let printed = c.about(project)
+    printed.push("type", id)
+    printed.push("location", std.json.Value.Str(node))
+    c.ask("typeToString", printed.finish())?.as_str()
+}
+
+/// Ask about the members that are called at these bytes of a file in one
+/// question, once for the file. `declared` then knows them.
+fn Checker.look_ahead(mut c: Checker, path: str, text: str, places: Vec<u32>) needs { engines.JavaScript } {
+    let _ = try c.ask_ahead(path, text, places)
+}
+
+priv fn Checker.ask_ahead(mut c: Checker, path: str, text: str, places: Vec<u32>) needs { engines.JavaScript } fails { engines.NoAnswer } {
+    if !c.seen.insert(path.clone()) || places.is_empty() { return }
+    let project = c.project_of(path)? ?? return
+    let asked = c.about(project)
+    asked.push("file", std.json.Value.Str(path.clone()))
+    asked.push("positions", list_of([std.json.Value.from_u64(utf16_of(text, place).to_u64()) for place in places]))
+    let found = c.ask("getSymbolsAtPositions", asked.finish())?
+    for i in 0..std.num.min(places.len(), found.len()) {
+        if found.at_view(i) is .Some(symbol) { c.called.insert("${path}\0${places[i]}", declarations_in(symbol)) }
+    }
+}
+
+/// Where the member that is called at a byte of a file is declared.
+fn Checker.declared(mut c: Checker, path: str, text: str, place: u32) -> Vec<Declaration> needs { engines.JavaScript, std.sys.Fs } {
+    (try c.ask_declared(path, text, place)).ok() ?? []
+}
+
+priv fn Checker.ask_declared(mut c: Checker, path: str, text: str, place: u32) -> Vec<Declaration> needs { engines.JavaScript, std.sys.Fs } fails { engines.NoAnswer } {
+    let project = c.project_of(path)? ?? return []
+    let key = "${path}\0${place}"
+    let nodes: Vec<NodeName> = []
+    if c.called.lookup(key) is .Some(known) { nodes = known } else {
+        let asked = c.about(project)
+        asked.push("file", std.json.Value.Str(path.clone()))
+        asked.push("position", std.json.Value.from_u64(utf16_of(text, place).to_u64()))
+        nodes = declarations_in(c.ask("getSymbolAtPosition", asked.finish())?)
+        c.called.insert(key, nodes.clone())
+    }
+    c.declarations(project, nodes)?
+}
+
+/// The workspace's members that implement or set a signature: the methods of
+/// classes for that of an interface, and `m` of `{ m: v }` for a property.
+/// `from` is a file whose project has it.
+fn Checker.implementations_of(mut c: Checker, from: str, signature: Declaration) -> Vec<Declaration> needs { engines.JavaScript, std.sys.Fs } {
+    (try c.ask_implementations(from, signature.node)).ok() ?? []
+}
+
+priv fn Checker.ask_implementations(mut c: Checker, from: str, signature: NodeName) -> Vec<Declaration> needs { engines.JavaScript, std.sys.Fs } fails { engines.NoAnswer } {
+    if c.implementations.lookup(signature) is .Some(known) { return known }
+    let project = c.project_of(from)? ?? return []
+    // The checker answers for the name of the declaration only.
+    let name = c.name_in(project, signature)? ?? return []
+    let asked = c.about(project)
+    asked.push("node", std.json.Value.Str("${name}.#${signature.file}"))
+    asked.push("position", std.json.Value.from_u64(0))
+    let found = c.ask("getReferencedSymbolsForNode", asked.finish())?
+    // Methods that implement a method are other definitions. What sets a
+    // property is a reference to it.
+    let nodes: Vec<NodeName> = []
+    for i in 0..found.len() {
+        let entry = found.at_view(i) ?? break
+        if entry.get_view("definition") is .Some(definition) && node_name(definition) is .Some(node) && node != signature { nodes.push(node) }
+        let references = entry.get_view("references") ?? continue
+        for at in 0..references.len() {
+            let reference = references.at_view(at) ?? break
+            let use = node_name(reference) ?? continue
+            if c.setter_of(project, use)? is .Some(node) && node != signature { nodes.push(node) }
+        }
+    }
+    nodes.sort()
+    nodes.dedup()
+    let all = [declaration.clone() for declaration in c.declarations(project, nodes)? if !declaration.is_library]
+    if all.len() > MOST_IMPLEMENTATIONS { all = [] }
+    c.implementations.insert(signature.clone(), all.clone())
+    all
+}
+
+/// Open files together that are asked about next. Every opening rebuilds the
+/// project of the files that no other project has.
+fn Checker.open_ahead(mut c: Checker, paths: Vec<str>) needs { engines.JavaScript } {
+    if c.number is .None { return }
+    let new = [path.clone() for path in paths if !c.projects.contains(path) && !c.listed_in.contains(checker_path(path))]
+    // One file opens when it is asked about.
+    if new.len() >= 2 { let _ = try c.open(new) }
+}
+
+/// The start of a question about a project.
+priv fn Checker.about(c: Checker, project: u64) -> std.json.ObjectBuilder {
+    let asked = std.json.object()
+    asked.push("snapshot", std.json.Value.from_u64(c.snapshot))
+    asked.push("project", std.json.Value.from_u64(project))
+    asked
+}
+
+priv fn Checker.ask(c: Checker, method: str, question: std.json.Value) -> std.json.Value needs { engines.JavaScript } fails { engines.NoAnswer } {
+    let number = c.number ?? fail engines.NoAnswer { why: "types are off" }
+    engines.JavaScript.checker_ask(number, method, question)?
+}
+
+/// The project of a file: one that lists it, or the one that opens for it.
+priv fn Checker.project_of(mut c: Checker, path: str) -> Option<u64> needs { engines.JavaScript } fails { engines.NoAnswer } {
+    if !c.projects.contains(path) {
+        if c.listed_in.lookup(checker_path(path)) is .Some(project) { c.projects.insert(path.clone(), .Some(project)) } else { c.open([path.clone()])? }
+    }
+    let project = (c.projects.lookup(path) ?? .None) ?? return .None
+    c.numbers.lookup(project)
+}
+
+priv fn Checker.open(mut c: Checker, paths: Vec<str>) needs { engines.JavaScript } fails { engines.NoAnswer } {
+    let before = c.snapshot
+    let files = std.json.object()
+    files.push("openFiles", list_of([std.json.Value.Str(path.clone()) for path in paths]))
+    let opened = std.json.Value.Null
+    if before == 0 { opened = c.ask("createSnapshot", files.finish())? } else {
+        let asked = std.json.object()
+        asked.push("snapshot", std.json.Value.from_u64(before))
+        asked.push("changes", files.finish())
+        opened = c.ask("updateSnapshot", asked.finish())?
+    }
+    c.snapshot = number_in(opened, "snapshot") ?? fail engines.NoAnswer { why: "no snapshot" }
+    if before != 0 && before != c.snapshot {
+        let old = std.json.object()
+        old.push("snapshot", std.json.Value.from_u64(before))
+        let _ = try c.ask("release", old.finish())
+    }
+    if opened.get_view("projects") is .Some(projects) {
+        for i in 0..projects.len() { if projects.at_view(i) is .Some(project) { c.add_project(project) } }
+    }
+    let answers: Option<std.json.Value> = .None
+    if opened.get_view("operation") is .Some(operation) { if operation.get_view("openedFiles") is .Some(files) { answers = .Some(files.to_owned()) } }
+    let count = if answers is .Some(files) { files.len() } else { 0 }
+    for i in 0..std.num.min(count, paths.len()) {
+        c.real_paths.insert(checker_path(paths[i]), paths[i].clone())
+        let project: Option<str> = .None
+        if answers is .Some(files) && files.at_view(i) is .Some(file) { project = text_in(file, "project") }
+        c.projects.insert(paths[i].clone(), project)
+    }
+}
+
+/// Note a project that is new or changed.
+priv fn Checker.add_project(mut c: Checker, project: std.json.Value) {
+    let id = text_in(project, "id") ?? return
+    c.numbers.insert(id.clone(), number_in(project, "handle") ?? return)
+    let settings = project.get_view("parsedCommandLine") ?? return
+    let files = settings.get_view("fileNames") ?? return
+    for i in 0..files.len() {
+        let file = files.at_view(i) ?? break
+        let path = file.as_str() ?? continue
+        let key = checker_path(path)
+        c.real_paths.insert(key.clone(), path)
+        if !c.listed_in.contains(key) { c.listed_in.insert(key, id.clone()) }
+    }
+}
+
+priv fn Checker.declarations(mut c: Checker, project: u64, nodes: Vec<NodeName>) -> Vec<Declaration> needs { engines.JavaScript, std.sys.Fs } fails { engines.NoAnswer } {
+    let found: Vec<Declaration> = []
+    for node in nodes {
+        let key = c.tree_with(project, node)? ?? continue
+        let tree = c.trees.get_view(key) ?? continue
+        if node.index.to_u64() >= tree.len() { continue }
+        let (start, end) = (tree.start(node.index), tree.end(node.index))
+        found.push(Declaration { path: c.real_path(node.path), start, end, is_library: node.is_library(), node: node.clone() })
+    }
+    found
+}
+
+/// The node that is a declaration's name.
+priv fn Checker.name_in(mut c: Checker, project: u64, declaration: NodeName) -> Option<u32> needs { engines.JavaScript, std.sys.Fs } fails { engines.NoAnswer } {
+    let key = c.tree_with(project, declaration)? ?? return .None
+    let tree = c.trees.get_view(key) ?? return .None
+    tree.name_of(declaration.index)
+}
+
+/// What a use is in, when that sets the member: `m: v`, `{ m }`, a method, a
+/// field or an accessor.
+priv fn Checker.setter_of(mut c: Checker, project: u64, use: NodeName) -> Option<NodeName> needs { engines.JavaScript, std.sys.Fs } fails { engines.NoAnswer } {
+    if use.is_library() { return .None }
+    let key = c.tree_with(project, use)? ?? return .None
+    let tree = c.trees.get_view(key) ?? return .None
+    let index = tree.parent(use.index) ?? return .None
+    if !tree.sets_member(index) { return .None }
+    .Some(NodeName { index, kind: tree.kind(index), file: use.file, path: use.path.clone() })
+}
+
+/// The key of the tree that a node is in.
+priv fn Checker.tree_with(mut c: Checker, project: u64, node: NodeName) -> Option<str> needs { engines.JavaScript, std.sys.Fs } fails { engines.NoAnswer } {
+    let key = "${node.file}"
+    if c.trees.contains(key) { return .Some(key) }
+    let path = c.real_path(node.path)
+    c.tree_of(project, path)?
+}
+
+priv fn Checker.tree_of(mut c: Checker, project: u64, path: str) -> Option<str> needs { engines.JavaScript } fails { engines.NoAnswer } {
+    let place = "${project}\0${checker_path(path)}"
+    if c.tree_keys.lookup(place) is .Some(key) { return .Some(key) }
+    let number = c.number ?? return .None
+    let asked = c.about(project)
+    asked.push("file", std.json.Value.Str(path.clone()))
+    let found = engines.JavaScript.checker_nodes(number, asked.finish()) catch {
+        engines.NoAnswer { why } => if why == "there is no such file" { return .None } else { fail engines.NoAnswer { why } }
+    }
+    c.tree_keys.insert(place, found.file.clone())
+    c.trees.insert(found.file.clone(), Tree { nodes: found.nodes, identifiers: numbers_of(found.kinds, ["Identifier", "PrivateIdentifier"]), setters: numbers_of(found.kinds, SETTERS) })
+    .Some(found.file)
+}
+
+/// The checker's own library files are at `bundled:///…`.
+priv fn Checker.real_path(mut c: Checker, path: str) -> str needs { std.sys.Fs } {
+    if c.real_paths.lookup(path) is .Some(known) { return known }
+    let real = if ignores_case() && !path.starts_with("bundled://") { c.spelled(path) } else { path.clone() }
+    c.real_paths.insert(path.clone(), real.clone())
+    real
+}
+
+/// A lowercase path as the disk spells it, as far as that can be read.
+priv fn Checker.spelled(mut c: Checker, path: str) -> str needs { std.sys.Fs } {
+    let real = if path.starts_with("/") { "/" } else { "" }
+    for part in layout.parts_of(path) {
+        if !c.names.contains(real) {
+            let names: Map<str, str> = Map.new()
+            for entry in (try std.sys.Fs.list(if real.is_empty() { "." } else { real })).ok() ?? [] {
+                let lower = std.text.lower(entry.name)
+                if !names.contains(lower) { names.insert(lower, entry.name.clone()) }
+            }
+            c.names.insert(real.clone(), names)
+        }
+        let name = part.clone()
+        if c.names.get_view(real) is .Some(names) && names.lookup(std.text.lower(part)) is .Some(spelled) { name = spelled }
+        real = if real.is_empty() { name } else { layout.join(real, name) }
+    }
+    real
+}
+
+/// The checker has lowercase paths where the disk ignores case.
+priv fn checker_path(path: str) -> str { if ignores_case() { std.text.lower(path) } else { path.clone() } }
+
+priv fn ignores_case() -> bool { std.os.macos() || std.os.target() is .Windows }
+
+priv fn NodeName.is_library(node: NodeName) -> bool { node.path.contains("/node_modules/") || node.path.ends_with(".d.ts") }
+
+priv fn node_name(value: std.json.Value) -> Option<NodeName> {
+    let text = value.as_str() ?? return .None
+    let first = std.text.find(text, ".#") ?? return .None
+    let (index, kind) = split_at(text[..first].clone(), ".") ?? return .None
+    let (file, path) = split_at(text[first + 2..].clone(), ".") ?? return .None
+    .Some(NodeName { index: std.num.parse_u32(index) ?? return .None, kind: std.num.parse_u32(kind) ?? return .None, file: std.num.parse_u64(file) ?? return .None, path })
+}
+
+/// What is before and after the first separator.
+fn split_at(text: str, separator: str) -> Option<(str, str)> {
+    let at = std.text.find(text, separator) ?? return .None
+    .Some((text[..at].clone(), text[at + separator.len()..].clone()))
+}
+
+priv fn declarations_in(symbol: std.json.Value) -> Vec<NodeName> {
+    let found: Vec<NodeName> = []
+    if symbol.get_view("declarations") is .Some(all) {
+        for i in 0..all.len() { if all.at_view(i) is .Some(one) && node_name(one) is .Some(node) { found.push(node) } }
+    }
+    found
+}
+
+priv fn number_in(object: std.json.Value, key: str) -> Option<u64> { if object.get_view(key) is .Some(value) { value.as_u64() } else { .None } }
+
+priv fn list_of(move items: Vec<std.json.Value>) -> std.json.Value {
+    let Vec { items: list, .. } = move items
+    .List(list)
+}
+
+/// What declares or sets a member.
+priv const SETTERS: [str; 5] = ["PropertyDeclaration", "MethodDeclaration", "GetAccessor", "PropertyAssignment", "ShorthandPropertyAssignment"]
+
+/// The nodes of a file in the order they start, four words for each (see
+/// `engines.CheckedFile`).
+struct Tree {
+    nodes: Vec<u8>
+    /// The numbers of kinds of nodes.
+    identifiers: Vec<u32>
+    setters: Vec<u32>
+}
+
+priv fn numbers_of(kinds: Map<str, u32>, names: [str]) -> Vec<u32> {
+    let numbers: Vec<u32> = []
+    for name in names { if kinds.lookup(name) is .Some(number) { numbers.push(number) } }
+    numbers
+}
+
+priv fn Tree.len(tree: Tree) -> u64 { tree.nodes.len() / 16 }
+
+priv fn Tree.word(tree: Tree, node: u32, place: u64) -> u32 { std.bytes.load_u32_le(tree.nodes.view_of(), node.to_u64() * 16 + place * 4) }
+
+priv fn Tree.kind(tree: Tree, node: u32) -> u32 { tree.word(node, 0) >> 1 }
+
+priv fn Tree.is_list(tree: Tree, node: u32) -> bool { tree.word(node, 0) & 1 != 0 }
+
+priv fn Tree.is_identifier(tree: Tree, node: u32) -> bool { tree.identifiers.contains(tree.kind(node)) }
+
+priv fn Tree.sets_member(tree: Tree, node: u32) -> bool { tree.setters.contains(tree.kind(node)) }
+
+priv fn Tree.start(tree: Tree, node: u32) -> u32 { tree.word(node, 1) }
+
+priv fn Tree.end(tree: Tree, node: u32) -> u32 { tree.word(node, 2) }
+
+/// What a node is in; lists are left out.
+priv fn Tree.parent(tree: Tree, node: u32) -> Option<u32> {
+    if node.to_u64() >= tree.len() { return .None }
+    let word = tree.word(node, 3)
+    if word == 0 { .None } else { .Some(word - 1) }
+}
+
+/// The first identifier directly in a node, which is the name of a
+/// declaration.
+priv fn Tree.name_of(tree: Tree, node: u32) -> Option<u32> {
+    if node.to_u64() >= tree.len() { return .None }
+    let end = tree.end(node)
+    for child in node + 1..tree.len().to_u32() {
+        if !tree.is_list(child) && tree.start(child) >= end { return .None }
+        if tree.is_identifier(child) && tree.parent(child) == .Some(node) { return .Some(child) }
+    }
+    .None
+}
+
+/// The innermost node with exactly this range, without the white space and
+/// comments before it.
+priv fn Tree.node_at(tree: Tree, text: str, range: language_core.ByteRange) -> Option<u32> {
+    let start = utf16_of(text, range.start)
+    let end = utf16_of(text, range.end)
+    let found: Option<u32> = .None
+    for node in 1u32..tree.len().to_u32() {
+        if tree.is_list(node) || tree.end(node) != end || tree.start(node) > start { continue }
+        if skip_trivia(text, byte_of(text, tree.start(node))) == range.start { found = .Some(node) }
+    }
+    found
+}

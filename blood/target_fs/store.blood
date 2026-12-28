@@ -1,0 +1,138 @@
+/// Where the curated `fs` keeps files: on disk, or in memory for a dry run. In
+/// memory, a directory is there once something was made or read below it.
+///
+/// Paths are absolute and clean; the root is empty.
+namespace target_fs
+
+struct Store {
+    in_memory: bool
+    /// The files of a dry run, and `None` for directories.
+    files: Map<str, Option<Vec<u8>>> = Map.new()
+}
+
+enum Trouble { Missing, DirectoryExists, Other { why: str } }
+
+struct Refused { doing: str, at: str, trouble: Trouble }
+
+const UNNAMED: str = "An error occured"
+
+/// `size` is that of a file, and as the disk has it for a directory.
+@derive(Copy)
+struct Found { directory: bool, size: u64 }
+
+fn Store.on_disk() -> Store { Store { in_memory: false } }
+
+fn Store.of_dry_run() -> Store {
+    let store = Store { in_memory: true }
+    let _ = store.files.insert("", .None)
+    store
+}
+
+fn Trouble.text(trouble: Trouble) -> str {
+    match trouble {
+        .Missing => "The file or directory could not be found"
+        .DirectoryExists => "Directory already exists"
+        .Other { why } => why.clone()
+    }
+}
+
+fn Refused.text(refused: Refused) -> str { "${refused.doing} for '${refused.at}': ${refused.trouble.text()}" }
+
+priv fn from_disk(at: str, kind: std.sys.IoKind) -> Trouble { if kind is .NotFound { .Missing } else { .Other { why: "IO error: ${wire.path_io_text(at, kind)}" } } }
+
+priv fn on_disk(at: str) -> str { if at.is_empty() { "/" } else { at.clone() } }
+
+fn Store.has(store: Store, at: str) -> bool needs { std.sys.Fs } {
+    if store.in_memory { store.files.contains(at) } else { paths.is_there(on_disk(at)) }
+}
+
+fn Store.stat(store: Store, at: str) -> Found needs { std.sys.Fs } fails { Refused } {
+    if store.in_memory {
+        let known = store.files.get_view(at) ?? fail Refused { doing: "Could not get metadata", at: at.clone(), trouble: .Missing }
+        return if known is .Some(bytes) { Found { directory: false, size: bytes.len() } } else { Found { directory: true, size: 0 } }
+    }
+    let found = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(on_disk(at))) catch { bad => fail Refused { doing: "Could not get metadata", at: at.clone(), trouble: from_disk(at, bad.kind) } }
+    if found.kind is .Dir { Found { directory: true, size: 0 } } else { Found { directory: false, size: found.len } }
+}
+
+fn Store.read(store: Store, at: str) -> Vec<u8> needs { std.sys.Fs } fails { Refused } {
+    if store.in_memory {
+        let known = store.files.get_view(at) ?? fail Refused { doing: "Could not open file", at: at.clone(), trouble: .Missing }
+        return if known is .Some(bytes) { bytes.clone() } else { fail Refused { doing: "Could not open file", at: at.clone(), trouble: .Other { why: "FileSystem error: Not a file" } } }
+    }
+    std.sys.Fs.read(on_disk(at)) catch { bad => fail Refused { doing: "Could not open file", at: at.clone(), trouble: from_disk(at, bad.kind) } }
+}
+
+fn Store.names(store: Store, at: str) -> Vec<str> needs { std.sys.Fs } fails { Refused } {
+    if store.in_memory {
+        if !store.files.contains(at) { fail Refused { doing: "Could not read directory", at: at.clone(), trouble: .Missing } }
+        let names: Vec<str> = []
+        for (path, _) in store.files.entries() {
+            if path.starts_with("${at}/") && !path[at.len() + 1..].contains("/") { names.push(path[at.len() + 1..].clone()) }
+        }
+        return names
+    }
+    let entries = std.sys.Fs.list(on_disk(at)) catch { bad => fail Refused { doing: "Could not read directory", at: at.clone(), trouble: from_disk(at, bad.kind) } }
+    [entry.name.clone() for entry in entries]
+}
+
+fn Store.make_directory(mut store: Store, at: str) needs { std.sys.Fs } fails { Refused } {
+    store.check_parent(at, "create directory")?
+    store.make_one(at) catch { trouble => fail Refused { doing: "Could not create directory", at: at.clone(), trouble } }
+}
+
+/// Make a directory and those it is in.
+fn Store.make_directories(mut store: Store, at: str) needs { std.sys.Fs } fails { Refused } {
+    let path = ""
+    for part in paths.components(at) {
+        if part == "/" { continue }
+        path = "${path}/${part}"
+        match (try store.make_one(path)) {
+            .Ok(_) | .Err(.DirectoryExists) => {}
+            .Err(trouble) => fail Refused { doing: "Could not create directories at '${at}'", at: path, trouble: trouble.clone() }
+        }
+    }
+}
+
+priv fn Store.make_one(mut store: Store, at: str) needs { std.sys.Fs } fails { Trouble } {
+    if store.has(at) {
+        let there = (try store.stat(at)).ok()
+        if there is .Some(found) && !found.directory { fail .Other { why: "File already exists" } }
+        fail .DirectoryExists
+    }
+    if !store.in_memory {
+        std.sys.Fs.create_dir(at) catch { bad => fail from_disk(at, bad.kind) }
+        return
+    }
+    if !store.has(above(at)) { fail .Other { why: "FileSystem error: Parent path does not exist" } }
+    let _ = store.files.insert(at.clone(), .None)
+}
+
+fn Store.write(mut store: Store, at: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Refused } {
+    store.check_parent(at, "create file")?
+    if !store.in_memory {
+        paths.write(on_disk(at), bytes.view_of()) catch { bad => fail Refused { doing: "Could not create file", at: at.clone(), trouble: from_disk(at, bad.kind) } }
+        return
+    }
+    if at.is_empty() { fail Refused { doing: "Could not create file", at: "", trouble: .Other { why: "FileSystem error: Parent path does not exist" } } }
+    let _ = store.files.insert(at.clone(), .Some(bytes.clone()))
+}
+
+fn Store.remove(mut store: Store, at: str) needs { std.sys.Fs } fails { Refused } {
+    if !store.in_memory {
+        // `Fs.remove` would take an empty directory too.
+        if paths.is_directory(on_disk(at)) { fail Refused { doing: "Could not remove file", at: at.clone(), trouble: from_disk(at, if std.os.macos() { .Other { code: 1 } } else { .IsDir }) } }
+        std.sys.Fs.remove(on_disk(at)) catch { bad => fail Refused { doing: "Could not remove file", at: at.clone(), trouble: from_disk(at, bad.kind) } }
+        return
+    }
+    if !store.has(at) { fail Refused { doing: "Could not remove file", at: at.clone(), trouble: .Missing } }
+    let _ = store.files.remove(at)
+}
+
+priv fn Store.check_parent(store: Store, at: str, what: str) needs { std.sys.Fs } fails { Refused } {
+    let parent = above(at)
+    if !store.has(parent) { fail Refused { doing: UNNAMED, at: at.clone(), trouble: .Other { why: "FileSystem error: Could not ${what}, parent directory does not exist" } } }
+    if !store.stat(parent)?.directory { fail Refused { doing: UNNAMED, at: at.clone(), trouble: .Other { why: "FileSystem error: Could not ${what}, parent path is not a directory" } } }
+}
+
+priv fn above(at: str) -> str { if (try at.rfind("/")).ok() is .Some(slash) { at[..slash].clone() } else { "" } }

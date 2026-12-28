@@ -1,0 +1,106 @@
+namespace layout
+
+test "paths are taken apart as Rust does it" {
+    let cases = [
+        ("a/b", "a", "b"), ("a/b/", "a", "b"), ("a//b", "a", "b"), ("a/./b", "a", "b"), ("a/b/.", "a", "b"),
+        ("./b", ".", "b"), ("b", "", "b"), ("/b", "/", "b"), ("a/..", "a", "-"), (".", "", "-"), ("/", "-", "-"), ("", "-", "-")
+    ]
+    for (path, parent, name) in cases {
+        assert (directory_of(path) ?? "-") == parent
+        assert (file_name(path) ?? "-") == name
+    }
+    for (path, ending) in [("a.ts", "ts"), ("a.d.ts", "ts"), (".gitignore", "-"), ("a.", ""), ("a", "-"), ("x.y/a", "-")] {
+        assert (extension(path) ?? "-") == ending
+    }
+    assert join("a", "/b") == "/b" && join("", "b") == "b" && join("a/", "b") == "a/b" && join("a", "./b") == "a/./b"
+    assert (below("/a/b/c", "/a/") ?? "-") == "b/c" && below("/ab", "/a").is_none()
+}
+
+test "a skill's name is the package's without its scope" {
+    assert skill_name("@codemod/jest-to-vitest") == "jest-to-vitest"
+    assert skill_name("jest-to-vitest") == "jest-to-vitest"
+    assert authored_skill_hint("@codemod/example") == "./agents/skill/example/SKILL.md"
+}
+
+test "a configured skill is a file or a folder in the package" {
+    assert (configured_skill_file("/p", "./custom/SKILL.md") ?? "") == "/p/custom/SKILL.md"
+    assert (configured_skill_file("/p", "./custom") ?? "") == "/p/custom/SKILL.md"
+    assert configured_skill_file("/p", "../custom/SKILL.md").is_none()
+}
+
+test "a package's skill is the one with its name, or the only one" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("skill", { dir =>
+            for name in ["example", "other"] {
+                std.sys.Fs.make_dir_all(join(dir, "both/agents/skill/${name}"))?
+                std.sys.write_text(join(dir, "both/agents/skill/${name}/SKILL.md"), "# Skill\n")?
+            }
+            let both = join(dir, "both")
+            assert (find_authored_skill(both, .Some("@codemod/example")) ?? "") == join(both, "agents/skill/example")
+            assert find_authored_skill(both, .None).is_none()
+            assert find_authored_skill(both, .Some("third")).is_none()
+            std.sys.Fs.remove_tree(join(both, "agents/skill/other"))?
+            assert (find_authored_skill(both, .None) ?? "") == join(both, "agents/skill/example")
+        })?
+    }
+}
+
+test "files and directories are found here and above" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("above", { dir =>
+            let deep = join(dir, "a/b/c/d")
+            std.sys.Fs.make_dir_all(deep)?
+            std.sys.Fs.make_dir_all(join(dir, ".git"))?
+            std.sys.write_text(join(dir, "package.json"), "{}")?
+            for start in [dir.clone(), join(dir, "a"), deep.clone()] {
+                assert (find_above(start, ".git") ?? "") == join(dir, ".git")
+                assert (find_above(start, "package.json") ?? "") == join(dir, "package.json")
+            }
+            assert find_above(deep, ".nonexistent_file").is_none()
+        })?
+    }
+}
+
+test "the environment's home comes first" {
+    provide { std.sys.Host } {
+        let env: Map<str, str> = Map.new()
+        env.insert("HOME", "/tmp/custom-home")
+        assert (home_dir(.Some(env.clone())) ?? "") == "/tmp/custom-home"
+        assert (codex_home(.Some(env.clone())) ?? "") == "/tmp/custom-home/.codex"
+        assert (data_dir(.Some(env.clone())) ?? "") == "/tmp/custom-home/.local/share"
+        env.insert("XDG_DATA_HOME", " /data ")
+        assert (data_dir(.Some(env.clone())) ?? "") == "/data"
+    }
+}
+
+test "a file is written in place, and a new one is for everybody to read" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("write", { dir =>
+            let file = join(dir, "a.sh")
+            write_text(file, "longer than before\n")?
+            assert std.sys.Fs.stat(file)?.mode & 0o777 == 0o644
+            set_mode(std.path.OsPath.from_str(file), 0o755)?
+            write_text(file, "short\n")?
+            assert read_text(file)? == "short\n" && std.sys.Fs.stat(file)?.mode & 0o777 == 0o755
+            let why = try { make_dirs(join(file, "b"))?; "" } catch { std.sys.IoError { kind, .. } => wire.io_text(kind) }
+            assert why == "Not a directory (os error 20)"
+        })?
+    }
+}
+
+test "a path has the names that the disk has" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("names") { made =>
+            let dir = canonical(made)?
+            make_dirs("${dir}/Sub")?
+            write_text("${dir}/Sub/a.txt", "a")?
+            let names = RealNames.new()
+            assert names.canonical("${dir}/Sub/a.txt")? == "${dir}/Sub/a.txt"
+            assert (try names.canonical("${dir}/Sub/b.txt")).is_err()
+            // Only where the disk takes both for the same file.
+            if exists("${dir}/sub/A.txt") { assert names.canonical("${dir}/sub/A.txt")? == "${dir}/Sub/a.txt" }
+            write_text("${dir}/Sub/b.txt", "b")?
+            assert names.canonical("${dir}/Sub/b.txt")? == "${dir}/Sub/b.txt"
+        }?
+    }
+}

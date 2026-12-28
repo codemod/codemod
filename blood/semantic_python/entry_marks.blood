@@ -1,0 +1,153 @@
+/// Functions that decorators mark or that are handed to a framework.
+namespace semantic_python
+
+/// A marker as it is used once: a decorator, or a call with the function.
+struct Use {
+    file: u32
+    scope: u32
+    call: u32
+    /// `get` of `@app.get("/x")`, `shared_task` of `@shared_task`.
+    method: str
+    /// None for a decorator of the framework itself.
+    receiver: Option<Val>
+    /// Its index in the table.
+    framework: u64
+}
+
+/// `@app.get("/x")`, `@shared_task`
+fn EntrySearch.mark_decorated(mut search: EntrySearch, tree: Tree, table: Vec<Framework>) needs { std.sys.Fs, engines.Python } {
+    for file in search.own.clone() {
+        for at in 0..search.at(file).defs.len().to_u32() {
+            let def = Def { file, at }
+            for decorator in search.def(def).decorators.clone() { search.mark_by_decorator(tree, table, def, decorator) }
+        }
+    }
+}
+
+priv fn EntrySearch.mark_by_decorator(mut search: EntrySearch, tree: Tree, table: Vec<Framework>, def: Def, decorator: u32) needs { std.sys.Fs, engines.Python } {
+    let file = def.file
+    let scope = search.def(def).scope
+    let callee = search.at(file).callee(decorator)
+    if search.external(tree, file, scope, callee) is .Some(name) {
+        for framework in 0..table.len() {
+            if !table[framework].modules.any({ module => name.starts_with("$module.") }) { continue }
+            for marker in table[framework].decorators {
+                if marker.names.contains(name) { search.mark(tree, table, Use { file, scope, call: decorator, method: last_part(name), receiver: .None, framework }, marker, def) }
+            }
+        }
+        return
+    }
+    let (object, method) = search.at(file).split_method(callee) ?? return
+    let receiver = search.resolve(tree, file, scope, object)
+    let framework = search.framework_of(receiver) ?? return
+    for marker in table[framework].methods {
+        if marker.names.contains(method) { search.mark(tree, table, Use { file, scope, call: decorator, method: method.clone(), receiver: .Some(receiver.clone()), framework }, marker, def) }
+    }
+}
+
+/// `app.add_api_route("/x", handler)`, `post_save.connect(handler)`
+fn EntrySearch.mark_registered(mut search: EntrySearch, tree: Tree, table: Vec<Framework>) needs { std.sys.Fs, engines.Python } {
+    for file in search.own.clone() {
+        for python_facts.ScopedCall { scope, call } in search.at(file).statement_calls.clone() {
+            let (object, method) = search.at(file).split_method(search.at(file).callee(call)) ?? continue
+            let receiver = search.resolve(tree, file, scope, object)
+            let framework = search.framework_of(receiver) ?? if receiver is .External(name) && is_django_signal(name) { SIGNALS } else { continue }
+            for registration in table[framework].registrations {
+                if !registration.marker.names.contains(method) { continue }
+                let handler = search.at(file).param(call, registration.at, registration.named) ?? continue
+                search.mark_registration(tree, table, Use { file, scope, call, method: method.clone(), receiver: .Some(receiver.clone()), framework }, registration.marker, handler)
+            }
+        }
+    }
+}
+
+priv fn EntrySearch.mark_registration(mut search: EntrySearch, tree: Tree, table: Vec<Framework>, use: Use, marker: Marker, handler: u32) needs { std.sys.Fs, engines.Python } {
+    // `add_url_rule("/x", view_func=View.as_view("x"))`
+    if search.view_class(tree, use.file, use.scope, handler) is .Some(class) {
+        let .Route { path, .. } = marker.label else { return }
+        let routes = search.routes(tree, table, use, path)
+        for View { method, def } in search.view_handlers(tree, class) { for route in routes { search.emit(def, marker.kind, "${method ?? "path"} $route") } }
+        return
+    }
+    let value = search.resolve(tree, use.file, use.scope, handler)
+    if search.function(value) is .Some(def) { search.mark(tree, table, use, marker, def) }
+}
+
+/// Note what a marker says about a function.
+priv fn EntrySearch.mark(mut search: EntrySearch, tree: Tree, table: Vec<Framework>, use: Use, marker: Marker, def: Def) needs { std.sys.Fs, engines.Python } {
+    for label in search.labels(tree, table, use, marker.label, def) { search.emit(def, marker.kind, label) }
+}
+
+priv fn EntrySearch.labels(mut search: EntrySearch, tree: Tree, table: Vec<Framework>, use: Use, label: Label, def: Def) -> Vec<str> needs { std.sys.Fs, engines.Python } {
+    match label {
+        .Route { methods, path } => {
+            let routes = search.routes(tree, table, use, path)
+            let labels: Vec<str> = []
+            for method in methods_of(search.at(use.file), use, methods) { for route in routes { labels.push("$method $route") } }
+            labels
+        }
+        .Task => {
+            let name: Option<str> = .None
+            if search.at(use.file).named(use.call, "name") is .Some(ex) { name = search.string_of(tree, use.file, use.scope, ex, 0) }
+            [name ?? "${module_name(search.path(def.file))}.${search.def(def).qualname}"]
+        }
+        .Command => {
+            let is_callback = use.method == "callback"
+            let own: Vec<str> = if is_callback { [] } else { [command_name(search.at(use.file), use.call, search.def(def).name)] }
+            let tool = std.text.lower(table[use.framework].name)
+            let labels: Vec<str> = []
+            for start in search.starts(use) {
+                let pieces = start.clone()
+                for name in own { pieces.push(name.clone()) }
+                let words = joined(pieces, table[use.framework].join)
+                labels.push("$tool ${std.text.trim(if is_callback { "$words (callback)" } else { words })}")
+            }
+            labels
+        }
+        .Hook => [if search.at(use.file).arg(use.call, 0) is .Some(argument) { "${use.method} ${search.at(use.file).shown(argument)}" } else { use.method.clone() }]
+        .Signal => signals_of(search.at(use.file), use)
+    }
+}
+
+priv fn EntrySearch.starts(search: EntrySearch, use: Use) -> Vec<Vec<str>> {
+    let below: Vec<Val> = []
+    if use.receiver is .Some(receiver) { search.prefixes(receiver, mut below) } else { [[]] }
+}
+
+/// The whole paths of a route, one for each way that its object is mounted.
+priv fn EntrySearch.routes(mut search: EntrySearch, tree: Tree, table: Vec<Framework>, use: Use, keyword: str) -> Vec<str> needs { std.sys.Fs, engines.Python } {
+    let own: Vec<str> = []
+    if search.at(use.file).param(use.call, 0, keyword) is .Some(ex) { own.push(search.piece(tree, use.file, use.scope, ex)) }
+    let routes: Vec<str> = []
+    for start in search.starts(use) {
+        let pieces = start.clone()
+        for piece in own { pieces.push(piece.clone()) }
+        routes.push(joined(pieces, table[use.framework].join))
+    }
+    routes
+}
+
+priv fn methods_of(s: python_facts.Summary, use: Use, methods: Methods) -> Vec<str> {
+    match methods {
+        .Named => [std.text.upper(use.method)]
+        .Always(method) => [method.clone()]
+        .Listed => {
+            let listed = s.named(use.call, "methods") ?? return ["GET"]
+            let .List(items) = s.exprs[listed] else { return ["GET"] }
+            [if s.exprs[item] is .Str(method) { std.text.upper(method) } else { "<${s.shown(item)}>" } for item in items]
+        }
+    }
+}
+
+/// `@receiver(signal, sender=X)` has the signal as its first argument, and
+/// `signal.connect(f, sender=X)` is called on it.
+priv fn signals_of(s: python_facts.Summary, use: Use) -> Vec<str> {
+    let sender = if s.named(use.call, "sender") is .Some(sender) { " sender=${s.last_name(sender)}" } else { "" }
+    let signals: Vec<str> = ["signal"]
+    if use.receiver.is_some() {
+        if s.split_method(s.callee(use.call)) is .Some((object, _)) { signals = [s.last_name(object)] }
+    } else if s.arg(use.call, 0) is .Some(argument) {
+        signals = if s.exprs[argument] is .List(items) { [s.last_name(item) for item in items] } else { [s.last_name(argument)] }
+    }
+    ["$signal$sender" for signal in signals]
+}

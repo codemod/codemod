@@ -1,0 +1,8 @@
+#!/bin/sh
+# What Blood links with, for `build.sh`: Node.js has the functions of its
+# interface, so they are not there yet when the add-on is linked.
+PATH=${PATH#"$(cd "$(dirname "$0")" && pwd):"}
+case "$(uname) $* " in
+"Darwin "*" -dynamiclib "* | "Darwin "*" -shared "*) exec clang "$@" -undefined dynamic_lookup ;;
+*) exec clang "$@" ;;
+esac

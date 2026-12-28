@@ -1,0 +1,31 @@
+Package {
+    name: "run_commands"
+    deps: [
+        Dep { name: "agents", allow_ffi: true }
+        Dep { name: "args" }
+        Dep { name: "auth" }
+        Dep { name: "behavior" }
+        Dep { name: "command_line" }
+        Dep { name: "console" }
+        Dep { name: "core" }
+        Dep { name: "engines", allow_ffi: true }
+        Dep { name: "layout" }
+        Dep { name: "manifest" }
+        Dep { name: "models" }
+        Dep { name: "params", allow_ffi: true }
+        Dep { name: "progress" }
+        Dep { name: "report_server", allow_ffi: true }
+        Dep { name: "run_guards" }
+        Dep { name: "run_telemetry", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "running", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "runs", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "skill_install", allow_ffi: true }
+        Dep { name: "telemetry" }
+        Dep { name: "v1_cli", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "web" }
+        Dep { name: "wire" }
+        Dep { name: "workflow", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+    ]
+    // The tests call the engine library.
+    ffi: Ffi { symbols: ["codemod_*", "poll"] }
+}

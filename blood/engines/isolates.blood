@@ -1,0 +1,124 @@
+/// JavaScript that runs on the task that asks it to, and stops whenever it
+/// calls the program. Package `js` is what to use it through.
+///
+/// An isolate belongs to the task that opened it. Another may only cancel it.
+namespace engines
+
+/// Why an isolate stopped.
+@derive(Copy, Eq)
+pub enum Stop {
+    /// It is over: null, or what went wrong.
+    Over
+    /// It called the program, and waits for the answer: the call's name, then
+    /// its arguments.
+    Call
+    /// Nothing can run until something is awaited, or the program says so.
+    Idle
+}
+
+pub struct Opening {
+    /// The module to run, which exports `run()` and `wake(value)`.
+    pub main: str
+    /// LLRT modules to leave out, and unsafe ones to have.
+    pub without: Vec<str> = []
+    pub with: Vec<str> = []
+    /// How long work that `run()` left may take to end.
+    pub grace_ms: u64 = 0
+}
+
+/// A syntax tree that JavaScript passed.
+pub struct Tree {
+    pub language: str
+    /// Its file, and that from the target; none for a text by itself.
+    pub path: Option<str>
+    pub relative: Option<str>
+    pub text: str
+}
+
+pub shareable service Isolates {
+    /// Nothing runs yet. None when there is no memory for it.
+    fn open(opening: Opening) -> Option<u64>;
+    /// Go on with the answer to the last stop: a value as bytes. What it said
+    /// is put in `said`.
+    fn resume(isolate: u64, answer: [u8], mut said: std.bytes.Bytes) -> Stop;
+    /// Wait until an idle isolate can go on, but not longer than this.
+    fn wait(isolate: u64, at_most: std.time.Duration) -> bool;
+    /// Interrupt its code, or let it run again.
+    fn cancel(isolate: u64, canceled: bool);
+    /// Parse a text for the answer to a call, and get the tree's number.
+    fn parse(isolate: u64, language: str, text: str, path: Option<str>, relative: Option<str>) -> u32 fails { UnknownLanguage };
+    /// Have the parser of a language.
+    fn know(language: str) fails { UnknownLanguage };
+    /// Keep a tree, so that later answers can name it too, or let all of those
+    /// go after the next answer.
+    fn keep(isolate: u64, tree: u32);
+    fn let_go(isolate: u64);
+    fn tree(isolate: u64, tree: u32) -> Option<Tree>;
+    /// Interrupt it, and free it.
+    fn close(isolate: u64);
+}
+
+pub layer Isolates.Live: Isolates needs { C, std.sys.Clock, std.sys.Fs } {
+    fn open(opening: Opening) -> Option<u64> {
+        let head = std.json.object()
+        head.push("main", string(opening.main))
+        head.push("modules", list([string(name) for name in capabilities.modules(opening.without, opening.with)]))
+        head.push("grace_ms", std.json.Value.from_u64(opening.grace_ms))
+        let isolate = C.js_open(message(head.finish(), []))
+        if isolate == 0 { .None } else { .Some(isolate) }
+    }
+
+    fn resume(isolate: u64, answer: [u8], mut said: std.bytes.Bytes) -> Stop {
+        let stopped = C.js_resume(isolate, answer)
+        said.clear()
+        said.resize(stopped >> 8, 0)
+        let _ = C.js_said(isolate, mut said.slice_mut(0, stopped >> 8))
+        match stopped & 255 {
+            1 => Stop.Call,
+            2 => Stop.Idle,
+            _ => Stop.Over,
+        }
+    }
+
+    fn wait(isolate: u64, at_most: std.time.Duration) -> bool {
+        let until = std.sys.Clock.now() + std.num.max(at_most.ns, 0).to_u64()
+        let pause = Pause {}
+        loop {
+            if C.js_wait(isolate, 1) != 0 { return true }
+            if std.sys.Clock.now() >= until || std.tasks.scope_cancelled() { return false }
+            pause.sleep()
+        }
+    }
+
+    fn cancel(isolate: u64, canceled: bool) { C.js_cancel(isolate, if canceled { 1 } else { 0 }) }
+
+    fn parse(isolate: u64, language: str, text: str, path: Option<str>, relative: Option<str>) -> u32 fails { UnknownLanguage } {
+        ready(language)?
+        let head = std.json.object()
+        head.push("language", string(language))
+        head.push("path", maybe_string(path))
+        head.push("relative", maybe_string(relative))
+        let tree = C.js_parse(isolate, message(head.finish(), std.bytes.of_str(text).view_of()))
+        if tree == PENDING { fail UnknownLanguage { message: "the text cannot be parsed" } }
+        tree.to_u32()
+    }
+
+    fn know(language: str) fails { UnknownLanguage } { ready(language)? }
+
+    fn keep(isolate: u64, tree: u32) { C.js_keep(isolate, tree.to_u64()) }
+
+    fn let_go(isolate: u64) { C.js_let_go(isolate) }
+
+    fn tree(isolate: u64, tree: u32) -> Option<Tree> {
+        let found = answer(C.js_tree(isolate, tree.to_u64()))
+        if found.head.get_view("error") is .Some(_) { return .None }
+        .Some(Tree {
+            language: engines.text(found.head, "language")
+            path: maybe_text(found.head, "path")
+            relative: maybe_text(found.head, "relative")
+            text: std.text.from_utf8_lossy(found.body.view_of())
+        })
+    }
+
+    fn close(isolate: u64) { C.js_close(isolate) }
+}

@@ -1,0 +1,82 @@
+namespace playground
+
+priv fn why_not(source: str) -> str needs { C } {
+    let _ = strip(source) catch { Refused { why } => return why }
+    ""
+}
+
+test "TypeScript that only a transform can remove is an error" {
+    provide { C } {
+        for (source, what) in [
+            ("class A { constructor(readonly a: number) {} }", "a parameter property"),
+            ("\nenum A { B }", "an enum (line 2)"),
+            ("namespace A { export const b = 1 }", "a namespace with values"),
+            ("const a = <string>b;", "`<T>value`"),
+            ("import a = require('a');", "`import x = ...`"),
+            ("export = a;", "`export = ...`"),
+        ] {
+            let why = why_not(source)
+            std.r#test.assert_msg(why.starts_with(what), "${source}: ${why}")
+        }
+    }
+}
+
+test "a syntax error names its line" { provide { C } { assert why_not("let a;\nlet = = 1;").ends_with("(line 2)") } }
+
+/// Types become spaces: what is left stays where it was.
+test "types are blanked in place" {
+    provide { C } {
+        for (source, expected) in [
+            ("let a: number = 1 as any;", "let a         = 1       ;"),
+            ("let a!: T; b!.c;", "let a    ; b .c;"),
+            ("f<T>(x satisfies T);", "f   (x            );"),
+            ("(a, b?) => {};", "(a, b ) => {};"),
+            ("function f<T>(this: T, a?: T): T {}", "function f   (         a    )    {}"),
+            ("import { type A, b } from 'x';", "import {         b } from 'x';"),
+            ("export { type A };", "export {        };"),
+            ("export abstract class A<T> extends B<T> implements C, D {}", "export          class A    extends B                    {}"),
+            ("class A { declare a: T; private b?: T; static readonly c = 1 }", "class A {                       b    ; static          c = 1 }"),
+            // As many bytes as the character had.
+            ("let a: 'é😀';", "let a   \u{a0} \u{feff} ;"),
+            // Names that are only like types.
+            ("a.this = { this: 1, type: 2, declare: 3 };", "a.this = { this: 1, type: 2, declare: 3 };"),
+        ] {
+            let stripped = strip(source)?
+            std.r#test.assert_msg(stripped == expected, "${source}: ${stripped}")
+            assert stripped.len() == source.len()
+        }
+    }
+}
+
+/// Where a type kept two lines apart, a `;` does.
+test "statements stay apart" {
+    provide { C } {
+        for (source, expected) in [
+            ("a\ntype T = 1\n(b)", "a\n;         \n(b)"),
+            ("a as T\n(b)", "a ;   \n(b)"),
+            ("a as const\n[b]", "a ;       \n[b]"),
+            ("if (a) type T = 1\nelse b", "if (a) ;         \nelse b"),
+            ("class A { a = 1\n private [b] = 2 }", "class A { a = 1\n ;       [b] = 2 }"),
+            ("class A { a = 1\n declare b\n [c] = 2 }", "class A { a = 1\n ;        \n [c] = 2 }"),
+            ("class A { get: T\n b() {} }", "class A { get;  \n b() {} }"),
+        ] {
+            let stripped = strip(source)?
+            std.r#test.assert_msg(stripped == expected, "${source}: ${stripped}")
+        }
+    }
+}
+
+/// No line may end before an arrow function's `=>`, or between `return` or
+/// `async` and its `(`.
+test "arrow functions keep their parentheses on the line" {
+    provide { C } {
+        for (source, expected) in [
+            ("(a)\n : T => a", "(a \n   ) => a"),
+            ("async <\nT>(a) => a", "async (\n   a) => a"),
+            ("function f() { return <T,\n>(a) => a }", "function f() { return (  \n  a) => a }"),
+        ] {
+            let stripped = strip(source)?
+            std.r#test.assert_msg(stripped == expected, "${source}: ${stripped}")
+        }
+    }
+}

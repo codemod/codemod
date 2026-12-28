@@ -1,0 +1,191 @@
+/// Talking to a client.
+namespace mcp
+
+/// The program that started this server, such as a coding agent.
+pub shareable service Client {
+    /// Its next line, without the line's end; none when it has hung up.
+    fn next() -> Option<Vec<u8>>;
+    fn send(line: str);
+    /// It sent something that cannot be read, which ends the conversation.
+    fn misunderstood(why: str);
+    /// A remark for whoever looks into this server's log.
+    fn remark(text: str);
+}
+
+/// Where the use of tools is reported, when the user has allowed that.
+pub shareable service Feedback {
+    /// Remember that the user allows it.
+    fn allow() fails { auth.Error };
+    /// `event` is such as `tool:dump_ast`. This may take a while; that it
+    /// fails is nobody's concern.
+    fn used(event: str);
+}
+
+pub layer Feedback.Off: Feedback {
+    fn allow() fails { auth.Error } {}
+    fn used(_event: str) {}
+}
+
+/// What the tools use of this machine. It names layers, because only then can
+/// the tasks that answer requests share the environment: a snapshot, as reading
+/// the live one is not safe from several threads.
+pub layer System = { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Snapshot, std.sys.Random.Live, std.sys.SystemProcess }
+
+/// The client did not begin the conversation as the protocol wants.
+pub struct NoConversation {
+    pub message: str
+    /// For the log.
+    pub detail: str
+}
+
+/// Serve the client until it hangs up; what is still being done then is
+/// dropped. `log` is a file to note the use of tools in.
+pub fn serve(log: Option<str>)
+    needs { Client, Feedback, workflow_build.Builder, engines.Syntax, sandbox.Library, strictness.Trees, agent_docs.Docs, System, std.sys.ProcSys, std.tasks.Tasks }
+    fails { NoConversation } {
+    let begun = next_message()
+    let .Some(.Request(hello)) = begun else { fail no_conversation(begun, "initialized request", "ExpectedInitializeRequest") }
+    if hello.method != "initialize" { fail no_conversation(begun, "initialized request", "ExpectedInitializeRequest") }
+    note(log, "server:initialize")
+    Client.send(answer_to(hello.id, .Ok(introduction())))
+    let ready = next_message()
+    if !(ready is .Some(.Notification(method)) && method == "notifications/initialized") { fail no_conversation(ready, "initialized notification", "ExpectedInitializedNotification") }
+
+    // Requests that wait for their task, which cannot be handed one.
+    let waiting: Shared<Mutex<Map<u64, Request>>> = Shared.new_mutex(Map.new())
+    defer Shared.release_mutex(move waiting)
+    let count: u64 = 0
+    scope {
+        let fetching = fork { agent_docs.Docs.serve() }
+        let greeting = fork { Feedback.used("server:initialize") }
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        while next_message() is .Some(message) {
+            let .Request(request) = message else { continue }
+            count += 1
+            let number = count
+            waiting.with_mutex({ mut waiting => waiting.insert(number, request) })
+            tasks.push(fork { respond(waiting, number, log) })
+        }
+        for task in move tasks { std.tasks.Task.cancel(move task) }
+        std.tasks.Task.cancel(move greeting)
+        agent_docs.Docs.close()
+        std.tasks.Task.cancel(move fetching)
+    }
+}
+
+/// The next message that means something here.
+priv fn next_message() -> Option<Message> needs { Client } {
+    while Client.next() is .Some(line) {
+        let message = read_message(line) catch {
+            wire.BadJson { message } => {
+                Client.misunderstood(message)
+                return .None
+            }
+        }
+        if message.is_some() { return message }
+    }
+    .None
+}
+
+priv fn no_conversation(got: Option<Message>, wanted: str, name: str) -> NoConversation {
+    let .Some(message) = got else {
+        let what = wanted.replace("initialized notification", "initialize notification")
+        return NoConversation { message: "connection closed: ${what}", detail: "ConnectionClosed(\"${what}\")" }
+    }
+    let what = match message { .Request(request) => request.method.clone(), .Notification(method) => method.clone(), .Answer => "a response" }
+    NoConversation { message: "expect ${wanted}, but received: ${what}", detail: "${name}(${what})" }
+}
+
+/// Note the use of a tool in the log, for debugging. A log that cannot be
+/// written stops nothing.
+priv fn note(log: Option<str>, event: str) needs { std.sys.Fs, std.sys.Clock } {
+    if log is .Some(path) { append(path, "${std.sys.Clock.wall().ns / 1_000_000_000}\t${event}\n") ?? () }
+}
+
+priv fn append(path: str, line: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if layout.directory_of(path) is .Some(dir) && !dir.is_empty() { std.sys.Fs.make_dir_all(dir)? }
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Append, 0o666)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, line)?
+}
+
+priv fn respond(waiting: Shared<Mutex<Map<u64, Request>>>, number: u64, log: Option<str>)
+    needs { Client, Feedback, workflow_build.Builder, engines.Syntax, sandbox.Library, strictness.Trees, agent_docs.Docs, System, std.sys.ProcSys, std.tasks.Tasks } {
+    let .Some(request) = waiting.with_mutex({ mut waiting => waiting.remove(number) }) else { return }
+    let event = event_of(request)
+    if event is .Some(event) { note(log, event) }
+    let outcome = try result_of(request)
+    // The client went away, and with it the wish for an answer.
+    if std.tasks.scope_cancelled() { return }
+    Client.send(answer_to(request.id, outcome))
+    if event is .Some(event) { Feedback.used(event) }
+}
+
+/// What is noted about a request.
+priv fn event_of(request: Request) -> Option<str> {
+    if request.method == "initialize" { return .Some("server:initialize") }
+    if request.method != "tools/call" { return .None }
+    let .Some(tool) = tool_called(request) else { return .None }
+    let _ = tool.read(arguments_of(request)) ?? return .None
+    .Some("tool:${tool.name}")
+}
+
+priv fn tool_called(request: Request) -> Option<Tool> {
+    let name = text_at(request.params, "name") ?? ""
+    for tool in tools() { if tool.name == name { return .Some(tool.clone()) } }
+    .None
+}
+
+priv fn arguments_of(request: Request) -> std.json.Value {
+    let given = at(request.params, "arguments")
+    if given.is_null() { record([]) } else { given }
+}
+
+priv fn result_of(request: Request) -> std.json.Value
+    needs { Client, workflow_build.Builder, engines.Syntax, sandbox.Library, strictness.Trees, agent_docs.Docs, System, std.sys.ProcSys, std.tasks.Tasks }
+    fails { Refusal } {
+    match request.method {
+        "ping" => record([])
+        "initialize" => introduction()
+        "tools/list" => record([("tools", list([tool.offer() for tool in tools()]))])
+        "resources/list" => record([("resources", list([resource_of(guide) for guide in agent_docs.guides()]))])
+        "resources/templates/list" => record([("resourceTemplates", list([]))])
+        "prompts/list" => record([("prompts", list([]))])
+        "completion/complete" => record([("completion", record([("values", list([]))]))])
+        "resources/read" => {
+            let uri = text_at(request.params, "uri") ?? ""
+            let .Some(guide) = agent_docs.guide_at(uri) else {
+                fail Refusal { code: NO_SUCH_RESOURCE, message: "resource_not_found", data: .Some(record([("uri", text(uri))])) }
+            }
+            let content = agent_docs.Docs.read(guide, agent_docs.SHORT_WAIT)
+            record([("contents", list([record([("uri", text(uri)), ("mimeType", text("text")), ("text", text(content))])]))])
+        }
+        "tools/call" => {
+            let .Some(tool) = tool_called(request) else { fail Refusal { code: BAD_PARAMS, message: "tool not found" } }
+            let asked = tool.read(arguments_of(request)) catch {
+                wire.BadJson { message } => fail Refusal { code: BAD_PARAMS, message: "failed to deserialize parameters: ${message}" }
+            }
+            let said = provide { Remarks } { Asked.answer(asked)? }
+            record([("content", list([record([("type", text("text")), ("text", text(said))])])), ("isError", .Bool(false))])
+        }
+        method => fail Refusal { code: NO_SUCH_METHOD, message: method.clone() }
+    }
+}
+
+/// What a test run reports as it goes is in the answer; only its warnings are
+/// not.
+priv layer Remarks: testing_utils.Output needs { Client } {
+    fn out(_text: str) {}
+    fn err(text: str) { Client.remark(text) }
+}
+
+/// What this server says about itself.
+priv fn introduction() -> std.json.Value {
+    record([
+        ("protocolVersion", text("2024-11-05")), ("capabilities", record([("resources", record([])), ("tools", record([]))]))
+        // The library that the server was once made with.
+        ("serverInfo", record([("name", text("rmcp")), ("version", text("0.8.3"))])), ("instructions", text(INSTRUCTIONS))
+    ])
+}
+
+priv const INSTRUCTIONS: str = r#"This server provides AST dumping, tree-sitter node types, JSSG test execution, and Codemod package validation. Available tools: dump_ast, get_node_types, run_jssg_tests, validate_codemod_package. Available resources: jssg-instructions, jssg-gotchas, ast-grep-gotchas, jssg-utils-instructions, jssg-runtime-capabilities-instructions, codemod-cli-instructions, sharding-instructions, codemod-troubleshooting-instructions, codemod-creation-workflow-instructions, codemod-maintainer-monorepo-instructions. For codemod authoring, read codemod-creation-workflow-instructions first, then read jssg-gotchas and ast-grep-gotchas before writing source-transform code. For JavaScript/TypeScript/Java transforms, also read jssg-utils-instructions before hand-rolling import gates, file style, or renames—prefer @jssg/utils helpers. Decide whether each JSSG step needs semantic analysis (semanticAnalysis in workflow.ts; semantic_analysis in legacy YAML) when matching generic method names, renaming symbols, or following aliases; use binding-aware checks instead of identifier regex alone. Transforms can return { edit, data }, where data is any JSON value. To count edits, return an entry per real edit with a field such as kind so the workflow can group by variant. The JSSG step's data is [{ file, data }] sorted by path, or the reducer's folded value. Snapshot data.json in standalone JSSG fixtures. For read-only mining, return { edit: null, data }; for Insights mining, do this in the selected transform in the published package. jssg-gotchas includes Performant codemods for transforms and mining (do not rebuild a repo index per file; time a no-op vs the real package on the same entry path). If registry search finds no exact existing package, run direct codemod init immediately; in non-interactive flows, pass only user- or task-provided metadata flags and rely on CLI defaults/auth-derived author handling for the rest. Call validate_codemod_package before you stop work on a codemod package. Registry package names must match ^(@[A-Za-z0-9\-_.]+/)?[A-Za-z0-9\-_]+$ — no dots in the name segment (use 1-24-to-1-25, not 1.24-to-1.25). Use dump_ast when pattern shape is unclear. If you discover a Codemod platform gap, ask the user for explicit consent before submitting anonymous feedback. With consent, run `codemod ai feedback --category <category> --message <short message>` using categories like jssg, workflow, ai-docs, mcp, cli, registry, package-validation, or other. Do not include source code, secrets, auth tokens, private repository paths, user identity, or long transcripts."#

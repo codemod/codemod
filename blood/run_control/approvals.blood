@@ -1,0 +1,16 @@
+namespace run_control
+
+/// Which approvals are given before anyone is asked: `--approve` gives all of
+/// them, `workflow resume --approve <question id>` the ones it names.
+/// Capabilities and writing over uncommitted changes are never given this way.
+pub struct Approvals {
+    pub all: bool = false
+    /// Ids of questions (`shell:2`) and scopes (`shell`, `http`, `agent`,
+    /// `pull-request`, `approval`).
+    pub ids: Vec<str> = []
+}
+
+pub fn Approvals.gives(a: Approvals, id: str, approval: workflow.Approval) -> bool {
+    let .Some(scope) = approval.scope() else { return false }
+    a.all || a.ids.contains(id) || a.ids.contains(scope)
+}

@@ -1,0 +1,140 @@
+/// Installs Codemod into coding agents: its skills, commands, MCP server,
+/// discovery guides and the hook that checks for updates.
+namespace harness
+
+/// A coding agent Codemod can be set up for.
+@derive(Copy, Eq)
+pub enum Harness { Auto, Claude, Goose, Opencode, Cursor, Codex, Antigravity }
+
+pub fn Harness.as_str(harness: Harness) -> str {
+    match harness {
+        .Auto => "auto",
+        .Claude => "claude",
+        .Goose => "goose",
+        .Opencode => "opencode",
+        .Cursor => "cursor",
+        .Codex => "codex",
+        .Antigravity => "antigravity",
+    }
+}
+
+pub fn Harness.display_name(harness: Harness) -> str {
+    match harness {
+        .Auto => "your coding agent",
+        .Claude => "Claude Code",
+        .Goose => "Goose",
+        .Opencode => "OpenCode",
+        .Cursor => "Cursor",
+        .Codex => "Codex",
+        .Antigravity => "Antigravity",
+    }
+}
+
+/// How `codemod ai` prints its result.
+@derive(Copy, Eq)
+pub enum OutputFormat { Logs, Table, Json, Yaml }
+
+pub fn OutputFormat.as_str(format: OutputFormat) -> str {
+    match format {
+        .Logs => "logs",
+        .Table => "table",
+        .Json => "json",
+        .Yaml => "yaml",
+    }
+}
+
+/// What the periodic check does when it finds an update.
+@derive(Copy, Eq)
+pub enum UpdatePolicy { Manual, Notify, AutoSafe }
+
+pub fn UpdatePolicy.as_str(policy: UpdatePolicy) -> str {
+    match policy {
+        .Manual => "manual",
+        .Notify => "notify",
+        .AutoSafe => "auto-safe",
+    }
+}
+
+/// Where an install goes: this project, or the user's own configuration.
+@derive(Copy, Eq)
+pub enum Scope { Project, User }
+
+pub fn Scope.as_str(scope: Scope) -> str {
+    match scope {
+        .Project => "project",
+        .User => "user",
+    }
+}
+
+/// The flags `--project` and `--user`.
+@derive(Copy)
+pub struct ScopeFlags {
+    pub project: bool = false
+    pub user: bool = false
+}
+
+pub fn ScopeFlags.scope(flags: ScopeFlags) -> Scope fails { HarnessError } {
+    if flags.project && flags.user { fail HarnessError.InstallFailed("Conflicting scope flags: use either --project or --user") }
+    if flags.user { .User } else { .Project }
+}
+
+/// A skill, or the MCP server, that an install put in place.
+pub struct InstalledSkill {
+    pub name: str
+    pub path: str
+    pub version: Option<str>
+    pub scope: Scope
+}
+
+pub enum HarnessError {
+    UnsupportedHarness { reason: str }
+    InvalidSkillPackage { reason: str }
+    Deferred { reason: str }
+    InstallFailed { reason: str }
+    SkillPackageNotFound { reason: str }
+    SkillPackageInstallFailed { reason: str }
+}
+
+pub fn HarnessError.message(error: HarnessError) -> str {
+    match error {
+        .UnsupportedHarness(reason) => "Unsupported harness: ${reason}",
+        .InvalidSkillPackage(reason) => "Invalid skill package: ${reason}",
+        .Deferred(reason) => "Deferred interaction: ${reason}",
+        .InstallFailed(reason) => "Skill install failed: ${reason}",
+        .SkillPackageNotFound(reason) => "Unknown skill package id: ${reason}",
+        .SkillPackageInstallFailed(reason) => "Skill package install failed: ${reason}",
+    }
+}
+
+pub fn HarnessError.code(error: HarnessError) -> str {
+    match error {
+        .UnsupportedHarness(_) => "E_UNSUPPORTED_HARNESS",
+        .InvalidSkillPackage(_) => "E_SKILL_INVALID",
+        .Deferred(_) => "E_DEFERRED_INTERACTION",
+        .InstallFailed(_) => "E_SKILL_INSTALL_FAILED",
+        .SkillPackageNotFound(_) => "E_SKILL_PACKAGE_NOT_FOUND",
+        .SkillPackageInstallFailed(_) => "E_SKILL_PACKAGE_INSTALL_FAILED",
+    }
+}
+
+pub fn HarnessError.exit_code(error: HarnessError) -> u8 {
+    match error {
+        .UnsupportedHarness(_) => 20,
+        .InvalidSkillPackage(_) => 21,
+        .Deferred(_) => 22,
+        .InstallFailed(_) => 22,
+        .SkillPackageNotFound(_) => 27,
+        .SkillPackageInstallFailed(_) => 28,
+    }
+}
+
+pub fn HarnessError.hint(error: HarnessError) -> str {
+    match error {
+        .UnsupportedHarness(_) => "Use --harness claude, --harness goose, --harness opencode, --harness cursor, or --harness codex.",
+        .InvalidSkillPackage(_) => "Retry with `codemod ai --force` and inspect installed entries via `codemod ai list --format json`.",
+        .Deferred(_) => "Re-run the step when you're ready to choose an option.",
+        .InstallFailed(_) => "Retry with --force or check filesystem permissions.",
+        .SkillPackageNotFound(_) => "Run `codemod search <migration> --format json` to locate a valid package id.",
+        .SkillPackageInstallFailed(_) => "Retry with --force or check filesystem permissions.",
+    }
+}

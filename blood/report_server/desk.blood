@@ -1,0 +1,77 @@
+namespace report_server
+
+/// What the server's requests have in common: when the page was last heard,
+/// and which agents are drafting feedback.
+shareable service Desk {
+    /// The page asked for something.
+    fn touch();
+    /// An agent starts to draft feedback; end the job with its number.
+    fn begin_job() -> u64;
+    fn end_job(job: u64);
+    /// Nanoseconds since the page was last heard; none while an agent drafts.
+    fn idle_ns() -> Option<u64>;
+    /// The page asked to close the server.
+    fn close();
+    fn is_closing() -> bool;
+    /// Stop the agents drafting feedback, and those that would start now.
+    fn stop_jobs();
+    fn is_stopping() -> bool;
+    /// A request is being answered, until `leave`.
+    fn enter();
+    fn leave();
+    fn visitors() -> u64;
+}
+
+priv struct Ledger {
+    touched: u64 = 0
+    jobs: Set<u64> = Set.new()
+    next_job: u64 = 0
+    visitors: u64 = 0
+    closes_at: Option<u64> = .None
+    stopping: bool = false
+}
+
+/// How long the answer to the page that closes the server has to arrive.
+priv const FAREWELL_NS: u64 = 100_000_000
+
+layer Desk.New: Desk needs { std.sys.Clock } {
+    let ledger: Shared<Mutex<Ledger>> = Shared.new_mutex(Ledger {})
+
+    fn touch() {
+        let now = std.sys.Clock.now()
+        ledger.with_mutex({ mut l => { l.touched = now } })
+    }
+    fn begin_job() -> u64 {
+        let now = std.sys.Clock.now()
+        ledger.with_mutex({ mut l => {
+            l.touched = now
+            l.next_job += 1
+            l.jobs.insert(l.next_job)
+            l.next_job
+        } })
+    }
+    fn end_job(job: u64) {
+        let now = std.sys.Clock.now()
+        ledger.with_mutex({ mut l => {
+            l.jobs.remove(job)
+            l.touched = now
+        } })
+    }
+    fn idle_ns() -> Option<u64> {
+        let now = std.sys.Clock.now()
+        ledger.with_mutex({ l => if l.jobs.is_empty() { .Some(now - std.num.min(now, l.touched)) } else { .None } })
+    }
+    fn close() {
+        let at = std.sys.Clock.now() + FAREWELL_NS
+        ledger.with_mutex({ mut l => { if l.closes_at.is_none() { l.closes_at = .Some(at) } } })
+    }
+    fn is_closing() -> bool {
+        let now = std.sys.Clock.now()
+        ledger.with_mutex({ l => if l.closes_at is .Some(at) { now >= at } else { false } })
+    }
+    fn stop_jobs() { ledger.with_mutex({ mut l => { l.stopping = true } }) }
+    fn is_stopping() -> bool { ledger.with_mutex({ l => l.stopping }) }
+    fn enter() { ledger.with_mutex({ mut l => { l.visitors += 1 } }) }
+    fn leave() { ledger.with_mutex({ mut l => { l.visitors -= 1 } }) }
+    fn visitors() -> u64 { ledger.with_mutex({ l => l.visitors }) }
+}

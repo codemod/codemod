@@ -1,0 +1,86 @@
+namespace workflow
+
+/// Run it unattended without `--approve`, as one's own workflow or as a
+/// package's.
+priv fn start_trusted(h: Harness, source: str, trusted: bool) -> Report
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { std.sys.IoError, EngineError } {
+    start(Start { workflow: h.workflow(source)?, target: h.target.clone(), trusted })?
+}
+
+priv const SHELL: str = r#"
+import { step, shell } from "codemod/workflow";
+export default async function main() {
+  const said = await step("Say", shell("echo hi"));
+  return said.stdout.trim();
+}
+"#
+
+test "an unattended run runs the shell steps of one's own workflow, and not of a package's" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false) } {
+        in_harness({ h =>
+            let own = start_trusted(h, SHELL, true)?
+            assert output(own)? == wire.text_value("hi")
+            assert own.run.settings.trusted
+
+            let package = start_trusted(h, SHELL, false)?
+            // The step, and the flag that allows it.
+            assert error_of(package).contains("step 'Say'")
+            assert error_of(package).contains("--approve=shell")
+            assert !package.run.settings.trusted
+        })?
+    }
+}
+
+/// A local codemod nested in one's own workflow is one's own too; nested in a
+/// package's, it is the package's.
+test "a local nested codemod has its parent's trust" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false) } {
+        in_harness({ h =>
+            h.bundle_file("child/workflow.ts", SHELL.replace("echo hi", "echo nested"))?
+            let parent = r#"
+import { step, codemod } from "codemod/workflow";
+export default async function main() {
+  const child = await step("Child", codemod("./child"));
+  return child.output;
+}
+"#
+            assert output(start_trusted(h, parent, true)?)? == wire.text_value("nested")
+            assert error_of(start_trusted(h, parent, false)?).contains("was not approved")
+        })?
+    }
+}
+
+/// Trust answers what a step runs or sends, not a manual approval.
+test "one's own workflow still waits at a manual approval" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false) } {
+        in_harness({ h =>
+            let report = start_trusted(h, r#"
+import { step, approval } from "codemod/workflow";
+export default async function main() { await step(approval("Ship it?")); }
+"#, true)?
+            assert report.ending == .AwaitingApproval("Ship it?")
+        })?
+    }
+}
+
+test "a variable that is not UTF-8 does not stop a run or its resume" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept } {
+        let value: Vec<u8> = [0xff, 0xfe, 0x53, 0x45, 0x4e, 0x54]
+        let patch = std.sys.EnvPatch.new().set_bytes(std.bytes.of_str("CODEMOD_TEST_NOT_UTF8_TOKEN"), value)?
+        provide { std.sys.Env.Overlay(patch) } {
+            in_harness({ h =>
+                let report = provide { Interaction.Fixtures } { h.start(r#"
+import { step, shell, approval } from "codemod/workflow";
+export default async function main() {
+  const said = await step("Say", shell("echo hi"));
+  await step(approval("go on"));
+  return said.stdout.trim();
+}
+"#, .Null)? }
+                assert report.ending is .AwaitingApproval(_)
+                let resumed = provide { Interaction.Unattended(true) } { h.resume(report, .None)? }
+                assert output(resumed)? == wire.text_value("hi")
+            })?
+        }
+    }
+}

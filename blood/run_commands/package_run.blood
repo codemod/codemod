@@ -1,0 +1,263 @@
+namespace run_commands
+
+/// `codemod run`: a package of the registry, or one in a directory.
+pub fn run_package(typed: args.Typed, disable_analytics: bool) -> running.Exit needs { World } fails { console.Failure } {
+    let look = running.look_of(typed.has("no-color"))
+    let package = typed.text("package")
+    let registry = open_registry(typed.one("registry"))?
+    let address = registry.address.clone()
+    let local = core.is_local_source(package)
+    // With `--format jsonl`, standard output is only JSON.
+    let jsonl = typed.text("format") == "jsonl"
+    if local { step(1, "📁 Using local package: ${package}", look, jsonl) } else { step(1, "🔍 Resolving package from registry: ${address} ...", look, jsonl) }
+
+    let bar = progress.Download.new()
+    let found = registry.resolve(package, .Some(address.clone()), typed.has("force"), { done, total => bar.at(done, total) }) catch {
+        core.RegistryError.LegacyPackage(spec) => {
+            tell(provide { std.sys.Env.Fixed(look.clone()) } { console.paint("⚠️ Package ${spec} is legacy", console.Look { color: .Yellow }) }, jsonl)
+            step(2, "🏁 Running codemod: ${package}", look, jsonl)
+            return run_legacy(typed, look, disable_analytics)?
+        }
+        why => {
+            tell_failure(package, "registry error")
+            fail console.failure("Registry error: ${why.message()}")
+        }
+    }
+    // A package that may only be tried is not kept after this command,
+    // however it ends.
+    defer if found.dry_run_only { std.sys.Fs.remove_tree(found.dir) ?? () }
+    run_found(typed, found, registry, look, disable_analytics)?
+}
+
+priv fn run_found(typed: args.Typed, found: core.ResolvedPackage, registry: core.Registry, look: std.sys.EnvMap, disable_analytics: bool) -> running.Exit
+    needs { World } fails { console.Failure } {
+    let package = typed.text("package")
+    let jsonl = typed.text("format") == "jsonl"
+    let no_interactive = typed.has("no-interactive")
+    // What the registry calls it, whatever the person typed.
+    let name = if found.origin is .Some(origin) { origin.path.clone() } else { package.clone() }
+    step(2, "🏁 Running codemod: ${package}", look, jsonl)
+
+    let manifest = read_manifest(found.dir)?
+    let chosen = choose_workflow(found.dir, manifest, typed.one("workflow"), no_interactive) catch { why => {
+        tell_failure(name, "no workflow selected")
+        fail why
+    } }
+    if !layout.exists(chosen.path) {
+        tell_failure(name, "missing workflow file")
+        fail console.failure("Package `${package}` is missing required workflow file at ${chosen.path}.")
+    }
+
+    // codemod 1.x runs a package only when asked: `--v1` or CODEMOD_V1=on.
+    let asked = v1_cli.Asked { flag: typed.has("v1"), control: typed.has("control"), env: std.sys.Env.var("CODEMOD_V1") }
+    let engine = v1_cli.choose(found.dir, chosen.path, asked) catch { why => {
+        tell_failure(name, "could not tell the package's engine")
+        fail why
+    } }
+    if engine == .V1 { return run_on_v1(typed, found, look, disable_analytics)? }
+
+    let given = params_for(chosen.path, typed.all("param"))?
+    let pro: Option<run_guards.Pro> = if found.dry_run_only { .Some(.Codemod) } else {
+        let own = registry.clone()
+        if dry_run_only_dependency(chosen.path, mut own)? is .Some(child) { .Some(.Bundled(child.clone())) } else { .None }
+    }
+    if pro is .Some(why) { if !typed.has("dry-run") { why.notify(no_interactive) } }
+    let dry_run = typed.has("dry-run") || pro.is_some()
+    let target = typed.one("target") ?? (std.path.resolve(".") catch { why => fail console.failure(wire.io_text(why.kind)) })
+
+    let settings = running.settings_of(typed).with_start_flags(typed)?
+    if pro.is_some() {
+        settings.approvals.all = true
+        settings.skip_shard_steps = true
+    }
+    // A directory that the person names is theirs; a package of the registry
+    // is not.
+    settings.trusted = core.is_local_source(package)
+    settings.allow_dirty = typed.has("allow-dirty")
+    settings.plain = typed.has("no-color")
+
+    let request = running.Request { workflow: chosen.path.clone(), target, params: given, name: .Some(name.clone()), dry_run, settings }
+    let .Some(request) = request.settled()? else { return .Fine }
+    let target = request.target.clone()
+    running.note_capabilities(typed, manifest, found.dir)
+    let run = run_telemetry.Run {
+        codemod_name: name.clone()
+        package_version: found.version.clone()
+        execution_id: execution_id()?
+        cli_version: workflow.VERSION
+        arch: telemetry.arch_name()
+        workflow_name: chosen.name.clone()
+        dry_run: .Some(request.dry_run)
+    }
+    run.started()
+    let result = provide { workflow.Packages.Registry(registry.clone()), run_telemetry.Nested(run) } { try start(request, package) }
+    let unwritten: Option<console.Failure> = if typed.one("llm-usage-output") is .Some(path) { (try runs.write_llm_usage(path, [])).err() } else { .None }
+
+    // Telemetry hears which step failed and a reason from a fixed list, never
+    // an error's text: errors quote output, responses, paths and parameters.
+    let report: Option<workflow.Report> = if result is .Ok(outcome) { .Some(outcome.report.clone()) } else { .None }
+    let ended: running.Exit = if result is .Ok(outcome) { outcome.ended() } else { .Failed }
+    if !(ended is .Fine) {
+        let why = run_telemetry.failure_of(report)
+        why.message = "Workflow execution failed: ${why.message}${if unwritten.is_some() { "; additionally failed to write LLM usage" } else { "" }}"
+        run.failed(why, 0)
+        tell_failure(name, why.message)
+        if result is .Err(why) { fail why.clone() }
+        return ended
+    }
+    let outcome = result?
+    let duration_ms = outcome.duration / 1_000_000
+    if unwritten is .Some(why) {
+        let message = "Workflow completed but failed to write LLM usage"
+        run.failed(workflow.Failure { message: message.clone() }, duration_ms)
+        tell_failure(name, message)
+        fail console.failure("${message}: ${why.message}")
+    }
+    let files = counts_of(outcome)
+    run.succeeded(.Some(files), duration_ms)
+    if !jsonl { provide { std.sys.Env.Fixed(look.clone()) } { say_summary(files, outcome.dry_run) } }
+
+    offer_report(typed.has("report"), no_interactive, core.ReportedRun {
+        codemod_name: package.clone()
+        codemod_version: .Some(found.version.clone())
+        duration_ms: duration_ms.to_f64()
+        dry_run: outcome.dry_run
+        target_path: target
+        cli_version: workflow.VERSION
+        files
+        diffs: outcome.report.changed.diffs.clone()
+        registry_link_url: .Some(page_of(registry.address, .Some(found.clone())))
+    })?
+    // Some files failed: exit code 2, after the summary.
+    outcome.exit()
+}
+
+/// A line about how far the command is.
+priv fn tell(line: str, jsonl: bool) needs { std.sys.Stdio } { if jsonl { console.warn(line) } else { console.say(line) } }
+
+priv fn step(at: u64, what: str, look: std.sys.EnvMap, jsonl: bool) needs { std.sys.Stdio } {
+    let mark = provide { std.sys.Env.Fixed(look.clone()) } { console.paint("[${at}/2]", console.Look { bold: true, dim: true }) }
+    tell("${mark} ${what}", jsonl)
+}
+
+/// `failure` is a fixed description of the kind of failure, never an error's
+/// text.
+priv fn tell_failure(codemod: str, failure: str) needs { run_telemetry.Outbox, std.sys.Env } {
+    let said: Map<str, str> = Map.new()
+    for (name, value) in [
+        ("codemodName", run_telemetry.package_name(codemod)), ("cliVersion", workflow.VERSION), ("commandName", "codemod.executeCodemod")
+        ("os", telemetry.os_name()), ("arch", telemetry.arch_name()), ("errorMessage", failure.clone())
+    ] { said.insert(name.clone(), value.clone()) }
+    run_telemetry.Outbox.send(telemetry.Event { kind: "failedToExecuteCommand", properties: said })
+}
+
+priv fn read_manifest(dir: str) -> Option<manifest.Manifest> needs { std.sys.Fs } fails { console.Failure } {
+    let path = layout.join(dir, manifest.FILE)
+    if !layout.exists(path) { return .None }
+    let text = layout.read_text(path) catch { why => fail console.failure(why.why) }
+    .Some(manifest.parse(text) catch { why => fail console.failure("Failed to parse codemod.yaml: ${why.message}") })
+}
+
+struct ChosenWorkflow {
+    path: str
+    name: Option<str> = .None
+}
+
+/// The workflow to run: the one named `wanted`, else the package's only one,
+/// else the one the person picks, or the default where nobody can be asked.
+fn choose_workflow(dir: str, package: Option<manifest.Manifest>, wanted: Option<str>, no_interactive: bool) -> ChosenWorkflow
+    needs { console.Prompts, std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { console.Failure } {
+    let .Some(known) = package else {
+        if wanted.is_some() { fail console.failure("Cannot select a named workflow without a codemod.yaml manifest.") }
+        return ChosenWorkflow { path: usual_workflow(dir)? }
+    }
+    if wanted is .Some(_) { return found_in(dir, known, wanted)? }
+    let entries = known.resolved_workflows()
+    // One workflow: the file `workflow run` would pick too, which for a
+    // manifest that names none is the first usual file there is.
+    if entries.len() == 1 { return ChosenWorkflow { path: usual_workflow(dir)?, name: .Some(entries[0].name.clone()) } }
+    if !console.is_interactive(no_interactive) || !std.sys.Stdio.is_tty(1) { return found_in(dir, known, .None)? }
+    let start: u64 = 0
+    for i in 0..entries.len() { if entries[i].default { start = i } }
+    let picked = console.Prompts.select(console.Choice { message: "Select a workflow to run:", options: [label_of(entry) for entry in entries], start }) catch {
+        why => fail console.failure("Workflow selection cancelled: ${why.text()}")
+    }
+    ChosenWorkflow { path: layout.join(dir, entries[picked].path), name: .Some(entries[picked].name.clone()) }
+}
+
+priv fn found_in(dir: str, package: manifest.Manifest, wanted: Option<str>) -> ChosenWorkflow fails { console.Failure } {
+    let entry = package.find_workflow(wanted) catch { manifest.Problem { message } => fail console.failure(message) }
+    ChosenWorkflow { path: layout.join(dir, entry.path), name: .Some(entry.name.clone()) }
+}
+
+priv fn usual_workflow(dir: str) -> str needs { std.sys.Fs } fails { console.Failure } {
+    core.locate_workflow(dir, .None) catch { core.Problem { message } => fail console.failure(message) }
+}
+
+priv fn label_of(entry: manifest.Workflow) -> str {
+    let about = if entry.description is .Some(text) { " — ${text}" } else { "" }
+    "${entry.name}${about}${if entry.default { " (default)" } else { "" }}"
+}
+
+fn say_summary(files: core.FileCounts, dry_run: bool) needs { std.sys.Stdio, std.sys.Env } {
+    let rows: Vec<(str, console.Look, u64)> = if dry_run {
+        [("Would modify", console.Look { color: .Yellow }, files.modified), ("Unchanged", console.Look { color: .Green }, files.unmodified)]
+    } else {
+        [("Modified", console.Look { color: .Green }, files.modified), ("Unmodified", console.Look { dim: true }, files.unmodified)]
+    }
+    if files.with_errors > 0 { rows.push(("Errors", console.Look { color: .Red }, files.with_errors)) }
+    console.say("\n${console.paint(if dry_run { "Dry run summary" } else { "Run summary" }, console.Look { bold: true })}")
+    for (what, look, count) in rows { console.say(row(what, look, if dry_run { files_text(count) } else { "${count}" })) }
+}
+
+fn row(what: str, look: console.Look, value: str) -> str needs { std.sys.Stdio, std.sys.Env } {
+    let label = what.clone()
+    for _ in what.len()..12 { label.push(" ") }
+    "  ${console.paint(label, look)} ${value}"
+}
+
+fn files_text(count: u64) -> str { if count == 1 { "1 file" } else { "${count} files" } }
+
+/// Run a 1.x package with codemod 1.x, and end as it does.
+priv fn run_on_v1(typed: args.Typed, found: core.ResolvedPackage, look: std.sys.EnvMap, disable_analytics: bool) -> running.Exit
+    needs { World } fails { console.Failure } {
+    let source = typed.text("package")
+    let local = core.is_local_source(source)
+    let package = if local { found.dir.clone() } else {
+        // The version that was just resolved, so that 1.x runs the same one.
+        core.PackageSpec { version: .Some(found.version.clone()), ..found.spec.clone() }.text()
+    }
+    let interactive = console.is_interactive(typed.has("no-interactive"))
+    // codemod 1.x asks nothing before a step runs: whether to trust a package
+    // of the registry is decided here.
+    if v1_cli.unattended_refusal(local, interactive, running.approves_all(typed)) is .Some(refusal) { fail console.failure(refusal) }
+    // On standard error, so that `--format jsonl` stays clean.
+    console.warn(provide { std.sys.Env.Fixed(look.clone()) } { console.paint(v1_cli.DEPRECATION_NOTE, console.Look { color: .Yellow }) })
+    let binary = v1_cli.find_binary()?
+    if binary.downloaded { std.Log.info("Downloaded codemod ${v1_cli.VERSION} to ${binary.path}") }
+    let code = v1_cli.Run {
+        package
+        registry: typed.one("registry")
+        force: typed.has("force")
+        // A Pro package may only be tried; codemod 1.x checks that too.
+        dry_run: typed.has("dry-run") || found.dry_run_only
+        params: typed.all("param")
+        allow_dirty: typed.has("allow-dirty")
+        // codemod 1.x starts in this directory, so a relative path holds.
+        target: typed.one("target")
+        no_color: typed.has("no-color")
+        report: typed.has("report")
+        llm_usage_output: typed.one("llm-usage-output")
+        workflow: typed.one("workflow")
+        allow_fs: typed.has("allow-fs")
+        allow_fetch: typed.has("allow-fetch")
+        allow_child_process: typed.has("allow-child-process")
+        no_interactive: !interactive
+        agent: typed.one("agent")
+        install_skill: typed.has("install-skill")
+        jsonl: typed.text("format") == "jsonl"
+        verbose: typed.has("verbose")
+        disable_analytics
+    }.start(binary.path)?
+    if code == 0 { .Fine } else { .FailedByWorkflow(code) }
+}

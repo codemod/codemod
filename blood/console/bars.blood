@@ -1,0 +1,49 @@
+namespace console
+
+/// Progress bars on the last rows of the terminal, below the lines that were
+/// written before them.
+pub struct Bars {
+    bars: Vec<Bar> = []
+    /// How many rows are drawn now.
+    drawn: u64 = 0
+}
+
+priv struct Bar { key: u64, done: u64, total: u64 }
+
+pub fn Bars.set(mut b: Bars, key: u64, done: u64, total: u64) {
+    b.remove(key)
+    let at = b.bars.len()
+    while at > 0 && b.bars[at - 1].key > key { at -= 1 }
+    b.bars.insert(at, Bar { key, done, total }) ?? ()
+}
+
+pub fn Bars.remove(mut b: Bars, key: u64) { b.bars.retain { bar => bar.key != key } }
+
+/// What takes the bars off the terminal.
+pub fn Bars.clear(mut b: Bars) -> str {
+    if b.drawn == 0 { return "" }
+    let out = "\r\u{1b}[2K${"\u{1b}[1A\u{1b}[2K".repeat(b.drawn - 1)}"
+    b.drawn = 0
+    out
+}
+
+/// What draws the bars anew. They take the place of those drawn before.
+pub fn Bars.draw(mut b: Bars) -> str {
+    let out = b.clear()
+    for i in 0..b.bars.len() {
+        let bar = b.bars[i]
+        if i > 0 { out.push("\n") }
+        out.push("  ${bar.shown()} ${bar.done}/${bar.total} files")
+    }
+    b.drawn = b.bars.len()
+    out
+}
+
+priv const CELLS: u64 = 30
+
+priv fn Bar.shown(bar: Bar) -> str {
+    let full = if bar.total == 0 { CELLS } else { std.num.min(bar.done, bar.total) * CELLS / bar.total }
+    // The cell that is being filled has the color of the full ones.
+    let filling: u64 = if full < CELLS && bar.done > 0 { 1 } else { 0 }
+    "\u{1b}[36m${"█".repeat(full)}${"░".repeat(filling)}\u{1b}[34m${"░".repeat(CELLS - full - filling)}\u{1b}[0m"
+}

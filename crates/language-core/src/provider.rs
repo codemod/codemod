@@ -270,6 +270,12 @@ pub trait SemanticProvider: Send + Sync {
         None
     }
 
+    /// The text of a declaration file that is part of the type checker
+    /// (TypeScript's `lib.es5.d.ts`), at a path that is not on the disk.
+    fn library_text(&self, _path: &Path) -> Option<&'static str> {
+        None
+    }
+
     /// Check if this provider supports the given language.
     ///
     /// # Arguments

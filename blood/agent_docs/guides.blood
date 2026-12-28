@@ -1,0 +1,192 @@
+/// What coding agents can read about codemod: guides, each put together from
+/// pages of the documentation, and the node types of each language's syntax
+/// trees.
+///
+/// Both are part of the program. `pages.blood` and `node_types.blood` are
+/// written by the test in `agent_docs_tests.blood`, which fails when they are
+/// not what the repository has: `UPDATE_AGENT_DOCS=1 blood test agent_docs`.
+namespace agent_docs
+
+pub struct Guide {
+    pub uri: str
+    pub name: str
+    pub description: str
+    /// The heading of the text.
+    pub title: str
+    /// Below `docs/`, in the order of the text.
+    pub pages: Vec<str>
+    /// The published pages are preferred over the ones in this program.
+    pub live: bool = false
+}
+
+pub fn guides() -> Vec<Guide> {
+    [
+        Guide {
+            uri: "jssg://instructions"
+            name: "jssg-instructions"
+            description: "Docs-backed JSSG guidance"
+            title: "Canonical JSSG Documentation"
+            // Troubleshooting of tests, transforms and semantic analysis is
+            // on the last page.
+            pages: [
+                "community/jssg.mdx", "community/jssg/reference.mdx", "community/jssg/advanced.mdx", "community/jssg/advanced/transforms.mdx"
+                "community/jssg/advanced/workflow.mdx", "community/jssg/advanced/multi-file.mdx", "community/jssg/advanced/performance.mdx"
+                "community/jssg/testing.mdx", "community/jssg/metrics.mdx", "community/jssg/semantic-analysis.mdx", "community/troubleshooting.mdx"
+            ]
+            live: true
+        }
+        Guide {
+            uri: "jssg-gotchas://instructions"
+            name: "jssg-gotchas"
+            description: "Highest-priority JSSG gotchas for codemod authoring, including performant codemods"
+            title: "Canonical JSSG Gotchas Documentation"
+            pages: [
+                "community/jssg.mdx", "community/jssg/reference.mdx", "community/jssg/advanced.mdx", "community/jssg/advanced/transforms.mdx"
+                "community/jssg/advanced/workflow.mdx", "community/jssg/advanced/multi-file.mdx", "community/jssg/advanced/performance.mdx"
+                "community/jssg/testing.mdx", "community/jssg/metrics.mdx", "community/jssg/security.mdx", "community/troubleshooting.mdx"
+            ]
+        }
+        Guide {
+            uri: "ast-grep-gotchas://instructions"
+            name: "ast-grep-gotchas"
+            description: "Highest-priority ast-grep gotchas for codemod authoring"
+            title: "Canonical ast-grep Usage Documentation"
+            pages: [
+                "community/jssg.mdx", "community/jssg/reference.mdx", "community/jssg/advanced.mdx", "community/jssg/advanced/transforms.mdx"
+                "community/jssg/advanced/performance.mdx"
+            ]
+        }
+        Guide {
+            uri: "jssg-utils://instructions"
+            name: "jssg-utils-instructions"
+            description: "Docs-backed JSSG utility guidance"
+            title: "Canonical JSSG Utilities Documentation"
+            pages: ["community/jssg/utils.mdx", "community/jssg/utils/javascript.mdx", "community/jssg/utils/java.mdx", "community/jssg/utils/xml.mdx"]
+            live: true
+        }
+        Guide {
+            uri: "jssg-runtime-capabilities://instructions"
+            name: "jssg-runtime-capabilities-instructions"
+            description: "JSSG runtime and capability guidance for LLRT/Node APIs and multi-file work"
+            title: "Canonical JSSG Runtime Capabilities Documentation"
+            pages: [
+                "community/jssg/reference.mdx", "community/jssg/security.mdx", "community/jssg/advanced.mdx", "community/jssg/advanced/transforms.mdx"
+                "community/jssg/advanced/workflow.mdx", "community/jssg/advanced/multi-file.mdx", "community/jssg/advanced/performance.mdx"
+            ]
+        }
+        Guide {
+            uri: "codemod-cli://instructions"
+            name: "codemod-cli-instructions"
+            description: "Docs for running Codemod packages: CLI commands and flags (workflow run/resume/status), plus linked package and workflow docs. Prefer for invoke, resume, status, and flag questions."
+            title: "Canonical Codemod CLI and Workflow Documentation"
+            pages: [
+                "community/cli/reference.mdx", "community/cli/install.mdx", "community/cli/telemetry.mdx", "community/workflows.mdx"
+                "community/workflows/package.mdx", "community/workflows/reference.mdx"
+            ]
+            live: true
+        }
+        Guide {
+            uri: "sharding://instructions"
+            name: "sharding-instructions"
+            description: "Docs-backed sharding guidance"
+            title: "Canonical Sharding Documentation"
+            pages: ["community/workflows/sharding.mdx"]
+            live: true
+        }
+        Guide {
+            uri: "codemod-troubleshooting://instructions"
+            name: "codemod-troubleshooting-instructions"
+            description: "Docs-backed troubleshooting guidance for Codemod CLI and MCP issues"
+            title: "Canonical Codemod Troubleshooting Documentation"
+            pages: [
+                "community/troubleshooting.mdx", "community/model-context-protocol.mdx", "community/cli/reference.mdx", "community/cli/telemetry.mdx"
+                "community/oss-quickstart.mdx"
+            ]
+        }
+        Guide {
+            uri: "codemod-creation-workflow://instructions"
+            name: "codemod-creation-workflow-instructions"
+            description: "Docs for authoring Codemod packages: workflow.ts API (steps, callbacks, tasks), init/validate/test, and package layout. Prefer when writing or editing workflow steps and callbacks."
+            title: "Canonical Codemod Creation Documentation"
+            pages: [
+                "community/oss-quickstart.mdx", "community/cli/reference.mdx", "community/cli/install.mdx", "community/cli/telemetry.mdx"
+                "community/workflows.mdx", "community/workflows/package.mdx", "community/workflows/reference.mdx", "community/jssg/testing.mdx"
+            ]
+            live: true
+        }
+        Guide {
+            uri: "codemod-maintainer-monorepo://instructions"
+            name: "codemod-maintainer-monorepo-instructions"
+            description: "Maintainer monorepo guide for codemod repositories"
+            title: "Canonical Codemod Maintainer Documentation"
+            pages: ["README.md", "community/oss.mdx", "community/workflows.mdx", "community/workflows/package.mdx", "community/workflows/reference.mdx"]
+        }
+    ]
+}
+
+pub fn guide_at(uri: str) -> Option<Guide> {
+    for guide in guides() { if guide.uri == uri { return .Some(guide.clone()) } }
+    .None
+}
+
+/// The guide from the pages in this program.
+pub fn Guide.bundled(g: Guide) -> str {
+    let sections: Vec<str> = []
+    for path in g.pages {
+        let text = body_of(page(path) ?? "")
+        if !text.is_empty() { sections.push("<!-- Local source: docs/${path} -->\n\n${text}") }
+    }
+    g.text("These instructions are bundled from this release's local `docs/` directory.", sections) ?? ""
+}
+
+/// Nothing when there are no sections.
+fn Guide.text(g: Guide, note: str, sections: Vec<str>) -> Option<str> {
+    if sections.is_empty() { return .None }
+    .Some("# ${g.title}\n\n${note}\n\n${std.text.join(sections, "\n\n---\n\n")}\n")
+}
+
+/// A page without what is not for its readers: the front matter, and the note
+/// about the index that the published pages begin with.
+fn body_of(page: str) -> str { layout.trimmed(without_index(page)) }
+
+fn without_index(page: str) -> str {
+    let from: u64 = 0
+    while page[from..].starts_with("\u{feff}") { from += 3 }
+    let .Some(line) = next_line(page, from) else { return page[from..].clone() }
+    if line.text == "---" {
+        let end = line.end
+        while next_line(page, end) is .Some(next) {
+            end = next.end
+            if next.text == "---" {
+                let .Some(after) = next_line(page, end) else { return page[from..].clone() }
+                line = after
+                break
+            }
+        }
+    }
+    if line.text.starts_with("> ## Documentation Index") {
+        let end = line.end
+        while next_line(page, end) is .Some(next) {
+            if !next.text.starts_with(">") { return page[next.start..].clone() }
+            end = next.end
+        }
+    }
+    page[line.start..].clone()
+}
+
+/// A line's place in a page, and its text without the line break.
+struct Line { start: u64, end: u64, text: str }
+
+/// The first line from `at` on that is not blank.
+priv fn next_line(page: str, at: u64) -> Option<Line> {
+    let start = at
+    while start < page.len() {
+        let end = if (try page.find_from("\n", start)).ok() is .Some(found) { found + 1 } else { page.len() }
+        let stop = end
+        while stop > start && (page.byte(stop - 1) == '\n' || page.byte(stop - 1) == '\r') { stop -= 1 }
+        let text = page[start..stop].clone()
+        if !layout.trimmed(text).is_empty() { return .Some(Line { start, end, text }) }
+        start = end
+    }
+    .None
+}

@@ -1,0 +1,155 @@
+namespace ai
+
+/// A Python file's functions, by their lines.
+layer Syntax.Lines: Syntax {
+    fn declarations(language: str, kinds: Vec<str>, text: str) -> Vec<Declaration> fails { Unparsed } {
+        if language != "Python" { fail Unparsed {} }
+        let found: Vec<Declaration> = []
+        let lines = text_lines(text)
+        for i in 0..lines.len() {
+            if !lines[i].starts_with("def ") { continue }
+            let name = std.text.split(lines[i][4..].clone(), "(")[0].clone()
+            found.push(Declaration { kind: kinds[0].clone(), name, start_line: i + 1, end_line: i + 1, start: 0, end: 0 })
+        }
+        found
+    }
+}
+
+priv fn test_step(protocol: str, move tools: Option<Vec<str>>) -> Step {
+    Step { endpoint: "http://model", api_key: "test-key", model: "gpt-4o", tools, prompt: "Test", working_dir: "/tmp/project", llm_protocol: protocol.clone() }
+}
+
+/// What a step comes to when the model gives these replies, and the requests.
+priv fn run_step(step: Step, replies: Vec<str>) -> (Result<StepResult, StepError>, Vec<std.json.Value>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let provided = std.sync.Shared.new_mutex<Provided>(Provided { replies: [(200, reply.clone()) for reply in replies] })
+    let outcome = provide { web.Web.Replies(provided.share()), std.sys.Env.Empty, Syntax.Lines } {
+        try execute_ai_step(step, { => false })
+    }
+    let asked = std.sync.Shared.with_mutex(provided, { mut p => [parse_json(std.text.from_utf8_lossy(r.body.view_of())) ?? std.json.Value.Null for r in p.asked] })
+    std.sync.Shared.release_mutex(move provided)
+    (outcome, asked)
+}
+
+/// A reply that uses a tool.
+priv fn tool_reply(name: str, arguments: str) -> str {
+    to_json(json_object([
+        ("id", json_text("r")), ("object", json_text("response")), ("created_at", std.json.Value.from_u64(1)), ("status", json_text("completed")), ("model", json_text("gpt-4o"))
+        ("output", json_list([json_object([
+            ("type", json_text("function_call")), ("id", json_text("fc_1")), ("call_id", json_text("call_1")), ("name", json_text(name)), ("arguments", json_text(arguments)), ("status", json_text("completed"))
+        ])]))
+        ("tools", json_list([]))
+    ]))
+}
+
+priv fn tool_names(request: std.json.Value) -> Vec<str> {
+    if request.get_view("tools") is .Some(tools) { [text_at(tool, "name") ?? "" for tool in items_of(tools)] } else { [] }
+}
+
+test "protocol names" {
+    assert provider_for("openai") is .Some(.OpenAi)
+    assert provider_for("anthropic") is .Some(.Anthropic)
+    assert provider_for("google_ai") is .Some(.Gemini)
+    assert provider_for("azure_openai") is .Some(.Azure)
+    assert provider_for("custom-provider").is_none()
+}
+
+test "a custom system prompt comes with the system context" {
+    let text = provide { std.sys.Env.Empty } { preamble(.Some("Custom prompt"), "/tmp/project", default_tools()) }
+    assert text.contains("Custom prompt")
+    assert text.contains("[System Context]:")
+    assert text.contains("Available tools:")
+}
+
+test "a step without tools gets the default ones" {
+    provide { std.sys.Host } {
+        let (outcome, asked) = run_step(test_step("openai", .None), [openai_reply("gpt-4o", "null", "ok")])
+        assert outcome is .Ok(_)
+        assert tool_names(asked[0]) == default_tools()
+    }
+}
+
+test "a step's own tools are used" {
+    provide { std.sys.Host } {
+        let (_, asked) = run_step(test_step("openai", .Some(["bash", "glob"])), [openai_reply("gpt-4o", "null", "ok")])
+        assert tool_names(asked[0]) == ["bash", "glob"]
+    }
+}
+
+test "task_done ends the run with what it was told" {
+    provide { std.sys.Host } {
+        let (outcome, asked) = run_step(test_step("openai", .None), [tool_reply("task_done", r#"{"summary":"done"}"#)])
+        assert outcome is .Ok(result) && result.data == "Summary: done"
+        assert asked.len() == 1
+    }
+}
+
+test "another tool does not end the run" {
+    provide { std.sys.Host } {
+        let (outcome, asked) = run_step(test_step("openai", .None), [tool_reply("glob", r#"{"pattern":"*","base_path":"/nonexistent"}"#), openai_reply("gpt-4o", "null", "the end")])
+        assert outcome is .Ok(result) && result.data == "the end"
+        assert asked.len() == 2
+    }
+}
+
+test "memory exhaustion tells about the last attempt" {
+    let c = test_conversation()
+    for attempt in 1..6 { c.apply(test_compaction(attempt, .Proactive)) }
+    let error = c.exhausted()
+    let StepError.MemoryExhaustion { attempts, last } = error else { fail failure("another error") }
+    assert attempts == 5
+    let .Some(stats) = last else { fail failure("no stats") }
+    assert stats.trigger.name() == "Proactive"
+    assert stats.before_chars == 88_000
+    assert stats.after_chars == 54_000
+    assert stats.archived_docs == 6
+    assert stats.retrieved_docs == 7
+    assert error.message() == "AI execution failed: Memory exhaustion: unable to compact context within limit. attempts=5, trigger=Proactive, before_chars=88000, after_chars=54000, archived_docs=6, retrieved_docs=7, soft_char_budget=120000, soft_token_budget=96000"
+}
+
+test "a compaction replaces the history and is recorded" {
+    let c = test_conversation()
+    c.apply(test_compaction(2, .ReactiveProviderError))
+    assert c.history.len() == 1
+    assert c.documents.len() == 1
+    assert c.compactions.len() == 1
+    let stats = c.compactions[0]
+    assert stats.attempt == 2
+    assert stats.trigger.name() == "ReactiveProviderError"
+    assert stats.before_chars == 88_000
+    assert stats.after_chars == 54_000
+    assert stats.archived_docs == 6
+    assert stats.retrieved_docs == 7
+}
+
+priv fn test_conversation() -> Conversation {
+    Conversation { client: Client { provider: .OpenAi, endpoint: "http://model", api_key: "test-key" }, model: "gpt-4o", preamble: "", tools: [], max_turns: 30, prompt: "Test" }
+}
+
+priv fn test_compaction(attempt: u64, trigger: MemoryTrigger) -> Compaction {
+    Compaction {
+        history: [user_message("retained")]
+        stats: CompactionStats { attempt, trigger, before_chars: 88_000, after_chars: 54_000, archived_docs: 6, retrieved_docs: 7 }
+        documents: [SemanticDocument { id: "doc-1", text: "retrieved" }]
+    }
+}
+
+test "an unknown protocol fails at once" {
+    provide { std.sys.Host } {
+        let (outcome, asked) = run_step(test_step("custom-provider", .None), [])
+        assert outcome is .Err(error) && error.message() == "AI execution failed: Unsupported llm_protocol: custom-provider"
+        assert asked.is_empty()
+    }
+}
+
+test "canceling stops a running command" {
+    provide { std.sys.Host } {
+        let provided = std.sync.Shared.new_mutex<Provided>(Provided { replies: [(200, tool_reply("bash", r#"{"command":"sleep 30"}"#))] })
+        let begun = std.sys.Clock.now()
+        let outcome = provide { web.Web.Replies(provided.share()), std.sys.Env.Empty, Syntax.Lines } {
+            try execute_ai_step(test_step("openai", .None), { => std.sys.Clock.now() > begun + SECOND })
+        }
+        std.sync.Shared.release_mutex(move provided)
+        assert outcome is .Err(StepError.Canceled)
+        assert std.sys.Clock.now() < begun + 10 * SECOND
+    }
+}

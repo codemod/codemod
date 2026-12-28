@@ -1,0 +1,61 @@
+/// What the code of a step may import.
+namespace step_code
+
+priv const WORKFLOW: str = "codemod-internal:isolate-workflow"
+priv const V1: str = "codemod-internal:v1"
+priv const V1_WORKFLOW: str = "codemod-internal:v1-workflow"
+
+/// The modules that the npm package has too, each with its file.
+priv const SHARED: [(str, str); 13] = [
+    ("codemod-internal:orchestrator", "orchestrator.ts"),
+    ("codemod-internal:semver", "semver.ts"),
+    ("codemod-internal:dependencies", "dependencies.ts"),
+    (WORKFLOW, "isolate_workflow.ts"),
+    ("codemod-internal:isolate-git", "isolate_git.ts"),
+    ("codemod-internal:ast-grep", "ast_grep.ts"),
+    ("codemod-internal:jssg-compat", "jssg_compat.ts"),
+    ("codemod-internal:ask", "ask.ts"),
+    ("codemod-internal:isolate-ai", "isolate_ai.ts"),
+    ("codemod-internal:callback-globals", "callback_globals.ts"),
+    ("child_process", "child_process.ts"),
+    ("node:child_process", "child_process.ts"),
+    (V1, "v1.ts"),
+]
+
+/// The state functions of 1.x beside what `codemod/workflow` has in a step.
+priv const V1_WORKFLOW_SOURCE: str = "export * from \"codemod-internal:isolate-workflow\";\nexport { getState, setState, unsetState, acquireLock, setStepOutput, getStepOutput, getOrSetStepOutput } from \"codemod-internal:v1\";\n"
+
+const MAIN: str = "codemod-internal:step"
+
+/// A name for the function's module: its imports resolve from the workflow's
+/// directory.
+fn module_of(step: Step, code: Code) -> str { layout.join(step.dir, "__${code.id}.js") }
+
+fn imports_of(step: Step, code: Code, resolver: u64) -> sandbox.Imports needs { std.sys.Fs } {
+    let modules: Map<str, sandbox.Source> = Map.new()
+    let _ = modules.insert(MAIN.clone(), .Script("step.ts"))
+    for (name, file) in SHARED { let _ = modules.insert(name.clone(), .Shared(file.clone())) }
+    let _ = modules.insert(V1_WORKFLOW.clone(), .Text(V1_WORKFLOW_SOURCE))
+    let _ = modules.insert(module_of(step, code), .Extracted { code: code.source.clone(), workflow: step.workflow.clone() })
+    if step.work is .Load { planned, .. } {
+        for (path, text) in planned.entries() { if sandbox.is_script(path) { let _ = modules.insert(path.clone(), .Planned(text.clone())) } }
+    }
+    let provided: Map<str, str> = Map.new()
+    let _ = provided.insert("workflow", if step.yaml { V1_WORKFLOW.clone() } else { WORKFLOW.clone() })
+    let _ = provided.insert("git", "codemod-internal:isolate-git")
+    let _ = provided.insert("deps", "codemod-internal:dependencies")
+    let _ = provided.insert("ai", "codemod-internal:isolate-ai")
+    let _ = provided.insert("compat", "codemod-internal:jssg-compat")
+    // A workflow.yaml's code gets what 1.x transforms imported that 2.0
+    // removed; TypeScript workflows never do.
+    let _ = if step.yaml { provided.insert("metrics", V1.clone()) } else { provided.insert("ast-grep", "codemod-internal:ast-grep") }
+    sandbox.Imports {
+        dir: step.dir.clone()
+        resolver
+        package: .Some((try layout.canonical(step.package)).ok() ?? step.package.clone())
+        fs: if step.legacy_fs { .Staged } else { .Refused }
+        provided
+        modules
+        transforms: true
+    }
+}

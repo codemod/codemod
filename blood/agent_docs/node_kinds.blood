@@ -1,0 +1,34 @@
+namespace agent_docs
+
+/// The node types of a language's syntax trees, with a legend for agents.
+pub fn node_types(language: str) -> Option<str> {
+    let file = match std.text.lower(language) {
+        "js" => "javascript"
+        "ts" => "typescript"
+        "py" => "python"
+        "rs" => "rust"
+        "c++" | "cxx" => "cpp"
+        "csharp" | "c#" => "c_sharp"
+        "yml" => "yaml"
+        "rb" => "ruby"
+        "kt" => "kotlin"
+        "ex" => "elixir"
+        name => name
+    }
+    let .Some(types) = node_types_file(file) else { return .None }
+    .Some("<TREE_SITTER_NODE_TYPES>\n${types}\n</TREE_SITTER_NODE_TYPES>\n${LEGEND}")
+}
+
+priv const LEGEND: str = r#"
+<LEGEND>
+Legends for field notation:
+- `?` - optional field (may not be present in all instances)
+- `*` - multiple values allowed (array/list of values)
+
+In tree-sitter grammar:
+- Fields are named children with specific roles in the syntax tree
+- Format: `fieldName=nodeType` (e.g., "body=block")
+- When a field is not named, it's represented as `children=nodeType`
+- Multiple possible types are comma-separated (e.g., "value=string,number")
+</LEGEND>
+"#

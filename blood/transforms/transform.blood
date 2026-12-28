@@ -1,0 +1,166 @@
+/// jssg transforms outside a workflow, as the `codemod jssg` commands run
+/// them: over many files, on one text, or only their selectors.
+namespace transforms
+
+pub struct Transform {
+    pub script: str
+    pub language: str
+    pub target: str
+    /// LLRT's unsafe modules that it may use: `fetch`, `fs`, `child_process`.
+    pub capabilities: Vec<str> = []
+    pub params: Map<str, std.json.Value> = Map.new()
+    /// 2.1 compatibility mode, and whether the workspace was asked for.
+    pub compat: Option<bool> = .None
+    /// Lookups see this workspace; otherwise only the file they are asked
+    /// about.
+    pub workspace: Option<Workspace> = .None
+}
+
+pub struct Workspace {
+    pub root: str
+    /// Its files that are known before the first lookup.
+    pub files: Vec<str>
+}
+
+/// What a transform made of a file.
+pub struct Made {
+    pub made: sandbox.Made
+    /// The file has syntax errors, which were worked around.
+    pub recovered: bool
+    /// The files that it changed with `jssgTransform`.
+    transformed: Vec<sandbox.Transformed> = []
+}
+
+/// One file to transform.
+struct One {
+    file: str
+    text: str
+    dry_run: bool = false
+    /// `jssgTransform` does nothing, and a canceled test stops the code.
+    in_test: bool = false
+}
+
+/// What the files of one run share.
+bundle Around = { Engine, staging.Staging, language_core.SemanticProvider }
+
+const MAIN: str = "codemod-internal:transform"
+
+/// The module that calls the transform, whose name errors show.
+const ENTRY: str = "__codemod_entry.js"
+priv const ENTRY_SOURCE: str = r#"import astGrep from "codemod/ast-grep";
+import transform from @SCRIPT@;
+
+export function executeCodemod(sgRoot, options) {
+    if (typeof transform !== "function") {
+        throw new Error("jssg codemod modules must export a function. " + typeof transform + " found.");
+    }
+    return transform(sgRoot, options);
+}
+"#
+
+fn beside(script: str) -> str { wire.compact(wire.text_value("./${layout.file_name(script) ?? "main.js"}")) }
+
+/// Imports as code in `script`'s directory has them.
+fn imports_of(script: str, resolver: u64, capabilities: Vec<str>, modules: Vec<(str, sandbox.Source)>) -> sandbox.Imports needs { std.sys.Fs } {
+    // Absolute: what is imported from here is named by it, and imports again.
+    let given = layout.join(".", layout.directory_of(script) ?? "")
+    let imports = sandbox.Imports { dir: (try std.sys.Fs.resolve(given)).ok() ?? given, resolver }
+    if !capabilities.contains("fs") { imports.fs = .Curated }
+    if capabilities.contains("fetch") { imports.offered.append_move(["llm", "ai"]) }
+    for (name, source) in modules { let _ = imports.modules.insert(name.clone(), source.clone()) }
+    imports
+}
+
+/// Transform a file. `me` is a worker of `Staging`; what the transform changes
+/// in other files is kept there.
+fn Transform.on(t: Transform, one: One, me: u64, resolver: u64, mut events: Vec<sandbox.Event>) -> Made needs { Around } fails { Failed } {
+    let granted = [name.clone() for name in t.capabilities]
+    // In a dry run the script's own file system access is off too.
+    if one.dry_run { granted.retain({ name => name != "fs" }) }
+    let file = (try layout.canonical(one.file)).ok() ?? one.file.clone()
+    let target = (try layout.canonical(t.target)).ok() ?? t.target.clone()
+    let params = std.json.object()
+    for (name, value) in t.params.entries() { params.push(name, value) }
+    let setting = sandbox.Setting {
+        imports: imports_of(t.script, resolver, granted, [(MAIN.clone(), .Script("transform.ts")), (ENTRY.clone(), .Text(ENTRY_SOURCE.replace("@SCRIPT@", beside(t.script))))])
+        target: t.target.clone()
+        dry_run: one.dry_run
+        compat: t.compat.is_some()
+        workspace: t.compat ?? false
+        semantic: true
+        transforms_nothing: one.in_test
+        params: params.finish()
+        current_file: .Some(file.clone())
+    }
+    let may_write = t.capabilities.contains("fs")
+    let fs = if one.dry_run { target_fs.Curated.dry_run(target, one.file, one.text, may_write) } else { target_fs.Curated.on_disk(target, may_write) }
+    provide { sandbox.AtStepStart, Unstopped } {
+        let isolate = sandbox.Sandbox.open(engines.Opening { main: MAIN, with: granted.clone() }, setting, me, fs) ?? fail because("Context creation failed: there is no memory for it")
+        let root = 0u32
+        let returned = js.Value.Undefined
+        let unknown: Option<str> = .None
+        let declared = true
+        let ran = try finish(mut isolate, Limits { interrupted: one.in_test }, mut events, { mut asked, name, args =>
+            if name == "done" {
+                returned = args[0].clone()
+                return .Undefined
+            }
+            if name == "undeclared" {
+                declared = false
+                return .Undefined
+            }
+            match (try asked.given(t.language, one.text, file, target)) {
+                .Ok(given) => {
+                    root = given.root
+                    given.value()
+                }
+                .Err(why) => {
+                    unknown = .Some(why.message.clone())
+                    .Undefined
+                }
+            }
+        })
+        let renamed = isolate.renamed(root)
+        let transformed = isolate.effects().transformed
+        isolate.close()
+        if unknown is .Some(why) { fail because(why) }
+        if !declared && ran is .Err(bad) { fail because("Runtime initialization failed: Failed to declare module: ${bad.thrown ?? bad.message}") }
+        ran?
+        let made = sandbox.result_of(returned, one.text, renamed) catch { bad => fail threw(bad.message) }
+        // An edit that added a syntax error fails its file; 2.1 wrote it.
+        if t.compat.is_none() && made.text is .Some(text) {
+            let recent = edits.Recent.new()
+            if edits.new_syntax_error(recent, .Some(t.language.clone()), one.file, one.text, text) is .Some(problem) { fail threw(problem) }
+        }
+        Made { made, recovered: returned.get("recovered") is .Some(.Bool(true)), transformed }
+    }
+}
+
+/// The lookups of a run.
+fn Transform.semantics(t: Transform) -> semantics.Scope {
+    let scope_of = semantics.Scope { target: t.target.clone(), workspace: .None }
+    if t.workspace is .Some(workspace) {
+        scope_of.workspace = .Some(workspace.root.clone())
+        scope_of.known = workspace.files.clone()
+    }
+    scope_of
+}
+
+/// What a transform made of a text, and what it said meanwhile.
+pub struct Tried {
+    pub events: Vec<sandbox.Event>
+    pub result: Result<Made, Failed>
+}
+
+/// Try a transform on the text of a file, which need not be there. Only
+/// `root.write()` changes anything. It stops with the task that waits for it.
+pub fn Transform.on_text(t: Transform, file: str, text: str) -> Tried needs { Engine } {
+    let resolver = engines.Resolver.open(.None)
+    defer engines.Resolver.close(resolver)
+    let events: Vec<sandbox.Event> = []
+    let base = staging.Base.One { paths: [(try layout.canonical(file)).ok() ?? file.clone()], text: text.clone() }
+    let result = provide { semantics.Languages(t.semantics()), staging.InMemory(base) } {
+        try t.on(One { file: file.clone(), text: text.clone(), in_test: true }, staging.new_worker(), resolver, mut events)
+    }
+    Tried { events, result }
+}

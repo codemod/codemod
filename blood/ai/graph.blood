@@ -1,0 +1,217 @@
+/// The code knowledge graph: the declarations of a code base in an SQLite
+/// file, to search them by name, kind or file.
+namespace ai
+
+/// A function, a type or the like.
+pub struct Declaration {
+    /// The node's kind in the tree-sitter grammar.
+    pub kind: str
+    pub name: str
+    /// Lines count from 1.
+    pub start_line: u64
+    pub end_line: u64
+    pub start: u64
+    pub end: u64
+}
+
+/// The text could not be parsed at all; one with mistakes can be.
+@derive(Copy)
+pub struct Unparsed {}
+
+/// Parsers for the graph's languages.
+pub shareable service Syntax {
+    /// The nodes of the given kinds that have an `identifier` right below
+    /// them, which is their name, in the order of the text.
+    fn declarations(language: str, kinds: Vec<str>, text: str) -> Vec<Declaration> fails { Unparsed };
+}
+
+/// How the graph calls a language, its file extensions, and the kinds of
+/// nodes it keeps.
+priv const LANGUAGES: [(str, str, str); 8] = [
+    ("Rust", "rs", "function_item struct_item enum_item trait_item impl_item mod_item")
+    ("Python", "py", "function_definition class_definition")
+    ("JavaScript", "js", "function_declaration class_declaration method_definition")
+    ("TypeScript", "ts", "function_declaration class_declaration method_definition")
+    ("Java", "java", "method_declaration class_declaration interface_declaration")
+    ("C", "c", "function_definition struct_specifier class_specifier")
+    ("Cpp", "cpp cc cxx", "function_definition struct_specifier class_specifier")
+    ("Go", "go", "function_declaration type_declaration method_declaration")
+]
+
+priv const TABLES: [str; 4] = [
+    r#"CREATE TABLE IF NOT EXISTS symbols (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                symbol_type TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                start_line INTEGER NOT NULL,
+                end_line INTEGER NOT NULL,
+                start_byte INTEGER NOT NULL,
+                end_byte INTEGER NOT NULL,
+                parent TEXT,
+                language TEXT NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )"#
+    "CREATE INDEX IF NOT EXISTS idx_symbols_name ON symbols(name)"
+    "CREATE INDEX IF NOT EXISTS idx_symbols_file ON symbols(file_path)"
+    "CREATE INDEX IF NOT EXISTS idx_symbols_type ON symbols(symbol_type)"
+]
+
+/// How much of a long list the model gets.
+priv const SHOWN_SYMBOLS: u64 = 50
+priv const SHOWN_OF_KIND: u64 = 20
+priv const SHOWN_ERRORS: u64 = 10
+
+fn open_graph(path: str) -> bsqlite.Database needs { std.sys.Fs, std.sys.Clock } fails { ToolFailure } {
+    let db = bsqlite.Database.open_rw(path) ?? fail failure("unable to open database file: $path")
+    db.set_clock_wall_ns(std.sys.Clock.wall().ns)
+    let problem: Option<str> = .None
+    try { for statement in TABLES { let _ = db.exec(statement)? } } catch { e => problem = .Some(bsqlite.error_text(e)) }
+    if problem is .Some(reason) {
+        bsqlite.Database.close(move db)
+        fail failure(reason)
+    }
+    db
+}
+
+fn use_graph(mut db: bsqlite.Database, call: std.json.Value) -> str needs { std.sys.Fs, std.sys.Clock, Syntax } fails { ToolFailure } {
+    let operation = text_param(call, "operation")?
+    match operation {
+        "build" => build(mut db, call)?
+        "query" => search(mut db, text_param(call, "query")?)?
+        "analyze" => analyze(text_param(call, "path")?)?
+        "stats" => stats(mut db)?
+        _ => refusal("Unknown operation: $operation. Supported operations: build, query, analyze, stats")
+    }
+}
+
+// --- Reading code.
+
+/// The language's name and the declarations in a file.
+priv fn read_declarations(path: str) -> (str, Vec<Declaration>) needs { std.sys.Fs, Syntax } fails { ToolFailure } {
+    let text = read_file(path)?
+    let extension = std.path.extension(path) ?? fail failure("No file extension found")
+    for (language, extensions, kinds) in LANGUAGES {
+        if !std.text.split(extensions, " ").contains(extension) { continue }
+        let found = Syntax.declarations(language, std.text.split(kinds, " "), text) ?? fail failure("Failed to parse file")
+        return (language.clone(), found)
+    }
+    fail failure("Unsupported file extension: $extension")
+}
+
+priv struct Build { extensions: Vec<str>, deep: bool, files: u64 = 0, processed: u64 = 0, symbols: u64 = 0, errors: Vec<str> = [] }
+
+priv fn build(mut db: bsqlite.Database, call: std.json.Value) -> str needs { std.sys.Fs, std.sys.Clock, Syntax } fails { ToolFailure } {
+    let path = text_param(call, "path")?
+    need_absolute(path)?
+    if !exists(path) { return refusal("Path does not exist: $path") }
+    if !is_dir(path) { return refusal("Path is not a directory: $path") }
+    let extensions: Vec<str> = []
+    for (_, known, _) in LANGUAGES { for extension in std.text.split(known, " ") { extensions.push(extension.clone()) } }
+    let b = Build { extensions: texts_param(call, "file_extensions") ?? extensions, deep: bool_or(call, "recursive", true) }
+    db.set_clock_wall_ns(std.sys.Clock.wall().ns)
+    b.visit(mut db, path)
+
+    let report = "Knowledge graph build completed!\nTotal files found: ${b.files}\nFiles processed: ${b.processed}\nTotal symbols extracted: ${b.symbols}"
+    if b.errors.is_empty() { return report }
+    report = "$report\n\nErrors encountered (${b.errors.len()}):\n"
+    for i in 0..shown(b.errors.len(), SHOWN_ERRORS) { report = "$report${i + 1}. ${b.errors[i]}\n" }
+    if b.errors.len() > SHOWN_ERRORS { report = "$report... and ${b.errors.len() - SHOWN_ERRORS} more errors\n" }
+    report
+}
+
+/// Read a folder's files. Links are left alone.
+priv fn Build.visit(mut b: Build, mut db: bsqlite.Database, folder: str) needs { std.sys.Fs, Syntax } {
+    let entries = try { std.sys.Fs.list(folder)? } catch {
+        std.sys.IoError { kind, path } => {
+            b.errors.push("Error walking directory: IO error for operation on $folder: ${io_text(std.sys.IoError { kind, path })}")
+            return
+        }
+    }
+    for entry in entries {
+        let path = std.path.join(folder, entry.name)
+        if entry.kind == .Dir && b.deep { b.visit(mut db, path) }
+        if entry.kind != .File { continue }
+        let extension = std.path.extension(path) ?? continue
+        if !b.extensions.contains(extension) { continue }
+        b.files += 1
+        try {
+            let (language, found) = read_declarations(path)?
+            store(mut db, path, language, found)?
+            b.processed += 1
+            b.symbols += found.len()
+        } catch { ToolFailure { message } => b.errors.push("Error processing $path: $message") }
+    }
+}
+
+priv fn store(mut db: bsqlite.Database, path: str, language: str, found: Vec<Declaration>) needs { std.sys.Fs } fails { ToolFailure } {
+    for d in found {
+        let row: Vec<bsqlite.OwnedVal> = [
+            bsqlite.OwnedVal.text(d.name), bsqlite.OwnedVal.text(d.kind), bsqlite.OwnedVal.text(path)
+            bsqlite.OwnedVal.Int(d.start_line.to_i64()), bsqlite.OwnedVal.Int(d.end_line.to_i64())
+            bsqlite.OwnedVal.Int(d.start.to_i64()), bsqlite.OwnedVal.Int(d.end.to_i64()), bsqlite.OwnedVal.text(language)
+        ]
+        try {
+            let _ = db.exec_params("INSERT INTO symbols (name, symbol_type, file_path, start_line, end_line, start_byte, end_byte, language) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", row.view_of())?
+        } catch { e => fail failure(bsqlite.error_text(e)) }
+    }
+}
+
+priv fn analyze(path: str) -> str needs { std.sys.Fs, Syntax } fails { ToolFailure } {
+    need_absolute(path)?
+    if !exists(path) { return refusal("File does not exist: $path") }
+    if kind_of(path) != .Some(std.sys.FileKind.File) { return refusal("Path is not a file: $path") }
+    let (_, found) = read_declarations(path)?
+    let report = "Analysis of $path:\n\nTotal symbols found: ${found.len()}\n\n"
+    let kinds: Vec<str> = []
+    for d in found { if !kinds.contains(d.kind) { kinds.push(d.kind.clone()) } }
+    for kind in kinds {
+        let same: Vec<Declaration> = []
+        for d in found { if d.kind == kind { same.push(d.clone()) } }
+        report = "$report${kind}s (${same.len()}):\n"
+        for i in 0..shown(same.len(), SHOWN_OF_KIND) { report = "$report  - ${same[i].name} (lines ${same[i].start_line}-${same[i].end_line})\n" }
+        if same.len() > SHOWN_OF_KIND { report = "$report  ... and ${same.len() - SHOWN_OF_KIND} more\n" }
+        report = "$report\n"
+    }
+    report
+}
+
+// --- Asking the database.
+
+priv fn rows(mut db: bsqlite.Database, query: str, values: Vec<bsqlite.OwnedVal>) -> bsqlite.RowSet needs { std.sys.Fs } fails { ToolFailure } {
+    try { db.query_params(query, values.view_of())? } catch { e => fail failure(bsqlite.error_text(e)) }
+}
+
+priv fn text_cell(found: bsqlite.RowSet, row: u64, column: u64) -> str {
+    if found.cell(row, column) is .Some(cell) { cell.as_str() ?? "" } else { "" }
+}
+
+priv fn number_cell(found: bsqlite.RowSet, row: u64, column: u64) -> i64 {
+    if found.cell(row, column) is .Some(cell) { cell.as_i64() ?? 0 } else { 0 }
+}
+
+priv fn search(mut db: bsqlite.Database, query: str) -> str needs { std.sys.Fs } fails { ToolFailure } {
+    let found = rows(mut db, "SELECT name, symbol_type, file_path, start_line, end_line, language FROM symbols WHERE name LIKE ?1 OR symbol_type LIKE ?1 OR file_path LIKE ?1 ORDER BY name, id", [bsqlite.OwnedVal.text("%$query%")])?
+    if found.is_empty() { return "No symbols found matching query: '$query'" }
+    let report = "Found ${found.len()} symbols matching query '$query':\n\n"
+    for i in 0..shown(found.len(), SHOWN_SYMBOLS) {
+        report = "$report${i + 1}. ${text_cell(found, i, 0)} (${text_cell(found, i, 5)})\n   File: ${text_cell(found, i, 2)}:${number_cell(found, i, 3)}:${number_cell(found, i, 4)}\n   Type: ${text_cell(found, i, 1)}\n\n"
+    }
+    if found.len() > SHOWN_SYMBOLS { report = "$report... and ${found.len() - SHOWN_SYMBOLS} more symbols\n" }
+    report
+}
+
+priv fn stats(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { ToolFailure } {
+    let total = rows(mut db, "SELECT COUNT(*), COUNT(DISTINCT file_path) FROM symbols", [])?
+    let kinds = counts(rows(mut db, "SELECT symbol_type, COUNT(*) FROM symbols GROUP BY symbol_type ORDER BY COUNT(*) DESC, symbol_type", [])?)
+    let languages = counts(rows(mut db, "SELECT language, COUNT(*) FROM symbols GROUP BY language ORDER BY COUNT(*) DESC, language", [])?)
+    "Code Knowledge Graph Statistics:\n\nTotal symbols: ${number_cell(total, 0, 0)}\nTotal files: ${number_cell(total, 0, 1)}\n\nSymbols by type:\n$kinds\nSymbols by language:\n$languages"
+}
+
+priv fn counts(found: bsqlite.RowSet) -> str {
+    let lines: Vec<str> = []
+    for i in 0..found.len() { lines.push("  ${text_cell(found, i, 0)}: ${number_cell(found, i, 1)}\n") }
+    std.text.join(lines, "")
+}
+
+priv fn shown(count: u64, limit: u64) -> u64 { if count < limit { count } else { limit } }

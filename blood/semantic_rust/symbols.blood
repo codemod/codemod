@@ -1,0 +1,119 @@
+/// Definitions and references.
+namespace semantic_rust
+
+/// The file a question is about, and the analysis that knows it.
+struct Asked { analysis: u64, file: str }
+
+fn Projects.definition(projects: Projects, asked: Asked, range: language_core.ByteRange) -> Option<language_core.DefinitionResult> needs { engines.Rust } {
+    let found = engines.Rust.definition(asked.analysis, asked.file, name_offset(asked, range) ?? return .None)
+    if found.is_empty() { return .None }
+    let first = location_of(found[0])
+    for target in found {
+        let location = location_of(target) ?? continue
+        if projects.is_own(asked, location.file_path) {
+            first = .Some(location)
+            break
+        }
+    }
+    let location = first ?? return .None
+    .Some(language_core.DefinitionResult {
+        content: engines.Rust.text(asked.analysis, location.file_path) ?? return .None
+        kind: if location.file_path == asked.file { .Local } else { .External }
+        location
+    })
+}
+
+fn Projects.references(projects: Projects, asked: Asked, range: language_core.ByteRange) -> language_core.ReferencesResult needs { engines.Rust } {
+    let result = language_core.ReferencesResult {}
+    let by_file: Map<str, Vec<language_core.SymbolLocation>> = Map.new()
+    for uses in engines.Rust.references(asked.analysis, asked.file, name_offset(asked, range) ?? return result) {
+        let name = ""
+        let kind: language_core.SymbolKind = .Variable
+        if uses.declared is .Some(target) {
+            name = target.name.clone()
+            kind = kind_of(target.kind ?? "")
+        }
+        for (file, ranges) in uses.places {
+            let file_path = file.clone() ?? continue
+            if !projects.is_own(asked, file_path) { continue }
+            for range in ranges { by_file.push_entry(file_path.clone(), language_core.SymbolLocation { file_path: file_path.clone(), range, kind, name: name.clone() }) }
+        }
+    }
+    for file_path in in_order(by_file.keys()) {
+        let locations: Vec<language_core.SymbolLocation> = by_file.lookup(file_path) ?? []
+        locations.sort_by({ a, b => a.range.cmp(b.range) })
+        locations.dedup_by({ a, b => a.range == b.range })
+        result.add_file(language_core.FileReferences { content: engines.Rust.text(asked.analysis, file_path) ?? "", file_path: file_path.clone(), locations })
+    }
+    result
+}
+
+/// Whether a file is one of the workspace's.
+fn Projects.is_own(projects: Projects, asked: Asked, path: str) -> bool { projects.at(asked.file, { mut p => p.has_own(path) }) }
+
+fn in_order(paths: Vec<str>) -> Vec<str> {
+    let sorted = paths.clone()
+    sorted.sort_by({ a, b => selection.path_order(a, b) })
+    sorted
+}
+
+/// None for a place outside of the files that were loaded.
+priv fn location_of(target: engines.RustTarget) -> Option<language_core.SymbolLocation> {
+    .Some(language_core.SymbolLocation {
+        file_path: target.file.clone() ?? return .None
+        range: target.focus ?? target.range
+        kind: kind_of(target.kind ?? "")
+        name: target.name.clone()
+    })
+}
+
+priv fn kind_of(name: str) -> language_core.SymbolKind {
+    match name {
+        "Function" => .Function
+        "Method" => .Method
+        "Struct" | "Union" => .Class
+        "Enum" => .Enum
+        "Variant" => .EnumMember
+        "Trait" => .Interface
+        "TypeAlias" => .Type
+        "Field" => .Property
+        "Module" | "CrateRoot" => .Namespace
+        "Const" | "Static" => .Constant
+        "ValueParam" | "SelfParam" => .Parameter
+        "TypeParam" | "ConstParam" | "LifetimeParam" => .TypeParameter
+        _ => .Variable
+    }
+}
+
+/// Where the name is that a range asks about. None for a file that the engine
+/// does not have. A whole call asks about its callee, not the receiver or the
+/// module, and anything else about the first name in it.
+priv fn name_offset(asked: Asked, range: language_core.ByteRange) -> Option<u32> needs { engines.Rust } {
+    for part in engines.Rust.parts(asked.analysis, asked.file, [range], []) {
+        let .Some(engines.RustPart { tree, .. }) = part else { return .None }
+        if callee_name(tree, range) is .Some(name) { return .Some(tree.range(name).start) }
+        // A token has nothing in it, and is not looked at itself.
+        for at in 1..tree.elements.len() {
+            let token = tree.elements[at]
+            if token.kind is .Ident | .SelfKeyword && holds(range, token.range) { return .Some(token.range.start) }
+        }
+    }
+    .Some(range.start)
+}
+
+priv fn holds(range: language_core.ByteRange, inner: language_core.ByteRange) -> bool { range.start <= inner.start && inner.end <= range.end }
+
+/// The name of the function, if the tree is a call that begins with the range
+/// or a path.
+priv fn callee_name(tree: engines.ra.Tree, range: language_core.ByteRange) -> Option<u32> {
+    let kind = tree.kind(0)
+    let name: Option<u32> = .None
+    if kind is .MethodCallExpr {
+        // The receiver with the member is a node of its own for tree-sitter.
+        if tree.range(tree.expression(0) ?? return .None).start == range.start { name = tree.child(0, .NameRef) }
+    } else {
+        let callee = if kind is .CallExpr { tree.expression(0) ?? return .None } else { 0u32 }
+        if tree.kind(callee) is .PathExpr { name = tree.last_name(tree.child(callee, .Path) ?? return .None) }
+    }
+    if name is .Some(at) && holds(range, tree.range(at)) { name } else { .None }
+}

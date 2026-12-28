@@ -1,0 +1,173 @@
+namespace grep_proxy
+
+/// The tool's command line cut at spaces, read without a ripgrep
+/// configuration file.
+priv fn run_line(tool: str, line: str) -> Invocation needs { std.sys.Env, std.sys.Fs } { parse(tool, line.split_whitespace()) }
+
+/// What an invocation needs, spelled out to compare.
+priv fn need_text(need: Need) -> str {
+    match need {
+        .Search(query) => match query {
+            .Regex(regex) => "regex ${regex}"
+            .Rule { rule, languages } => "rule ${rule.encode()} in ${if languages is .Some(names) { std.text.join(names, ",") } else { "every language" }}"
+        }
+        .Everything => "everything"
+        .Tree { recursive } => if recursive { "tree" } else { "directory" }
+        .Operands => "operands"
+        .Nothing => "nothing"
+    }
+}
+
+test "ripgrep reports of zero counts need every file" {
+    provide { std.sys.Env.Test, std.sys.MemFs } { assert need_text(run_line("rg", "-c --include-zero foo src").need) == "everything" }
+}
+
+test "ripgrep crlf mode lets line ends match before a carriage return" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let need = run_line("rg", "--crlf foo$ src").need
+        let candidate: Option<str> = if need is .Search(query) && query is .Regex(regex) { .Some(regex.clone()) } else { .None }
+        assert finds(candidate, "foo\r\nbar")?
+    }
+}
+
+test "a relative pattern file needs every file" {
+    provide { std.sys.Env.Test, std.sys.MemFs } { assert need_text(run_line("grep", "-r -f patterns.txt src").need) == "everything" }
+}
+
+test "recursive grep searches its paths for its pattern" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let invocation = run_line("grep", "-rnE -A3 foo|bar src lib")
+        assert need_text(invocation.need) == "regex (?m)foo|bar"
+        assert invocation.operands == ["src", "lib"]
+    }
+}
+
+test "grep without a path searches the current directory" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        assert run_line("grep", "-ri todo").operands == ["."]
+        assert need_text(run_line("grep", "-ri todo").need) == "regex (?mi)todo"
+    }
+}
+
+test "grep patterns given with e leave every positional a path" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let invocation = run_line("/usr/bin/grep", "-r -e foo -e bar src")
+        assert need_text(invocation.need) == "regex (?m)(?:foo)|(?:bar)"
+        assert invocation.operands == ["src"]
+    }
+}
+
+test "grep without r reads only the files it names" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let invocation = run_line("grep", "-n foo a.rs b.rs")
+        assert need_text(invocation.need) == "operands"
+        assert invocation.operands == ["a.rs", "b.rs"]
+    }
+}
+
+test "options that report files without a match need every file" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        assert need_text(run_line("grep", "-rL foo src").need) == "everything"
+        assert need_text(run_line("grep", "-rv foo src").need) == "everything"
+        assert need_text(run_line("rg", "--files-without-match foo").need) == "everything"
+    }
+}
+
+test "ripgrep skips option values when looking for the pattern" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let invocation = run_line("rg", r"-g *.rs -t rust --max-count 3 -C2 fn\s+main crates")
+        assert need_text(invocation.need) == r"regex (?m)fn\s+main"
+        assert invocation.operands == ["crates"]
+    }
+}
+
+test "ripgrep fixed strings are escaped" {
+    provide { std.sys.Env.Test, std.sys.MemFs } { assert need_text(run_line("rg", "-F a.b(").need) == r"regex (?m)a\.b\(" }
+}
+
+test "ripgrep files lists names only" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let invocation = run_line("rg", "--files crates")
+        assert need_text(invocation.need) == "tree"
+        assert invocation.operands == ["crates"]
+    }
+}
+
+test "everything after a double dash is positional" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let invocation = run_line("rg", "-n -- -foo src")
+        assert need_text(invocation.need) == "regex (?m)-foo"
+        assert invocation.operands == ["src"]
+    }
+}
+
+test "ast-grep run becomes a rule in the named language" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let invocation = run_line("ast-grep", r"run -p console.log($A) -l ts src")
+        assert need_text(invocation.need) == r#"rule {"rule":{"pattern":"console.log($A)"}} in typescript"#
+        assert invocation.operands == ["src"]
+    }
+}
+
+test "ast-grep defaults to run" {
+    provide { std.sys.Env.Test, std.sys.MemFs } { assert run_line("sg", r"-p foo($A)").need is .Search(_) }
+}
+
+test "ls lists recursively only with capital r" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        assert need_text(run_line("ls", "-la src").need) == "directory"
+        assert need_text(run_line("ls", "-lR src").need) == "tree"
+    }
+}
+
+test "find takes its paths from before the expression" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let invocation = run_line("find", "src lib -name *.rs -type f")
+        assert need_text(invocation.need) == "tree"
+        assert invocation.operands == ["src", "lib"]
+    }
+}
+
+test "an unknown tool reads the paths it names" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let invocation = run_line("head", "-n 5 src/main.rs")
+        assert need_text(invocation.need) == "operands"
+        assert invocation.operands == ["5", "src/main.rs"]
+    }
+}
+
+test "a tool asked for its version needs nothing" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        assert need_text(run_line("rg", "--version").need) == "nothing"
+        assert need_text(run_line("grep", "--help").need) == "nothing"
+    }
+}
+
+test "a stream drops the operands and keeps the pattern and the options that pick files" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let filter = Filter.Ripgrep(["-t", "ts", "-g", "!*.d.ts"])
+        let expected = Stream { positions: [6, 7], prefix: ["--with-filename"], filter, quiet: false }
+        assert stream("rg", "-n -t ts -g !*.d.ts createMiddleware /m/a /m/b".split(" ")) == .Some(expected)
+    }
+}
+
+test "output that needs every file at once is not streamed" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        for (tool, line) in [
+            ("rg", "--sort path foo /m"),
+            ("rg", "--json foo /m"),
+            ("grep", "-r --exclude-dir=test foo /m"),
+            ("ast-grep", "run -p foo() --json /m"),
+            ("ast-grep", "scan /m"),
+        ] {
+            assert stream(tool, line.split(" ")) is .None
+        }
+    }
+}
+
+test "a grep pattern given with e leaves every positional an operand" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        let .Some(found) = stream("grep", "-rn -e foo /m/a /m/b".split(" ")) else { fail Unexpected { why: "not streamed" } }
+        assert found.positions == [3, 4]
+    }
+}

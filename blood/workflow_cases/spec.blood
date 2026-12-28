@@ -1,0 +1,96 @@
+/// `codemod workflow harness`: hidden. Runs one workflow test for the
+/// `codemod/testing` helpers of the npm package (for `host: "quickjs"`, and
+/// for YAML workflows). Reads a JSON spec on standard input and writes the
+/// result as one JSON line on standard output.
+namespace workflow_cases
+
+struct Spec {
+    /// A workflow file or a package directory.
+    workflow: Option<str> = .None
+    /// The name of one of the package's workflows.
+    workflow_name: Option<str> = .None
+    /// A `forEachFile` callback's file, to run instead of a workflow on the
+    /// target's files (`runCallback`).
+    callback: Option<str> = .None
+    /// The language of the files that the callback runs on.
+    language: Option<str> = .None
+    /// The directory the run changes (the helpers make a copy first).
+    target: str = ""
+    /// Objects.
+    params: std.json.Value = nothing()
+    given: std.json.Value = nothing()
+    until: Option<str> = .None
+    /// Give every approval that the workflow asks for.
+    approve: bool = true
+    /// Capabilities on top of those that codemod.yaml declares.
+    capabilities: Vec<str> = []
+}
+
+priv fn nothing() -> std.json.Value { std.json.object().finish() }
+
+fn Spec.read(text: str) -> Spec fails { wire.BadJson } {
+    let names = ["workflow", "callback", "language", "workflowName", "target", "params", "until", "given", "approve", "capabilities"]
+    let keys: Vec<wire.Key> = [if name == "target" { wire.required(name) } else { wire.optional(name) } for name in names]
+    wire.parse<Spec>(std.bytes.of_str(text), { mut r => {
+        let spec = Spec {}
+        r.fields("Spec", keys.view_of(), { mut r, at => match at {
+            0 => spec.workflow = r.opt_text()?
+            1 => spec.callback = if r.null()? { .None } else { .Some(r.path()?) }
+            2 => spec.language = r.opt_text()?
+            3 => spec.workflow_name = r.opt_text()?
+            4 => spec.target = r.path()?
+            5 => spec.params = object(mut r)?
+            6 => spec.until = r.opt_text()?
+            7 => spec.given = object(mut r)?
+            8 => spec.approve = r.boolean()?
+            9 => spec.capabilities = r.texts()?
+            _ => {
+                let near = r.peek_fault("unknown field, expected one of ${std.text.join(["`${name}`" for name in names], ", ")}")
+                let _ = r.value()?
+                fail near
+            }
+        } })?
+        spec
+    } })?
+}
+
+priv fn object(mut r: wire.Reader) -> std.json.Value fails { wire.BadJson } {
+    let near = r.peek_fault("invalid type, expected a map")
+    let value = r.value()?
+    if value is .Object { .. } { value } else { fail near }
+}
+
+/// Read a spec, run it, and print its result.
+pub fn harness() needs { step_code.Library, running.World } fails { console.Failure } {
+    let input = std.bytes.Bytes.new()
+    loop {
+        let more = std.sys.Stdio.read_in(mut input) catch { why => fail console.because("cannot read the test spec from stdin", wire.io_text(why.kind)) }
+        if more == 0 { break }
+    }
+    let text = input.to_str() catch { _ => fail console.because("cannot read the test spec from stdin", "stream did not contain valid UTF-8") }
+    let spec = Spec.read(text) catch { why => fail console.because("invalid test spec", why.message) }
+    console.say(wire.compact(run(spec)?))
+}
+
+priv fn run(spec: Spec) -> std.json.Value needs { step_code.Library, running.World } fails { console.Failure } {
+    if spec.callback is .Some(callback) {
+        let .Some(language) = spec.language else { fail console.failure("a callback test needs a language") }
+        // Callbacks get no capabilities; the names are still checked.
+        let _ = granted([], spec.capabilities)?
+        return run_callback_case(callback, spec.target, language)?
+    }
+    let .Some(source) = spec.workflow else { fail console.failure("the test spec needs a workflow or a callback") }
+    let path = core.locate_workflow(source, spec.workflow_name) catch { why => fail console.failure(why.message) }
+    let declared = manifest.resolve_capabilities(manifest.Allowed {}, .None, layout.directory_of(path))
+    run_case(path, spec, granted(declared, spec.capabilities)?)?
+}
+
+/// The capabilities that codemod.yaml declares, and those the test grants.
+priv fn granted(declared: Vec<str>, names: Vec<str>) -> Vec<str> fails { console.Failure } {
+    let out = declared.clone()
+    for name in names {
+        let module = capabilities.module(name) catch { _ => fail console.failure("unknown capability '${name}'") }
+        if !out.contains(module) { out.push(module.clone()) }
+    }
+    out
+}

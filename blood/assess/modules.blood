@@ -1,0 +1,236 @@
+/// Which files of the target import which, followed through re-exports
+/// (`export { x } from`, `export *`, `import { a } from ...; export { a }`) to
+/// the file that defines each imported name, so a barrel `index.ts` leads to
+/// the module behind it.
+///
+/// Files outside the target and in `node_modules` are left out, and paths are
+/// in a fixed order, so the same files give the same graph.
+namespace assess
+
+/// A JavaScript or TypeScript file to read the imports and exports of.
+pub struct ModuleSource {
+    /// Absolute.
+    pub path: str
+    pub text: str
+}
+
+/// What a module takes from another file. Imports and exports of types alone
+/// are left out.
+@derive(Eq)
+pub struct Taken {
+    /// The file the specifier leads to, as [[assess.Modules.real_path]] has it;
+    /// none when it leads to no file.
+    pub file: Option<str>
+    /// The name it has there (`default` for the default export); none for the
+    /// module itself (`import * as`, `import "x"`, `export * as`).
+    pub name: Option<str> = .None
+}
+
+/// What a module imports and exports, as far as following names needs. When a
+/// name is there twice, the last one counts.
+pub struct ModuleFacts {
+    /// Every name of the `import` declarations, with its local name: empty for
+    /// `import "x"`, and `import {} from "x"` is one too.
+    pub imports: Vec<(str, Taken)> = []
+    /// `export { name as exported } from "x"` and `export * as exported from
+    /// "x"`, by exported name.
+    pub reexports: Vec<(str, Taken)> = []
+    /// `export { local as exported }`, and `export default local`: exported
+    /// name, local name.
+    pub aliases: Vec<(str, str)> = []
+    /// Names declared where they are exported (`export function a`, `export
+    /// default class`).
+    pub declared: Vec<str> = []
+    /// The files of `export * from "x"`; none for one that leads to no file.
+    pub stars: Vec<Option<str>> = []
+}
+
+/// The engines' part: reads modules with their parser, and resolves specifiers
+/// as the TypeScript compiler would for the project at `root`: relative paths,
+/// `tsconfig.json` paths, package `exports`.
+pub shareable service Modules {
+    /// The absolute path of what is at `path`, with links resolved and in the
+    /// letter case the disk has; none when nothing is there
+    /// (`dunce::canonicalize`).
+    fn real_path(path: str) -> Option<str>;
+    /// The facts of each module, in the order given. A module with syntax
+    /// errors has those that could be read.
+    fn read(root: str, sources: Vec<ModuleSource>) -> Vec<ModuleFacts>;
+}
+
+/// Files read for the index of who imports what.
+priv const MAX_INDEXED: u64 = 20_000
+/// Files read at once.
+priv const BATCH: u64 = 200
+
+/// A module, with every file as a path in the target.
+priv struct Module {
+    imports: Vec<Taken> = []
+    /// Local name to what was imported.
+    bindings: Map<str, Taken> = Map.new()
+    reexports: Map<str, Taken> = Map.new()
+    aliases: Map<str, str> = Map.new()
+    declared: Set<str> = Set.new()
+    stars: Vec<str> = []
+}
+
+/// Modules of the target, read as needed.
+priv struct Graph {
+    root: str
+    modules: Map<str, Module> = Map.new()
+}
+
+/// A file the engines found, as a path in the target; none when it is not one
+/// of the target's own scripts.
+priv fn own_script(root: str, file: Option<str>) -> Option<str> {
+    let path = file?
+    if !is_script(path) || path.split("/").contains("node_modules") { return .None }
+    below(root, path)
+}
+
+priv fn own_part(root: str, taken: Taken) -> Taken { Taken { file: own_script(root, taken.file), name: taken.name.clone() } }
+
+/// Read these files, with their text when it is known, unless they were.
+priv fn load(mut g: Graph, files: [(str, Option<str>)]) needs { Modules, TargetFiles } {
+    let paths: Vec<str> = []
+    let sources: Vec<ModuleSource> = []
+    for (path, known) in files {
+        if g.modules.contains(path) { continue }
+        g.modules.insert(path.clone(), Module {})
+        let text = if known.is_some() { known.clone() } else { TargetFiles.read(path) }
+        if text is .Some(text) {
+            sources.push(ModuleSource { path: on_disk(g.root, path), text: text.clone() })
+            paths.push(path.clone())
+        }
+    }
+    if sources.is_empty() { return }
+    let read = Modules.read(g.root, sources)
+    for i in 0..paths.len() {
+        let module = Module {}
+        for name in read[i].declared { module.declared.insert(name.clone()) }
+        for (local, taken) in read[i].imports {
+            let own = own_part(g.root, taken)
+            if !local.is_empty() { module.bindings.insert(local.clone(), own.clone()) }
+            module.imports.push(own)
+        }
+        for (exported, taken) in read[i].reexports { module.reexports.insert(exported.clone(), own_part(g.root, taken)) }
+        for (exported, local) in read[i].aliases { module.aliases.insert(exported.clone(), local.clone()) }
+        for file in read[i].stars { if own_script(g.root, file) is .Some(path) { module.stars.push(path.clone()) } }
+        g.modules.insert(paths[i].clone(), move module)
+    }
+}
+
+/// Where a module gets a name it exports.
+priv enum Origin {
+    Here
+    Elsewhere(Taken)
+    /// Perhaps from one of the modules it exports everything of.
+    Any(Vec<str>)
+}
+
+priv fn Module.origin(m: Module, name: str) -> Origin {
+    if m.declared.contains(name) { return .Here }
+    if m.aliases.lookup(name) is .Some(local) {
+        // What was not imported is declared here, exported under another name.
+        return if m.bindings.lookup(local) is .Some(taken) { .Elsewhere(taken.clone()) } else { .Here }
+    }
+    if m.reexports.lookup(name) is .Some(taken) { .Elsewhere(taken.clone()) } else { .Any(m.stars.clone()) }
+}
+
+/// The file that defines `name` as `module` exports it; none when it cannot be
+/// found.
+priv fn definition(mut g: Graph, module: str, name: str, mut visited: Set<(str, str)>) -> Option<str> needs { Modules, TargetFiles } {
+    if visited.contains((module.clone(), name.clone())) { return .None }
+    visited.insert((module.clone(), name.clone()))
+    load(mut g, [(module.clone(), .None)])
+    let origin = if g.modules.get_view(module) is .Some(read) { read.origin(name) } else { Origin.Any([]) }
+    match origin {
+        .Here => .Some(module.clone())
+        .Elsewhere(taken) => follow(mut g, taken, mut visited)
+        .Any(stars) => {
+            for star in stars { if definition(mut g, star, name, mut visited) is .Some(found) { return .Some(found.clone()) } }
+            .None
+        }
+    }
+}
+
+/// The file that defines what was taken: the one it was taken from when that
+/// cannot be found.
+priv fn follow(mut g: Graph, taken: Taken, mut visited: Set<(str, str)>) -> Option<str> needs { Modules, TargetFiles } {
+    let file = taken.file.clone()?
+    let .Some(name) = taken.name else { return .Some(file) }
+    if definition(mut g, file, name, mut visited) is .Some(found) { .Some(found.clone()) } else { .Some(file) }
+}
+
+/// The files that define what `file` imports and re-exports, with the names it
+/// takes from each. A module imported whole is its own definition.
+priv fn imported(mut g: Graph, file: str) -> Map<str, Vec<str>> needs { Modules, TargetFiles } {
+    let found: Map<str, Vec<str>> = Map.new()
+    if !is_script(file) { return found }
+    load(mut g, [(file.clone(), .None)])
+    let wanted: Vec<Taken> = []
+    if g.modules.get_view(file) is .Some(module) {
+        wanted = module.imports.clone()
+        for taken in module.reexports.values() { wanted.push(taken.clone()) }
+        for star in module.stars { wanted.push(Taken { file: .Some(star.clone()) }) }
+    }
+    let targets: Vec<(str, Option<str>)> = []
+    for taken in wanted { if taken.file is .Some(path) { targets.push((path.clone(), .None)) } }
+    load(mut g, targets)
+    for taken in wanted {
+        let visited: Set<(str, str)> = Set.new()
+        let .Some(definition) = follow(mut g, taken, mut visited) else { continue }
+        let names = found.lookup(definition) ?? []
+        if taken.name is .Some(name) && !names.contains(name) { names.push(name.clone()) }
+        found.insert(definition, names)
+    }
+    found
+}
+
+/// Who imports each file, by step: built when a step first asks for it. Files
+/// may change between steps, not within one.
+priv struct Importers { by_step: Map<u64, Map<str, Vec<str>>> = Map.new() }
+
+/// The files that import `file`, in path order. Called with the lock held, so
+/// callbacks of one step wait for one index.
+priv fn importers_of(mut known: Importers, call: Call, file: str) -> Vec<str> needs { Modules, TargetFiles, std.sys.Fs } {
+    if !known.by_step.contains(call.position) { known.by_step.insert(call.position, index_importers(call.root, call.global_ignore)) }
+    if known.by_step.get_view(call.position) is .Some(index) { index.lookup(file) ?? [] } else { [] }
+}
+
+/// The files that import each file of the target, directly or through
+/// re-exports, in path order.
+priv fn index_importers(root: str, global_ignore: Option<str>) -> Map<str, Vec<str>> needs { Modules, TargetFiles, std.sys.Fs } {
+    let files = target_scripts(root, global_ignore)
+    let g = Graph { root: root.clone() }
+    for i in 0..(files.len() + BATCH - 1) / BATCH {
+        let batch: Vec<(str, Option<str>)> = []
+        for at in i * BATCH..files.len() { if batch.len() < BATCH { batch.push((files[at].clone(), .None)) } else { break } }
+        load(mut g, batch)
+    }
+    let importers: Map<str, Vec<str>> = Map.new()
+    for file in files {
+        // A file depends on the modules it names and on what defines the names
+        // it takes from them.
+        let targets = imported(mut g, file).keys()
+        if g.modules.get_view(file) is .Some(module) { for taken in module.imports { if taken.file is .Some(path) { targets.push(path.clone()) } } }
+        targets.sort()
+        targets.dedup()
+        for target in targets { if target != file { importers.push_entry(target.clone(), file.clone()) } }
+    }
+    importers
+}
+
+/// The scripts of the target that git does not ignore, in path order.
+/// `global_ignore` is the person's own ignore file.
+priv fn target_scripts(root: str, global_ignore: Option<str>) -> Vec<str> needs { std.sys.Fs } {
+    let options = walk.Options.new([root.clone()])
+    options.hidden = true
+    options.global_ignore = global_ignore.clone()
+    for name in ["node_modules", ".git"] { options.excludes.push(walk.Glob.parse(name)) }
+    let files: Vec<str> = []
+    let entries = walk.Walk.new(options)
+    while files.len() < MAX_INDEXED && entries.next() is .Some(entry) { if entry.kind == .File && is_script(entry.rel) { files.push(entry.rel.clone()) } }
+    files.sort_by({ a, b => path_order(a, b) })
+    files
+}

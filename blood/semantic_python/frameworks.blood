@@ -1,0 +1,233 @@
+/// What frameworks call. All names are full ones, from the module that they
+/// are imported from: a decorator or a call counts only when the imports of
+/// the file lead to one of these, never for its spelling.
+namespace semantic_python
+
+/// A framework that calls functions through objects that it makes
+/// (`FastAPI()`, `Celery()`), or through decorators.
+struct Framework {
+    name: str
+    /// Where its names are imported from.
+    modules: Vec<str>
+    /// What makes an object whose methods register functions.
+    makers: Vec<Maker>
+    /// Decorators that make such an object of a function: `@click.group()`.
+    /// It has the name that a command would have.
+    making_decorators: Vec<str> = []
+    /// Methods that do so as decorators: `@cli.group()`.
+    making_methods: Vec<str> = []
+    /// `@shared_task`
+    decorators: Vec<Marker> = []
+    /// `@app.get("/x")`
+    methods: Vec<Marker> = []
+    /// `app.add_api_route("/x", handler)`
+    registrations: Vec<Registration> = []
+    mount: Option<Mount> = .None
+    /// How the pieces of a route or a command are joined.
+    join: Join
+}
+
+@derive(Copy, Eq)
+enum Join {
+    /// `/api` and `/orders` are `/api/orders`.
+    Url
+    /// `cli` and `init-db` are `cli init-db`.
+    Words
+}
+
+/// `first`: whether the prefix or name of the object is its first argument.
+/// Otherwise it is only in the keyword `named`.
+struct Maker { name: str, named: str = "", first: bool = false }
+
+/// What marks the function that it decorates or is given.
+struct Marker { names: Vec<str>, kind: str, label: Label }
+
+/// What the label of an entry point says.
+enum Label {
+    /// `GET /orders/{id}`. The path is the first argument, or in the keyword
+    /// `path`, below the prefixes of the object.
+    Route { methods: Methods, path: str }
+    /// The keyword `name`, else `module.function`, as Celery has it.
+    Task
+    /// The name of the command, below the names of the object.
+    Command
+    /// What registers it, with the first argument:
+    /// `exception_handler NotFound`.
+    Hook
+    /// The signals and the keyword `sender`.
+    Signal
+}
+
+/// Which HTTP methods a route answers.
+enum Methods {
+    /// That of the decorator: `@app.get`.
+    Named
+    Always(str)
+    /// Those in the keyword `methods`, else GET.
+    Listed
+}
+
+/// The function is at a position in the arguments or in a keyword.
+struct Registration { marker: Marker, at: u64, named: str }
+
+/// `app.include_router(router, prefix="/x")` puts one object below another.
+struct Mount {
+    method: str
+    /// The keyword for the prefix.
+    prefix: str
+    /// The prefix takes the place of the object's own instead of going
+    /// before it.
+    replaces: bool
+}
+
+/// Where Django's signals are in `frameworks()`.
+const SIGNALS: u64 = 5
+
+fn frameworks() -> Vec<Framework> { [fastapi(), flask(), celery(), click(), typer(), django_signals()] }
+
+priv fn route(names: Vec<str>, methods: Methods, path: str) -> Marker { Marker { names: names.clone(), kind: "http", label: .Route { methods: methods.clone(), path: path.clone() } } }
+
+priv fn fastapi() -> Framework {
+    Framework {
+        name: "FastAPI"
+        modules: ["fastapi"]
+        makers: [
+            Maker { name: "fastapi.FastAPI" }
+            Maker { name: "fastapi.applications.FastAPI" }
+            Maker { name: "fastapi.APIRouter", named: "prefix" }
+            Maker { name: "fastapi.routing.APIRouter", named: "prefix" }
+        ]
+        methods: [
+            route(["get", "post", "put", "patch", "delete", "head", "options", "trace"], .Named, "path")
+            route(["api_route"], .Listed, "path")
+            route(["websocket"], .Always("WEBSOCKET"), "path")
+            Marker { names: ["exception_handler", "on_event", "middleware"], kind: "hook", label: .Hook }
+        ]
+        registrations: [
+            Registration { marker: route(["add_api_route"], .Listed, "path"), at: 1, named: "endpoint" }
+            Registration { marker: route(["add_api_websocket_route"], .Always("WEBSOCKET"), "path"), at: 1, named: "endpoint" }
+            Registration { marker: Marker { names: ["add_exception_handler", "add_event_handler"], kind: "hook", label: .Hook }, at: 1, named: "handler" }
+        ]
+        mount: .Some(Mount { method: "include_router", prefix: "prefix", replaces: false })
+        join: .Url
+    }
+}
+
+/// `Depends(f)` and `Security(f)` have FastAPI call `f`.
+fn is_dependency(name: str) -> bool {
+    match name {
+        "fastapi.Depends" | "fastapi.Security" | "fastapi.params.Depends" | "fastapi.params.Security" | "fastapi.param_functions.Depends" | "fastapi.param_functions.Security" => true
+        _ => false
+    }
+}
+
+priv fn flask() -> Framework {
+    Framework {
+        name: "Flask"
+        modules: ["flask"]
+        makers: [
+            Maker { name: "flask.Flask" }
+            Maker { name: "flask.app.Flask" }
+            Maker { name: "flask.Blueprint", named: "url_prefix" }
+            Maker { name: "flask.blueprints.Blueprint", named: "url_prefix" }
+        ]
+        methods: [
+            route(["route"], .Listed, "rule")
+            route(["get", "post", "put", "patch", "delete"], .Named, "rule")
+            Marker {
+                names: ["before_request", "after_request", "teardown_request", "errorhandler", "context_processor", "before_app_request", "after_app_request", "app_errorhandler"]
+                kind: "hook"
+                label: .Hook
+            }
+        ]
+        registrations: [Registration { marker: route(["add_url_rule"], .Listed, "rule"), at: 2, named: "view_func" }]
+        mount: .Some(Mount { method: "register_blueprint", prefix: "url_prefix", replaces: true })
+        join: .Url
+    }
+}
+
+priv fn celery() -> Framework {
+    Framework {
+        name: "Celery"
+        modules: ["celery"]
+        makers: [Maker { name: "celery.Celery" }]
+        decorators: [Marker { names: ["celery.shared_task", "celery.app.shared_task"], kind: "task", label: .Task }]
+        methods: [Marker { names: ["task"], kind: "task", label: .Task }]
+        join: .Words
+    }
+}
+
+priv fn click() -> Framework {
+    Framework {
+        name: "Click"
+        modules: ["click"]
+        makers: [Maker { name: "click.Group", named: "name", first: true }]
+        making_decorators: ["click.group"]
+        making_methods: ["group"]
+        decorators: [Marker { names: ["click.command", "click.group"], kind: "cli", label: .Command }]
+        methods: [Marker { names: ["command", "group"], kind: "cli", label: .Command }]
+        mount: .Some(Mount { method: "add_command", prefix: "name", replaces: true })
+        join: .Words
+    }
+}
+
+priv fn typer() -> Framework {
+    Framework {
+        name: "Typer"
+        modules: ["typer"]
+        makers: [Maker { name: "typer.Typer", named: "name" }]
+        methods: [Marker { names: ["command", "callback"], kind: "cli", label: .Command }]
+        mount: .Some(Mount { method: "add_typer", prefix: "name", replaces: true })
+        join: .Words
+    }
+}
+
+priv fn django_signals() -> Framework {
+    Framework {
+        name: "Django signals"
+        modules: ["django.dispatch", "django.db.models.signals", "django.core.signals"]
+        makers: [Maker { name: "django.dispatch.Signal" }, Maker { name: "django.dispatch.dispatcher.Signal" }]
+        decorators: [Marker { names: ["django.dispatch.receiver", "django.dispatch.dispatcher.receiver"], kind: "signal", label: .Signal }]
+        registrations: [Registration { marker: Marker { names: ["connect"], kind: "signal", label: .Signal }, at: 0, named: "receiver" }]
+        join: .Words
+    }
+}
+
+/// Whether a name is one of the signals that Django has itself:
+/// `post_save.connect(f)` registers `f`.
+fn is_django_signal(name: str) -> bool {
+    for module in ["django.db.models.signals.", "django.core.signals.", "django.test.signals.", "django.contrib.auth.signals."] { if name.starts_with(module) { return true } }
+    false
+}
+
+/// Methods that a framework calls on the classes that inherit from its own,
+/// so that writing one is a way to be called. `bases` are the starts of full
+/// names; `clean_*` is any name with that start.
+struct Overrides { bases: Vec<str>, methods: Vec<str> }
+
+fn overrides() -> Vec<Overrides> {
+    [
+        Overrides {
+            bases: ["rest_framework.views.", "rest_framework.generics.", "rest_framework.viewsets."]
+            methods: [
+                "get_queryset", "get_object", "get_serializer", "get_serializer_class", "get_serializer_context", "filter_queryset", "paginate_queryset",
+                "get_paginated_response", "perform_create", "perform_update", "perform_destroy", "get_permissions", "get_authenticators", "get_throttles", "initial",
+                "finalize_response", "handle_exception",
+            ]
+        }
+        Overrides { bases: ["rest_framework.serializers."], methods: ["create", "update", "validate", "validate_*", "to_representation", "to_internal_value"] }
+        Overrides {
+            bases: ["django.views."]
+            methods: ["setup", "get_queryset", "get_object", "get_context_data", "get_template_names", "get_form_class", "get_form_kwargs", "get_success_url", "form_valid", "form_invalid"]
+        }
+        Overrides { bases: ["django.forms."], methods: ["clean", "clean_*"] }
+        Overrides {
+            bases: ["django.contrib.admin."]
+            methods: [
+                "get_queryset", "save_model", "delete_model", "get_readonly_fields", "has_add_permission", "has_change_permission", "has_delete_permission",
+                "has_view_permission",
+            ]
+        }
+        Overrides { bases: ["django.apps.AppConfig", "django.apps.config.AppConfig"], methods: ["ready"] }
+    ]
+}

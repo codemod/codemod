@@ -1,0 +1,66 @@
+namespace running
+
+/// The terminal of a run, which its steps, their progress and its questions
+/// share. Everything goes to standard error.
+pub shareable service Screen {
+    /// Lines, above the progress bars.
+    fn line(text: str);
+    /// How far the step at `position` is.
+    fn progress(position: u64, done: u64, total: u64);
+    fn end_progress(position: u64);
+    /// Take the bars away, and keep what comes back until `go_on`.
+    fn hold();
+    fn go_on();
+}
+
+priv struct Shown {
+    bars: console.Bars = console.Bars {}
+    held: bool = false
+    kept: Vec<str> = []
+}
+
+/// `live`: there is a terminal, on which bars can move.
+pub layer Screen.Live(live: bool): Screen needs { std.sys.Stdio } {
+    let shown: Shared<Mutex<Shown>> = Shared.new_mutex(Shown {})
+
+    fn line(text: str) {
+        shown.with_mutex({ mut s => {
+            if s.held { s.kept.push(text.clone()) } else { write(mut s, "${text}\n", live) }
+        } })
+    }
+
+    fn progress(position: u64, done: u64, total: u64) {
+        if !live { return }
+        shown.with_mutex({ mut s => {
+            s.bars.set(position, done, total)
+            if !s.held { write(mut s, "", live) }
+        } })
+    }
+
+    fn end_progress(position: u64) {
+        if !live { return }
+        shown.with_mutex({ mut s => {
+            s.bars.remove(position)
+            if !s.held { write(mut s, "", live) }
+        } })
+    }
+
+    fn hold() {
+        shown.with_mutex({ mut s => {
+            s.held = true
+            console.put_error(s.bars.clear())
+        } })
+    }
+
+    fn go_on() {
+        shown.with_mutex({ mut s => {
+            s.held = false
+            let lines = std.mem.replace(mut s.kept, [])
+            write(mut s, std.text.join(["${line}\n" for line in lines], ""), live)
+        } })
+    }
+}
+
+priv fn write(mut s: Shown, text: str, live: bool) needs { std.sys.Stdio } {
+    console.put_error(if live { "${s.bars.clear()}${text}${s.bars.draw()}" } else { text })
+}

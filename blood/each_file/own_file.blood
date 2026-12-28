@@ -1,0 +1,51 @@
+/// `__jssgCompatHost` for `jssg_compat.ts`, which runs 1.x transforms on the
+/// callback's own file. While one runs, and only then, `jssgTransform` may
+/// change other files.
+namespace each_file
+
+/// Why `jssgTransform` refuses where no 1.x transform may change other files.
+pub const TRANSFORM_OUTSIDE: str = "jssgTransform() runs only while jssgFile from codemod/compat runs a 1.x transform on a forEachFile callback's file"
+
+/// One isolate's. It is only used with one file in flight.
+pub struct Current {
+    /// The file the callback runs on.
+    priv file: Option<File> = .None
+    priv own: Option<Own> = .None
+    /// The adapter's transform is running.
+    priv running: bool = false
+}
+
+pub struct Refused { pub why: str }
+
+pub fn Current.new() -> Current { Current {} }
+
+/// Before the callback runs on `file`.
+pub fn Current.start(mut current: Current, file: File) { current.file = .Some(file.clone()) }
+
+/// After it: its file, when a transform took it.
+pub fn Current.finish(mut current: Current) -> Option<Own> {
+    let own = current.own.clone()
+    current.file = .None
+    current.own = .None
+    current.running = false
+    own
+}
+
+/// `begin(path, discard)`: the text of the callback's file, for a transform.
+pub fn Current.begin(mut current: Current, me: u64, path: str, discard: bool) -> str needs { staging.Staging } fails { Refused } {
+    let known = current.file.clone()
+    let .Some(file) = known else { fail not_this(path) }
+    if file.path != path { fail not_this(path) }
+    if current.own.is_some() { fail Refused { why: "'${path}' is being transformed already" } }
+    let found = staging.Staging.take(me, file.file, false) catch { bad => fail Refused { why: bad.why.clone() } }
+    current.own = .Some(Own { taken: found.taken, discard })
+    current.running = true
+    found.text
+}
+
+priv fn not_this(path: str) -> Refused { Refused { why: "'${path}' is not the file this callback runs on" } }
+
+/// `end()`: the transform is over.
+pub fn Current.end(mut current: Current) { current.running = false }
+
+pub fn Current.may_transform(current: Current) -> bool { current.file.is_some() && current.own.is_some() && current.running }

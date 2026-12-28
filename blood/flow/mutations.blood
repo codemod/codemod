@@ -1,0 +1,59 @@
+/// What changes a variable, or the value it holds.
+namespace flow
+
+pub fn mutations(mut p: Program, at: Place, options: language_core.MutationOptions) -> language_core.MutationsResult needs { Files } {
+    if !p.open(at.file) { return language_core.MutationsResult {} }
+    let facts = p.at(at.file)
+    let .Some(binding) = variable_at(facts, at.range) else { return language_core.MutationsResult {} }
+    let same = aliases(facts, binding)
+    let found: Vec<language_core.Mutation> = []
+    for site in facts.mutations {
+        if !same.contains(site.binding) { continue }
+        let via_alias = site.binding != binding
+        let rebinds = site.kind is .Reassign || site.kind is .Update && site.name is .None
+        // Rebinding another name leaves this variable's value alone.
+        if via_alias && rebinds { continue }
+        let deferred = site.function != facts.nodes[site.binding].function
+        if options.after is .Some(after) && !may_run_after(facts, site, deferred, after) { continue }
+        found.push(language_core.Mutation { range: site.range, kind: site.kind, confidence: site.confidence, name: p.name_text(site.name), deferred, via_alias })
+    }
+    found.sort_by({ a, b => a.range.cmp(b.range) })
+    language_core.MutationsResult { mutations: found }
+}
+
+priv fn variable_at(facts: Facts, range: language_core.ByteRange) -> Option<u32> {
+    let .Some(node) = facts.locate(range) else { return .None }
+    if facts.nodes[node].binding { .Some(node) } else { first_source(facts.in_edges.of(node), .Read) }
+}
+
+/// Whether a mutation may happen once the code at `after` has run.
+priv fn may_run_after(facts: Facts, site: MutationSite, deferred: bool, after: language_core.ByteRange) -> bool {
+    if site.range.start >= after.end { return true }
+    // A closure can run at any time, unless `after` is in that closure.
+    if deferred && site.function != facts.function_at(after) { return true }
+    facts.loops.any({ around => after.is_within(around) && site.range.is_within(around) })
+}
+
+/// Bindings that may hold the same value: those the value is copied to, and
+/// those it was copied from. Two sources of one binding are not aliases of
+/// each other.
+priv fn aliases(facts: Facts, start: u32) -> Set<u32> {
+    let bindings: Set<u32> = Set.new()
+    bindings.insert(start)
+    collect_aliases(facts, facts.out_edges, start, mut bindings)
+    collect_aliases(facts, facts.in_edges, start, mut bindings)
+    bindings
+}
+
+priv fn collect_aliases(facts: Facts, edges: Edges, start: u32, mut bindings: Set<u32>) {
+    let seen: Set<u32> = Set.new()
+    seen.insert(start)
+    let stack = [start for _ in 0..1u64]
+    while stack.try_pop() is .Some(current) {
+        for edge in edges.of(current) {
+            if !is_copy(edge.kind) || !seen.insert(edge.node) { continue }
+            if facts.nodes[edge.node].binding { bindings.insert(edge.node) }
+            stack.push(edge.node)
+        }
+    }
+}

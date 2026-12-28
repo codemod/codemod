@@ -1,0 +1,492 @@
+/// Reading what each agent prints on stdout, line by line.
+namespace agents
+
+/// The output format an agent prints.
+@derive(Copy, Eq)
+pub enum Format {
+    /// Claude Code's stream-json, which Amp and Qwen Code print too:
+    /// `system/init` (session, model), `assistant` and `user` messages with
+    /// content blocks, and a final `result` with the answer, usage and cost.
+    Claude
+    /// Like Claude Code, plus `tool_call` events (`started`, `completed`)
+    /// that carry the tool as `{ readToolCall: { args } }` and the like.
+    Cursor
+    /// `thread.started`, `item.started` / `item.completed`,
+    /// `turn.completed`, `turn.failed` and `error`. The answer is the last
+    /// agent message.
+    Codex
+    /// `init`, `message` (with `delta`), `tool_use`, `tool_result`, `error`
+    /// and a final `result` with stats.
+    Gemini
+    /// Events keyed by `event`: `init`, `step_update` and a final `result`.
+    /// A run whose actions were refused still exits 0, so its status decides.
+    Antigravity
+    /// Events with a `sessionID` and a `part`: `text`, `reasoning`,
+    /// `tool_use`, `step_finish` (tokens and cost) and `error`.
+    OpenCode
+    /// `{ type, data }` events and a final `result` with the exit code.
+    Copilot
+    /// `message` (content blocks), `notification`, `error` and a final
+    /// `complete`.
+    Goose
+    /// Factory documents the stream loosely and its own tools read it two
+    /// ways, so this reads both.
+    Droid
+    /// Chat messages: `{ role: "assistant", content, tool_calls }`,
+    /// `{ role: "tool", ... }` and `{ role: "meta", type }`.
+    Kimi
+    /// One JSON report at the end: `{ ok, final, usage, costUsd, sessionId, error }`.
+    OpenClaw
+    /// Every line is text the agent wrote; the answer is all of it.
+    Text
+}
+
+/// Reads one agent's output, with what reading it has to remember.
+pub struct Parser {
+    pub format: Format
+    /// Codex items whose start was reported, so their completion only adds
+    /// the result.
+    priv started_items: Set<str>
+    /// The Goose message the last text came from, until a tool call follows
+    /// it: more text from that message continues it.
+    priv text_message: Option<str> = .None
+    /// OpenClaw's output so far.
+    priv output: str = ""
+}
+
+pub fn Parser.new(format: Format) -> Parser { Parser { format, started_items: Set.new() } }
+
+/// The events in one line. Facts about the whole run (the final answer, the
+/// session, usage, a failure) go to `t`. A line that is not a JSON object is
+/// output the parser does not understand.
+pub fn Parser.parse(mut p: Parser, line: str, mut t: Transcript) -> Vec<AgentEvent> {
+    if p.format == Format.Text { return [AgentEvent.Text { text: "${line}\n", delta: true }] }
+    if p.format == Format.OpenClaw {
+        p.output.push(line)
+        p.output.push("\n")
+        return []
+    }
+    if line.trim().is_empty() { return [] }
+    let .Some(event) = json_line(line) else {
+        return [AgentEvent.Output { stream: .Stdout, line: line.clone() }]
+    }
+    match p.format {
+        .Claude => claude_event(event, mut t)
+        .Cursor => cursor_event(event, mut t)
+        .Codex => codex_event(event, mut p.started_items, mut t)
+        .Gemini => gemini_event(event, mut t)
+        .Antigravity => antigravity_event(event, mut t)
+        .OpenCode => opencode_event(event, mut t)
+        .Copilot => copilot_event(event, mut t)
+        .Goose => goose_event(event, mut p.text_message, mut t)
+        .Droid => droid_event(event, mut t)
+        .Kimi => kimi_event(event, mut t)
+        .OpenClaw | .Text => []
+    }
+}
+
+/// The output has ended: events and facts from what was buffered.
+pub fn Parser.finish(p: Parser, mut t: Transcript) -> Vec<AgentEvent> {
+    if p.format == Format.OpenClaw { openclaw_report(p.output, mut t) } else { [] }
+}
+
+priv fn kind_of(event: std.json.Value) -> str { str_at(event, "/type") ?? "" }
+
+priv fn said(text: Option<str>, delta: bool) -> AgentEvent { AgentEvent.Text { text: text.clone() ?? "", delta } }
+
+priv fn claude_event(event: std.json.Value, mut t: Transcript) -> Vec<AgentEvent> {
+    let events: Vec<AgentEvent> = []
+    let session = str_at(event, "/session_id")
+    if session is .Some(id) { t.session(id) }
+    let kind = kind_of(event)
+    let subtype = str_at(event, "/subtype") ?? ""
+    if kind == "system" && (subtype == "init" || subtype == "session_start") {
+        events.push(started(mut t, session, str_at(event, "/model")))
+    } else if kind == "assistant" {
+        each_at(event, "/message/content") { block =>
+            let what = kind_of(block)
+            if what == "text" {
+                if str_at(block, "/text") is .Some(text) { events.push(AgentEvent.Text { text: text.clone(), delta: false }) }
+            } else if what == "thinking" {
+                if str_at(block, "/thinking") is .Some(text) { events.push(AgentEvent.Thinking { text: text.clone() }) }
+            } else if what == "tool_use" {
+                events.push(tool_call(str_at(block, "/id"), str_at(block, "/name"), copy_at(block, "/input")))
+            }
+        }
+    } else if kind == "user" {
+        each_at(event, "/message/content") { block =>
+            if kind_of(block) == "tool_result" {
+                events.push(AgentEvent.ToolResult { id: str_at(block, "/tool_use_id"), output: text_at(block, "/content"), is_error: true_at(block, "/is_error") })
+            }
+        }
+    } else if kind == "result" {
+        let usage = token_usage(event, "/usage")
+        // Counting cached input tokens, which Claude reports apart.
+        if value_at(event, "/usage/input_tokens").is_some() {
+            usage.input_tokens = .Some((usage.input_tokens ?? 0) + (u64_at(event, "/usage/cache_creation_input_tokens") ?? 0) + (u64_at(event, "/usage/cache_read_input_tokens") ?? 0))
+        }
+        usage.cost_usd = f64_at(event, "/total_cost_usd")
+        t.total_usage(usage)
+        let text = str_at(event, "/result") ?? ""
+        if true_at(event, "/is_error") || (!subtype.is_empty() && subtype != "success") {
+            let message = or_else(str_at(event, "/error/message"), str_at(event, "/error")) ?? ""
+            if message.is_empty() { message = text }
+            if message.is_empty() { message = subtype }
+            if message.is_empty() { message = "error" }
+            t.failed(message)
+            events.push(AgentEvent.Error { message })
+        } else {
+            t.succeeded(.Some(text))
+        }
+    }
+    events
+}
+
+priv fn cursor_event(event: std.json.Value, mut t: Transcript) -> Vec<AgentEvent> {
+    if kind_of(event) != "tool_call" { return claude_event(event, mut t) }
+    let .Some(calls) = event.get_view("tool_call") else { return [] }
+    let tool = ""
+    let call = std.json.Value.Null
+    if calls is .Object { keys, values } && keys.len() > 0 {
+        tool = keys[0].clone()
+        call = values[0].clone()
+    } else {
+        return []
+    }
+    let id = str_at(event, "/call_id")
+    let subtype = str_at(event, "/subtype") ?? ""
+    if subtype == "started" {
+        if tool == "function" { return [tool_call(id, str_at(call, "/name"), arguments(call, "/arguments"))] }
+        return [tool_call(id, .Some(without_suffix(tool, "ToolCall")), copy_at(call, "/args"))]
+    }
+    if subtype != "completed" { return [] }
+    let failed = some_at(call, "/result/error")
+    let output = text_at(call, if failed { "/result/error" } else { "/result/success" })
+    [AgentEvent.ToolResult { id, output, is_error: failed }]
+}
+
+priv fn codex_event(event: std.json.Value, mut started_items: Set<str>, mut t: Transcript) -> Vec<AgentEvent> {
+    let kind = kind_of(event)
+    if kind == "thread.started" { return [started(mut t, str_at(event, "/thread_id"), .None)] }
+    if kind == "item.started" {
+        let .Some(item) = event.get_view("item") else { return [] }
+        let .Some(call) = codex_call(item) else { return [] }
+        if str_at(item, "/id") is .Some(id) { started_items.insert(id.clone()) }
+        return [call]
+    }
+    if kind == "item.completed" {
+        let .Some(item) = event.get_view("item") else { return [] }
+        return codex_completed(item, mut started_items)
+    }
+    if kind == "turn.completed" {
+        t.turn_usage(token_usage(event, "/usage"))
+    } else if kind == "turn.failed" {
+        let message = str_at(event, "/error/message") ?? "the turn failed"
+        t.failed(message)
+        return [AgentEvent.Error { message }]
+    } else if kind == "error" {
+        // Stream errors Codex may retry; a failure ends the turn above.
+        return [AgentEvent.Warning { message: str_at(event, "/message") ?? "error" }]
+    }
+    []
+}
+
+priv fn codex_completed(item: std.json.Value, mut started_items: Set<str>) -> Vec<AgentEvent> {
+    let kind = kind_of(item)
+    if kind == "agent_message" { return [said(str_at(item, "/text"), false)] }
+    if kind == "reasoning" { return [AgentEvent.Thinking { text: str_at(item, "/text") ?? "" }] }
+    if kind == "error" { return [AgentEvent.Warning { message: str_at(item, "/message") ?? "error" }] }
+    let events: Vec<AgentEvent> = []
+    let id = str_at(item, "/id")
+    let was_started = started_items.remove(id.clone() ?? "")
+    if !was_started && codex_call(item) is .Some(call) { events.push(call.clone()) }
+    let failed = (str_at(item, "/status") ?? "") == "failed"
+    if kind == "command_execution" {
+        events.push(AgentEvent.ToolResult { id, output: str_at(item, "/aggregated_output") ?? "", is_error: failed || (i64_at(item, "/exit_code") ?? 0) != 0 })
+    } else if kind == "mcp_tool_call" {
+        let source = if value_at(item, "/error/message").is_some() { "/error/message" } else { "/result" }
+        let output = ""
+        if value_at(item, source) is .Some(value) { output = value.as_str() ?? value.encode() }
+        events.push(AgentEvent.ToolResult { id, output, is_error: failed || some_at(item, "/error") })
+    } else if kind == "file_change" && failed {
+        events.push(AgentEvent.ToolResult { id, output: "the change was not applied", is_error: true })
+    }
+    events
+}
+
+/// The tool call a Codex item stands for. For a `file_change` Codex says
+/// which files and whether each is added, updated or deleted, not what
+/// changed in them.
+priv fn codex_call(item: std.json.Value) -> Option<AgentEvent> {
+    let kind = kind_of(item)
+    let changes: Vec<FileChange> = []
+    let name = ""
+    let input = std.json.Value.Null
+    if kind == "command_execution" {
+        name = "shell"
+        input = field("command", copy_at(item, "/command"))
+    } else if kind == "file_change" {
+        name = "edit"
+        input = field("changes", copy_at(item, "/changes"))
+        each_at(item, "/changes") { change =>
+            if str_at(change, "/path") is .Some(path) {
+                let how = str_at(change, "/kind") ?? ""
+                let what: FileChangeKind = if how == "add" { .Create } else if how == "delete" { .Delete } else { .Update }
+                changes.push(FileChange { path: path.clone(), kind: what })
+            }
+        }
+    } else if kind == "web_search" {
+        name = "web_search"
+        input = field("query", copy_at(item, "/query"))
+    } else if kind == "mcp_tool_call" {
+        name = "${str_at(item, "/server") ?? "mcp"}.${str_at(item, "/tool") ?? "tool"}"
+        input = copy_at(item, "/arguments")
+    } else {
+        return .None
+    }
+    .Some(AgentEvent.ToolCall { id: str_at(item, "/id"), name, input: move input, changes: move changes })
+}
+
+/// `{ key: value }`.
+priv fn field(key: str, value: std.json.Value) -> std.json.Value {
+    let object = std.json.object()
+    object.push(key, value)
+    object.finish()
+}
+
+priv fn gemini_event(event: std.json.Value, mut t: Transcript) -> Vec<AgentEvent> {
+    let kind = kind_of(event)
+    let status = str_at(event, "/status") ?? ""
+    if kind == "init" { return [started(mut t, str_at(event, "/session_id"), str_at(event, "/model"))] }
+    if kind == "message" && (str_at(event, "/role") ?? "") == "assistant" {
+        return [said(str_at(event, "/content"), true_at(event, "/delta"))]
+    }
+    if kind == "tool_use" { return [tool_call(str_at(event, "/tool_id"), str_at(event, "/tool_name"), copy_at(event, "/parameters"))] }
+    if kind == "tool_result" {
+        let failed = status == "error"
+        let output = if failed { str_at(event, "/error/message") ?? "the tool failed" } else { text_at(event, "/output") }
+        return [AgentEvent.ToolResult { id: str_at(event, "/tool_id"), output, is_error: failed }]
+    }
+    if kind == "error" {
+        let message = str_at(event, "/message") ?? "error"
+        if (str_at(event, "/severity") ?? "") == "warning" { return [AgentEvent.Warning { message }] }
+        return [AgentEvent.Error { message }]
+    }
+    if kind == "result" {
+        t.total_usage(token_usage(event, "/stats"))
+        if value_at(event, "/status").is_some() && status != "success" && str_at(event, "/status").is_some() {
+            t.failed(str_at(event, "/error/message") ?? status)
+        } else {
+            t.succeeded(.None)
+        }
+    }
+    []
+}
+
+priv fn antigravity_event(event: std.json.Value, mut t: Transcript) -> Vec<AgentEvent> {
+    let kind = str_at(event, "/event") ?? ""
+    let body = if kind.is_empty() { std.json.Value.Null } else { copy_at(event, "/${kind}") }
+    if kind == "init" { return [started(mut t, .None, str_at(body, "/model"))] }
+    if kind != "step_update" && kind != "result" { return [] }
+    if str_at(body, "/conversation_id") is .Some(id) { t.session(id) }
+    if kind == "result" {
+        t.total_usage(token_usage(body, "/usage"))
+        let status = str_at(body, "/status") ?? "SUCCESS"
+        if status != "SUCCESS" {
+            t.failed(or_else(str_at(body, "/error/message"), str_at(body, "/error")) ?? status)
+        } else {
+            t.succeeded(str_at(body, "/response"))
+        }
+        return []
+    }
+    let events: Vec<AgentEvent> = []
+    let text = str_at(body, "/text_delta") ?? ""
+    if !text.is_empty() { events.push(AgentEvent.Text { text, delta: true }) }
+    if (str_at(body, "/step_type") ?? "") == "tool" {
+        let id: Option<str> = .None
+        if value_at(body, "/step_index") is .Some(index) { id = .Some(index.encode()) }
+        let state = str_at(body, "/state") ?? ""
+        if state == "ACTIVE" {
+            events.push(tool_call(id, or_else(str_at(body, "/tool_info/name"), str_at(body, "/tool_name")), copy_at(body, "/tool_info/parameters")))
+        } else if state == "DONE" {
+            let failed = some_at(body, "/tool_info/error")
+            events.push(AgentEvent.ToolResult { id, output: text_at(body, if failed { "/tool_info/error" } else { "/tool_info/output" }), is_error: failed })
+        }
+    }
+    events
+}
+
+priv fn opencode_event(event: std.json.Value, mut t: Transcript) -> Vec<AgentEvent> {
+    let events: Vec<AgentEvent> = []
+    let session = str_at(event, "/sessionID")
+    if session.is_some() && t.session_id.is_none() { events.push(started(mut t, session, .None)) }
+    let kind = kind_of(event)
+    if kind == "text" {
+        if str_at(event, "/part/text") is .Some(text) { events.push(AgentEvent.Text { text: text.clone(), delta: false }) }
+    } else if kind == "reasoning" {
+        if str_at(event, "/part/text") is .Some(text) { events.push(AgentEvent.Thinking { text: text.clone() }) }
+    } else if kind == "tool_use" {
+        let id = str_at(event, "/part/callID")
+        let input = copy_at(event, "/part/state/input")
+        let changes = file_changes(input)
+        // A finished edit carries the diff it made.
+        let diff = str_at(event, "/part/state/metadata/diff") ?? ""
+        if changes.len() == 1 && !diff.trim().is_empty() { changes[0].diff = .Some(diff) }
+        events.push(AgentEvent.ToolCall { id: id.clone(), name: str_at(event, "/part/tool") ?? "tool", input: move input, changes: move changes })
+        let status = str_at(event, "/part/state/status") ?? ""
+        if status == "completed" {
+            events.push(AgentEvent.ToolResult { id, output: str_at(event, "/part/state/output") ?? "", is_error: false })
+        } else if status == "error" {
+            events.push(AgentEvent.ToolResult { id, output: str_at(event, "/part/state/error") ?? "", is_error: true })
+        }
+    } else if kind == "step_finish" {
+        let usage = Usage { output_tokens: u64_at(event, "/part/tokens/output"), cost_usd: f64_at(event, "/part/cost") }
+        if u64_at(event, "/part/tokens/input") is .Some(count) {
+            usage.input_tokens = .Some(count + (u64_at(event, "/part/tokens/cache/read") ?? 0))
+        }
+        t.turn_usage(usage)
+    } else if kind == "error" {
+        let message = or_else(str_at(event, "/error/data/message"), or_else(str_at(event, "/error/message"), str_at(event, "/error/name"))) ?? "error"
+        t.error(message)
+        events.push(AgentEvent.Error { message })
+    }
+    events
+}
+
+priv fn copilot_event(event: std.json.Value, mut t: Transcript) -> Vec<AgentEvent> {
+    if str_at(event, "/data/sessionId") is .Some(id) { t.session(id) }
+    let kind = kind_of(event)
+    // Deltas repeat what the full message says; the full message is enough.
+    if kind == "assistant.message" {
+        let text = str_at(event, "/data/content") ?? ""
+        if !text.trim().is_empty() { return [AgentEvent.Text { text, delta: false }] }
+    } else if kind == "assistant.reasoning" {
+        if str_at(event, "/data/content") is .Some(text) { return [AgentEvent.Thinking { text: text.clone() }] }
+    } else if kind == "tool.execution_start" {
+        return [tool_call(str_at(event, "/data/toolCallId"), str_at(event, "/data/toolName"), arguments(event, "/data/arguments"))]
+    } else if kind == "tool.execution_complete" {
+        let failed = some_at(event, "/data/success") && !true_at(event, "/data/success")
+        let output = if failed { str_at(event, "/data/error/message") ?? "the tool failed" } else { text_at(event, "/data/result/content") }
+        return [AgentEvent.ToolResult { id: str_at(event, "/data/toolCallId"), output, is_error: failed }]
+    } else if kind == "assistant.usage" {
+        if str_at(event, "/data/model") is .Some(model) { t.model(model) }
+        t.turn_usage(Usage { input_tokens: u64_at(event, "/data/inputTokens"), output_tokens: u64_at(event, "/data/outputTokens"), cost_usd: f64_at(event, "/data/cost") })
+    } else if kind == "session.warning" {
+        return [AgentEvent.Warning { message: str_at(event, "/data/message") ?? "warning" }]
+    } else if kind == "session.error" {
+        let message = str_at(event, "/data/message") ?? "error"
+        t.error(message)
+        return [AgentEvent.Error { message }]
+    } else if kind == "result" {
+        let code = i64_at(event, "/exitCode") ?? 0
+        if code == 0 { t.succeeded(.None) } else { t.failed("exited with code ${code}") }
+    }
+    []
+}
+
+priv fn goose_event(event: std.json.Value, mut text_message: Option<str>, mut t: Transcript) -> Vec<AgentEvent> {
+    let events: Vec<AgentEvent> = []
+    let kind = kind_of(event)
+    if kind == "error" {
+        let message = str_at(event, "/error") ?? "error"
+        t.error(message)
+        events.push(AgentEvent.Error { message })
+    } else if kind == "complete" {
+        t.total_usage(Usage { input_tokens: u64_at(event, "/input_tokens"), output_tokens: u64_at(event, "/output_tokens"), cost_usd: f64_at(event, "/cost_usd") })
+    } else if kind == "message" {
+        let role = str_at(event, "/message/role") ?? ""
+        if role != "assistant" && role != "user" { return events }
+        let id = str_at(event, "/message/id")
+        each_at(event, "/message/content") { block =>
+            let what = kind_of(block)
+            if what == "text" && role == "assistant" {
+                let delta = id.is_some() && text_message.is_some() && (id.clone() ?? "") == (text_message.clone() ?? "")
+                text_message = id.clone()
+                events.push(said(str_at(block, "/text"), delta))
+            } else if what == "thinking" {
+                events.push(AgentEvent.Thinking { text: or_else(str_at(block, "/thinking"), str_at(block, "/text")) ?? "" })
+            } else if what == "toolRequest" {
+                text_message = .None
+                events.push(tool_call(str_at(block, "/id"), str_at(block, "/toolCall/value/name"), copy_at(block, "/toolCall/value/arguments")))
+            } else if what == "toolResponse" {
+                let failed = (str_at(block, "/toolResult/status") ?? "") == "error" || true_at(block, "/toolResult/value/isError")
+                let content = copy_at(block, "/toolResult/value/content")
+                let output = if content.is_array() { text_of(content) } else { text_at(block, "/toolResult/error") }
+                events.push(AgentEvent.ToolResult { id: str_at(block, "/id"), output, is_error: failed })
+            }
+        }
+    }
+    events
+}
+
+priv fn droid_event(event: std.json.Value, mut t: Transcript) -> Vec<AgentEvent> {
+    let session = str_at(event, "/session_id")
+    if session is .Some(id) { t.session(id) }
+    let kind = kind_of(event)
+    if kind == "system" && (str_at(event, "/subtype") ?? "") == "init" { return [started(mut t, session, str_at(event, "/model"))] }
+    if kind == "message" && (str_at(event, "/role") ?? "") == "assistant" {
+        if str_at(event, "/text") is .Some(text) { return [AgentEvent.Text { text: text.clone(), delta: false }] }
+    } else if kind == "reasoning" {
+        if str_at(event, "/text") is .Some(text) { return [AgentEvent.Thinking { text: text.clone() }] }
+    } else if kind == "tool_call" {
+        let input = copy_at(event, if value_at(event, "/parameters").is_some() { "/parameters" } else { "/input" })
+        return [tool_call(str_at(event, "/id"), or_else(str_at(event, "/toolName"), str_at(event, "/toolId")), move input)]
+    } else if kind == "tool_result" {
+        return [AgentEvent.ToolResult { id: str_at(event, "/id"), output: text_at(event, "/value"), is_error: true_at(event, "/isError") }]
+    } else if kind == "error" {
+        let message = str_at(event, "/message") ?? "error"
+        t.error(message)
+        return [AgentEvent.Error { message }]
+    } else if kind == "result" || kind == "completion" {
+        let usage = token_usage(event, "/usage")
+        usage.cost_usd = f64_at(event, "/total_cost_usd")
+        t.total_usage(usage)
+        let text = or_else(str_at(event, "/result"), str_at(event, "/finalText")) ?? ""
+        if true_at(event, "/is_error") { t.failed(if text.is_empty() { "error" } else { text }) } else { t.succeeded(.Some(text)) }
+    }
+    []
+}
+
+priv fn kimi_event(event: std.json.Value, mut t: Transcript) -> Vec<AgentEvent> {
+    let events: Vec<AgentEvent> = []
+    let role = str_at(event, "/role") ?? ""
+    if role == "assistant" {
+        let text = str_at(event, "/content") ?? ""
+        if !text.trim().is_empty() { events.push(AgentEvent.Text { text, delta: false }) }
+        each_at(event, "/tool_calls") { call =>
+            events.push(tool_call(str_at(call, "/id"), str_at(call, "/function/name"), arguments(call, "/function/arguments")))
+        }
+    } else if role == "tool" {
+        events.push(AgentEvent.ToolResult { id: str_at(event, "/tool_call_id"), output: str_at(event, "/content") ?? "", is_error: false })
+    } else if role == "meta" {
+        let kind = kind_of(event)
+        if kind == "session.resume_hint" {
+            if str_at(event, "/session_id") is .Some(id) { t.session(id) }
+        } else if kind == "turn.step.retrying" {
+            events.push(AgentEvent.Warning { message: "retrying: ${str_at(event, "/error_message") ?? "the request failed"}" })
+        }
+    }
+    events
+}
+
+priv fn openclaw_report(output: str, mut t: Transcript) -> Vec<AgentEvent> {
+    // The report may be preceded by log lines: read from its first brace.
+    let start = output.find("{") ?? 0
+    let tail = output[start..]
+    let .Some(report) = (try std.json.Value.parse(tail.trim())).ok() else {
+        let text = output.trim()
+        if text.is_empty() { return [] }
+        return [AgentEvent.Text { text, delta: false }]
+    }
+    if str_at(report, "/sessionId") is .Some(id) { t.session(id) }
+    if str_at(report, "/model") is .Some(model) { t.model(model) }
+    t.total_usage(Usage { input_tokens: u64_at(report, "/usage/input"), output_tokens: u64_at(report, "/usage/output"), cost_usd: f64_at(report, "/costUsd") })
+    if some_at(report, "/ok") && !true_at(report, "/ok") {
+        let message = or_else(str_at(report, "/error/message"), str_at(report, "/status")) ?? "error"
+        t.failed(message)
+        return [AgentEvent.Error { message }]
+    }
+    let answer = str_at(report, "/final")
+    t.succeeded(answer)
+    if answer is .Some(text) { [AgentEvent.Text { text: text.clone(), delta: false }] } else { [] }
+}

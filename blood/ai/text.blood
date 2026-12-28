@@ -1,0 +1,102 @@
+/// Small things the tools and the memory need from text.
+namespace ai
+
+/// How many characters (Unicode scalars, not bytes) `text` has.
+pub fn count_chars(text: str) -> u64 {
+    let count: u64 = 0
+    for i in 0..text.len() { if text.byte(i) & 0xC0 != 0x80 { count += 1 } }
+    count
+}
+
+/// The first `limit` characters.
+pub fn clip_chars(text: str, limit: u64) -> str {
+    if text.len() <= limit { return text.clone() }
+    let count: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) & 0xC0 != 0x80 {
+            if count == limit { return text[..i].clone() }
+            count += 1
+        }
+    }
+    text.clone()
+}
+
+fn is_blank(text: str) -> bool { trimmed(text).is_empty() }
+
+/// Without the white space around it, which `std.text.trim` knows only from
+/// ASCII.
+fn trimmed(text: str) -> str { trimmed_end(text[blank_start(text)..].clone()) }
+
+fn trimmed_end(text: str) -> str {
+    let end = text.len()
+    while end > 0 {
+        let start = end - 1
+        while start > 0 && text.byte(start) & 0xC0 == 0x80 { start -= 1 }
+        if !is_white(std.text.scalar_at(text, start)) { break }
+        end = start
+    }
+    text[..end].clone()
+}
+
+/// How many bytes of white space the text starts with.
+priv fn blank_start(text: str) -> u64 {
+    let at: u64 = 0
+    while at < text.len() && is_white(std.text.scalar_at(text, at)) { at += std.text.scalar_len(text.byte(at)) }
+    at
+}
+
+/// The characters that have Unicode's `White_Space` property.
+priv fn is_white(c: u32) -> bool {
+    (c >= 9 && c <= 13) || c == 0x20 || c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000
+}
+
+/// Where `needle` first is in `text`.
+fn find_text(text: str, needle: str) -> Option<u64> { (try std.text.find(text, needle)).ok() }
+
+/// Where `needle` last is in `text`.
+fn last_text(text: str, needle: str) -> Option<u64> { (try std.text.rfind(text, needle)).ok() }
+
+/// The lines of a text, without their ends. Unlike `split`, a final line end
+/// starts no further line, and `\r\n` ends a line too.
+fn text_lines(text: str) -> Vec<str> {
+    if text.is_empty() { return [] }
+    let lines: Vec<str> = []
+    for line in std.text.split(if text.ends_with("\n") { text[..text.len() - 1].clone() } else { text.clone() }, "\n") {
+        lines.push(if line.ends_with("\r") { line[..line.len() - 1].clone() } else { line.clone() })
+    }
+    lines
+}
+
+/// What the system says about a failed call: `No such file or directory (os error 2)`.
+fn io_text(e: std.sys.IoError) -> str {
+    let code: i32 = match e.kind {
+        .NotFound => std.os.ENOENT
+        .Denied => std.os.EACCES
+        .Exists => std.os.EEXIST
+        .NotDir => std.os.ENOTDIR
+        .IsDir => std.os.EISDIR
+        .NotEmpty => std.os.ENOTEMPTY
+        .Invalid => std.os.EINVAL
+        .TimedOut => std.os.ETIMEDOUT
+        .BrokenPipe => std.os.EPIPE
+        .WouldBlock => std.os.EAGAIN
+        .Other { code } => code
+        .UnexpectedEof => return "unexpected end of file"
+    }
+    "${e.kind.message()} (os error $code)"
+}
+
+/// The whole file as text, or what is wrong with it.
+fn read_file(path: str) -> str needs { std.sys.Fs } fails { ToolFailure } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => fail failure("stream did not contain valid UTF-8")
+        std.sys.IoError { kind, path: at } => fail failure(io_text(std.sys.IoError { kind, path: at }))
+    }
+}
+
+/// Replace the file's contents.
+fn write_file(path: str, text: str) needs { std.sys.Fs } fails { ToolFailure } {
+    try { paths.write(path, std.bytes.of_str(text))? } catch {
+        std.sys.IoError { kind, path: at } => fail failure(io_text(std.sys.IoError { kind, path: at }))
+    }
+}

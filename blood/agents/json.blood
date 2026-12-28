@@ -1,0 +1,73 @@
+/// Agent events and usage as JSON, in the form the run logs and the report
+/// server have always used: `{"event":"text","text":"...","delta":false}`,
+/// with absent values left out.
+namespace agents
+
+priv fn text_value(text: str) -> std.json.Value { std.json.Value.Str { value: text.clone() } }
+
+priv fn bool_value(value: bool) -> std.json.Value { std.json.Value.Bool { value } }
+
+priv fn put_text(mut object: std.json.ObjectBuilder, key: str, text: Option<str>) {
+    if text is .Some(given) { object.push(key, text_value(given)) }
+}
+
+pub fn AgentEvent.to_json(event: AgentEvent) -> std.json.Value {
+    let o = std.json.object()
+    match event {
+        .Started { session_id, model } => {
+            o.push("event", text_value("started"))
+            put_text(mut o, "session_id", session_id)
+            put_text(mut o, "model", model)
+        }
+        .Text { text, delta } => {
+            o.push("event", text_value("text"))
+            o.push("text", text_value(text))
+            o.push("delta", bool_value(delta))
+        }
+        .Thinking { text } => {
+            o.push("event", text_value("thinking"))
+            o.push("text", text_value(text))
+        }
+        .ToolCall { id, name, input, changes } => {
+            o.push("event", text_value("tool_call"))
+            put_text(mut o, "id", id)
+            o.push("name", text_value(name))
+            o.push("input", input)
+            if !changes.is_empty() {
+                let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+                for change in changes { items.push(change.to_json()) }
+                o.push("changes", std.json.Value.List { items: move items })
+            }
+        }
+        .ToolResult { id, output, is_error } => {
+            o.push("event", text_value("tool_result"))
+            put_text(mut o, "id", id)
+            o.push("output", text_value(output))
+            o.push("is_error", bool_value(is_error))
+        }
+        .Warning { message } => {
+            o.push("event", text_value("warning"))
+            o.push("message", text_value(message))
+        }
+        .Error { message } => {
+            o.push("event", text_value("error"))
+            o.push("message", text_value(message))
+        }
+        .Output { stream, line } => {
+            o.push("event", text_value("output"))
+            o.push("stream", text_value(if stream == Stream.Stdout { "stdout" } else { "stderr" }))
+            o.push("line", text_value(line))
+        }
+    }
+    o.finish()
+}
+
+pub fn FileChange.to_json(change: FileChange) -> std.json.Value {
+    let o = std.json.object()
+    o.push("path", text_value(change.path))
+    o.push("kind", text_value(match change.kind { .Create => "create", .Write => "write", .Update => "update", .Delete => "delete" }))
+    put_text(mut o, "old", change.old)
+    put_text(mut o, "new", change.new)
+    put_text(mut o, "diff", change.diff)
+    o.finish()
+}

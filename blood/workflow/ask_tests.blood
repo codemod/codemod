@@ -1,0 +1,455 @@
+/// `ask` of `codemod/ai`: typed questions about files, answered by a decision
+/// model that stands in for the real ones.
+namespace workflow
+
+/// What the model was asked.
+priv shareable service Requests { fn all() -> Vec<assess.DecisionRequest>; }
+
+/// Answers every question the same way: yes, the first option, the middle
+/// level. A `curious` one asks for the first file it may see.
+priv layer DecisionModel.Always(curious: bool): assess.DecisionModel, Requests {
+    let asked: Shared<Mutex<Vec<assess.DecisionRequest>>> = Shared.new_mutex([])
+
+    fn decide(request: assess.DecisionRequest) -> assess.DecisionResponse {
+        asked.with_mutex({ mut asked => asked.push(request.clone()) })
+        assess.DecisionResponse { provider: "fake", model: "fake-1", answers: plain_answers(request, curious), usage: assess.TokenUsage { input: 100, output: 2 } }
+    }
+    fn all() -> Vec<assess.DecisionRequest> { asked.with_mutex({ mut asked => asked.clone() }) }
+}
+
+priv const MORE_CONTEXT: str = "__codemod_more_context"
+
+priv fn plain_answers(request: assess.DecisionRequest, curious: bool) -> Map<str, assess.DecisionAnswer> {
+    let answers: Map<str, assess.DecisionAnswer> = Map.new()
+    for (id, question) in request.questions {
+        let answer: assess.DecisionAnswer = match question {
+            .YesNo { instructions, .. } => .YesNo(if instructions.contains("fs") { 0.1 } else { 0.9 })
+            .Choice { options, .. } => {
+                let choice = options[if curious && id == MORE_CONTEXT { 1u64 } else { 0u64 }].name.clone()
+                let probabilities: Map<str, f64> = Map.new()
+                probabilities.insert(choice.clone(), 0.8)
+                .Choice { choice, probabilities, confidence: 0.7 }
+            }
+            .Score { .. } => {
+                let probabilities: Map<u64, f64> = Map.new()
+                probabilities.insert(1, 1.0)
+                .Score { score: 1.0, probabilities, confidence: 0.9 }
+            }
+        }
+        answers.insert(id.clone(), answer)
+    }
+    answers
+}
+
+priv fn asked_for_more(request: assess.DecisionRequest) -> bool { request.questions.any({ question => question.0 == MORE_CONTEXT }) }
+
+/// A package `shared` whose `index.ts` re-exports what the app imports.
+priv const BARREL: [(str, str); 8] = [
+    ("packages/shared/src/dates.ts", r#"export function formatDay(d: Date): string {
+  return d.toISOString();
+}
+
+export function toMoment(d: Date): Date {
+  return d;
+}
+"#),
+    ("packages/shared/src/deep.ts", r#"export function deepFn(): number {
+  return 1;
+}
+"#),
+    ("packages/shared/src/index.ts", r#"export { formatDay, toMoment } from "./dates";
+export * from "./mid";
+export { inner as renamed } from "./inner";
+export { viaImport } from "./local";
+"#),
+    ("packages/shared/src/inner.ts", r#"export const inner = () => 2;
+"#),
+    ("packages/shared/src/local.ts", r#"import { formatDay as fmt } from "./dates";
+export { fmt as viaImport };
+"#),
+    ("packages/shared/src/mid.ts", r#"export * from "./deep";
+"#),
+    ("packages/web/src/app.ts", r#"import { toMoment, deepFn, renamed, viaImport } from "@demo/shared";
+
+export function render(d: Date) {
+  toMoment(d);
+  deepFn();
+  renamed();
+  viaImport(d);
+}
+"#),
+    ("tsconfig.json", r#"{
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@demo/shared": ["./packages/shared/src/index.ts"]
+    }
+  }
+}
+"#),
+]
+
+priv fn barrel(h: Harness) needs { std.sys.Fs } fails { std.sys.IoError } { for (path, text) in BARREL { h.write(path, text)? } }
+
+test "a callback gets typed answers about its file and the files it imports" {
+    provide { Machine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false), DecisionModel.Always(false) } {
+        in_harness({ h =>
+            barrel(h)?
+            let result = output(h.start(CLASSIFY, .Null)?)?
+            // The definitions behind the barrel, not the barrel.
+            assert at(result, "outputs.0") == json(r#"{
+              "path": "packages/web/src/app.ts",
+              "answers": { "handlesErrors": true, "smell": "swallowed", "risk": 2, "uses": ["dates"] },
+              "likeliest": 2,
+              "context": ["packages/web/src/app.ts", "packages/shared/src/dates.ts", "packages/shared/src/deep.ts", "packages/shared/src/inner.ts"],
+              "model": "fake-1"
+            }"#)
+            assert at(result, "assessed") == json(r#"{ "assessments": 1, "calls": 1, "inputTokens": 100, "outputTokens": 2 }"#)
+
+            let requests = Requests.all()
+            assert requests.len() == 1
+            let state = requests[0].state.clone()
+            assert state.contains("The file being assessed is packages/web/src/app.ts")
+            assert state.contains("----- packages/shared/src/dates.ts (defines toMoment, viaImport) -----")
+            assert state.contains("export function deepFn()")
+            assert !state.contains("----- packages/shared/src/index.ts")
+            assert [question.0.clone() for question in requests[0].questions] == ["handlesErrors", "smell", "risk", "__codemod_list_3_0", "__codemod_list_3_1"]
+            assert lines(Said.take(), "assess:") == ["assess: 1 answer, 1 model call, 100 input and 2 output tokens"]
+        })?
+    }
+}
+
+priv const CLASSIFY: str = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { ask, yesNo, choice, number, list } from "codemod/ai";
+export default async function main() {
+  return step("Classify", forEachFile("packages/web/src/*.ts", async (file) => {
+    const { answers, details, context, model } = await ask(file, {
+      questions: {
+        handlesErrors: yesNo("Does this file handle the errors its calls can throw?"),
+        smell: choice("Which error-handling smell fits best?", { swallowed: "Errors are caught and dropped", none: null }),
+        risk: number("How risky is rewriting it?", { min: 1, max: 3 }),
+        uses: list("Which of these does it use?", ["dates", "fs"]),
+      },
+    });
+    return { path: file.path, answers, likeliest: details.risk.likeliest, context, model };
+  }));
+}
+"#
+
+test "dependents and extra files are shown when asked for" {
+    provide { Machine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false), DecisionModel.Always(false) } {
+        in_harness({ h =>
+            barrel(h)?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { ask, yesNo } from "codemod/ai";
+export default async function main() {
+  return step("Ask", async () => {
+    const { context } = await ask("packages/shared/src/deep.ts", {
+      questions: { used: yesNo("Is deepFn used?") },
+      context: { imports: false, dependents: true, extra: ["tsconfig.json"] },
+    });
+    return context;
+  });
+}
+"#, .Null)?
+            assert output(report)? == json(r#"["packages/shared/src/deep.ts", "packages/shared/src/mid.ts", "packages/web/src/app.ts", "tsconfig.json"]"#)
+            let state = Requests.all()[0].state.clone()
+            assert state.contains("## Files that import packages/shared/src/deep.ts")
+            assert state.contains("## Other files")
+        })?
+    }
+}
+
+test "the model may ask for more files a bounded number of times" {
+    provide { Machine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false), DecisionModel.Always(true) } {
+        in_harness({ h =>
+            barrel(h)?
+            let result = output(h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { ask, yesNo } from "codemod/ai";
+export default async function main() {
+  return step(forEachFile("packages/shared/src/dates.ts", async (file) => {
+    const { context, usage } = await ask(file, {
+      questions: { pure: yesNo("Are these functions pure?") },
+      context: { imports: false },
+      allowMoreContext: 2,
+    });
+    return { context, usage };
+  }));
+}
+"#, .Null)?)?
+            // Two rounds of asking, then the answer: three calls.
+            assert at(result, "outputs.0") == json(r#"{ "context": ["packages/shared/src/dates.ts", "packages/shared/src/index.ts", "packages/shared/src/local.ts"], "usage": { "calls": 3, "inputTokens": 300, "outputTokens": 6 } }"#)
+            // The last call may not ask again.
+            assert [asked_for_more(request) for request in Requests.all()] == [true, true, false]
+            assert Requests.all()[2].state.contains("## Files asked for")
+            assert at(result, "assessed.calls") == json("3")
+        })?
+    }
+}
+
+test "a resumed run does not ask again for a finished step" {
+    provide { Machine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false), DecisionModel.Always(false) } {
+        in_harness({ h =>
+            h.write("a.ts", "export const a = 1;\n")?
+            let source = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { ask, yesNo } from "codemod/ai";
+export default async function main() {
+  const found = await step("Ask", forEachFile("*.ts", async (file) => {
+    const { answers } = await ask(file, { questions: { ok: yesNo("Is it fine?") } });
+    return answers.ok;
+  }));
+  await step("Then", () => { @last@ });
+  return found.outputs;
+}
+"#
+            let report = h.start(source.replace("@last@", "throw new Error('not yet');"), .Null)?
+            assert error_of(report).contains("not yet")
+            assert Requests.all().len() == 1
+            let resumed = h.resume(report, .Some(source.replace("@last@", "return 1;")))?
+            assert output(resumed)? == json("[true]")
+            // The finished step was replayed.
+            assert Requests.all().len() == 1
+        })?
+    }
+}
+
+test "a dry run still asks" {
+    provide { Machine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false), DecisionModel.Always(false) } {
+        in_harness({ h =>
+            h.write("a.ts", "export const a = 1;\n")?
+            let _ = output(h.dry_run(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { ask, yesNo } from "codemod/ai";
+export default async function main() {
+  return step(forEachFile("*.ts", async (file) => {
+    const { answers } = await ask(file, { questions: { ok: yesNo("Is it fine?") } });
+    if (answers.ok) file.write("changed");
+  }));
+}
+"#)?)?
+            assert Requests.all().len() == 1
+            assert h.read("a.ts")? == "export const a = 1;\n"
+        })?
+    }
+}
+
+test "ask rejects in the body" {
+    provide { Machine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false), DecisionModel.Always(false) } {
+        in_harness({ h =>
+            h.write("a.ts", "x")?
+            // The question builders are data: the body may use them.
+            let message = output(h.start(r#"
+import { ask, yesNo } from "codemod/ai";
+const QUESTIONS = { ok: yesNo("Is it fine?") };
+export default async function main() {
+  try {
+    await ask("a.ts", { questions: QUESTIONS });
+    return "asked";
+  } catch (error) {
+    return String(error);
+  }
+}
+"#, .Null)?)?
+            assert (message.as_str() ?? "").contains("works inside a forEachFile callback or a function step")
+            assert Requests.all().is_empty()
+        })?
+    }
+}
+
+/// The CLI gives a run that does not ask no decision model: an `ask()` that the
+/// check missed fails instead of sending anything.
+test "without a decision model ask fails" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "x")?
+            for source in [ASKS, ASKS_UNSEEN] { assert error_of(h.start(source, .Null)?).contains("ask() needs a decision model") }
+        })?
+    }
+}
+
+priv const ASKS: str = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { ask, yesNo } from "codemod/ai";
+export default async function main() {
+  return step(forEachFile("*.ts", (file) => ask(file, { questions: { ok: yesNo("Is it fine?") } })));
+}
+"#
+
+priv const ASKS_UNSEEN: str = r#"
+import { step, forEachFile } from "codemod/workflow";
+import * as ai from "codemod/ai";
+const pick = (m: typeof ai) => m.ask;
+export default async function main() {
+  return step(forEachFile("*.ts", (file) => pick(ai)(file, { questions: { ok: ai.yesNo("Is it fine?") } })));
+}
+"#
+
+/// A nested codemod may ask though its parent does not: it shares the run's
+/// decision model, and its calls name its own package's `decision_model`.
+test "a nested codemod asks with its own package's decision model" {
+    provide { Machine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false), DecisionModel.Always(false) } {
+        in_harness({ h =>
+            h.write("a.ts", "export const a = 1;\n")?
+            h.bundle_file("child/codemod.yaml", "name: child\ndecision_model:\n  provider: openai\n  model: gpt-child\n")?
+            h.bundle_file("child/workflow.ts", r#"
+import { step, forEachFile } from "codemod/workflow";
+import { ask, yesNo } from "codemod/ai";
+export default async function main() {
+  const asked = await step(forEachFile("*.ts", async (file) => {
+    const { answers } = await ask(file, { questions: { ok: yesNo("Is it fine?") } });
+    return answers.ok;
+  }));
+  return asked.outputs;
+}
+"#)?
+            let report = h.start(r#"
+import { step, codemod } from "codemod/workflow";
+export default async function main() {
+  return step(codemod("./child"));
+}
+"#, .Null)?
+            assert output(report)? == json(r#"{ "output": [true] }"#)
+            let requests = Requests.all()
+            assert requests.len() == 1
+            assert found(requests[0].workflow.clone())? == assess.ModelPreference { provider: .Some("openai"), model: .Some("gpt-child") }
+
+            // The run's own calls are set up with the run: they name nothing.
+            let _ = output(h.start(ASKS, .Null)?)?
+            assert Requests.all()[1].workflow is .None
+        })?
+    }
+}
+
+test "bad questions fail the file with the reason" {
+    provide { Machine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false), DecisionModel.Always(false) } {
+        in_harness({ h =>
+            h.write("a.ts", "x")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { ask, number } from "codemod/ai";
+export default async function main() {
+  return step(forEachFile("*.ts", (file) => ask(file, { questions: { n: number("How many?", { min: 0, max: 20 }) } })));
+}
+"#, .Null)?
+            assert error_of(report).contains("question 'n': a number's range must have 2 to 10 whole numbers")
+            assert report.steps[0].status == .Failed
+            assert Requests.all().is_empty()
+        })?
+    }
+}
+
+test "agent and the question builders work in the body, and ask in callbacks" {
+    provide { Machine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false), DecisionModel.Always(false) } {
+        in_harness({ h =>
+            h.write("a.ts", "x")?
+            let result = output(h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { agent, ask, yesNo } from "codemod/ai";
+const QUESTIONS = { ok: yesNo("Is it fine?") };
+export default async function main() {
+  const task = agent("Fix it", { agent: "codex" });
+  const found = await step("Ask", forEachFile("*.ts", async (file) => {
+    let inCallback = "";
+    try { agent("nope"); } catch (error) { inCallback = String(error); }
+    const { answers } = await ask(file, { questions: QUESTIONS });
+    return { ok: answers.ok, inCallback };
+  }));
+  return { kind: typeof task, outputs: found.outputs };
+}
+"#, .Null)?)?
+            assert at(result, "kind") == wire.text_value("object")
+            assert at(result, "outputs.0.ok") == .Bool(true)
+            assert (at(result, "outputs.0.inCallback").as_str() ?? "").contains("agent() can only be called in the workflow body")
+            assert Requests.all().len() == 1
+        })?
+    }
+}
+
+/// Whether the workflow, with these local files beside it, may call `ask` (the
+/// CLI then checks that it may send files, and has a key).
+priv fn asks(imports: str, files: Vec<(str, str)>) -> bool needs { workflow_build.Builder, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let may: Vec<bool> = []
+    in_harness({ h =>
+        for (path, text) in files { h.bundle_file(path, text)? }
+        h.bundle_file("workflow.ts", "${imports}\nexport default async function main() {}\n")?
+        may.push(workflow_build.Builder.uses_ask(std.path.join(h.bundle, "workflow.ts")))
+    })?
+    may == [true]
+}
+
+/// Directly, renamed, in the older spelling, re-exported by a helper, or called
+/// by one two imports away. A namespace used for it, or passed on, may ask, and
+/// what this does not follow counts. So does the module that it replaced (which
+/// fails the build).
+priv fn may_ask() -> Vec<(str, Vec<(str, str)>)> {
+    [
+        ("import { ask } from \"codemod/ai\";", [])
+        ("import { ask as decide } from \"codemod:ai\";", [])
+        ("import { decide } from \"./lib/ask.ts\";", [("lib/ask.ts", "export { ask as decide } from \"codemod/ai\";\n")])
+        ("import { classify } from \"./lib/classify.ts\";", [("lib/classify.ts", "export { classify } from \"./inner.ts\";\n"), ("lib/inner.ts", "import { ask, yesNo } from \"codemod/ai\";\nexport const classify = (f: string) => ask(f, { questions: { ok: yesNo(\"ok?\") } });\n")])
+        ("import * as ai from \"codemod/ai\";\nconst q = ai.ask;", [])
+        ("import * as ai from \"codemod/ai\";\nconst q = ai[\"ask\"];", [])
+        ("import * as ai from \"codemod/ai\";\nconsole.log(ai);", [])
+        ("export * from \"codemod/ai\";", [])
+        ("const ai = await import(\"codemod/ai\");", [])
+        ("import { yesNo } from \"codemod/assess\";", [])
+    ]
+}
+
+/// `agent`, the question builders alone, and types send no files.
+priv fn never_ask() -> Vec<(str, Vec<(str, str)>)> {
+    [
+        ("import { agent } from \"codemod/ai\";", [])
+        ("import { agent, yesNo, choice, number, list } from \"codemod/ai\";\nconst q = { ok: yesNo(\"ok?\") };", [])
+        ("import * as ai from \"codemod/ai\";\nconst a = ai.agent(\"x\");\nconst q = ai.yesNo(\"ok?\");", [])
+        ("import { questions } from \"./lib/questions.ts\";", [("lib/questions.ts", "export { yesNo, choice } from \"codemod/ai\";\nexport const questions = 1;\n")])
+        ("import type { AskOptions } from \"codemod/ai\";\nimport { type ask as A } from \"codemod/ai\";", [])
+        ("import { x } from \"./lib/plain.ts\";", [("lib/plain.ts", "export const x = 1;\n")])
+    ]
+}
+
+test "a workflow uses ask when it, or a local file it imports, may call it" {
+    provide { Engine } {
+        for (imports, files) in may_ask() { assert asks(imports, files)? }
+        for (imports, files) in never_ask() { assert !asks(imports, files)? }
+    }
+}
+
+test "inspect sees agent steps of codemod/ai" {
+    provide { Engine } {
+        let inspection = workflow_build.Builder.inspect("workflow.ts", r#"
+import { step } from "codemod/workflow";
+import { agent as handOff, yesNo } from "codemod/ai";
+export default async function main() {
+  yesNo("ok?");
+  await step("Fix", handOff("Fix the tests"));
+}
+"#)?
+        assert inspection.calls.contains("agent")
+        assert !inspection.calls.contains("yesNo")
+        assert inspection.steps[0].kind == .Some("agent")
+    }
+}
+
+test "the old names fail the build with where they went" {
+    provide { Engine } {
+        let moved: Vec<(str, str)> = [
+            ("import { assess } from \"codemod/assess\";", "'codemod/assess' moved to \"codemod/ai\", where assess is called ask"),
+            ("import { assess } from \"codemod/ai\";", "'assess' is called ask"),
+            ("import { step, agent } from \"codemod/workflow\";", "'agent' moved to \"codemod/ai\": import { agent } from \"codemod/ai\""),
+            ("import { installSkill } from \"codemod/workflow\";", "'installSkill' was removed from workflow.ts"),
+        ]
+        for (imports, why) in moved { assert build_error("${imports}\nexport default async function main() {}\n").contains(why) }
+        // In a file the body imports, too.
+        in_harness({ h =>
+            h.bundle_file("lib/q.ts", "export { yesNo } from \"codemod/assess\";\n")?
+            h.bundle_file("workflow.ts", "import { yesNo } from \"./lib/q.ts\";\nconst q = yesNo(\"ok?\");\nexport default async function main() {}\n")?
+            let refused = try load(std.path.join(h.bundle, "workflow.ts"))
+            assert refused is .Err(why) && why.message().contains("moved to \"codemod/ai\"")
+        })?
+    }
+}

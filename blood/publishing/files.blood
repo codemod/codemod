@@ -1,0 +1,79 @@
+/// Which files of a package are published.
+namespace publishing
+
+struct PackageFile {
+    /// Below the package's directory.
+    name: str
+    path: str
+    size: u64
+    /// With the type of file, as the system has it.
+    mode: u32
+    /// Seconds since 1970.
+    modified: i64
+}
+
+/// The files that a publish packs, in the order of their paths, so that
+/// archives are reproducible: every regular file under `directory` but what
+/// the package's own `.gitignore` files ignore (nested ones too, whether or
+/// not there is a repository) and what development leaves behind.
+fn package_files(directory: str) -> Vec<PackageFile> needs { std.sys.Fs } fails { console.Failure } {
+    let search = Search { directory: directory.clone() }
+    search.enter("")?
+    search.found.sort_by({ a, b => selection.path_order(a.name, b.name) })
+    search.found
+}
+
+priv struct Search {
+    directory: str
+    /// The rules of each `.gitignore` from the package's directory to the one
+    /// being listed, with how much of a path is above it.
+    rules: Vec<(u64, selection.Rules)> = []
+    found: Vec<PackageFile> = []
+}
+
+priv fn Search.enter(mut s: Search, inside: str) needs { std.sys.Fs } fails { console.Failure } {
+    let here = layout.join(s.directory, inside)
+    if inside.is_empty() { here = s.directory.clone() }
+    let entries = std.sys.Fs.list(here) catch { why => fail unreadable(here, why.kind) }
+    let depth = s.rules.len()
+    if (try std.sys.Fs.read(layout.join(here, ".gitignore"))).ok() is .Some(text) {
+        s.rules.push((if inside.is_empty() { 0 } else { inside.len() + 1 }, selection.Rules.of(text)))
+    }
+    for entry in entries {
+        let name = if inside.is_empty() { entry.name.clone() } else { "${inside}/${entry.name}" }
+        let is_dir = entry.kind == .Dir
+        if s.ignores(name, is_dir) { continue }
+        if is_dir {
+            if entry.name != "node_modules" && entry.name != ".git" { s.enter(name)? }
+        } else if entry.kind == .File && !is_left_behind(name) {
+            let path = layout.join(s.directory, name)
+            let stat = std.sys.Fs.stat(path) catch { why => fail console.failure(wire.io_text(why.kind)) }
+            s.found.push(PackageFile { name, path, size: stat.len, mode: stat.mode.to_u32(), modified: stat.modified.ns.div_floor(1_000_000_000) })
+        }
+    }
+    s.rules.truncate(depth)
+}
+
+/// The `.gitignore` nearest to the file goes first.
+priv fn Search.ignores(s: Search, name: str, is_dir: bool) -> bool {
+    let i = s.rules.len()
+    while i > 0 {
+        i -= 1
+        let verdict = s.rules[i].1.verdict(name[s.rules[i].0..], is_dir)
+        if verdict != .None { return verdict == .Ignored }
+    }
+    false
+}
+
+/// In the words of Rust's `ignore`.
+priv fn unreadable(path: str, kind: std.sys.IoKind) -> console.Failure {
+    console.failure("${path}: IO error for operation on ${path}: ${wire.io_text(kind)}")
+}
+
+/// Whether a file is there for development only.
+priv fn is_left_behind(name: str) -> bool {
+    if name == ".env" || name == ".DS_Store" || name == "Thumbs.db" { return true }
+    if name == ".gitignore" || name.ends_with("/.gitignore") || name.ends_with(".pyc") { return true }
+    for folder in ["target/", ".cargo/", "__pycache__/", ".venv/"] { if name.starts_with(folder) { return true } }
+    false
+}

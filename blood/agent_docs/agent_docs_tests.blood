@@ -1,0 +1,165 @@
+namespace agent_docs
+
+priv const NODE_TYPES: str = "crates/mcp/src/data/node_types"
+
+/// A file with the function `name`, which knows the texts at `paths` below
+/// `root`; `key` is what is cut off a path's end to ask for it.
+priv fn generated(name: str, about: str, root: str, paths: Vec<str>, suffix: str) -> str needs { std.sys.Fs } fails { layout.Unreadable } {
+    let out = "// Written by the test in agent_docs_tests.blood; see guides.blood.\nnamespace agent_docs\n\n/// ${about}\nfn ${name}(path: str) -> Option<str> {\n    .Some(match path {\n"
+    for path in paths {
+        let text = layout.read_text(layout.join(root, path))?
+        let marks = "#"
+        while text.contains("\"${marks}") { marks.push("#") }
+        out.push("        \"${path.strip_suffix(suffix) ?? path}\" => r${marks}\"${text}\"${marks}\n")
+    }
+    "${out}        _ => return .None\n    })\n}\n"
+}
+
+priv fn is_current(file: str, wanted: str) -> bool needs { std.sys.Fs, std.sys.Env } fails { layout.Unreadable, std.sys.IoError } {
+    let path = layout.find_above(std.sys.Fs.resolve(".")?, "agent_docs/${file}") ?? ""
+    if std.sys.Env.var("UPDATE_AGENT_DOCS").is_some() { std.sys.write_text(path, wanted)? }
+    layout.read_text(path)? == wanted
+}
+
+test "the texts are the ones in the repository" {
+    provide { std.sys.Host } {
+        let here = std.sys.Fs.resolve(".")?
+        let docs = layout.find_above(here, "docs") ?? ""
+        let pages: Vec<str> = []
+        for guide in guides() { for path in guide.pages { if !pages.contains(path) { pages.push(path.clone()) } } }
+        pages.sort()
+        assert is_current("pages.blood", generated("page", "The page at `path` in `docs`.", docs, pages, "")?)?
+        let types = layout.find_above(here, NODE_TYPES) ?? ""
+        let files = [entry.name.clone() for entry in std.sys.Fs.list(types)?]
+        files.sort()
+        assert is_current("node_types.blood", generated("node_types_file", "The file `path`, without its extension, in `${NODE_TYPES}`.", types, files, ".txt")?)?
+    }
+}
+
+priv fn guide(uri: str) -> Guide fails { std.NotFound } {
+    match guide_at("${uri}://instructions") { .Some(found) => found, .None => fail std.NotFound {} }
+}
+
+priv fn has_all(text: str, parts: [str]) -> bool { parts.to_vec().all({ part => text.contains(part) }) }
+
+test "a guide is made of the pages in this program" {
+    let cli = guide("codemod-cli")?.bundled()
+    assert cli.starts_with("# Canonical Codemod CLI and Workflow Documentation\n\nThese instructions are bundled from this release's local `docs/` directory.\n\n<!-- Local source: docs/community/cli/reference.mdx -->\n\n")
+    assert has_all(cli, [
+        "<!-- Local source: docs/community/cli/install.mdx -->", "<!-- Local source: docs/community/cli/telemetry.mdx -->"
+        "\n\n---\n\n<!-- Local source: docs/community/workflows/package.mdx -->", "### `codemod ai`", "curl -fsSL https://codemod.com/install.sh | sh", "codemod.yaml"
+    ])
+    assert has_all(guide("jssg")?.bundled(), [
+        "<!-- Local source: docs/community/troubleshooting.mdx -->", "No test cases found when pointing to a subdirectory", "Semantic methods return null/empty"
+    ])
+    for guide in guides() { for path in guide.pages { assert page(path).is_some() } }
+}
+
+test "gotchas are listed and can be read" {
+    let names = [guide.name.clone() for guide in guides()]
+    assert names.contains("jssg-gotchas") && names.contains("ast-grep-gotchas")
+    // The last but one are only on advanced/performance.mdx.
+    assert has_all(guide("jssg-gotchas")?.bundled(), [
+        "Canonical JSSG Gotchas Documentation", "Performant codemods", "Verify wall clock before you ship", "fresh QuickJS runtime", "{ edit, data }"
+    ])
+    assert guide("ast-grep-gotchas")?.bundled().contains("Canonical ast-grep Usage Documentation")
+    assert has_all(guide("jssg-runtime-capabilities")?.bundled(), ["Canonical JSSG Runtime Capabilities Documentation", "jssgTransform"])
+}
+
+test "published pages are at the address of their file" {
+    let addresses = [address(path) for path in guide("jssg")?.pages]
+    for page in ["jssg/advanced", "jssg/advanced/transforms", "jssg/advanced/workflow", "jssg/advanced/multi-file", "jssg/advanced/performance", "troubleshooting"] {
+        assert addresses.contains("https://docs.codemod.com/community/${page}.md")
+    }
+}
+
+test "front matter and the note about the index are left out" {
+    let index = "> ## Documentation Index\n> Fetch it.\n\n"
+    for (page, body) in [
+        ("---\ntitle: a\n---\n\nText\n", "Text\n"), ("---\r\ntitle: a\r\n---\r\n# A\r\n", "# A\r\n"), ("\n\n# A\n", "# A\n"), ("\u{feff}Text", "Text")
+        ("${index}# A\ntext", "# A\ntext"), ("${index}Text\n> quote", "Text\n> quote"), ("---\na\n---\n${index}Text", "Text")
+        // Nothing else is there, or the front matter has no end.
+        (index.clone(), index.clone()), ("---\na\n---\n", "---\na\n---\n"), ("---\na\n", "---\na\n"), ("", ""), (" \n", " \n"), ("> quote\nText", "> quote\nText")
+    ] {
+        assert without_index(page) == body
+    }
+}
+
+test "published sections are the ones that could be had" {
+    let sharding = guide("sharding")?
+    let site = "https://docs.codemod.com/community"
+    provide { web.Web.Canned([]), std.tasks.PoolTasks } { assert sharding.published() == sharding.bundled() }
+    provide { web.Web.Canned([("${site}/workflows/sharding.md", web.Response { status: 404 })]), std.tasks.PoolTasks } { assert sharding.published() == sharding.bundled() }
+    let answers: Vec<(str, web.Response)> = [
+        ("${site}/jssg/utils/java.md", web.Response { status: 200, body: std.bytes.of_str("> ## Documentation Index\n> x\n\n# Java\n") })
+        ("${site}/jssg/utils.md", web.Response { status: 200, body: std.bytes.of_str("Utils") })
+        ("${site}/jssg/utils/xml.md", web.Response { status: 500, body: std.bytes.of_str("no") })
+    ]
+    provide { web.Web.Canned(answers), std.tasks.PoolTasks } {
+        assert guide("jssg-utils")?.published() == "# Canonical JSSG Utilities Documentation\n\nThese instructions are sourced from the public Codemod docs deployment (`docs.codemod.com`).\n\n<!-- Source: ${site}/jssg/utils.md -->\n\nUtils\n\n---\n\n<!-- Source: ${site}/jssg/utils/java.md -->\n\n# Java\n"
+    }
+}
+
+/// Any page, after this time. Counts what it is asked for.
+priv shareable service Asked { fn times() -> u64; }
+
+priv layer Site(delay_ms: i64): web.Web, Asked needs { std.sys.Clock } {
+    let asked: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        asked.fetch_add(1, .SeqCst)
+        std.sys.Clock.sleep(std.time.millis(delay_ms))
+        web.Response { status: 200, body: std.bytes.of_str("fetched") }
+    }
+    fn times() -> u64 { asked.load(.SeqCst) }
+}
+
+/// Whether each `read` of one guide, with these waits in milliseconds, got
+/// the published pages; and how many were asked for.
+priv fn fetched(delay_ms: i64, waits: Vec<u64>, offline: bool) -> (Vec<bool>, u64) needs { std.sys.Clock, std.tasks.Tasks } fails { std.NotFound } {
+    let sharding = guide("sharding")?
+    provide { Site(delay_ms) } {
+        provide { Docs.Live(offline) } {
+            scope {
+                let serving = fork { Docs.serve() }
+                let out = [Docs.read(sharding, wait * 1_000_000).contains("\nfetched\n") for wait in waits]
+                Docs.close()
+                std.tasks.Task.join_ok(move serving)
+                (out, Asked.times())
+            }
+        }
+    }
+}
+
+test "published pages are waited for" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        assert fetched(0, [1000, 0], false)? == ([true, true], 1)
+        // Also longer than an agent is.
+        assert fetched(200, [1000], false)? == ([true], 1)
+    }
+}
+
+test "late pages are there for the next one, fetched once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        assert fetched(150, [1, 1000, 0], false)? == ([false, true, true], 1)
+    }
+}
+
+test "without a wait or offline nothing is fetched" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        assert fetched(0, [0, 0], false)? == ([false, false], 0)
+        assert fetched(0, [1000, 1000], true)? == ([false, false], 0)
+    }
+}
+
+test "node types are told for each language" {
+    assert node_types_file("xml") is .Some(xml) && xml.contains("document:")
+    assert node_types("not-a-language").is_none()
+    let json = node_types("JSON") ?? ""
+    assert json.starts_with("<TREE_SITTER_NODE_TYPES>\n") && json.contains("\n</TREE_SITTER_NODE_TYPES>\n\n<LEGEND>\n") && json.ends_with("</LEGEND>\n")
+    for (alias, file) in [
+        ("js", "javascript"), ("ts", "typescript"), ("py", "python"), ("rs", "rust"), ("c++", "cpp"), ("cxx", "cpp"), ("csharp", "c_sharp"), ("C#", "c_sharp")
+        ("yml", "yaml"), ("rb", "ruby"), ("kt", "kotlin"), ("ex", "elixir")
+    ] {
+        assert node_types(alias).is_some() && node_types(alias) == node_types(file)
+    }
+}

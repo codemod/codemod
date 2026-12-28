@@ -1,0 +1,118 @@
+/// How runs are stopped, and what a run waits for.
+namespace workflow
+
+/// Why a run stops before its body ends. The strongest reason counts: a run
+/// that was paused and then canceled is canceled, and a rejection beats both.
+@derive(Copy, Eq)
+pub enum StopReason {
+    /// Ctrl-C, `stop {mode: "pause"}`: the run can be resumed.
+    Pause
+    /// `workflow cancel`, `stop {mode: "cancel"}`: the run is over.
+    Cancel
+    /// An approval was rejected: the run is over.
+    Reject
+}
+
+priv fn strength(reason: Option<StopReason>) -> u64 {
+    match reason { .None => 0, .Some(.Pause) => 1, .Some(.Cancel) => 2, .Some(.Reject) => 3 }
+}
+
+fn stronger(a: Option<StopReason>, b: Option<StopReason>) -> Option<StopReason> { if strength(b) > strength(a) { b } else { a } }
+
+/// Stops the runs of a program: the one that executes, and any that starts
+/// afterwards (a Ctrl-C while a run is still being set up).
+pub shareable service Stop {
+    fn stop(reason: StopReason);
+    fn requested() -> Option<StopReason>;
+}
+
+pub layer Stop.Live: Stop {
+    let asked: Shared<Mutex<Option<StopReason>>> = Shared.new_mutex(.None)
+
+    fn stop(reason: StopReason) { asked.with_mutex({ mut now => { now = stronger(now, .Some(reason)) } }) }
+    fn requested() -> Option<StopReason> { asked.with_mutex({ now => now }) }
+}
+
+/// What a run and the codemods nested in it have in common while they
+/// execute: why they stop, the approval they wait for, and what was said once.
+shareable service Halt {
+    fn stop(reason: StopReason);
+    /// End the run as rejected: `message` is the approval's. Steps running
+    /// alongside stop as on a cancel.
+    fn reject(message: str);
+    fn reason() -> Option<StopReason>;
+    fn rejected() -> Option<str>;
+    /// Note the question of an approval the run will wait for: its record
+    /// names the first.
+    fn wait_for(question: str);
+    fn question() -> Option<str>;
+    /// Note what that approval asks: a run paused while it waits keeps it.
+    fn left_open(asks: str);
+    fn open_question() -> Option<str>;
+    /// Whether nobody asked with this key before.
+    fn first(key: str) -> bool;
+}
+
+priv struct Halted {
+    reason: Option<StopReason> = .None
+    rejected: Option<str> = .None
+    question: Option<str> = .None
+    asks: Option<str> = .None
+    said: Set<str> = Set.new()
+}
+
+layer Halt.New: Halt needs { Stop } {
+    let run: Shared<Mutex<Halted>> = Shared.new_mutex(Halted {})
+
+    fn stop(reason: StopReason) { run.with_mutex({ mut r => { r.reason = stronger(r.reason, .Some(reason)) } }) }
+
+    fn reject(message: str) {
+        run.with_mutex({ mut r => {
+            if r.rejected.is_none() { r.rejected = .Some(message.clone()) }
+            r.reason = .Some(.Reject)
+        } })
+    }
+
+    fn reason() -> Option<StopReason> { stronger(run.with_mutex({ r => r.reason }), Stop.requested()) }
+
+    fn rejected() -> Option<str> { run.with_mutex({ r => r.rejected.clone() }) }
+
+    fn wait_for(question: str) { run.with_mutex({ mut r => { if r.question.is_none() { r.question = .Some(question.clone()) } } }) }
+
+    fn question() -> Option<str> { run.with_mutex({ r => r.question.clone() }) }
+
+    fn left_open(asks: str) { run.with_mutex({ mut r => { if r.asks.is_none() { r.asks = .Some(asks.clone()) } } }) }
+
+    fn open_question() -> Option<str> { run.with_mutex({ r => r.asks.clone() }) }
+
+    fn first(key: str) -> bool { run.with_mutex({ mut r => r.said.insert(key.clone()) }) }
+}
+
+/// Why a step could not finish.
+@derive(Eq)
+enum Interruption {
+    Canceled
+    /// It waits for an approval that nobody could give now.
+    AwaitingApproval(str)
+}
+
+/// What the steps of one body say about how it ends.
+shareable service Progress {
+    /// A cancel outranks a wait, and the first wait is the one reported.
+    fn interrupt(why: Interruption);
+    fn interruption() -> Option<Interruption>;
+    /// The test plan's `until` step has started.
+    fn reach_end();
+    fn at_end() -> bool;
+}
+
+priv struct Progressed { why: Option<Interruption> = .None, at_end: bool = false }
+
+layer Progress.New: Progress {
+    let run: Shared<Mutex<Progressed>> = Shared.new_mutex(Progressed {})
+
+    fn interrupt(why: Interruption) { run.with_mutex({ mut r => { if r.why.is_none() || why is .Canceled { r.why = .Some(why.clone()) } } }) }
+    fn interruption() -> Option<Interruption> { run.with_mutex({ r => r.why.clone() }) }
+    fn reach_end() { run.with_mutex({ mut r => { r.at_end = true } }) }
+    fn at_end() -> bool { run.with_mutex({ r => r.at_end }) }
+}

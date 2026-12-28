@@ -1,0 +1,37 @@
+{
+  // Type-checks the sandbox's own JavaScript. Nothing is emitted: the engine
+  // library strips the types itself when it loads these files.
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023", "ES2024.Collection"],
+    "types": [],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "moduleDetection": "force",
+    "paths": {
+      "codemod-internal:arguments": ["./arguments.ts"],
+      "codemod-internal:ast-edit": ["./ast_edit.ts"],
+      "codemod-internal:compat-nodes": ["./compat_nodes.ts"],
+      "codemod-internal:console": ["./console.ts"],
+      "codemod-internal:crawl": ["./crawl.ts"],
+      "codemod-internal:curated-fs": ["./curated_fs.ts"],
+      "codemod-internal:engine": ["./engine.d.ts"],
+      "codemod-internal:join": ["./join.ts"],
+      "codemod-internal:keys": ["./keys.ts"],
+      "codemod-internal:later": ["./later.ts"],
+      "codemod-internal:lookup": ["./lookup.ts"],
+      "codemod-internal:nodes": ["./nodes.ts"],
+      "codemod-internal:returned": ["./returned.ts"],
+      "codemod-internal:step-globals": ["./step_globals.ts"]
+    },
+    "allowJs": true,
+    "noEmit": true,
+    "strict": true,
+    "noFallthroughCasesInSwitch": true,
+    // Only syntax that disappears when types are removed.
+    "erasableSyntaxOnly": true,
+    "isolatedModules": true,
+    "skipLibCheck": true
+  },
+  "include": ["./*.ts"]
+}

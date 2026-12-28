@@ -1,0 +1,60 @@
+/// The user's web browser.
+namespace auth
+
+pub struct NoBrowser { pub why: str }
+
+pub shareable service Browser {
+    fn open(url: str) fails { NoBrowser };
+}
+
+/// The browser the system opens web pages with. `environment` is the process's
+/// (`std.sys.Env.snapshot()`): a server's workers cannot read it themselves.
+pub layer Browser.System(environment: std.sys.EnvMap): Browser needs { std.sys.Process, std.sys.Fs } {
+    fn open(url: str) fails { NoBrowser } {
+        let why = "no launcher worked"
+        let commands = provide { std.sys.Env.Fixed(environment.clone()) } { launchers(url) }
+        for command in commands {
+            let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true }
+            // One that is not there lets the next one try; what one says that
+            // ran counts.
+            let exit = try { std.sys.spawn_io(command, options)?.wait()? } catch {
+                std.sys.IoError { kind, .. } => {
+                    why = wire.io_text(kind)
+                    continue
+                }
+            }
+            if exit is .Code { code: 0 } { return }
+            fail NoBrowser { why: "Launcher ${command.program} failed" }
+        }
+        fail NoBrowser { why }
+    }
+}
+
+priv fn launchers(url: str) -> Vec<std.sys.Command> needs { std.sys.Env, std.sys.Fs } {
+    match std.os.target() {
+        .MacOs => [launcher("/usr/bin/open", [url.clone()])]
+        .Windows => {
+            let start = std.sys.command("cmd")
+            start.raw_win_args = .Some("/c start \"\" \"${url}\"")
+            [start]
+        }
+        _ => {
+            let all: Vec<std.sys.Command> = [launcher("xdg-open", [url.clone()]), launcher("gio", ["open", url.clone()]), launcher("gnome-open", [url.clone()]), launcher("kde-open", [url.clone()])]
+            if !on_windows_subsystem() { return all }
+            let first: Vec<std.sys.Command> = [launcher("wslview", [url.clone()])]
+            first.append_move(all)
+            first
+        }
+    }
+}
+
+priv fn launcher(program: str, args: Vec<str>) -> std.sys.Command needs { std.sys.Env, std.sys.Fs } {
+    let command = std.sys.command(std.sys.which(program, .AllowScripts) ?? program)
+    command.args = args.clone()
+    command
+}
+
+priv fn on_windows_subsystem() -> bool needs { std.sys.Fs } {
+    let release = std.sys.Fs.read_text("/proc/sys/kernel/osrelease") ?? ""
+    std.text.ascii_lower_str(release).contains("microsoft") && !is_there("/.dockerenv") && !is_there("/run/.containerenv")
+}

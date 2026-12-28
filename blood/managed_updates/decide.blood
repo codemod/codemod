@@ -1,0 +1,156 @@
+/// Which of the installed components are out of date.
+namespace managed_updates
+
+@derive(Copy, Eq)
+pub enum Verdict { UpToDate, UpdateAvailable, Incompatible, Unverifiable }
+
+pub fn Verdict.as_str(verdict: Verdict) -> str {
+    match verdict {
+        .UpToDate => "up_to_date"
+        .UpdateAvailable => "update_available"
+        .Incompatible => "incompatible"
+        .Unverifiable => "unverifiable"
+    }
+}
+
+pub struct Decision {
+    pub id: str
+    pub kind: str
+    pub local_version: Option<str>
+    pub remote_version: Option<str>
+    pub verdict: Verdict
+    pub reason: str
+}
+
+/// What to do about each component, installed or only published, for this
+/// agent and this version of the CLI.
+pub fn Updates.decide(updates: Updates, agent: harness.Harness, installed: Vec<harness.Component>) -> Vec<Decision> {
+    if installed.is_empty() { return [] }
+    let decisions: Vec<Decision> = []
+    let published: Vec<Published> = []
+    if updates.manifest is .Some(found) { published = found.manifest.components.clone() }
+    let missing = if updates.manifest.is_some() { "remote_component_missing" } else if updates.policy is .Manual { "remote_manifest_not_requested" } else { "remote_manifest_unavailable" }
+    for item in installed {
+        let decision = Decision {
+            id: item.id.clone(), kind: item.kind.as_str(), local_version: item.version.clone(), remote_version: .None
+            verdict: .Unverifiable, reason: missing.clone()
+        }
+        if published.find_index({ candidate => candidate.id == item.id }) is .Some(at) {
+            let newest = published[at].clone()
+            published.retain({ candidate => candidate.id != item.id })
+            decision.remote_version = .Some(newest.version.clone())
+            let (verdict, reason) = newest.compared(item, agent)
+            decision.verdict = verdict
+            decision.reason = reason
+        }
+        decisions.push(decision)
+    }
+    for item in published {
+        if item.unfit_for(agent).is_some() { continue }
+        let (verdict, reason) = item.unfit_for_cli() ?? (Verdict.UpdateAvailable, "component_missing_locally")
+        decisions.push(Decision { id: item.id.clone(), kind: item.kind.clone(), local_version: .None, remote_version: .Some(item.version.clone()), verdict, reason })
+    }
+    decisions.sort_by_key({ decision => (decision.kind.clone(), decision.id.clone()) })
+    decisions
+}
+
+priv fn Published.compared(newest: Published, item: harness.Component, agent: harness.Harness) -> (Verdict, str) {
+    let kind = layout.trimmed(newest.kind)
+    if kind != item.kind.as_str() { return (.Incompatible, "kind_mismatch(local=${item.kind.as_str()},remote=${kind})") }
+    if newest.unfit_for(agent) is .Some(reason) { return (.Incompatible, reason) }
+    if newest.unfit_for_cli() is .Some(found) { return found }
+    let .Some(version) = item.version else { return (.Unverifiable, "local_version_unknown") }
+    match compare_versions(version, newest.version) {
+        .Some(.Equal) => (.UpToDate, "versions_match")
+        .Some(.Less) => (.UpdateAvailable, "remote_version_newer")
+        .Some(.Greater) => (.Unverifiable, "local_version_newer_than_remote")
+        .None => (.Unverifiable, "version_not_comparable")
+    }
+}
+
+/// Why it is not for this agent, if it is not.
+priv fn Published.unfit_for(item: Published, agent: harness.Harness) -> Option<str> {
+    let .Some(names) = item.harnesses else { return .None }
+    if names.is_empty() { return .Some("harness_not_applicable(empty_harnesses)") }
+    for given in names {
+        let name = std.text.ascii_lower_str(layout.trimmed(given))
+        if name == agent.as_str() || name == "*" || name == "all" { return .None }
+    }
+    .Some("harness_not_applicable(target=${agent.as_str()},supported=${std.text.join(names, ",")})")
+}
+
+/// Why it is not for this version of the CLI, if it is not.
+priv fn Published.unfit_for_cli(item: Published) -> Option<(Verdict, str)> {
+    if item.min_cli_version is .Some(given) {
+        let min = layout.trimmed(given)
+        match compare_versions(auth.VERSION, min) {
+            .Some(.Less) => return .Some((.Incompatible, "cli_version_below_min(current=${auth.VERSION},min=${min})"))
+            .None => return .Some((.Unverifiable, "min_cli_version_not_comparable(value=${min})"))
+            _ => {}
+        }
+    }
+    if item.max_cli_version is .Some(given) {
+        let max = layout.trimmed(given)
+        match compare_versions(auth.VERSION, max) {
+            .Some(.Greater) => return .Some((.Incompatible, "cli_version_above_max(current=${auth.VERSION},max=${max})"))
+            .None => return .Some((.Unverifiable, "max_cli_version_not_comparable(value=${max})"))
+            _ => {}
+        }
+    }
+    .None
+}
+
+/// None when one of them is not `1`, `1.2` or `1.2.3`. What follows `-` or `+`
+/// does not count.
+priv fn compare_versions(a: str, b: str) -> Option<std.Ordering> {
+    let .Some(left) = version_numbers(a) else { return .None }
+    let .Some(right) = version_numbers(b) else { return .None }
+    for i in 0..3 {
+        if left[i] < right[i] { return .Some(.Less) }
+        if left[i] > right[i] { return .Some(.Greater) }
+    }
+    .Some(.Equal)
+}
+
+priv fn version_numbers(version: str) -> Option<[u64; 3]> {
+    let core = layout.trimmed(version)
+    for mark in ["-", "+"] { if cut(core, mark) is .Some((before, _)) { core = before } }
+    let parts = layout.trimmed(core).split(".")
+    if parts.len() > 3 { return .None }
+    let numbers: [u64; 3] = [0u64; 3]
+    for i in 0..parts.len() {
+        let .Some(number) = whole_number(parts[i]) else { return .None }
+        numbers[i] = number
+    }
+    .Some(numbers)
+}
+
+/// What the policy does, for output.
+pub fn Updates.behavior(updates: Updates) -> str {
+    match updates.policy {
+        .Manual => "reconcile_on_install"
+        .Notify => "notify_on_local_state_change_fallback"
+        .AutoSafe => "local_auto_reconcile_fallback"
+    }
+}
+
+/// What to tell people about the policy after an installation.
+pub fn Updates.note(updates: Updates, saved: Option<harness.SavedState>, applied: Option<Applied>) -> Option<str> {
+    match updates.policy {
+        .Manual => .None
+        .Notify => {
+            let .Some(state) = saved else { return .Some("Update policy notify: managed state is unavailable; change notifications are limited.") }
+            let what = match state.status {
+                .Created => "codemod-managed state was created in this install"
+                .Updated => "codemod-managed state changed in this install"
+                .Unchanged => "no codemod-managed state change detected"
+            }
+            .Some("Update policy notify: ${what} (local fallback active).")
+        }
+        .AutoSafe => {
+            let .Some(result) = applied else { return .None }
+            if result.attempted == 0 { return .None }
+            .Some("Update policy auto-safe: attempted ${result.attempted}, applied ${result.count(.Applied)}, skipped ${result.count(.Skipped)}, failed ${result.failed()}, rolled_back=${result.rolled_back}.")
+        }
+    }
+}

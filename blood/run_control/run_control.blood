@@ -1,0 +1,163 @@
+/// The control channel: another program (a terminal interface, an agent, a
+/// script) runs `codemod … --format jsonl --control stdio`, reads events on
+/// standard output, and sends commands on standard input, one JSON object per
+/// line. The run waits at a question (an approval, an agent to pick) until a
+/// command answers it, instead of ending to be resumed.
+///
+/// Out: a `Hello` line first, then the run's events, each with `seq` and `ts`.
+/// In: `Command`s. A command that cannot be followed gets a `control_error`
+/// event. Closing standard input pauses the run.
+/// `crates/cli/npm/types/protocol.d.ts` declares all of it for TypeScript.
+namespace run_control
+
+/// Follows the commands of the program that drives the run.
+pub shareable service Control {
+    /// Follow one command line.
+    fn follow(line: str);
+    /// Say that a line is no command.
+    fn refuse(message: str, line: str);
+    /// Stop the run, then close the open questions, unanswered.
+    fn halt(reason: workflow.StopReason, by: workflow.ClosedBy);
+    fn is_open(question: str) -> bool;
+}
+
+/// How a question was answered.
+priv enum Reply { Decision(workflow.Decision), Agent(Option<str>) }
+
+priv enum Asked { Approval(workflow.Approval), Agent(Vec<workflow.AgentChoice>) }
+
+/// The reply to a question nobody answers.
+priv fn unanswered(asked: Asked) -> Reply { match asked { .Approval(approval) => .Decision(approval.unanswered()), .Agent(_) => .Agent(.None) } }
+
+priv struct Answered { reply: Reply, by: workflow.ClosedBy }
+
+priv struct Channel {
+    open: Map<str, Asked> = Map.new()
+    answered: Map<str, Answered> = Map.new()
+    /// Set once the run was told to stop or standard input closed: what comes
+    /// up after that is not asked.
+    closed: Option<workflow.ClosedBy> = .None
+}
+
+/// How often a question looks for its answer, and whether its step was
+/// stopped from elsewhere (`workflow cancel` in another terminal).
+priv const LOOK_NS: i64 = 20_000_000
+
+/// Asks over the control channel: emits a `question`, then keeps the step that
+/// asks waiting for the command that answers it. Questions and errors go
+/// through `workflow.Events`, to be numbered with the run's own events.
+pub layer Control.Live(move approvals: Approvals): Control, workflow.Interaction needs { workflow.Events, workflow.Stop, std.sys.Clock } {
+    let channel: Shared<Mutex<Channel>> = Shared.new_mutex(Channel {})
+    // Steps that run at the same time ask one at a time.
+    let turn: Shared<Mutex<bool>> = Shared.new_mutex(false)
+
+    fn is_open(question: str) -> bool { channel.with_mutex({ c => c.open.contains(question) }) }
+
+    fn refuse(message: str, line: str) { workflow.Events.emit(.ControlError { message: message.clone(), line: line.clone() }) }
+
+    fn follow(line: str) {
+        let refused: Option<str> = match (try Command.read(line)) {
+            .Err(why) => .Some("not a command: ${why.message}")
+            .Ok(.Stop(reason)) => {
+                stop(channel, reason, .Stop)
+                .None
+            }
+            .Ok(.Answer { question, value }) => channel.with_mutex({ mut c => take_answer(mut c, question, value) })
+        }
+        if refused is .Some(message) { workflow.Events.emit(.ControlError { message: message.clone(), line: line.clone() }) }
+    }
+
+    fn halt(reason: workflow.StopReason, by: workflow.ClosedBy) { stop(channel, reason, by) }
+
+    fn is_interactive() -> bool { true }
+
+    fn ask(ask: workflow.Ask, approval: workflow.Approval) -> workflow.Decision {
+        if approvals.gives(ask.id, approval) { return .Approved }
+        let reply = turn.with_mutex({ _asking => put(channel, ask, .Approval(approval.clone())) })
+        if reply is .Decision(decision) { decision } else { approval.unanswered() }
+    }
+
+    fn pick_agent(ask: workflow.Ask, choices: Vec<workflow.AgentChoice>) -> Option<str> {
+        if !choices.any({ choice => choice.available }) { return .None }
+        let reply = turn.with_mutex({ _asking => put(channel, ask, .Agent(choices.clone())) })
+        if reply is .Agent(agent) { agent.clone() } else { .None }
+    }
+}
+
+priv fn stop(channel: Shared<Mutex<Channel>>, reason: workflow.StopReason, by: workflow.ClosedBy) needs { workflow.Stop } {
+    // The stop comes first, so that a question closed by it ends the run as
+    // stopped, not as waiting for an approval.
+    workflow.Stop.stop(reason)
+    channel.with_mutex({ mut c => {
+        if c.closed.is_none() { c.closed = .Some(by) }
+        for id in c.open.keys() { if c.open.get_view(id) is .Some(asked) { c.answered.insert(id.clone(), Answered { reply: unanswered(asked), by }) } }
+        c.open.clear()
+    } })
+}
+
+/// Answer a question; says why when it cannot be.
+priv fn take_answer(mut c: Channel, id: str, value: std.json.Value) -> Option<str> {
+    let .Some(asked) = c.open.get_view(id) else { return .Some("no question '${id}' is open") }
+    let reply = reply_to(asked, value) catch { CannotAnswer { why } => return .Some("cannot answer '${id}': ${why}") }
+    c.open.remove(id)
+    c.answered.insert(id.clone(), Answered { reply, by: .Answer })
+    .None
+}
+
+priv struct CannotAnswer { why: str }
+
+priv fn reply_to(asked: Asked, answer: std.json.Value) -> Reply fails { CannotAnswer } {
+    let said = answer.as_str() ?? ""
+    match asked {
+        .Approval(approval) => {
+            if said == "approve" || answer.as_bool() == .Some(true) { return .Decision(.Approved) }
+            if said == "reject" || answer.as_bool() == .Some(false) { return .Decision(.Denied) }
+            if said != "later" { fail CannotAnswer { why: "answer \"approve\", \"reject\" or \"later\"" } }
+            if approval.unanswered() != .Deferred { fail CannotAnswer { why: "only an approval(...) or interrupted step can wait until later" } }
+            .Decision(.Deferred)
+        }
+        .Agent(choices) => {
+            if answer is .Null { return .Agent(.None) }
+            for choice in choices { if choice.available && choice.name == said && answer is .Str(_) { return .Agent(.Some(said)) } }
+            fail CannotAnswer { why: "answer the id of an available agent, or null for the built-in one" }
+        }
+    }
+}
+
+/// Ask, and wait for the reply.
+priv fn put(channel: Shared<Mutex<Channel>>, ask: workflow.Ask, asked: Asked) -> Reply needs { workflow.Events, std.sys.Clock } {
+    let shut = channel.with_mutex({ mut c => {
+        if c.closed.is_none() { c.open.insert(ask.id.clone(), asked.clone()) }
+        c.closed.is_some()
+    } })
+    if shut { return unanswered(asked) }
+    let (id, step) = (ask.id.clone(), ask.step.clone())
+    workflow.Events.emit(match asked {
+        .Approval(approval) => .Question { id, step, kind: .Approval, message: approval.prompt(), approval: .Some(approval.clone()), choices: .None }
+        .Agent(choices) => .Question { id, step, kind: .Agent, message: "Which coding agent should run this step?", approval: .None, choices: .Some(choices.clone()) }
+    })
+    loop {
+        let gone = std.tasks.scope_cancelled()
+        let answered = channel.with_mutex({ mut c => {
+            if gone && c.open.contains(ask.id) {
+                c.open.remove(ask.id)
+                c.answered.insert(ask.id.clone(), Answered { reply: unanswered(asked), by: .Stop })
+            }
+            c.answered.remove(ask.id)
+        } })
+        if answered is .Some(Answered { reply, by }) {
+            workflow.Events.emit(.QuestionClosed { id: ask.id.clone(), answer: answer_json(reply), by })
+            return reply.clone()
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: LOOK_NS })
+    }
+}
+
+priv fn answer_json(reply: Reply) -> std.json.Value {
+    match reply {
+        .Decision(.Approved) => wire.text_value("approved")
+        .Decision(.Denied) => wire.text_value("rejected")
+        .Decision(.Deferred) => wire.text_value("later")
+        .Agent(agent) => wire.opt_value(agent)
+    }
+}

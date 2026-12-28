@@ -1,0 +1,79 @@
+/// `branch`, `commit` and `pullRequest`. They only touch git when managed git
+/// is on; otherwise they are recorded as skipped.
+namespace workflow
+
+/// Whether the step has nothing to do.
+///
+/// Managed git steps share the run's one checkout, so they refuse to run
+/// alongside other steps: a shard could otherwise commit on another shard's
+/// branch, or commit its files. That is checked whether or not managed git is
+/// on, so a workflow that would race under `--managed-git` fails the same way
+/// in a local run and in tests.
+priv fn Step.without_git(step: Step, run: Run, kind: str) -> bool needs { Events } fails { StepError } {
+    if step.alongside || run.alongside {
+        let started = if step.alongside {
+            "`${kind}` was started while other steps were still running"
+        } else {
+            "`${kind}` is in a codemod step that ran alongside other steps"
+        }
+        fail StepError.Failed("managed git steps can't run in parallel: they share one checkout. ${started}. Run these shards one at a time: await each one's steps before starting the next")
+    }
+    if !run.dry_run && run.allowed.managed_git { return false }
+    step.log("skipped: managed git is off")
+    true
+}
+
+fn run_branch(run: Run, step: Step, options: Options) -> Outcome
+    needs { std.Log, std.sys.Process, std.sys.Env, std.sys.Fs, Events } fails { StepError } {
+    options.check([("name", .Text)])?
+    let name = options.required("name")?
+    if step.without_git(run, "branch")? { return skipped() }
+    core.checkout_branch(name, run.target) catch { why => fail StepError.Failed(why.message()) }
+    Outcome { result: record([("branch", wire.text_value(name))]) }
+}
+
+fn run_commit(run: Run, step: Step, options: Options) -> Outcome
+    needs { std.Log, std.sys.Process, std.sys.Env, std.sys.Fs, Events } fails { StepError } {
+    options.check([("message", .Text), ("add", .Texts), ("allowEmpty", .Flag)])?
+    let message = options.required("message")?
+    if step.without_git(run, "commit")? { return skipped() }
+    let committed = core.commit(message, options.texts("add"), options.flag("allowEmpty"), run.target) catch {
+        why => fail StepError.Failed(why.message())
+    }
+    Outcome { result: record([("committed", .Bool(committed))]) }
+}
+
+fn run_pull_request(run: Run, step: Step, options: Options) -> Outcome
+    needs { std.Log, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, web.Web, Events, Interaction, Secrets, Halt } fails { StepError } {
+    options.check([("title", .Text), ("body", .MaybeText), ("draft", .Flag), ("base", .MaybeText), ("branch", .MaybeText)])?
+    let title = options.required("title")?
+    if step.without_git(run, "pullRequest")? { return skipped() }
+    let branch = if options.text("branch") is .Some(named) { named } else { current_branch(run.target)? }
+    match step.approve(run, .PullRequest { title: title.clone(), branch: branch.clone() }) {
+        .Approved => {}
+        .Denied => return skipped()
+        .Deferred => fail StepError.AwaitingApproval("approve opening pull request '${title}'")
+    }
+    let url = try {
+        core.push_branch(branch, run.target)?
+        core.create_pull_request(core.PullRequest {
+            title
+            body: options.text("body")
+            draft: options.flag("draft")
+            head: branch.clone()
+            base: options.text("base")
+            task_id: "${run.id}:${step.position}"
+        }, run.target)?
+    } catch { why => fail StepError.Failed(why.message()) }
+    if url is .Some(url) { step.log("Pull request created: ${url}") }
+    Outcome { result: record([("branch", wire.text_value(branch)), ("url", wire.opt_value(url))]) }
+}
+
+priv fn current_branch(dir: str) -> str needs { std.sys.Process } fails { StepError } {
+    let command = std.sys.command("git")
+    command.args = ["rev-parse", "--abbrev-ref", "HEAD"]
+    command.cwd = dir.clone()
+    let ran = std.sys.Process.run_status(command) catch { std.sys.IoError { kind, .. } => fail StepError.Failed(wire.io_text(kind)) }
+    if !(ran.status is .Code(0)) { fail StepError.Failed("cannot read the current git branch") }
+    ran.stdout.trim()
+}

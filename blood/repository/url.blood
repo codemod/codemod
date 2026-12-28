@@ -1,0 +1,68 @@
+namespace repository
+
+/// The repository's URL as it is written, without slashes at the end.
+priv fn repository_url(input: str) -> str fails { console.Failure } {
+    let trimmed = layout.trimmed(input)
+    let url = try { std.url.parse(trimmed)? } catch {
+        std.Malformed { .. } => fail console.because("Repository URL is invalid", url_problem(trimmed))
+    }
+    if url.scheme != "http" && url.scheme != "https" { fail console.failure("Repository URL must be an HTTP(S) URL with a host") }
+    if authority_of(trimmed).contains("@") || !url.userinfo.is_empty() {
+        fail console.failure("Repository URL must not contain credentials")
+    }
+    if url.query.is_some() || url.fragment.is_some() {
+        fail console.failure("Repository URL must not contain a query or fragment")
+    }
+    while trimmed.ends_with("/") { trimmed = trimmed[..trimmed.len() - 1].clone() }
+    trimmed
+}
+
+/// What is between `://` and the path, as written.
+priv fn authority_of(url: str) -> str {
+    let start = 0
+    while start < url.len() && !url[start..].starts_with("://") { start += 1 }
+    if start == url.len() { return "" }
+    start += 3
+    let end = start
+    while end < url.len() && url.byte(end) != '/' && url.byte(end) != '?' && url.byte(end) != '#' { end += 1 }
+    url[start..end].clone()
+}
+
+/// What is wrong with text that is not a URL, in the words of Rust's `url`.
+priv fn url_problem(text: str) -> str {
+    let clean = text.replace("\t", "").replace("\n", "").replace("\r", "")
+    let colon = 0
+    while colon < clean.len() && (std.text.is_ascii_alnum(clean.byte(colon)) || "+-.".contains(clean[colon..colon + 1])) { colon += 1 }
+    if colon == clean.len() || clean.byte(colon) != ':' || !std.text.is_ascii_alpha(clean.byte(0)) {
+        return "relative URL without a base"
+    }
+    let scheme = std.text.lower(clean[..colon])
+    let special = ["http", "https", "ws", "wss", "ftp", "file"].any({ known => scheme == known })
+    let at = colon + 1
+    while at < clean.len() && (clean.byte(at) == '/' || (special && clean.byte(at) == '\\')) { at += 1 }
+    let end = at
+    while end < clean.len() && !"/?#".contains(clean[end..end + 1]) && !(special && clean.byte(end) == '\\') { end += 1 }
+    for i in at..end { if clean.byte(i) == '@' { at = i + 1 } }
+    let bracketed = at < end && clean.byte(at) == '['
+    let host_end = at
+    while host_end < end && (clean.byte(host_end) != ':' || (bracketed && !clean[at..host_end].contains("]"))) { host_end += 1 }
+    let host = clean[at..host_end].clone()
+    if host.is_empty() { return "empty host" }
+    if (try std.url.parse("${if special { "http" } else { "x" }}://${host}/")).is_ok() { return "invalid port number" }
+    if bracketed { return "invalid IPv6 address" }
+    if !special { return "invalid domain character" }
+    if ends_in_number(host) { "invalid IPv4 address" } else { "invalid international domain name" }
+}
+
+/// Whether the last label of a host makes it an IPv4 address.
+priv fn ends_in_number(host: str) -> bool {
+    let labels = host.split(".")
+    let last = labels[labels.len() - 1].clone()
+    if last.is_empty() && labels.len() > 1 { last = labels[labels.len() - 2].clone() }
+    let digits = true
+    for i in 0..last.len() { if last.byte(i) < '0' || last.byte(i) > '9' { digits = false } }
+    if digits { return !last.is_empty() }
+    if !std.text.lower(last).starts_with("0x") { return false }
+    for i in 2..last.len() { if !std.text.is_ascii_hexdigit(last.byte(i)) { return false } }
+    true
+}

@@ -1,0 +1,278 @@
+/// What a workflow.yaml has in it.
+namespace models
+
+pub struct Workflow {
+    /// The version of the format.
+    pub version: str
+    /// The schema of the state, when the workflow gives one.
+    pub state: Option<Schema> = .None
+    pub params: Option<Schema> = .None
+    pub templates: Vec<Template> = []
+    pub nodes: Vec<Node> = []
+}
+
+/// When a node, or its trigger, starts: by itself once what it depends on is
+/// done, or when someone says so.
+@derive(Copy, Eq)
+pub enum Start { Automatic, Manual }
+
+pub struct Node {
+    pub id: str
+    pub name: str
+    pub description: Option<str> = .None
+    pub start: Start = .Automatic
+    /// The nodes that must be done before this one can run.
+    pub depends_on: Vec<str> = []
+    pub trigger: Option<Start> = .None
+    /// For running the node several times, with different values.
+    pub matrix: Option<Matrix> = .None
+    pub runtime: Option<Runtime> = .None
+    pub steps: Vec<Step> = []
+    pub env: Map<str, str> = Map.new()
+    /// The git branch of a cloud run; `codemod-{task.signature}` by default.
+    pub branch_name: Option<str> = .None
+    /// When there is one, a cloud run ends by opening a pull request.
+    pub pull_request: Option<PullRequest> = .None
+}
+
+pub struct Matrix {
+    pub values: Option<Vec<Map<str, std.json.Value>>> = .None
+    /// The state key that has the values instead.
+    pub from_state: Option<str> = .None
+}
+
+@derive(Copy, Eq)
+pub enum RuntimeType { Direct, Docker, Podman }
+
+pub struct Runtime {
+    pub kind: RuntimeType
+    pub image: Option<str> = .None
+    pub working_dir: Option<str> = .None
+    pub user: Option<str> = .None
+    pub network: Option<str> = .None
+    pub options: Option<Vec<str>> = .None
+}
+
+/// Steps that several nodes can use.
+pub struct Template {
+    pub id: str
+    pub name: str
+    pub description: Option<str> = .None
+    pub runtime: Option<Runtime> = .None
+    pub inputs: Vec<TemplateInput> = []
+    pub steps: Vec<Step> = []
+    pub outputs: Vec<TemplateOutput> = []
+    pub env: Map<str, str> = Map.new()
+}
+
+pub struct TemplateInput {
+    pub name: str
+    /// `string`, `number` or `boolean`.
+    pub kind: str = "string"
+    pub required: bool = false
+    pub description: Option<str> = .None
+    pub default: Option<str> = .None
+}
+
+pub struct TemplateOutput {
+    pub name: str
+    pub value: str
+    pub description: Option<str> = .None
+}
+
+pub struct Step {
+    /// What other steps call this one to use its outputs.
+    pub id: Option<str> = .None
+    pub name: str
+    pub action: Action
+    pub env: Option<Map<str, str>> = .None
+    /// The `if` of the step, an expression.
+    pub condition: Option<str> = .None
+    /// A commit to make after the step, in a cloud run.
+    pub commit: Option<Commit> = .None
+}
+
+pub enum Action {
+    /// `use`
+    UseTemplate(TemplateUse)
+    /// `run`
+    RunScript(str)
+    AstGrep(AstGrep)
+    JsAstGrep(JsAstGrep)
+    Codemod(Codemod)
+    Ai(Ai)
+    InstallSkill(InstallSkill)
+    Shard(Shard)
+}
+
+pub struct TemplateUse {
+    pub template: str
+    pub inputs: Map<str, std.json.Value> = Map.new()
+}
+
+pub struct AstGrep {
+    pub include: Option<Vec<str>> = .None
+    pub exclude: Option<Vec<str>> = .None
+    /// What relative globs start from; the current directory by default.
+    pub base_path: Option<str> = .None
+    pub max_threads: Option<u64> = .None
+    pub config_file: str
+    pub allow_dirty: Option<bool> = .None
+}
+
+pub struct JsAstGrep {
+    pub js_file: str
+    pub include: Option<Vec<str>> = .None
+    pub exclude: Option<Vec<str>> = .None
+    pub base_path: Option<str> = .None
+    pub max_threads: Option<u64> = .None
+    pub dry_run: Option<bool> = .None
+    pub language: Option<str> = .None
+    pub capabilities: Option<Vec<str>> = .None
+    pub semantic_analysis: Option<SemanticAnalysis> = .None
+}
+
+pub struct SemanticAnalysis {
+    /// Whether symbols are followed from file to file.
+    pub workspace: bool
+    /// The workspace's root, when it is not the base path.
+    pub root: Option<str> = .None
+    /// Where types come from. Experimental.
+    pub types: Option<TypeSource> = .None
+    /// Whether it was written as just `file` or `workspace`.
+    pub short: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum TypeSource {
+    /// The built-in TypeScript 7 checker.
+    Ts7
+    None
+}
+
+pub struct Codemod {
+    /// A registry package or a local path.
+    pub source: str
+    pub args: Option<Vec<str>> = .None
+    pub env: Option<Map<str, str>> = .None
+    pub working_dir: Option<str> = .None
+}
+
+pub struct Ai {
+    pub prompt: str
+    pub working_dir: Option<str> = .None
+    pub env: Option<Map<str, str>> = .None
+    pub dry_run: Option<bool> = .None
+    pub model: Option<str> = .None
+    pub system_prompt: Option<str> = .None
+    pub max_steps: Option<u64> = .None
+    pub timeout_ms: Option<u64> = .None
+    pub tools: Option<Vec<str>> = .None
+    pub endpoint: Option<str> = .None
+    pub api_key: Option<str> = .None
+    pub enable_lakeview: Option<bool> = .None
+    pub llm_protocol: Option<str> = .None
+}
+
+pub struct InstallSkill {
+    pub package: str
+    pub path: Option<str> = .None
+    pub harness: Option<Harness> = .None
+    /// Whether to install for the user rather than the project.
+    pub scope: Option<SkillScope> = .None
+    pub force: Option<bool> = .None
+}
+
+@derive(Copy, Eq)
+pub enum Harness { Auto, Claude, Goose, Opencode, Cursor, Codex, Antigravity }
+
+@derive(Copy, Eq)
+pub enum SkillScope { Project, User }
+
+/// Splits files into shards and writes them to the state.
+pub struct Shard {
+    pub method: ShardMethod
+    pub target: Option<str> = .None
+    pub output_state: str
+    pub file_pattern: Option<str> = .None
+    /// When there is one, only files that this codemod would change count.
+    pub js_ast_grep: Option<JsAstGrep> = .None
+}
+
+pub enum ShardMethod {
+    Builtin(BuiltinShard)
+    /// The path of a script that makes the shards.
+    Function(str)
+}
+
+pub struct BuiltinShard {
+    pub by: ShardBy
+    /// A number, or an expression that gives one.
+    pub max_files_per_shard: std.json.Value
+    /// Shards at the end that are smaller are joined to the one before.
+    pub min_shard_size: Option<std.json.Value> = .None
+}
+
+@derive(Copy, Eq)
+pub enum ShardBy {
+    /// The directories right under the target.
+    Directory
+    /// The teams in CODEOWNERS.
+    Codeowner
+}
+
+pub struct Commit {
+    pub message: str
+    /// What to stage; everything by default.
+    pub add: Option<Vec<str>> = .None
+    /// Whether to do nothing when nothing changed, rather than fail.
+    pub allow_empty: bool = true
+}
+
+pub struct PullRequest {
+    pub title: str
+    pub body: Option<str> = .None
+    pub draft: Option<bool> = .None
+    pub base: Option<str> = .None
+}
+
+/// The properties of the state or of the parameters.
+pub struct Schema {
+    pub properties: Map<str, Property> = Map.new()
+}
+
+pub struct Property {
+    pub name: Option<str> = .None
+    pub description: Option<str> = .None
+    pub kind: PropertyKind
+}
+
+pub enum PropertyKind {
+    Text { one_of: Option<Vec<TextVariant>>, default: Option<str>, multi_line: Option<bool>, secret: Option<bool> }
+    Number { default: Option<std.json.Value> }
+    List { items: Box<Property>, default: Option<str> }
+    Object { properties: Option<Map<str, Property>>, default: Option<str> }
+    Boolean { default: Option<bool> }
+}
+
+/// One of the forms a text can take.
+pub struct TextVariant {
+    pub kind: str
+    pub values: Option<Vec<str>> = .None
+}
+
+/// The values, and the schema's defaults for those that are not there.
+pub fn Schema.with_defaults(s: Schema, values: Map<str, std.json.Value>) -> Map<str, std.json.Value> {
+    let out = values.clone()
+    for key in s.properties.keys_view() {
+        if out.contains(key) { continue }
+        let .Some(property) = s.properties.get_view(key) else { continue }
+        match property.kind {
+            .Text { default, .. } => { if default is .Some(d) { out.insert(key.clone(), std.json.Value.Str(d.clone())) } },
+            .Number { default } => { if default is .Some(d) { out.insert(key.clone(), d.clone()) } },
+            .Boolean { default } => { if default is .Some(d) { out.insert(key.clone(), std.json.Value.Bool(d)) } },
+            _ => {},
+        }
+    }
+    out
+}

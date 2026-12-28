@@ -1,0 +1,164 @@
+/// Functions, lambdas and classes.
+namespace python_facts
+
+/// Where `def` or `class` starts, after the decorators.
+priv fn Code.definition_range(c: Code, node: u32, decorators: Vec<u32>) -> language_core.ByteRange {
+    let range = c.range(node)
+    if decorators.is_empty() { return range }
+    let at = c.range(decorators[decorators.len() - 1]).end.to_u64()
+    let end = range.end.to_u64()
+    while at < end {
+        match c.text.byte(at) {
+            ' ' | '\t' | '\r' | '\n' | 12 => { at += 1 }
+            '#' => while at < end && c.text.byte(at) != '\n' { at += 1 }
+            _ => break
+        }
+    }
+    language_core.ByteRange { start: at.to_u32(), end: range.end }
+}
+
+fn Builder.function_def(mut b: Builder, c: Code, node: u32) {
+    let parts = c.definition(node)
+    let class_node = b.class_scope()
+    let parent = b.function()
+    let range = c.definition_range(node, parts.decorators)
+    let name = c.flow_name(parts.name)
+
+    let index = b.facts.functions.len().to_u32()
+    let at = b.describe(range, .Function, .Some(name))
+    b.facts.nodes[at].kind = .Function
+    b.facts.nodes[at].function = parent
+    let decorated = c.decorated(parts.decorators)
+    b.facts.functions.push(flow.Function { range, node: at, name: .Some(name), name_range: .Some(c.range(parts.name)), parent, class_node, accessor: decorated.accessor })
+    b.facts.function_by_node.insert(at, index)
+    if class_node is .Some(class) {
+        b.class_methods.push_entry(class, flow.Named { name, at: index })
+    } else if b.resolve(name) is .Some(binding) {
+        b.edge(at, binding, .Assign)
+    }
+    for decorator in parts.decorators { b.decorator(c, decorator, at, index) }
+
+    let parameters: Vec<Parameter> = if parts.given is .Some(given) { c.parameters(given) } else { [] }
+    // Defaults and annotations are evaluated where the function is defined.
+    let evaluated: Vec<Evaluated> = []
+    for parameter in parameters {
+        let default: Option<u32> = if parameter.default is .Some(default) { .Some(b.expr(c, default)) } else { .None }
+        let declared: Option<u32> = if parameter.annotation is .Some(annotation) { b.annotation(c, annotation) } else { .None }
+        evaluated.push(Evaluated { default, declared })
+    }
+    if parts.returns is .Some(returns) {
+        let declared = b.annotation(c, returns)
+        b.declare_type(c, at, declared, returns)
+    }
+
+    b.push_scope(.Function, .Some(index), .None)
+    for position in 0..parameters.len() {
+        let binding = b.parameter(c, parameters[position], position.to_u32(), evaluated[position])
+        // `self` (or `cls`): the instance of the class.
+        if position == 0 && !decorated.is_static && class_node is .Some(class) {
+            b.self_bindings.insert(binding)
+            b.annotate(binding, class)
+        }
+    }
+    b.declare_block(c, parts.body)
+    let scope = b.scopes.len() - 1
+    b.scopes[scope].captured = c.captured_names(parts.body)
+    for statement in c.tree.children(parts.body) {
+        b.is_straight = true
+        b.statement(c, statement)
+    }
+    b.is_straight = false
+    b.pop_scope()
+}
+
+/// What the decorators make of a method.
+@derive(Copy)
+priv struct Decorated { is_static: bool = false, accessor: Option<flow.Accessor> = .None }
+
+priv fn Code.decorated(c: Code, decorators: Vec<u32>) -> Decorated {
+    let found = Decorated {}
+    for decorator in decorators {
+        let written = c.source(decorator + 1)
+        match written {
+            "staticmethod" => { found.is_static = true }
+            "property" | "cached_property" | "functools.cached_property" => { found.accessor = .Some(.Get) }
+            _ => if written.ends_with(".setter") { found.accessor = .Some(.Set) }
+        }
+    }
+    found
+}
+
+/// A decorator runs where the function is defined and is handed it:
+/// `@app.get("/")` and `@shared_task` are calls of it.
+priv fn Builder.decorator(mut b: Builder, c: Code, decorator: u32, function: u32, index: u32) {
+    let callee = b.expr(c, decorator + 1)
+    let written = b.names.written(c.source(decorator + 1))
+    let range = c.range(decorator)
+    let call = b.describe(range, .Call, .Some(written))
+    b.edge(function, call, .Argument)
+    b.add_call(call, flow.Call { range, function: b.function(), callee: .Node(callee), callee_text: written, args: [function], arg_names: [], is_new: false, is_jsx: false })
+    b.decorators.push_entry(index, written)
+}
+
+/// The nodes of a parameter's default value and declared type.
+@derive(Copy)
+priv struct Evaluated { default: Option<u32>, declared: Option<u32> }
+
+priv fn Builder.parameter(mut b: Builder, c: Code, parameter: Parameter, position: u32, evaluated: Evaluated) -> u32 {
+    let binding = b.declare(Declaration { name: c.flow_name(parameter.name), range: c.range(parameter.name), kind: .Parameter })
+    b.facts.nodes[binding].index = .Some(position)
+    if parameter.rest is .Some(rest) { b.facts.variadic.insert(binding, rest) }
+    if evaluated.default is .Some(default) { b.edge(default, binding, .Assign) }
+    if parameter.annotation is .Some(annotation) { b.declare_type(c, binding, evaluated.declared, annotation) }
+    binding
+}
+
+fn Builder.lambda(mut b: Builder, c: Code, node: u32) -> u32 {
+    let range = c.range(node)
+    let parent = b.function()
+    let index = b.facts.functions.len().to_u32()
+    let at = b.describe(range, .Function, .None)
+    b.facts.nodes[at].kind = .Function
+    b.facts.functions.push(flow.Function { range, node: at, name: .None, name_range: .None, parent, class_node: .None, accessor: .None })
+    b.facts.function_by_node.insert(at, index)
+    let body = node + 1
+    let parameters: Vec<Parameter> = []
+    if c.kind(body) is .Parameters {
+        parameters = c.parameters(body)
+        body = c.after(body)
+    }
+    let defaults: Vec<Option<u32>> = []
+    for parameter in parameters { defaults.push(if parameter.default is .Some(default) { .Some(b.expr(c, default)) } else { .None }) }
+    b.push_scope(.Function, .Some(index), .None)
+    for position in 0..parameters.len() { let _ = b.parameter(c, parameters[position], position.to_u32(), Evaluated { default: defaults[position], declared: .None }) }
+    let result = b.expr(c, body)
+    b.edge(result, at, .Return)
+    b.pop_scope()
+    at
+}
+
+fn Builder.class_def(mut b: Builder, c: Code, node: u32) {
+    let parts = c.definition(node)
+    let name = c.flow_name(parts.name)
+    let at = b.describe(c.definition_range(node, parts.decorators), .Class, .Some(name))
+    b.facts.nodes[at].kind = .Class
+    if b.class_scope().is_none() && b.resolve(name) is .Some(binding) { b.edge(at, binding, .Assign) }
+    for decorator in parts.decorators { let _ = b.expr(c, decorator + 1) }
+    if parts.given is .Some(given) { b.bases(c, c.arguments(given), at) }
+    b.push_scope(.Class, b.function(), .Some(at))
+    b.declare_block(c, parts.body)
+    b.statements(c, parts.body)
+    b.pop_scope()
+}
+
+priv fn Builder.bases(mut b: Builder, c: Code, given: Arguments, class: u32) {
+    for at in 0..given.positional.len() {
+        let base = b.expr(c, given.positional[at])
+        // Of several bases the first is the one that is followed.
+        if at == 0 { b.facts.class_extends.insert(class, base) }
+    }
+    for keyword in given.keywords {
+        b.not_a_value(c, keyword)
+        let _ = b.expr(c, c.keyword_value(keyword))
+    }
+}

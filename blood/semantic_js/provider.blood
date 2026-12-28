@@ -1,0 +1,288 @@
+/// Semantic analysis of JavaScript and TypeScript: `language_core`'s
+/// `SemanticProvider` for these languages.
+///
+/// In workspace scope files are read from the disk as questions need them. In
+/// file scope only what was processed is known, and imports lead nowhere else.
+/// Any number of tasks can ask at a time.
+namespace semantic_js
+
+pub struct Provider {
+    mode: language_core.ProviderMode
+    all: Workspace
+    /// The texts that questions are about, as they were when the step started.
+    snapshot: language_core.FileSnapshot
+    values: flow.Workspace
+}
+
+/// What to analyze.
+pub struct Scope {
+    /// The directory of the workspace. Without one each file is on its own.
+    pub workspace: Option<str> = .None
+    /// Ask TypeScript's checker for types, which takes time and memory. Only in
+    /// a workspace, and not with `CODEMOD_TS_API=off`.
+    pub types: bool = false
+    /// Files whose texts are settled at once. Only in a workspace.
+    pub known: Vec<str> = []
+    /// Texts that files have for this run, whatever the disk says.
+    pub texts: Vec<(str, str)> = []
+}
+
+pub fn Provider.new(scope: Scope) -> Provider needs { engines.JavaScript, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let workspace = scope.workspace.clone()
+    let types = scope.types
+    let directory = workspace.clone() ?? "."
+    let root = layout.canonical(directory) ?? directory
+    let has_types = types && workspace.is_some() && std.sys.Env.var_non_empty("CODEMOD_TS_API") != .Some("off")
+    let all = Workspace.new(root, if has_types { .Some(engines.JavaScript.checker_open(root)) } else { .None })
+    if workspace.is_some() {
+        all.resolvers = Resolvers.open(root)
+        all.ignored = selection.global_rules()
+    }
+    // At 13 MB of source the facts take about 100 MB, so few reach this.
+    let megabytes = std.num.parse_u64(std.sys.Env.var_non_empty("CODEMOD_FLOW_CACHE_MB") ?? "256") ?? 256
+    let p = Provider {
+        mode: if workspace.is_some() { .WorkspaceScope } else { .FileScope }
+        all
+        snapshot: language_core.FileSnapshot.new()
+        values: flow.Workspace.new(flow.Rules { parameter_inputs: true, single_file: workspace.is_none(), keeps_calls: workspace.is_some(), memory: std.u64.saturating_mul(megabytes, 1 << 20) })
+    }
+    if workspace.is_some() {
+        for file in scope.known { if (try std.sys.Fs.read_text(file)).ok() is .Some(text) { let _ = try p.notify_file_processed(file, text) } }
+    }
+    // One that does not parse is told about when it is asked about.
+    for (file, text) in scope.texts { let _ = try p.notify_file_processed(file, text) }
+    p
+}
+
+/// When nobody asks any more.
+pub fn Provider.release(move p: Provider) needs { engines.JavaScript } {
+    let Provider { mode, all, snapshot, values } = move p
+    if mode == .WorkspaceScope { all.resolvers.close() }
+    if all.checker is .Some(number) { engines.JavaScript.checker_close(number) }
+    Workspace.release(move all)
+    language_core.FileSnapshot.release(move snapshot)
+    flow.Workspace.release(move values)
+}
+
+pub fn Provider.supports_language(_p: Provider, language: str) -> bool {
+    match std.text.lower(language) {
+        "javascript" | "typescript" | "js" | "ts" | "jsx" | "tsx" | "mjs" | "cjs" => true
+        _ => false
+    }
+}
+
+pub fn Provider.mode(p: Provider) -> language_core.ProviderMode { p.mode }
+
+pub fn Provider.get_definition(p: Provider, file_path: str, range: language_core.ByteRange, options: language_core.DefinitionOptions) -> Option<language_core.DefinitionResult> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    let text = p.text_of(file_path)?
+    let path = p.known_path(file_path)
+    let found = if p.workspace() is .Some(w) {
+        p.process(file_path, text, false)?
+        w.definition(path, text, range, options.resolve_external)
+    } else {
+        if see(p.all.files, path, { _ => true }).is_none() { p.process(file_path, text, false)? }
+        file_definition(p.all.files, path, text, range, options.resolve_external)
+    }
+    match found {
+        .Found(definition) => .Some(with_export_name(p.all.files, definition.clone()))
+        .Missing => .None
+        .Unnamed => {
+            let .Member(.Some(member)) = p.ask(path, .Member { range, options: options.clone() })? else { return .None }
+            .Some(with_export_name(p.all.files, member.clone()))
+        }
+    }
+}
+
+pub fn Provider.find_references(p: Provider, file_path: str, range: language_core.ByteRange) -> language_core.ReferencesResult needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    let text = p.text_of(file_path)?
+    let path = p.known_path(file_path)
+    let at = range
+    if p.mode == .WorkspaceScope || see(p.all.files, path, { _ => true }).is_none() { p.process(file_path, text, false)? }
+    let subject = subject_at(p.all.files, path, at)
+    if subject is .None && p.workspace() is .Some(w) {
+        // A name that is only passed on stands for its declaration.
+        if w.forwarded_declaration(path, range) is .Some(declared) {
+            path = declared.path
+            at = declared.range
+            text = see(p.all.files, path, { file => file.text.clone() }) ?? ""
+            subject = subject_at(p.all.files, path, at)
+        }
+    }
+    let Some(subject) = subject else {
+        let .Uses(files) = p.ask(path, .MemberUses(at))? else { return language_core.ReferencesResult {} }
+        return language_core.ReferencesResult { files: files.clone() }
+    }
+    let usages = Usages {}
+    let _ = see(p.all.files, path, { file => usages.add_uses(path, file.symbols, subject.id, subject.kind) })
+    if p.workspace() is .Some(w) {
+        if subject.is_exported {
+            w.index_all()
+            let others = w.uses_elsewhere(subject)
+            for other in others.files.keys_view() { usages.files.insert(other.clone(), others.files.lookup(other) ?? []) }
+        }
+    } else { same_name_imports(p.all.files, subject, mut usages) }
+    // `constructor(private x: T)` declares a parameter and the field `x`.
+    if p.ask(path, .DeclaredMemberUses(at))? is .Uses(files) { usages.add_all(files) }
+    usages.result(p.all.files, path, text)
+}
+
+pub fn Provider.get_type(p: Provider, file_path: str, range: language_core.ByteRange) -> Option<str> needs { engines.JavaScript, std.sys.Fs } fails { language_core.SemanticError } {
+    let w = p.workspace() ?? return .None
+    let text = p.text_of(file_path)?
+    if w.checker.is_none() { return .None }
+    let path = w.canonical(file_path)
+    p.all.types.with_mutex({ mut types => types.type_at(path, text, range) })
+}
+
+pub fn Provider.get_data_flow(p: Provider, file_path: str, range: language_core.ByteRange, options: language_core.FlowOptions) -> language_core.FlowResult needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    if p.ask_about(file_path, .Flow { range, options: options.clone() })? is .Flow(found) { found.clone() } else { language_core.FlowResult {} }
+}
+
+pub fn Provider.get_call_graph(p: Provider, file_path: str, range: language_core.ByteRange, options: language_core.CallGraphOptions) -> language_core.CallGraphResult needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    if p.ask_about(file_path, .Calls { range, options: options.clone() })? is .Calls(found) { found.clone() } else { language_core.CallGraphResult {} }
+}
+
+pub fn Provider.get_mutations(p: Provider, file_path: str, range: language_core.ByteRange, options: language_core.MutationOptions) -> language_core.MutationsResult needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    if p.ask_about(file_path, .Mutations { range, options })? is .Mutations(found) { found.clone() } else { language_core.MutationsResult {} }
+}
+
+pub fn Provider.prepare(p: Provider, files: Vec<str>) needs { engines.JavaScript } {
+    if p.all.checker.is_some() { p.all.types.with_mutex({ mut types => types.open_ahead(files) }) }
+}
+
+pub fn Provider.resolve_module(p: Provider, from_file: str, specifier: str) -> Option<str> needs { engines.JavaScript, std.sys.Fs } fails { language_core.SemanticError } {
+    let w = p.workspace_for("resolveModule")?
+    w.resolve_from(w.canonical(from_file), specifier)
+}
+
+pub fn Provider.resolve_export(p: Provider, module_path: str, export_name: str) -> Option<language_core.DefinitionResult> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } fails { language_core.SemanticError } {
+    let w = p.workspace_for("resolveExport")?
+    let landing = w.export_of(w.canonical(module_path), export_name) ?? return .None
+    let found = w.definition_at(landing) ?? return .None
+    .Some(with_export_name(p.all.files, move found))
+}
+
+pub fn Provider.specifier_for(p: Provider, from_file: str, target: str, options: language_core.SpecifierOptions) -> Option<str> needs { engines.JavaScript, std.sys.Fs } fails { language_core.SemanticError } {
+    let w = p.workspace_for("specifierFor")?
+    w.specifier_for(w.canonical(from_file), w.canonical(target), options)
+}
+
+pub fn Provider.public_specifiers(p: Provider, file: str) -> Vec<str> needs { engines.JavaScript, std.sys.Fs } fails { language_core.SemanticError } {
+    let w = p.workspace_for("publicSpecifiers")?
+    w.public_specifiers(w.canonical(file))
+}
+
+pub fn Provider.importers(p: Provider, target: str) -> language_core.ImportersResult needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    let w = p.workspace_for("importers")?
+    let path = w.canonical(target)
+    w.with_references({ => p.candidates() }, { references => references.importers_of(path) })
+}
+
+pub fn Provider.imports(p: Provider, file: str) -> Vec<language_core.Import> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    let w = p.workspace_for("imports")?
+    let path = w.canonical(file)
+    w.with_references({ => p.candidates() }, { references => references.imports_of(path, p.all.root) })
+}
+
+pub fn Provider.set_entry_point_rules(p: Provider, rules: Vec<language_core.EntryPointRule>) {
+    if p.mode == .WorkspaceScope { p.all.found.with_mutex({ mut found => found.rules = rules.clone() }) }
+}
+
+/// The rules are not told, as before.
+pub fn Provider.entry_point_rules(_p: Provider) -> Vec<language_core.EntryPointRule> { [] }
+
+pub fn Provider.get_entry_points(p: Provider, file_path: str, range: language_core.ByteRange) -> Vec<language_core.EntryPoint> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    let _ = p.text_of(file_path)?
+    if p.mode == .FileScope { fail no_entry_points() }
+    if p.ask_about(file_path, .EntryPoints(range))? is .EntryPoints(found) { found.clone() } else { [] }
+}
+
+pub fn Provider.list_entry_points(p: Provider, _language: str) -> Vec<language_core.FunctionEntryPoints> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    if p.mode == .FileScope { fail no_entry_points() }
+    if p.ask("", .AllEntryPoints)? is .AllEntryPoints(found) { found.clone() } else { [] }
+}
+
+pub fn Provider.notify_file_processed(p: Provider, file_path: str, content: str) needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } fails { language_core.SemanticError } {
+    p.snapshot.pin(file_path, content)
+    p.process(file_path, content, false)?
+}
+
+pub fn Provider.snapshot_content(p: Provider, file_path: str) -> Option<str> needs { std.sys.Fs } { (try p.text_of(file_path)).ok() }
+
+pub fn Provider.library_text(_p: Provider, path: str) -> Option<str> needs { engines.JavaScript } { engines.JavaScript.library_text(path) }
+
+priv fn no_entry_points() -> language_core.SemanticError {
+    .Unsupported { operation: "entryPoints", reason: "it needs workspace scope (`--semantic-workspace <dir>` with `codemod jssg run`)" }
+}
+
+priv fn Provider.workspace(p: Provider) -> Option<view Workspace> from { p } { if p.mode == .WorkspaceScope { .Some(p.all) } else { .None } }
+
+/// The workspace, or why an operation needs one.
+priv fn Provider.workspace_for(p: Provider, operation: str) -> view Workspace from { p } fails { language_core.SemanticError } {
+    if p.mode == .WorkspaceScope { return p.all }
+    fail language_core.SemanticError.Unsupported {
+        operation: operation.clone()
+        reason: "module resolution needs workspace scope: pass `--semantic-workspace <dir>` to `codemod jssg run` (workflows always have it)"
+    }
+}
+
+/// The path that the files are known by. In file scope it is the one given.
+priv fn Provider.known_path(p: Provider, path: str) -> str needs { std.sys.Fs } {
+    if p.workspace() is .Some(w) { w.canonical(path) } else { path.clone() }
+}
+
+/// Take a text for what a file says. With `values`, a question about its value
+/// flow comes next. The checker is told in the other case only: it keeps to the
+/// texts of when the step started.
+priv fn Provider.process(p: Provider, path: str, text: str, values: bool) needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } fails { language_core.SemanticError } {
+    let file = p.known_path(path)
+    let changed: Option<flow.Source> = .None
+    if p.workspace() is .Some(w) {
+        if !values && p.all.checker is .Some(number) { engines.JavaScript.checker_text(number, file, text) }
+        changed = w.process(file, path, text, values)?
+    } else { changed = process_file(p.all.files, path, text, values)? }
+    if changed is .Some(source) { p.values.put(file, .Some(source)) }
+}
+
+/// Process a file and ask about it.
+priv fn Provider.ask_about(p: Provider, file_path: str, question: Question) -> Answer needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    let text = p.text_of(file_path)?
+    p.process(file_path, text, true)?
+    p.ask(p.known_path(file_path), question)?
+}
+
+priv fn Provider.ask(p: Provider, path: str, question: Question) -> Answer needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { language_core.SemanticError } {
+    if p.mode == .FileScope {
+        return provide { flow.Files = ProcessedFiles(p.all.files.share()), flow.Host = FileLanguage(p.all.files.share()) } { ask_values(p.values, path, question)? }
+    }
+    provide { flow.Files = WorkspaceFiles(p.all.share()) } {
+        provide { flow.Host = WorkspaceLanguage(p.all.share()) } { ask_values(p.values, path, question)? }
+    }
+}
+
+priv fn Provider.candidates(p: Provider) -> Candidates needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    if (try p.ask("", .Candidates)).ok() is .Some(.Candidates(found)) { found.clone() } else { Candidates {} }
+}
+
+/// The text that questions about a file are about.
+priv fn Provider.text_of(p: Provider, path: str) -> str needs { std.sys.Fs } fails { language_core.SemanticError } {
+    p.snapshot.get_or_read(path, { => read_disk(p.all.root, path)? })?
+}
+
+/// Messages have the path below the root, or in the file's directory when it is
+/// elsewhere.
+priv fn read_disk(root: str, path: str) -> str needs { std.sys.Fs } fails { language_core.SemanticError } {
+    let file = layout.canonical(path) ?? path.clone()
+    let home = root.clone()
+    let below = layout.below(file, root) ?? ""
+    if below.is_empty() && file != root {
+        home = layout.directory_of(file) ?? "/"
+        below = layout.file_name(file) ?? fail language_core.SemanticError.FileRead { path: path.clone(), message: "Invalid file path" }
+    }
+    text_below(home, below) catch { error => fail language_core.SemanticError.FileRead { path: path.clone(), message: error.message() } }
+}
+
+priv fn text_below(home: str, path: str) -> str needs { std.sys.Fs } fails { language_core.VfsError } {
+    let place = language_core.physical_path(home).join(path)?
+    place.read_to_string()?
+}

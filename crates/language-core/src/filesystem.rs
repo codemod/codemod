@@ -74,7 +74,7 @@ pub fn physical_path(path: &Path) -> VfsPath {
 /// Create a VfsPath backed by an in-memory filesystem.
 ///
 /// This is useful for testing or when running in environments
-/// without real filesystem access (e.g., pg_ast_grep PostgreSQL extension).
+/// without real filesystem access (e.g., Grepkon, which runs on snapshots).
 ///
 /// # Returns
 ///

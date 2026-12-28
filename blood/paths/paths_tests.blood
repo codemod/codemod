@@ -1,0 +1,25 @@
+namespace paths
+
+test "a new file has the permissions other programs give it, and keeps those it has" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("paths", { dir =>
+            let path = join(dir, "a.txt")
+            write(path, std.bytes.of_str("one").view_of())?
+            let .Some(made) = followed(path) else { return }
+            assert made.mode & 0o600 == 0o600
+            // Under the usual umasks, others may read it.
+            assert made.mode & 0o044 != 0
+            write(path, std.bytes.of_str("2").view_of())?
+            assert std.sys.Fs.read_text(path)? == "2"
+        })?
+    }
+}
+
+test "paths are compared a part at a time" {
+    assert below("/a//b/./c/d.ts", "/a/b") == .Some("c/d.ts")
+    assert below("/ab/c", "/a").is_none()
+    assert below("/a/", "/a") == .Some("")
+    assert directory_of("/a/b/") == .Some("/a")
+    assert join("/a/", "b") == "/a/b"
+    assert join("/a", "/b") == "/b"
+}

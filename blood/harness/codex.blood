@@ -1,0 +1,130 @@
+/// Codex's `config.toml`: its MCP server, and `notify`, the command it runs
+/// after each turn.
+namespace harness
+
+/// A config file: its text to change, and what it says.
+priv struct CodexConfig {
+    doc: TomlDoc
+    values: toml.Value
+}
+
+/// A file with nothing in it starts over; `what` names it in messages.
+priv fn read_codex(path: str, what: str) -> CodexConfig needs { std.sys.Fs } fails { HarnessError } {
+    let text = read_text_if_present(path, "${what} ")? ?? ""
+    parse_codex(if layout.trimmed(text).is_empty() { "" } else { text }, "${what} ${path}")?
+}
+
+priv fn parse_codex(text: str, what: str) -> CodexConfig fails { HarnessError } {
+    try {
+        let doc = read_toml(text)?
+        CodexConfig { doc, values: toml.parse_with(text.strip_prefix("\u{feff}") ?? text.clone(), .V1_0)? }
+    } catch {
+        toml.Error { line, col, offset, msg } => {
+            fail HarnessError.InstallFailed("${what} is not valid TOML: ${toml_trouble(text, toml.Error { line, col, offset, msg })}")
+        },
+    }
+}
+
+/// The strings of an array of only strings.
+priv fn toml_text_list(value: toml.Value) -> Option<Vec<str>> {
+    let toml.Value.Array(items) = value else { return .None }
+    let out: Vec<str> = []
+    for item in items {
+        let toml.Value.Str(text) = item else { return .None }
+        out.push(text.clone())
+    }
+    .Some(out)
+}
+
+/// What the config has for `notify`.
+priv fn notify_command(config: CodexConfig) -> Option<Vec<str>> fails { HarnessError } {
+    let .Some(value) = config.values.get("notify") else { return .None }
+    if find_entry(config.doc, ["notify"]).is_none() || !(value is .Array(_)) { fail HarnessError.InstallFailed("Codex config has non-array `notify` entry") }
+    let .Some(command) = toml_text_list(value) else { fail HarnessError.InstallFailed("Codex config `notify` array must contain only strings") }
+    .Some(command)
+}
+
+priv fn add_codex_notify(path: str, runner: str) -> bool needs { std.sys.Fs } fails { HarnessError } {
+    make_parent(path, "Codex config directory")?
+    let config = read_codex(path, "Codex config")?
+    let command: Vec<str> = ["sh", runner.clone()]
+    // Somebody's own command stays.
+    if notify_command(config)? is .Some(existing) { if existing != command { return false } }
+    let doc = config.doc.clone()
+    set_root_key(mut doc, "notify", toml_strings(command))
+    write_if_changed(path, with_last_newline(toml_text(doc)))?
+}
+
+priv fn with_last_newline(text: str) -> str { if text.ends_with("\n") { text.clone() } else { "${text}\n" } }
+
+/// Takes our `notify` out of a project's config. Any other one stays.
+priv fn remove_codex_notify(path: str, runner: str) -> bool needs { std.sys.Fs } fails { HarnessError } {
+    if !paths.is_file(path) { return false }
+    let config = parse_codex(read_text(path, "Codex config ")?, "Codex config ${path}")?
+    let ours: Vec<str> = ["sh", runner.clone()]
+    if notify_command(config)? != .Some(ours) { return false }
+    let doc = config.doc.clone()
+    remove_root_key(mut doc, "notify")
+    write_if_changed(path, toml_text(doc))?
+}
+
+/// Codex lays a project's config over the user's, so a project's `notify`
+/// replaces the user's own. This is the user's config when a project install
+/// would do that.
+priv fn shadowed_codex_notify(harness: Harness, scope: Scope, runtime: Runtime) -> Option<str> needs { std.sys.Fs } {
+    if harness != .Codex || scope != .Project { return .None }
+    let .Some(home) = runtime.codex_home else { return .None }
+    let path = std.path.join(home, "config.toml")
+    let .Some(text) = (try std.sys.Fs.read_text(path)).ok() else { return .None }
+    let .Some(config) = (try parse_codex(text, "")).ok() else { return .None }
+    if config.values.get("notify").is_none() { return .None }
+    if (try notify_command(config)).ok() is .Some(.Some(command)) {
+        if command.len() == 2 && command[0] == "sh" && ends_with_path(command[1], "${CHECK_FOLDER}/${RUNNER_FILE}") { return .None }
+    }
+    .Some(path)
+}
+
+/// Whether the last parts of a path are `suffix`.
+priv fn ends_with_path(path: str, suffix: str) -> bool { "/${std.text.join(path_parts(path), "/")}".ends_with("/${suffix}") }
+
+/// Puts our server under `[mcp_servers]`. Another one with our name stays
+/// unless `force`.
+priv fn add_codex_server(path: str, scope: Scope, force: bool, runtime: Runtime) needs { std.sys.Fs } fails { HarnessError } {
+    make_parent(path, "directory")?
+    let config = read_codex(path, "MCP config")?
+    let launcher = mcp_launcher(scope, runtime)
+    let args = mcp_args(launcher)
+    if codex_server(config.values)? is .Some(server) {
+        let same = server.command == launcher.command && server.args == args
+        let broken = server.is_plain && is_npx_cache_launcher(scope, server.command, server.args)
+        if !force && !same && !broken {
+            fail HarnessError.InstallFailed("MCP config ${path} already contains a conflicting mcp_servers.codemod entry. Re-run with --force to overwrite.")
+        }
+    }
+    let doc = config.doc.clone()
+    if !set_launcher(mut doc, toml_string(launcher.command), toml_strings(args)) {
+        fail HarnessError.InstallFailed("MCP config ${path} has non-table `mcp_servers`; update manually or re-run with --force after fixing TOML")
+    }
+    let _ = write_if_changed(path, with_last_newline(toml_text(doc)))?
+}
+
+priv struct CodexServer {
+    command: str
+    args: Vec<str>
+    /// It has only `command` and `args`, which is all we write; anything else
+    /// is somebody's change.
+    is_plain: bool
+}
+
+/// Our server's entry in the config.
+priv fn codex_server(values: toml.Value) -> Option<CodexServer> fails { HarnessError } {
+    let .Some(servers) = values.get("mcp_servers") else { return .None }
+    if !(servers is .Table(_)) { fail HarnessError.InstallFailed("Codex config has non-table `mcp_servers` entry") }
+    let .Some(server) = servers.get("codemod") else { return .None }
+    let toml.Value.Table(entries) = server else { fail HarnessError.InstallFailed("Codex config mcp_servers.codemod must be a table") }
+    let .Some(command) = server.get_str("command") else { fail HarnessError.InstallFailed("Codex config mcp_servers.codemod has missing or non-string `command`") }
+    let .Some(list) = server.get("args") else { fail HarnessError.InstallFailed("Codex config mcp_servers.codemod has missing `args` array") }
+    if !(list is .Array(_)) { fail HarnessError.InstallFailed("Codex config mcp_servers.codemod has non-array `args`") }
+    let .Some(args) = toml_text_list(list) else { fail HarnessError.InstallFailed("Codex config mcp_servers.codemod args must contain only strings") }
+    .Some(CodexServer { command, args, is_plain: entries.all { entry => entry.key == "command" || entry.key == "args" } })
+}

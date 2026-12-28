@@ -1,0 +1,228 @@
+namespace hosted
+
+/// Everything but what a program's terminal is for.
+layer Machine = {
+    std.sys.Host, std.sys.ProcSys, std.tasks.PoolTasks, engines.C, engines.Http, workflow_build.Builder.Live, step_code.LibraryLive, engines.Syntax.Live, engines.TypeScript.Live, engines.Modules.Live,
+    deps.Registry.Http, core.NestedRuns.Untold, workflow.Packages.Local, std.Log.Null
+}
+
+/// What a host sends, one line after the other: the next only when a call or
+/// a task that it waits for was answered. Then it is gone.
+layer Line.Script(lines: Vec<str>): Line, Heard needs { std.sys.Clock } {
+    let state: Shared<Mutex<Play>> = Shared.new_mutex(Play {})
+
+    fn send(message: std.json.Value) {
+        state.with_mutex({ mut play => {
+            if message.get_view("id").is_some() || message.get_view("task").is_some() { play.waits = false }
+            if message.get_view("event").is_none() { play.heard.push(message.clone()) }
+        } })
+    }
+
+    fn receive(_wait_ms: u64) -> Option<Vec<std.json.Value>> {
+        let (waits, at) = state.with_mutex({ play => (play.waits, play.at) })
+        if waits {
+            std.sys.Clock.sleep(std.time.millis(1))
+            return .Some([])
+        }
+        if at >= lines.len() { return .None }
+        let line = lines[at].replace("RUN", run_of(state.with_mutex({ play => play.heard.clone() })))
+        let message = std.json.Value.parse(line) catch { _ => {
+            assert "a line of JSON" == line
+            return .None
+        } }
+        state.with_mutex({ mut play => {
+            play.at += 1
+            play.waits = message.get_view("call").is_some() || text(message, "notice") == "start"
+        } })
+        .Some([message])
+    }
+
+    fn all() -> Vec<std.json.Value> { state.with_mutex({ play => play.heard.clone() }) }
+}
+
+shareable service Heard { fn all() -> Vec<std.json.Value>; }
+
+struct Play {
+    at: u64 = 0
+    waits: bool = false
+    heard: Vec<std.json.Value> = []
+}
+
+priv fn run_of(heard: Vec<std.json.Value>) -> str {
+    for one in heard { if one.get_view("opened") is .Some(opened) { return text(opened, "runId") } }
+    ""
+}
+
+/// What the host hears when it opens a run of an empty workflow with
+/// `options`, and then sends `lines`.
+priv fn told(dir: str, options: str, lines: Vec<str>) -> Vec<std.json.Value> needs { step_code.Library, running.Machine } {
+    let workflow = "${dir}/bundle/workflow.ts"
+    let _ = try std.sys.Fs.make_dir_all("${dir}/bundle")
+    let _ = try layout.write_text(workflow, "export default async function main() {}\n")
+    let _ = try std.sys.Fs.make_dir_all("${dir}/target")
+    let script: Vec<str> = ["{\"workflow\":${wire.text_value(workflow).encode()},\"target\":${wire.text_value("${dir}/target").encode()}${options}}"]
+    script.append_cloned(lines)
+    provide { Line.Script(script) } {
+        serve()
+        Heard.all()
+    }
+}
+
+/// A call of `name`.
+priv fn call(name: str, args: str) -> str { "{\"call\":1,\"name\":\"${name}\",\"args\":${args}}" }
+
+priv fn recorded(position: u64, label: str) -> str {
+    let step = "{\"position\":${position},\"label\":\"${label}\",\"key\":\"{}\",\"status\":\"succeeded\",\"result\":1}"
+    call("record", "[${wire.text_value(step).encode()},5]")
+}
+
+/// The member at a path like `report.status`; null when there is none.
+priv fn at(value: std.json.Value, path: str) -> std.json.Value {
+    let found = value.clone()
+    for part in path.split(".") {
+        let next: std.json.Value = match found {
+            .List { items } => {
+                let place = (try std.num.parse_u64(part)).ok() ?? items.len()
+                if place < items.len() { items[place].clone() } else { .Null }
+            }
+            _ => found.get(part) ?? .Null
+        }
+        found = next
+    }
+    found
+}
+
+priv const DONE: str = r#"{"ended":{"status":"succeeded","detail":{"done":true}}}"#
+
+priv fn write(dir: str, path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = "${dir}/target/${path}"
+    std.sys.Fs.make_dir_all(layout.directory_of(file) ?? dir)?
+    layout.write_text(file, text)?
+}
+
+test "a hosted run selects, commits and records steps" {
+    provide { Machine, std.os.Libc, state.RunStore.At(.Memory) } {
+        std.r#test.with_temp_dir("hosted", { dir =>
+            write(dir, "src/a.ts", "old\n")?
+            write(dir, "src/b.js", "old\n")?
+            let files = r#"[{"path":"src/a.ts","original":"old\n","effects":[{"op":"write","text":"new\n"},{"op":"rename","to":"src/a.mts"}]},{"path":"src/b.js","original":"old\n","effects":[{"op":"rename","to":"../escape.js"}]}]"#
+            let heard = told(dir, r#","params":{"to":"new"}"#, [
+                call("selectFiles", r#"[{"include":["**/*.ts"],"exclude":[]}]"#), call("commitFiles", "[0,\"Rewrite\",${files},[]]"), recorded(0, "Rewrite"), DONE
+            ])
+            assert at(heard[0], "opened.params").encode() == r#"{"to":"new"}"#
+            assert at(heard[1], "value").encode() == r#"{"language":null,"files":[["src/a.ts","old\n"]]}"#
+            assert at(heard[2], "value.changes.renamed").encode() == r#"[{"from":"src/a.ts","to":"src/a.mts"}]"#
+            assert at(heard[2], "value.failures.0.path").as_str() == .Some("src/b.js")
+            assert layout.read_text("${dir}/target/src/a.mts")? == "new\n"
+            assert !layout.exists("${dir}/target/src/a.ts")
+            let report = at(heard[4], "report")
+            assert at(report, "status").as_str() == .Some("succeeded") && at(report, "output").encode() == r#"{"done":true}"#
+            assert at(report, "steps.0.status").as_str() == .Some("succeeded") && at(report, "steps.1") is .Null
+            // Written and renamed: it counts as both.
+            assert at(report, "stats.filesModified").as_u64() == .Some(2)
+        })?
+    }
+}
+
+/// Start `task` as step `number`.
+priv fn start(number: u64, task: str) -> str {
+    let request = "{\"position\":${number},\"label\":\"Step\",\"task\":${task}}"
+    "{\"notice\":\"start\",\"args\":[${number},${wire.text_value(request).encode()}]}"
+}
+
+test "a hosted run runs the tasks of the engine" {
+    provide { Machine, std.os.Libc, state.RunStore.At(.Memory) } {
+        std.r#test.with_temp_dir("hosted", { dir =>
+            // `cat` would wait for the host's next line if it had this
+            // program's input.
+            let heard = told(dir, "", [start(0, r#"{"kind":"shell","command":"cat; echo hosted"}"#), start(1, r#"{"kind":"nope"}"#), DONE])
+            assert at(heard[1], "task").as_u64() == .Some(0) && at(heard[1], "ok").as_bool() == .Some(true)
+            assert at(std.json.Value.parse(at(heard[1], "payload").as_str() ?? "")?, "result.stdout").as_str() == .Some("hosted\n")
+            assert at(heard[2], "ok").as_bool() == .Some(false) && (at(heard[2], "payload").as_str() ?? "").contains("unknown task kind 'nope'")
+        })?
+    }
+}
+
+test "a test run that reached its until step ends as stopped" {
+    provide { Machine, std.os.Libc, state.RunStore.At(.Memory) } {
+        std.r#test.with_temp_dir("hosted", { dir =>
+            let heard = told(dir, r#","until":"First""#, [call("stop", "[]"), r#"{"ended":null}"#])
+            assert at(heard[0], "opened.testPlan.until").as_str() == .Some("First")
+            assert at(heard[2], "report.status").as_str() == .Some("stopped") && at(heard[2], "report.stoppedAt").as_str() == .Some("First")
+        })?
+    }
+}
+
+test "resuming a hosted run returns its history" {
+    provide { Machine, std.os.Libc, state.RunStore.At(.Memory) } {
+        std.r#test.with_temp_dir("hosted", { dir =>
+            let first = told(dir, r#","store":"local""#, [recorded(0, "One"), r#"{"ended":{"status":"failed","detail":"later step failed"}}"#])
+            assert at(first[2], "report.status").as_str() == .Some("failed")
+            let resumed = told(dir, ",\"store\":\"local\",\"resume\":\"${run_of(first)}\"", [DONE])
+            assert at(resumed[0], "opened.history.0.label").as_str() == .Some("One") && at(resumed[0], "opened.history.1") is .Null
+        })?
+    }
+}
+
+test "a host that goes away leaves a run to resume" {
+    provide { Machine, std.os.Libc, state.RunStore.At(.Memory) } {
+        std.r#test.with_temp_dir("hosted", { dir =>
+            let heard = told(dir, r#","store":"local""#, [recorded(0, "One")])
+            assert at(heard[2], "report.status").as_str() == .Some("paused")
+            assert state.RunStore.get_run(run_of(heard))? is .Some(run) && run.status is .Paused
+        })?
+    }
+}
+
+test "a file changed since it was read is not overwritten" {
+    provide { Machine, std.os.Libc, state.RunStore.At(.Memory) } {
+        std.r#test.with_temp_dir("hosted", { dir =>
+            write(dir, "a.txt", "two\n")?
+            // The callback saw "one": another step has rewritten the file since.
+            let heard = told(dir, "", [call("commitFiles", r#"[0,"Edit",[{"path":"a.txt","original":"one\n","effects":[{"op":"write","text":"three\n"}]}],[]]"#), DONE])
+            assert (at(heard[1], "error").as_str() ?? "").contains("changed on disk while this step ran")
+            assert layout.read_text("${dir}/target/a.txt")? == "two\n"
+        })?
+    }
+}
+
+test "a commit that fails part way is undone" {
+    provide { Machine, std.os.Libc, state.RunStore.At(.Memory) } {
+        std.r#test.with_temp_dir("hosted", { dir =>
+            write(dir, "a.txt", "a\n")?
+            write(dir, "b.txt", "b\n")?
+            write(dir, "blocked", "a file where a directory is needed\n")?
+            let files = r#"[{"path":"a.txt","original":"a\n","effects":[{"op":"write","text":"A\n"}]},{"path":"b.txt","original":"b\n","effects":[{"op":"rename","to":"blocked/b.txt"}]}]"#
+            let heard = told(dir, "", [call("commitFiles", "[0,\"Move\",${files},[]]"), DONE])
+            assert (at(heard[1], "error").as_str() ?? "").contains("blocked")
+            assert layout.read_text("${dir}/target/a.txt")? == "a\n" && layout.read_text("${dir}/target/b.txt")? == "b\n"
+        })?
+    }
+}
+
+/// Each host identifies callbacks its own way, so step records do not carry
+/// over.
+test "a run is resumed by the host that started it" {
+    provide { Machine, std.os.Libc, state.RunStore.At(.Memory), workflow.Events.None, workflow.Interaction.Unattended(false), workflow.Stop.Live, workflow.Skills.Unavailable, assess.DecisionModel.Missing } {
+        std.r#test.with_temp_dir("hosted", { dir =>
+            layout.write_text("${dir}/cli.ts", "import { step, shell } from \"codemod/workflow\";\nexport default async function main() { await step(shell(\"exit 1\")); }\n")?
+            std.sys.Fs.make_dir_all("${dir}/target")?
+            let started = workflow.start(workflow.Start { workflow: workflow.load("${dir}/cli.ts")?, target: "${dir}/target" })?
+            let heard = told(dir, ",\"store\":\"local\",\"resume\":\"${started.run.id}\"", [])
+            assert text(heard[0], "failed").contains("started by the codemod CLI")
+
+            let hosted = told(dir, r#","store":"local""#, [r#"{"ended":{"status":"failed","detail":"x"}}"#])
+            let .Err(why) = try workflow.resume(run_of(hosted), workflow.Resume {}) else { assert false; return }
+            assert why.message().contains("started with runWorkflow in Node.js")
+        })?
+    }
+}
+
+test "options that cannot be read are refused" {
+    provide { Machine, std.os.Libc, state.RunStore.At(.Memory) } {
+        std.r#test.with_temp_dir("hosted", { dir =>
+            assert text(told(dir, r#","store":"cloud""#, [])[0], "failed") == "unknown store 'cloud'; use \"memory\" or \"local\""
+            assert text(told(dir, r#","capabilities":["teleport"]"#, [])[0], "failed") == "unknown capability 'teleport'"
+        })?
+    }
+}

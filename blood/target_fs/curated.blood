@@ -1,0 +1,265 @@
+/// The `fs` a transform has when it was not given the `fs` capability, and in
+/// every dry run: it sees the target only. Without the capability it reads. In
+/// a dry run what it writes stays in memory.
+///
+/// One `Curated` belongs to one run of a transform.
+namespace target_fs
+
+pub struct Curated {
+    /// Absolute, without `.` and `..`.
+    priv target: str
+    priv store: Store
+    /// Deleted by this run: a dry run must not find it on disk again.
+    priv deleted: Set<str> = Set.new()
+    priv can_write: bool
+}
+
+/// What is thrown: an `Error` with `code`, `syscall` and `path`.
+pub struct FsError {
+    pub code: str
+    pub syscall: str
+    pub path: str
+    pub message: str
+}
+
+@derive(Copy)
+pub struct Stat { pub directory: bool, pub size: u64 }
+
+/// A `Dirent`; its `parentPath` and `path` are `Listing.path`.
+pub struct Listed { pub name: str, pub directory: bool }
+
+pub struct Listing {
+    /// The directory, absolute.
+    pub path: str
+    pub names: Vec<str>
+}
+
+/// For a real run in `target`, a path without links.
+pub fn Curated.on_disk(target: str, can_write: bool) -> Curated {
+    Curated { target: absolute(target), store: Store.on_disk(), can_write }
+}
+
+/// For a dry run on `file`, whose text the step may have changed already.
+pub fn Curated.dry_run(target: str, file: str, text: str, can_write: bool) -> Curated needs { std.sys.Fs } {
+    let curated = Curated { target: absolute(target), store: Store.of_dry_run(), can_write }
+    let path = absolute((try layout.canonical(file)).ok() ?? file)
+    curated.fill(path, std.bytes.of_str(text))
+    curated
+}
+
+/// For code that belongs to no target: `directory` is there for it alone.
+pub fn Curated.in_memory(directory: str) -> Curated { Curated { target: absolute(directory), store: Store.of_dry_run(), can_write: true } }
+
+/// Its bytes, for `readFileSync`. With an encoding, whichever it is, the
+/// result is their text.
+pub fn Curated.read(mut c: Curated, path: str) -> Vec<u8> needs { std.sys.Fs } fails { FsError } {
+    let full = c.resolve(path, "open")?
+    if c.deleted.contains(full) { fail missing(full, "open") }
+    match (try c.store.read(key(full))) {
+        .Ok(bytes) => bytes.clone()
+        .Err(bad) => {
+            if bad.trouble is .Other { why } && why == IS_DIRECTORY { fail broken(why.strip_prefix("IO error: ") ?? why, full, "read") }
+            if !(bad.trouble is .Missing) { fail told(bad, full, "open") }
+            let bytes = c.fetched(full, "open")? ?? fail missing(full, "open")
+            c.fill(full, bytes)
+            bytes
+        }
+    }
+}
+
+const IS_DIRECTORY: str = "IO error: Is a directory (os error 21)"
+
+pub fn Curated.write(mut c: Curated, path: str, text: str) needs { std.sys.Fs } fails { FsError } {
+    c.check_writable("writeFileSync", path)?
+    let full = c.resolve(path, "open")?
+    let _ = c.deleted.remove(full)
+    if full != "/" {
+        let parent = paths.directory_of(full) ?? "/"
+        c.store.make_directories(key(parent)) catch { bad => fail told(bad, parent, "mkdir") }
+    }
+    c.store.write(key(full), std.bytes.of_str(text)) catch { bad => fail told(bad, full, "open") }
+}
+
+/// Never fails: what is outside of the target is not there.
+pub fn Curated.exists(mut c: Curated, path: str) -> bool needs { std.sys.Fs } {
+    let full = (try c.resolve(path, "stat")).ok() ?? return false
+    c.is_there(full, "stat") catch { _ => false }
+}
+
+pub fn Curated.access(mut c: Curated, path: str) needs { std.sys.Fs } fails { FsError } {
+    let full = c.resolve(path, "access")?
+    if !c.is_there(full, "access")? { fail missing(full, "access") }
+}
+
+priv fn Curated.is_there(mut c: Curated, full: str, syscall: str) -> bool needs { std.sys.Fs } fails { FsError } {
+    if c.deleted.contains(full) { return false }
+    c.store.has(key(full)) || c.stat_on_disk(full, syscall)?.is_some()
+}
+
+pub fn Curated.stat(mut c: Curated, path: str) -> Stat needs { std.sys.Fs } fails { FsError } {
+    let full = c.resolve(path, "stat")?
+    match (try c.store.stat(key(full))) {
+        .Ok(found) => Stat { directory: found.directory, size: found.size }
+        .Err(bad) => {
+            if !(bad.trouble is .Missing) { fail told(bad, full, "stat") }
+            c.stat_on_disk(full, "stat")? ?? fail missing(full, "stat")
+        }
+    }
+}
+
+/// The names in a directory, sorted.
+pub fn Curated.list(mut c: Curated, path: str) -> Listing needs { std.sys.Fs } fails { FsError } {
+    let full = c.resolve(path, "scandir")?
+    if c.store.in_memory && !c.store.has(key(full)) && paths.is_directory(full) { let _ = try c.store.make_directories(key(full)) }
+    let names = c.store.names(key(full)) catch { bad => fail told(bad, full, "scandir") }
+    if c.store.in_memory {
+        match (try std.sys.Fs.list(full)) {
+            .Ok(entries) => for entry in entries { names.push(entry.name.clone()) }
+            .Err(bad) => if !(bad.kind is .NotFound) { fail broken(wire.path_io_text(full, bad.kind), full, "scandir") }
+        }
+    }
+    let kept: Set<str> = Set.new()
+    for name in names { if !c.deleted.contains(child(full, name)) { let _ = kept.insert(name.clone()) } }
+    let sorted = kept.items()
+    sorted.sort()
+    Listing { path: full, names: sorted }
+}
+
+/// What the entries of a listing are, for `withFileTypes`.
+pub fn Curated.kinds(mut c: Curated, listing: Listing) -> Vec<Listed> needs { std.sys.Fs } fails { FsError } {
+    let kinds: Vec<Listed> = []
+    for name in listing.names {
+        let path = child(listing.path, name)
+        let _ = c.resolve(path, "scandir")?
+        let directory = match (try c.store.stat(key(path))) {
+            .Ok(found) => found.directory
+            .Err(bad) => {
+                if !(bad.trouble is .Missing) { fail told(bad, path, "scandir") }
+                if c.stat_on_disk(path, "scandir")? is .Some(found) { found.directory } else { false }
+            }
+        }
+        kinds.push(Listed { name: name.clone(), directory })
+    }
+    kinds
+}
+
+pub fn Curated.make_directory(mut c: Curated, path: str, recursive: bool) needs { std.sys.Fs } fails { FsError } {
+    c.check_writable("mkdirSync", path)?
+    let full = c.resolve(path, "mkdir")?
+    let _ = c.deleted.remove(full)
+    let made = if recursive { try c.store.make_directories(key(full)) } else { try c.store.make_directory(key(full)) }
+    if made is .Err(bad) { fail told(bad, full, "mkdir") }
+}
+
+pub fn Curated.remove(mut c: Curated, path: str) needs { std.sys.Fs } fails { FsError } {
+    c.check_writable("unlinkSync", path)?
+    let full = c.resolve(path, "unlink")?
+    if !c.store.has(key(full)) && !c.load(full, "unlink")? { fail missing(full, "unlink") }
+    c.store.remove(key(full)) catch { bad => fail told(bad, full, "unlink") }
+    let _ = c.deleted.insert(full)
+}
+
+/// The file on disk, for a dry run that has not read it yet.
+priv fn Curated.fetched(c: Curated, full: str, syscall: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { FsError } {
+    if !c.store.in_memory || c.deleted.contains(full) { return .None }
+    match (try std.sys.Fs.read(full)) {
+        .Ok(bytes) => .Some(bytes.clone())
+        .Err(bad) => if bad.kind is .NotFound { .None } else { fail broken(wire.path_io_text(full, bad.kind), full, syscall) }
+    }
+}
+
+/// Keep bytes in memory where they can be, for the next read.
+priv fn Curated.fill(mut c: Curated, full: str, bytes: Vec<u8>) needs { std.sys.Fs } {
+    let _ = try c.store.make_directories(key(paths.directory_of(full) ?? "/"))
+    let _ = try c.store.write(key(full), bytes)
+}
+
+/// Read the file into memory; false when there is none.
+priv fn Curated.load(mut c: Curated, full: str, syscall: str) -> bool needs { std.sys.Fs } fails { FsError } {
+    let bytes = c.fetched(full, syscall)? ?? return false
+    let _ = try c.store.make_directories(key(paths.directory_of(full) ?? "/"))
+    c.store.write(key(full), bytes) catch { bad => fail told(bad, full, syscall) }
+    true
+}
+
+/// What the disk has at `full`, for a dry run that does not know it yet. It is
+/// in memory then.
+priv fn Curated.stat_on_disk(mut c: Curated, full: str, syscall: str) -> Option<Stat> needs { std.sys.Fs } fails { FsError } {
+    if !c.store.in_memory || c.deleted.contains(full) { return .None }
+    let found = match (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(full))) {
+        .Ok(stat) => stat
+        .Err(bad) => return if bad.kind is .NotFound { .None } else { fail broken(wire.path_io_text(full, bad.kind), full, syscall) }
+    }
+    let stat = Stat { directory: found.kind is .Dir, size: found.len }
+    if stat.directory {
+        c.store.make_directories(key(full)) catch { bad => fail told(bad, full, syscall) }
+    } else if c.load(full, syscall)? {
+        let loaded = c.store.stat(key(full)) catch { bad => fail told(bad, full, syscall) }
+        stat.size = loaded.size
+    }
+    .Some(stat)
+}
+
+priv fn Curated.check_writable(c: Curated, name: str, path: str) fails { FsError } {
+    if c.can_write { return }
+    fail FsError {
+        code: "EROFS", syscall: name.clone(), path: path.clone()
+        message: "fs.${name} needs the fs capability to write files: pass --allow-fs, or add \"fs\" to capabilities in codemod.yaml"
+    }
+}
+
+/// `input` as an absolute path of the target. In a real run nothing on the way
+/// may be a link: it could lead out.
+fn Curated.resolve(c: Curated, input: str, syscall: str) -> str needs { std.sys.Fs } fails { FsError } {
+    let given = slashed(input)
+    let full = absolute(if given.starts_with("/") || has_drive(given) { given } else { "${c.target}/${given}" })
+    let denied = FsError { code: "EACCES", syscall: syscall.clone(), path: full.clone(), message: "EACCES: permission denied, ${syscall} '${full}'" }
+    if c.target != "/" && full != c.target && !full.starts_with("${c.target}/") { fail denied }
+    if !c.store.in_memory {
+        let at = c.target.clone()
+        for part in paths.components(full[c.target.len()..].clone()) {
+            if part == "/" { continue }
+            at = paths.join(at, part)
+            if (try std.sys.Fs.lstat(at)).ok() is .Some(found) && found.kind is .Symlink { fail denied }
+        }
+    }
+    full
+}
+
+/// `input` with `/`, and a drive letter in capitals.
+priv fn slashed(input: str) -> str {
+    let path = input.replace("\\", "/")
+    if has_drive(path) { "${std.text.upper(path[..1])}${path[1..]}" } else { path }
+}
+
+priv fn has_drive(path: str) -> bool {
+    path.len() >= 3 && path.byte(1) == ':' && path.byte(2) == '/' && std.text.lower(path[..1]) != std.text.upper(path[..1])
+}
+
+/// `input` from the root, without `.`, `..` and doubled slashes; a `..` too
+/// many stays at the root.
+fn absolute(input: str) -> str {
+    let kept: Vec<str> = []
+    for part in slashed(input).split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." { let _ = try kept.pop() } else { kept.push(part.clone()) }
+    }
+    "/${std.text.join(kept, "/")}"
+}
+
+/// The path the store knows it by.
+priv fn key(full: str) -> str { if full == "/" { "" } else { full.clone() } }
+
+priv fn child(parent: str, name: str) -> str { if parent.ends_with("/") { "${parent}${name}" } else { "${parent}/${name}" } }
+
+priv fn missing(path: str, syscall: str) -> FsError {
+    FsError { code: "ENOENT", syscall: syscall.clone(), path: path.clone(), message: "ENOENT: no such file or directory, ${syscall} '${path}'" }
+}
+
+priv fn broken(why: str, path: str, syscall: str) -> FsError {
+    FsError { code: "EIO", syscall: syscall.clone(), path: path.clone(), message: "EIO: ${why}, ${syscall} '${path}'" }
+}
+
+priv fn told(refused: Refused, path: str, syscall: str) -> FsError {
+    if refused.trouble is .Missing { missing(path, syscall) } else { broken(refused.text(), path, syscall) }
+}

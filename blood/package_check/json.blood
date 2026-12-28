@@ -1,0 +1,55 @@
+/// The report as agents get it.
+namespace package_check
+
+priv fn truth(value: bool) -> std.json.Value { .Bool(value) }
+
+priv fn number(value: u64) -> std.json.Value { std.json.Value.from_u64(value) }
+
+priv fn record(move fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let out = std.json.object()
+    for (key, value) in move fields { out.push(key, value) }
+    out.finish()
+}
+
+priv fn list(move values: Vec<std.json.Value>) -> std.json.Value {
+    let Vec { items } = values
+    std.json.Value.List(items)
+}
+
+pub fn Report.json(r: Report) -> std.json.Value {
+    let issues = [record([
+        ("severity", wire.text_value("error")), ("code", wire.text_value(issue.code)), ("message", wire.text_value(issue.message)), ("path", wire.text_value(issue.path))
+    ]) for issue in r.issues]
+    record([
+        ("package_root", wire.text_value(r.root))
+        ("files", record([
+            ("codemod_yaml", truth(r.files.manifest)), ("workflow_yaml", truth(r.files.workflow)), ("package_json", truth(r.files.package_json))
+            ("readme_md", truth(r.files.readme)), ("scripts_codemod_ts", truth(r.files.transform)), ("tests_dir", truth(r.files.tests))
+        ]))
+        ("scripts", record([("test", wire.opt_value(r.test_script)), ("check_types", wire.opt_value(r.check_types_script))]))
+        ("workflow_valid", truth(r.workflow_valid))
+        ("test_cases", record([
+            ("total_case_dirs", number(r.cases.total)), ("positive_case_dirs", number(r.cases.positive)), ("negative_case_dirs", number(r.cases.negative))
+            ("edge_case_dirs", number(r.cases.edge)), ("starter_fixtures_detected", truth(r.cases.has_starter))
+        ]))
+        ("starter_transform_detected", truth(r.has_starter_transform))
+        ("generic_readme_detected", truth(r.has_starter_readme))
+        ("risky_regex_transform_detected", truth(r.has_risky_regex))
+        ("issues", list(move issues))
+        ("default_test", run_json(r.test_run))
+        ("check_types", run_json(r.check_types_run))
+        ("ready", truth(r.is_ready()))
+    ])
+}
+
+priv fn run_json(script_run: Option<ScriptRun>) -> std.json.Value {
+    let .Some(run) = script_run else { return .Null }
+    record([
+        ("command", wire.text_value(run.command))
+        ("success", truth(run.success))
+        ("exit_code", if run.exit_code is .Some(code) { std.json.Value.from_i64(code.to_i64()) } else { .Null })
+        ("timed_out", truth(run.timed_out))
+        ("stdout_tail", wire.text_value(run.stdout))
+        ("stderr_tail", wire.text_value(run.stderr))
+    ])
+}

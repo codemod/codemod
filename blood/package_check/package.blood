@@ -1,0 +1,16 @@
+Package {
+    name: "package_check"
+    deps: [
+        Dep { name: "core", source: .Path { path: "../core" }, allow_ffi: true }
+        Dep { name: "engines", source: .Path { path: "../engines" }, allow_ffi: true }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "manifest", source: .Path { path: "../manifest" } }
+        Dep { name: "params", source: .Path { path: "../params" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+        Dep { name: "workflow", source: .Path { path: "../workflow" }, caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "workflow_build", source: .Path { path: "../workflow_build" }, allow_ffi: true }
+        Dep { name: "yaml_value", source: .Path { path: "../yaml_value" } }
+    ]
+    // `kill`, to stop a package's script and what it started.
+    ffi: Ffi { symbols: ["kill"] }
+}

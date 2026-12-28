@@ -1,0 +1,189 @@
+namespace yaml_value
+
+/// Read a document.
+pub fn read(source: str) -> Value fails { models.Bad } {
+    let doc = yaml.parse(source) catch {
+        yaml.Error { kind, line, col, msg, .. } => {
+            let message = if kind is .MultipleDocuments {
+                "deserializing from YAML containing more than one document is not supported"
+            } else {
+                msg
+            }
+            fail models.Bad { message, line, column: col }
+        }
+    }
+    let .Some(root) = doc.root_id() else { return .Null }
+    node(doc, source, root, ROOT, 0)?
+}
+
+/// Read every document of a text.
+pub fn read_all(source: str) -> Vec<Value> fails { models.Bad } {
+    let doc = yaml.parse_all(source) catch { yaml.Error { line, col, msg, .. } => fail models.Bad { message: msg, line, column: col } }
+    let found: Vec<Value> = []
+    for i in 0..doc.doc_count() { if doc.doc_root(i) is .Some(root) { found.push(node(doc, source, root, ROOT, 0)?) } }
+    found
+}
+
+/// The path of the document itself.
+priv const ROOT: str = "."
+
+priv const CORE_TAG: str = "tag:yaml.org,2002:"
+
+priv fn node(doc: yaml.Doc, source: str, id: yaml.NodeId, path: str, depth: u64) -> Value fails { models.Bad } {
+    let .Some(target) = doc.resolve(id) else { fail bad_at(doc, source, id, path, "unknown anchor") }
+    // An alias inside of what it names would never end.
+    if depth > 128 { fail bad_at(doc, source, target, path, "recursion limit exceeded") }
+    let written = doc.tag(target)
+    let tag = if written is .Some(bytes) { std.text.from_utf8_lossy(bytes) } else { "" }
+    let value = match doc.kind(target) {
+        .Seq => {
+            let items: Vec<Value> = []
+            let next = doc.first_child(target)
+            while next is .Some(child) {
+                items.push(node(doc, source, child, "${path}[${items.len()}]", depth + 1)?)
+                next = doc.next_child(target, child)
+            }
+            Value.List(items)
+        }
+        .Map => {
+            let entries: Vec<Entry> = []
+            let next = doc.first_child(target)
+            while next is .Some(at) {
+                let .Some(child) = doc.next_child(target, at) else { break }
+                let key = node(doc, source, at, path, depth + 1)?
+                if place_of(entries, key).is_some() {
+                    fail bad_at(doc, source, target, path, "duplicate entry ${named_key(key)}")
+                }
+                let above = if path == ROOT { "" } else { "${path}." }
+                let below = if doc.kind(at) is .Seq | .Map { "${above}?" } else { "${above}${doc.as_str(at) ?? ""}" }
+                let inner = node(doc, source, child, below, depth + 1)?
+                entries.push(Entry { key, value: inner })
+                next = doc.next_child(target, child)
+            }
+            Value.Map(entries)
+        }
+        _ => {
+            let raw = doc.as_str(target) ?? ""
+            scalar(raw, tag, doc.scalar_style(target) is .Plain) catch {
+                Unfit { why } => fail bad_at(doc, source, target, path, why)
+            }
+        }
+    }
+    if tag.starts_with("!") {
+        return Value.Tagged { tag: if tag.len() > 1 { tag[1..].clone() } else { tag }, value: Box.new(value) }
+    }
+    value
+}
+
+priv fn bad_at(doc: yaml.Doc, source: str, id: yaml.NodeId, path: str, message: str) -> models.Bad {
+    let start = doc.nodes[id.idx.to_u64()].start.to_u64()
+    if start > source.len() || !source.is_char_boundary(start) { start = 0 }
+    let before = source[..start].clone()
+    let lines = before.split("\n")
+    models.Bad {
+        message: message.clone()
+        path: if path == ROOT { "" } else { path.clone() }
+        line: lines.len()
+        column: std.text.char_count(lines[lines.len() - 1]) + 1
+    }
+}
+
+priv fn named_key(key: Value) -> str {
+    match key {
+        .Null => "with null key"
+        .Bool(value) => "with key `${value}`"
+        .Number(number) => "with key ${number}"
+        .Text(name) => "with key ${expr.quoted(name)}"
+        _ => "in YAML map"
+    }
+}
+
+priv struct Unfit { why: str }
+
+/// A scalar with a tag of YAML's own is that type; one without quotes is what
+/// it looks like.
+priv fn scalar(raw: str, tag: str, bare: bool) -> Value fails { Unfit } {
+    let looks = resolve(raw)
+    let wanted = match tag.strip_prefix(CORE_TAG) ?? "" {
+        "bool" => if looks is .Bool(_) { return settled(looks)? } else { "a boolean" }
+        "int" => if looks is .Number(n) && whole(raw) { return Value.Number(n.clone()) } else { "an integer" }
+        "float" => {
+            if expr.parse_float(raw) is .Some(x) { if x.is_finite() { return Value.Number(wire.float_text(x)) } }
+            if looks is .Number(n) && n.contains(".") { return Value.Number(n.clone()) }
+            "a float"
+        }
+        "null" => if looks is .Null && !raw.is_empty() { return Value.Null } else { "null" }
+        _ => return if (tag.is_empty() || tag.starts_with("!")) && bare { settled(looks)? } else { text(raw) }
+    }
+    fail Unfit { why: "invalid value: string ${expr.quoted(raw)}, expected ${wanted}" }
+}
+
+/// Whether a number is written without a point or an exponent.
+priv fn whole(raw: str) -> bool {
+    let digits = raw.strip_prefix("-") ?? raw.strip_prefix("+") ?? raw
+    digits.starts_with("0x") || digits.starts_with("0o") || digits.starts_with("0b") || all_digits(digits)
+}
+
+priv fn settled(looks: Looks) -> Value fails { Unfit } {
+    match looks {
+        .Null => Value.Null
+        .Bool(value) => Value.Bool(value)
+        .Number(number) => Value.Number(number.clone())
+        .Huge { number, kind } => fail Unfit { why: "invalid type: integer `${number}` as ${kind}, expected any YAML value" }
+        .Text(value) => text(value)
+    }
+}
+
+/// What text without quotes is to YAML.
+priv enum Looks {
+    Null
+    Bool(bool)
+    Number(str)
+    /// A whole number of more than 64 bits.
+    Huge { number: str, kind: str }
+    Text(str)
+}
+
+priv fn resolve(raw: str) -> Looks {
+    match raw {
+        "" | "~" | "null" | "Null" | "NULL" => return Looks.Null
+        "true" | "True" | "TRUE" => return Looks.Bool(true)
+        "false" | "False" | "FALSE" => return Looks.Bool(false)
+        ".inf" | ".Inf" | ".INF" | "+.inf" | "+.Inf" | "+.INF" => return Looks.Number(".inf")
+        "-.inf" | "-.Inf" | "-.INF" => return Looks.Number("-.inf")
+        ".nan" | ".NaN" | ".NAN" => return Looks.Number(".nan")
+        _ => {}
+    }
+    let negative = raw.starts_with("-")
+    let size = if negative || raw.starts_with("+") { raw[1..].clone() } else { raw.clone() }
+    if size.starts_with("-") || size.starts_with("+") { return Looks.Text(raw.clone()) }
+    for (prefix, radix) in [("0x", 16u8), ("0o", 8u8), ("0b", 2u8)] {
+        if size.starts_with(prefix) {
+            return integer(negative, size[2..].clone(), radix) ?? Looks.Text(raw.clone())
+        }
+    }
+    if all_digits(size) {
+        // `007` is text.
+        if size.len() > 1 && size.starts_with("0") { return Looks.Text(raw.clone()) }
+        if integer(negative, size, 10) is .Some(found) { return found.clone() }
+    }
+    if expr.parse_float(raw) is .Some(x) { if x.is_finite() { return Looks.Number(wire.float_text(x)) } }
+    Looks.Text(raw.clone())
+}
+
+priv fn all_digits(raw: str) -> bool {
+    for i in 0..raw.len() { if !std.text.is_ascii_digit(raw.byte(i)) { return false } }
+    !raw.is_empty()
+}
+
+priv fn integer(negative: bool, digits: str, radix: u8) -> Option<Looks> {
+    if digits.is_empty() || digits.starts_with("-") || digits.starts_with("+") { return .None }
+    if negative {
+        if (try std.num.parse_i64_radix("-${digits}", radix)).ok() is .Some(n) { return .Some(Looks.Number("${n}")) }
+    } else if (try std.num.parse_u64_radix(digits, radix)).ok() is .Some(n) {
+        return .Some(Looks.Number("${n}"))
+    }
+    if radix != 10 || digits.len() > 39 { return .None }
+    let number = if negative { "-${digits}" } else { digits.clone() }
+    .Some(Looks.Huge { number, kind: if negative { "i128" } else { "u128" } })
+}

@@ -1,0 +1,89 @@
+/// Where the names of modules are defined.
+namespace semantic_python
+
+/// A search for a name through the modules that hand it on.
+struct Search { roots: Roots, seen: Set<(str, str)> = Set.new() }
+
+/// Where the module at a path has `name` from: a definition, through `from x
+/// import y`, `import a.b as c` and star imports; or the file of a submodule.
+/// It is the import itself when nobody knows its module.
+fn Tree.export(tree: Tree, move roots: Roots, module_path: str, name: str) -> Option<language_core.DefinitionResult> needs { std.sys.Fs, engines.Python } {
+    let module = tree.module_at(module_path)?
+    let search = Search { roots }
+    search.export(tree, module, name)
+}
+
+/// Where the import that binds the name at `range` leads, in functions too.
+/// None when no import does.
+fn Tree.follow_import(tree: Tree, move roots: Roots, path: str, range: language_core.ByteRange) -> Option<language_core.DefinitionResult> needs { std.sys.Fs, engines.Python } {
+    let file = tree.texts.canonical(path)
+    let text = tree.text_of(file)?
+    for binding in python_facts.outline_of(python_facts.read(text)).imported {
+        if binding.range != range { continue }
+        let search = Search { roots: move roots }
+        return search.landing(tree, file, text, binding)
+    }
+    .None
+}
+
+priv fn Search.export(mut search: Search, tree: Tree, module: str, name: str) -> Option<language_core.DefinitionResult> needs { std.sys.Fs, engines.Python } {
+    if !search.seen.insert((module.clone(), name.clone())) { return .None }
+    let text = tree.text_of(module)?
+    let outline = python_facts.outline_of(python_facts.read(text))
+    if outline.named(name) is .Some(binding) {
+        let found = search.landing(tree, module, text, binding)
+        if found.is_some() { return found }
+    }
+    // `from x import *` brings in the public names of x.
+    if !name.starts_with("_") {
+        for star in outline.stars {
+            if search.roots.resolve(tree, module, star) is .Some(next) {
+                let found = search.export(tree, next, name)
+                if found.is_some() { return found }
+            }
+        }
+    }
+    // `from pkg import mod`, where the package has no `mod` itself.
+    if !is_package(module) { return .None }
+    let submodule = module_file(layout.directory_of(module)?, [name.clone()])?
+    search.module(tree, tree.texts.canonical(submodule))
+}
+
+priv fn Search.landing(mut search: Search, tree: Tree, module: str, text: str, binding: python_facts.Binding) -> Option<language_core.DefinitionResult> needs { std.sys.Fs, engines.Python } {
+    match binding.what {
+        .Defined(kind) => .Some(defined(module, text, binding, kind, .External))
+        .From { module: from, name } => {
+            if search.roots.resolve(tree, module, join_module(from, name)) is .Some(submodule) { return search.module(tree, submodule) }
+            if search.roots.resolve(tree, module, from) is .Some(next) { return search.export(tree, next, name) }
+            .Some(defined(module, text, binding, .Import, .Import))
+        }
+        .Module(name) => {
+            if search.roots.resolve(tree, module, name) is .Some(target) { return search.module(tree, target) }
+            .Some(defined(module, text, binding, .Import, .Import))
+        }
+    }
+}
+
+priv fn defined(module: str, text: str, binding: python_facts.Binding, symbol: language_core.SymbolKind, kind: language_core.DefinitionKind) -> language_core.DefinitionResult {
+    language_core.DefinitionResult {
+        location: language_core.SymbolLocation { file_path: module.clone(), range: binding.range, kind: symbol, name: binding.name.clone() }
+        content: text.clone()
+        kind
+        export_name: .Some(binding.name.clone())
+    }
+}
+
+/// A module as a definition: the whole file.
+priv fn Search.module(search: Search, tree: Tree, module: str) -> Option<language_core.DefinitionResult> needs { std.sys.Fs, engines.Python } {
+    let content = tree.text_of(module)?
+    .Some(language_core.DefinitionResult {
+        location: language_core.SymbolLocation {
+            file_path: module.clone()
+            range: language_core.ByteRange { start: 0, end: content.len().to_u32() }
+            kind: .Namespace
+            name: search.roots.names(module).get_cloned(0) ?? stem_of(module)
+        }
+        content
+        kind: .External
+    })
+}

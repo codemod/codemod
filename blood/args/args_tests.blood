@@ -1,0 +1,85 @@
+namespace args
+
+priv layer Any: Checks { fn check(_kind: str, _text: str) fails { Refused } {} }
+
+priv fn tool() -> Command {
+    Command {
+        name: "tool", about: "A tool", version: "1.0.0", args: [Arg { short: "v", global: true, ..flag("verbose", "Say more") }],
+        commands: [
+            Command {
+                name: "copy", about: "Copy files",
+                args: [
+                    Arg { required: true, ..place("from", "FROM", "What to copy") },
+                    Arg { takes: .Many, ..place("to", "TO", "Where to") },
+                    Arg { choices: [Choice { name: "fast", help: "Do not check" }, Choice { name: "safe", alias: "slow" }], default: .Some("safe"), ..option("how", "HOW", "How to") },
+                    Arg { short: "n", takes: .Many, separator: ",", ..option("name", "NAME", "Only these") },
+                    Arg { not_with: ["quiet"], ..flag("loud", "Make noise") },
+                    flag("quiet", "Make none"),
+                ],
+            },
+            Command { name: "count", about: "Count files", needs_command: true, commands: [Command { name: "all" }] },
+        ],
+    }
+}
+
+priv fn typed(words: [str]) -> Typed fails { Printed } { provide { Any } { read(tool(), words)? } }
+
+priv fn said(words: [str]) -> str {
+    let _typed = typed(words) catch { Printed { text, exit_code } => return "${exit_code}: ${plain(text)}" }
+    "read"
+}
+
+test "values are found by name, in every way to write them" {
+    let copy = typed(["-v", "copy", "a", "b", "-na,b", "--name=c", "-n", "d", "c", "--how", "slow"])?
+    assert copy.commands == ["copy"] && copy.has("verbose") && !copy.has("loud")
+    assert copy.text("from") == "a" && copy.all("to") == ["b", "c"] && copy.all("name") == ["a", "b", "c", "d"]
+    assert copy.text("how") == "safe"
+    let plain_copy = typed(["copy", "--", "-v"])?
+    assert plain_copy.text("from") == "-v" && plain_copy.text("how") == "safe" && !plain_copy.has("how") && plain_copy.all("to").is_empty()
+}
+
+test "help is short with -h and full with --help" {
+    assert said(["copy", "-h"]) == """
+0: Copy files
+
+Usage: tool copy [OPTIONS] <FROM> [TO]...
+
+Arguments:
+  <FROM>   What to copy
+  [TO]...  Where to
+
+Options:
+      --how <HOW>    How to [default: safe] [possible values: fast, safe]
+  -n, --name <NAME>  Only these
+      --loud         Make noise
+  -v, --verbose      Say more
+      --quiet        Make none
+  -h, --help         Print help (see more with '--help')
+
+"""
+    assert said(["help", "copy"]).contains("""
+      --how <HOW>
+          How to
+
+          Possible values:
+          - fast: Do not check
+          - safe
+          
+          [default: safe]
+
+""")
+    assert said(["--version"]) == "0: tool 1.0.0\n"
+}
+
+test "a mistake says what is wrong, and what may have been meant" {
+    let usage = "\n\nUsage: tool copy [OPTIONS] <FROM> [TO]...\n\nFor more information, try '--help'.\n"
+    assert said(["copy", "a", "--quite"]) == "2: error: unexpected argument '--quite' found\n\n  tip: a similar argument exists: '--quiet'\n\nUsage: tool copy --quiet <FROM> [TO]...\n\nFor more information, try '--help'.\n"
+    assert said(["copy", "a", "--loud", "--loud"]) == "2: error: the argument '--loud' cannot be used multiple times${usage}"
+    assert said(["copy", "a", "--how", "fats"]) == "2: error: invalid value 'fats' for '--how <HOW>'\n  [possible values: fast, safe]\n\n  tip: a similar value exists: 'fast'\n\nFor more information, try '--help'.\n"
+    assert said(["copy", "a", "--quiet", "--loud"]).starts_with("2: error: the argument '--quiet' cannot be used with '--loud'")
+    assert said(["copy"]).starts_with("2: error: the following required arguments were not provided:\n  <FROM>\n")
+    assert said(["copy", "a", "--name"]).starts_with("2: error: a value is required for '--name <NAME>' but none was supplied")
+    assert said(["cuont"]).starts_with("2: error: unrecognized subcommand 'cuont'\n\n  tip: a similar subcommand exists: 'count'")
+    // Without the command that it needs, a command shows its help.
+    assert said(["count"]).starts_with("2: Count files\n\nUsage: tool count [OPTIONS] <COMMAND>")
+}

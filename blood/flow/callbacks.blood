@@ -1,0 +1,83 @@
+/// Functions that are handed to a call, and are assumed to be called:
+/// `items.map(f)`, `setTimeout(f)`, `app.get("/", f)`.
+namespace flow
+
+/// `resolved` are the functions that the call itself calls. When there are
+/// some, an argument only counts if one of them may call the parameter it
+/// becomes, or hands it on.
+pub fn callback_targets(mut p: Program, id: CallId, resolved: Vec<CallTarget>) -> Vec<CallTarget> needs { Files, Host } {
+    let ignored = p.walk.ignore_inputs()
+    let functions = callbacks(mut p, id, resolved)
+    p.walk.ignores_inputs = ignored
+    [CallTarget { function, via: .Callback } for function in functions]
+}
+
+priv fn callbacks(mut p: Program, id: CallId, resolved: Vec<CallTarget>) -> Vec<FunctionId> needs { Files, Host } {
+    if !bind_invocations(mut p, id).is_empty() { return [] }
+    let by_position = !resolved.is_empty() && p.rules.parameter_inputs
+    let targets: Option<Vec<Invocation>> = .None
+    let arguments = p.call(id).args.clone()
+    if by_position && ArgumentMode.Apply.args(p.at(id.file), p.call(id)) is .Some(elements) {
+        let known = invocations(mut p, id, true)
+        if known.any({ target => target.mode is .Apply }) { arguments.append_move(elements) }
+        targets = .Some(known)
+    }
+    let functions: Vec<FunctionId> = []
+    let seen: Set<NodeId> = Set.new()
+    for argument in arguments {
+        let found: Vec<Origin> = []
+        origins(mut p, NodeId { file: id.file, node: argument }, mut seen, mut found)
+        if !found.any({ origin => p.is_function(origin) }) { continue }
+        if by_position && targets is .None { targets = .Some(invocations(mut p, id, true)) }
+        if !resolved.is_empty() && !may_be_called(mut p, id, argument, resolved, targets ?? []) { continue }
+        for origin in found { if p.is_function(origin) { functions_of(mut p, origin, mut functions) } }
+    }
+    functions
+}
+
+/// Whether a function that the call calls may call the argument.
+priv fn may_be_called(mut p: Program, id: CallId, argument: u32, resolved: Vec<CallTarget>, targets: Vec<Invocation>) -> bool needs { Files } {
+    if !p.rules.parameter_inputs {
+        let .Some(position) = p.call(id).args.find_index({ node => node == argument }) else { return false }
+        for target in resolved { if parameter_may_be_called(mut p, target.function, position.to_u32()) { return true } }
+        return false
+    }
+    for target in targets {
+        let .Some(bound) = target.bound.args.clone() else { continue }
+        let .Some(actual) = target.mode.args(p.at(id.file), p.call(id)) else { continue }
+        for position in 0..actual.len() {
+            if actual[position] == argument && parameter_may_be_called(mut p, target.function, (position + bound.len()).to_u32()) { return true }
+        }
+    }
+    false
+}
+
+/// Whether a function may call what it gets as a parameter, or hand it to
+/// code that might. False only when the parameter provably goes nowhere.
+priv fn parameter_may_be_called(mut p: Program, function: FunctionId, position: u32) -> bool needs { Files } {
+    if !p.open(function.file) { return true }
+    let facts = p.at(function.file)
+    let parameters = facts.parameters_at(function.index, position)
+    // Destructured, rest, or `arguments`: no single binding to follow.
+    if parameters.is_empty() { return true }
+    let parameter = parameters[0]
+    let seen: Set<u32> = Set.new()
+    seen.insert(parameter)
+    let stack = [parameter for _ in 0..1u64]
+    while stack.try_pop() is .Some(current) {
+        if facts.calls.any({ call => is_called(call.callee, current) }) { return true }
+        for edge in facts.out_edges.of(current) {
+            if is_copy(edge.kind) {
+                if seen.insert(edge.node) { stack.push(edge.node) }
+            } else if !(edge.kind is .Property | .Element | .Derive) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// `f()`, or `f.call()`.
+priv fn is_called(callee: Callee, node: u32) -> bool {
+    match callee { .Node(called) => called == node, .Member { object, .. } => object == node }
+}

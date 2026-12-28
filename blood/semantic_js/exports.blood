@@ -1,0 +1,124 @@
+/// What the exports of a module stand for, followed through the modules that
+/// pass them on.
+namespace semantic_js
+
+/// Where an exported name leads.
+struct Landing {
+    path: str
+    name: str
+    range: language_core.ByteRange
+    /// `Export` for an export that leads no further: of a module that is not
+    /// found, `export * as ns`, `export default <expression>`.
+    kind: language_core.SymbolKind
+    /// The declared symbol of the file.
+    symbol: Option<u32>
+}
+
+fn Landing.declared(landing: Landing) -> Declared { Declared { path: landing.path.clone(), range: landing.range } }
+
+/// What an import stands for.
+enum ImportTarget {
+    Found(Landing)
+    /// The module does not export the name, or two of its `export *` have one
+    /// each.
+    NotExported
+    /// A whole module, or one that is not found or does not say what it
+    /// exports.
+    Unknown
+}
+
+fn Workspace.import_target(w: Workspace, file: str, import: javascript_facts.Imported) -> ImportTarget needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    if import.is_namespace { return .Unknown }
+    let .Some(module) = w.resolve_from(file, import.module) else { return .Unknown }
+    if w.export_of(module, import.asked_name()) is .Some(landing) { return .Found(landing) }
+    if w.has_exports(module) { .NotExported } else { .Unknown }
+}
+
+/// Whether a module can be read and has any `export`. CommonJS does not.
+fn Workspace.has_exports(w: Workspace, module: str) -> bool needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    w.index(module, false)
+    see(w.files, module, { file => !file.symbols.exports.is_empty() }) ?? false
+}
+
+/// Where the export `name` of the module at `path` leads. None when there is
+/// no such export, the way ends at a module without it, or two `export *`
+/// lead to different places.
+fn Workspace.export_of(w: Workspace, path: str, name: str) -> Option<Landing> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    let seen: Set<str> = Set.new()
+    w.follow_name(path, name, mut seen)
+}
+
+priv fn Workspace.follow_name(w: Workspace, path: str, name: str, mut seen: Set<str>) -> Option<Landing> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    // Modules can pass a name on in a circle.
+    if !seen.insert("${path}\0${name}") { return .None }
+    w.index(path, false)
+    let found = see(w.files, path, { file => w.follow_in(file, name, mut seen) })
+    found ?? .None
+}
+
+priv fn Workspace.follow_in(w: Workspace, file: Parsed, name: str, mut seen: Set<str>) -> Option<Landing> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    if name != "*" && file.symbols.export_named(name) is .Some(at) { return w.follow_export(file, at, mut seen) }
+    // `export *` passes on neither of the two. A default import of a module
+    // with nothing but `export =` gets that.
+    if name == "default" {
+        if file.symbols.export_named(javascript_facts.EXPORT_ASSIGNMENT) is .Some(at) { return w.follow_export(file, at, mut seen) }
+        return .None
+    }
+    if name == javascript_facts.EXPORT_ASSIGNMENT { return .None }
+    let found: Option<Landing> = .None
+    for export in file.symbols.exports {
+        if export.name != "*" { continue }
+        let .Some(from) = export.from else { continue }
+        let .Some(module) = w.resolve_from(file.path, from) else { continue }
+        // What was seen before was compared then.
+        let .Some(landing) = w.follow_name(module, name, mut seen) else { continue }
+        if found is .Some(other) {
+            if other.path != landing.path || other.range != landing.range { return .None }
+        } else { found = .Some(landing) }
+    }
+    found
+}
+
+/// Where one export of a file leads.
+fn Workspace.follow_export(w: Workspace, file: Parsed, at: u64, mut seen: Set<str>) -> Option<Landing> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    let export: view javascript_facts.Exported = file.symbols.exports[at]
+    let site = Landing { path: file.path.clone(), name: export.name.clone(), range: export.site(), kind: .Export, symbol: .None }
+    let source = export.from.clone()
+    if source is .Some(from) {
+        let name = export.local_name.clone() ?? return .Some(site)
+        let .Some(module) = w.resolve_from(file.path, from) else { return .Some(site) }
+        if !w.has_exports(module) { return .Some(site) }
+        return w.follow_name(module, name, mut seen)
+    }
+    let .Some(id) = export.symbol else { return .Some(site) }
+    // `import { a } from "./x"; export { a }` and `import a = require("./x");
+    // export = a`.
+    if file.symbols.import_of(id) is .Some(place) {
+        let import: view javascript_facts.Imported = file.symbols.imports[place]
+        if !import.is_namespace && w.resolve_from(file.path, import.module) is .Some(module) && w.has_exports(module) {
+            return w.follow_name(module, import.asked_name(), mut seen)
+        }
+    }
+    let symbol: view javascript_facts.Symbol = file.symbols.all[id]
+    .Some(Landing { path: file.path.clone(), name: symbol.name.clone(), range: symbol.range, kind: symbol.kind, symbol: .Some(id) })
+}
+
+/// The names a module exports itself, sorted. What it passes on with
+/// `export *` is not in it.
+fn Workspace.export_names(w: Workspace, path: str) -> Vec<str> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    w.index(path, false)
+    let names = see(w.files, path, { file => [export.public_name() for export in file.symbols.exports if export.name != "*"] }) ?? []
+    names.sort()
+    names.dedup()
+    names
+}
+
+/// The answer that a landing is, with the text of its file.
+fn Workspace.definition_at(w: Workspace, landing: Landing) -> Option<language_core.DefinitionResult> {
+    let text = see(w.files, landing.path, { file => file.text.clone() }) ?? return .None
+    .Some(language_core.DefinitionResult {
+        location: language_core.SymbolLocation { file_path: landing.path.clone(), range: landing.range, kind: landing.kind, name: landing.name.clone() }
+        content: text
+        kind: .External
+    })
+}

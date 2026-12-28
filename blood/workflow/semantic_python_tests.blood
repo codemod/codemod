@@ -1,0 +1,421 @@
+/// `codemod/semantic` over Python, in steps of a workflow.
+namespace workflow
+priv fn write_repo(h: Harness) needs { std.sys.Fs } fails { std.sys.IoError } {
+    h.write("shop/repo.py", "class Repo:\n    def save(self, order):\n        pass\n")?
+    h.write("shop/checkout.py", "from shop.repo import Repo\n\ndef save_all(repos: list[Repo], order):\n    for repo in repos:\n        repo.save(order)\n        first = repos[0]\n")?
+}
+
+test "type of is what ty infers" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_repo(h)?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { types } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "shop/checkout.py" }, (file) => {
+    const { typeOf } = types("python");
+    return typeOf.get(parse(file).root().find("first"));
+  }));
+  return found.outputs;
+}
+"#, .Null)?
+            assert output(report)? == json(r#"["Repo"]"#)
+        })?
+    }
+}
+
+priv const SAVE_CALLEES: str = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { callGraph, types } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "shop/checkout.py" }, (file) => {
+    TYPES
+    const { callees } = callGraph("python");
+    const def = parse(file).root().find({ rule: { kind: "function_definition" } });
+    return (callees.get(def) ?? []).map((edge) => `${edge.node.find({ rule: { kind: "identifier" } }).text()} (${edge.via})`);
+  }));
+  return found.outputs.flat();
+}
+"#
+
+test "with types the call graph resolves calls by the receivers type" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_repo(h)?
+            let report = h.start(SAVE_CALLEES.replace("TYPES", "types(\"python\");"), .Null)?
+            assert output(report)? == json(r#"["save (type)"]"#)
+        })?
+    }
+}
+
+test "without types a call only the type explains is left out" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_repo(h)?
+            let report = h.start(SAVE_CALLEES.replace("TYPES", ""), .Null)?
+            assert output(report)? == json(r#"[]"#)
+        })?
+    }
+}
+
+/// One step over Python and TypeScript files: each file is analyzed by its
+/// own language's provider, whichever file the step reaches first.
+test "one step analyzes python and typescript each with its own provider" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("app/__init__.py", "")?
+            h.write("app/db.py", "def connect():\n    pass\n")?
+            h.write("app/orders.py", "from app.db import connect\n\nconnect()\n")?
+            h.write("web/db.ts", "export function connect() {}\n")?
+            h.write("web/orders.ts", "import { connect } from \"./db\";\n\nconnect();\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: ["app/db.py", "web/db.ts"] }, (file) => {
+    const py = symbols("python");
+    const ts = symbols("typescript");
+    const lang = file.path.endsWith(".py") ? "python" : "typescript";
+    const { references } = lang === "python" ? py : ts;
+    const def = parse(file).root().find({ rule: { kind: "identifier", regex: "^connect$" } });
+    const refs = (references.get(def) ?? []).map((e) => `${e.node.getRoot().filename().split("/").pop()}:${e.node.range().start.line}`);
+    return `${lang}: ${refs.sort().join(", ")}`;
+  }));
+  return found.outputs.sort();
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[ "python: db.py:0, orders.py:0, orders.py:2", "typescript: orders.ts:0, orders.ts:2" ]"#)
+        })?
+    }
+}
+
+priv fn write_layers(h: Harness) needs { std.sys.Fs } fails { std.sys.IoError } {
+    h.write("app/__init__.py", "")?
+    h.write("app/db.py", "def connect():\n    pass\n")?
+    h.write("app/orders.py", "from app.db import connect\n")?
+    h.write("app/views.py", "from . import orders\n")?
+    h.write("app/settings.py", "DEBUG = True\n")?
+}
+
+test "crawling importers finds every file that depends on a module in python" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_layers(h)?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols, crawl } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "app/db.py" }, async (file) => {
+    const reached = await crawl(symbols("python").importers, [parse(file).root()]);
+    return [...reached.keys()].map((root) => root.getRoot().filename().split("/").pop()).sort();
+  }));
+  return found.outputs.flat();
+}
+"#, .Null)?
+            assert output(report)? == json(r#"["db.py", "orders.py", "views.py"]"#)
+        })?
+    }
+}
+
+test "imports land on the modules a file names with the statement as site in python" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_layers(h)?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "app/views.py" }, (file) => {
+    const edges = symbols("python").imports.get(parse(file).root()) ?? [];
+    return edges.map((e) => `${e.site.text()} -> ${e.node.getRoot().filename().split("/").pop()}`);
+  }));
+  return found.outputs.flat();
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[ "from . import orders -> __init__.py", "from . import orders -> orders.py" ]"#)
+        })?
+    }
+}
+
+test "crawling from python entry points reaches what routes call and not dead code" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("api/main.py", "from fastapi import FastAPI\n\napp = FastAPI()\n\n\n@app.get(\"/orders\")\ndef list_orders():\n    return load_orders()\n\n\ndef load_orders():\n    return []\n\n\ndef unused():\n    return load_orders()\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { callGraph, crawl, entryPoints } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "api/main.py" }, async () => {
+    const live = await crawl(callGraph("python").callees, entryPoints("python"));
+    return [...live.keys()].map((node) => node.text().match(/def (\w+)/)[1]);
+  }));
+  return found.outputs.flat();
+}
+"#, .Null)?
+            assert output(report)? == json(r#"["list_orders", "load_orders"]"#)
+        })?
+    }
+}
+
+test "crawling sources stops at a sanitizer the value was reassigned through" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("shop/search.py", "def search(request, cursor):\n    q = request.GET[\"q\"]\n    q = clean(q)\n    cursor.execute(q)\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { dataflow, crawl } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "shop/search.py" }, async (file) => {
+    const root = parse(file).root();
+    const sink = root.find("cursor.execute($Q)").getMatch("Q");
+    const cleaned = root.findAll("clean($$$)");
+    const reached = await crawl(dataflow("python").sources, [sink], { stopAt: cleaned });
+    return [...reached.keys()].map((node) => node.text());
+  }));
+  return found.outputs.flat();
+}
+"#, .Null)?
+            let reached = found(models.strings_of(output(report)?))?
+            assert reached.contains("clean(q)")
+            assert !reached.contains("request.GET[\"q\"]")
+        })?
+    }
+}
+
+/// A signal sent in one module, received in another, both importing it.
+priv fn write_signals(h: Harness) needs { std.sys.Fs } fails { std.sys.IoError } {
+    h.write("pkg/__init__.py", "")?
+    h.write("pkg/signals.py", "from x import Signal\nplaced = Signal()\n")?
+    h.write("pkg/checkout.py", "from pkg.signals import placed\n\ndef place():\n    placed.send()\n")?
+    h.write("pkg/receivers.py", "from x import receiver\nfrom pkg.signals import placed\n\n@receiver(placed)\ndef on_placed():\n    pass\n")?
+}
+
+test "definition of an imported name lands in the module that declares it" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_signals(h)?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "pkg/checkout.py" }, (file) => {
+    const [def] = symbols("python").definition.get(parse(file).root().find("placed.send()").field("function").field("object")) ?? [];
+    return `${def.node.getRoot().filename().split("/").pop()}:${def.node.range().start.line + 1} ${def.kind}`;
+  }));
+  return found.outputs;
+}
+"#, .Null)?
+            assert output(report)? == json(r#"["signals.py:2 external"]"#)
+        })?
+    }
+}
+
+test "join by default joins a send to the receiver of the same imported signal" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_signals(h)?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { join } from "codemod/semantic";
+export default async function main() {
+  return await step("join", () => {
+    const sent = join({
+      language: "python",
+      from: { find: "$S.send($$$)", anchor: "function", on: "$S" },
+      to: { find: { rule: { kind: "function_definition", inside: { kind: "decorated_definition", has: { kind: "decorator", has: { pattern: "receiver($S)" } } } } }, on: "$S" },
+    });
+    return [...sent].flatMap(([from, edges]) => edges.map((e) => `${from.field("name").text()} -> ${e.node.field("name").text()}`));
+  });
+}
+"#, .Null)?
+            assert output(report)? == json(r#"["place -> on_placed"]"#)
+        })?
+    }
+}
+
+test "crawling callers goes past a module level decorator which has no callers" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("app.py", "from x import task\n\n@task\ndef send():\n    pass\n\ndef place():\n    send()\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { callGraph, crawl } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "app.py" }, async (file) => {
+    const send = parse(file).root().find({ rule: { kind: "function_definition", has: { field: "name", regex: "^send$" } } });
+    const reached = await crawl(callGraph("python").callers, [send]);
+    return [...reached].map(([node, edge]) => `${node.kind()} ${edge ? edge.via : "start"}`).sort();
+  }));
+  return found.outputs.flat();
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[ "decorator callback", "function_definition direct", "function_definition start" ]"#)
+        })?
+    }
+}
+
+priv const KEYWORD_CALL: str = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { ANALYSIS } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "app.py" }, (file) => {
+    const name = parse(file).root().find({ rule: { kind: "keyword_argument" } }).field("name");
+    return [name.text(), ANSWER];
+  }));
+  return found.outputs;
+}
+"#
+
+priv fn write_keyword_call(h: Harness) needs { std.sys.Fs } fails { std.sys.IoError } {
+    h.write("app.py", "def make(limit) -> int:\n    return limit\n\ntotal = make(limit=1)\n")?
+}
+
+test "a keyword arguments name has no data flow" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_keyword_call(h)?
+            let report = h.start(KEYWORD_CALL.replace("ANALYSIS", "dataflow").replace("ANSWER", "dataflow(\"python\").uses.get(name) ?? null"), .Null)?
+            assert output(report)? == json(r#"[["limit", null]]"#)
+        })?
+    }
+}
+
+test "a keyword arguments name has no type" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_keyword_call(h)?
+            let report = h.start(KEYWORD_CALL.replace("ANALYSIS", "types").replace("ANSWER", "types(\"python\").typeOf.get(name) ?? null"), .Null)?
+            assert output(report)? == json(r#"[["limit", null]]"#)
+        })?
+    }
+}
+
+test "a type with an unknown part is no type unless partial is asked" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("app.py", "from typing import Any\n\ndef handle(order: Any):\n    if order is not None:\n        print(order)\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { types } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "app.py" }, (file) => {
+    const { typeOf } = types("python");
+    const use = parse(file).root().find("print($X)").getMatch("X");
+    return [typeOf.get(use) ?? null, typeOf.get(use, { partial: true }) ?? null];
+  }));
+  return found.outputs.flat();
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[null, "Any & ~None"]"#)
+        })?
+    }
+}
+
+test "a crawl follows an attribute from its stores to its reads" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("shop/__init__.py", "")?
+            h.write("shop/store.py", "class Store:\n    def __init__(self, name):\n        self.label = name\n\n    def rename(self, value):\n        self.label = value\n\n    def read(self):\n        return self.label\n\n\nclass Other:\n    def __init__(self):\n        self.label = 'other'\n")?
+            h.write("shop/use.py", "from shop.store import Store, Other\n\ns = Store('initial')\ns.rename('renamed')\n\n\ndef show(store: Store, other: Other, anything):\n    return [store.label, other.label, anything.label]\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { crawl, dataflow } from "codemod/semantic";
+export default async function main() {
+  const result = await step(forEachFile({ include: "shop/*.py" }, async (file) => {
+    const { sources, uses, calls, returns } = dataflow("python");
+    const root = parse(file).root();
+    const name = root.getRoot().filename();
+    const texts = (reached, keep) =>
+      [...new Set([...reached.keys()].filter(keep).map((n) => n.text()))].sort();
+    if (name.endsWith("store.py")) {
+      // Where is label set? One crawl back from the read, through calls.
+      const read = root.find("return self.label").find("self.label");
+      const origins = await crawl([sources, returns], read);
+      return { from: texts(origins, (n) => n.kind() === "string") };
+    }
+    if (!name.endsWith("use.py")) return null;
+    // Where does a stored value end up? Forward to every read of the attribute.
+    const initial = root.find("'initial'");
+    const reached = await crawl([uses, calls], initial);
+    return { to: texts(reached, (n) => n.kind() === "attribute") };
+  }));
+  return result.outputs;
+}
+"#, .Null)?
+            let outputs = items(output(report)?)
+            assert outputs.contains(json(r#"{ "from": ["'initial'", "'renamed'"] }"#))
+            let to = given_member(outputs, "to")?
+            // The read in another file, through the annotated parameter...
+            assert to.contains("store.label")
+            // ...not Other's `label`, not an unannotated parameter's.
+            assert !to.contains("other.label")
+            assert !to.contains("anything.label")
+        })?
+    }
+}
+
+priv fn write_aliased(h: Harness) needs { std.sys.Fs } fails { std.sys.IoError } {
+    h.write("app/__init__.py", "")?
+    h.write("app/db.py", "def connect():\n    pass\n")?
+    h.write("app/orders.py", "from app.db import connect as open_db\n\ndef load():\n    open_db()\n    return open_db\n")?
+    h.write("app/plain.py", "from app.db import connect\n\nconnect()\n")?
+}
+
+priv const ALIAS_QUERY: str = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+function where(n) {
+  return `${n.getRoot().filename().split("/").pop()}:${n.range().start.line}:${n.text()}`;
+}
+export default async function main() {
+  const fromDef = await step(forEachFile({ include: "app/db.py" }, (file) => {
+    const { references } = symbols("python");
+    const name = parse(file).root().find({ rule: { kind: "identifier", regex: "^connect$" } });
+    return (references.get(name) ?? []).map((e) => where(e.node)).sort();
+  }));
+  const fromAlias = await step(forEachFile({ include: "app/orders.py" }, (file) => {
+    const { references, definition } = symbols("python");
+    const use = parse(file).root().find({ rule: { kind: "identifier", regex: "^open_db$", inside: { kind: "call" } } });
+    return {
+      def: (definition.get(use) ?? []).map((e) => where(e.node)),
+      refs: (references.get(use) ?? []).map((e) => where(e.node)).sort(),
+    };
+  }));
+  return { fromDef: fromDef.outputs.flat(), fromAlias: fromAlias.outputs[0] };
+}
+"#
+
+test "references follow an import alias in python" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_aliased(h)?
+            let report = h.start(ALIAS_QUERY, .Null)?
+            let out = output(report)?
+            let from_def = models.strings_of(at(out, "fromDef")) ?? []
+            for want in [
+                "orders.py:3:open_db",
+                "orders.py:4:open_db",
+                "plain.py:2:connect",
+            ] {
+                assert from_def.contains(want)
+            }
+            let def = models.strings_of(at(out, "fromAlias.def")) ?? []
+            assert def.any({ d => d.starts_with("db.py:") })
+            let refs = models.strings_of(at(out, "fromAlias.refs")) ?? []
+            assert refs.contains("plain.py:2:connect")
+        })?
+    }
+}

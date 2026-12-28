@@ -1,0 +1,390 @@
+/// npm ranges, as npm's node-semver reads them:
+///
+/// ```text
+/// range-set  ::= range ( '||' range ) *
+/// range      ::= hyphen | simple ( ' ' simple ) * | ''
+/// hyphen     ::= partial ' - ' partial
+/// simple     ::= primitive | partial | tilde | caret
+/// primitive  ::= ( '<' | '>' | '>=' | '<=' | '=' ) partial
+/// partial    ::= xr ( '.' xr ( '.' xr qualifier ? )? )?
+/// xr         ::= 'x' | 'X' | '*' | nr
+/// ```
+///
+/// Reading is loose: a word that is none of these is skipped, so
+/// `1.2.3 foo` is `1.2.3`, and only a range with nothing readable in it is
+/// no range.
+namespace deps.npm
+
+priv enum Limit { Excluding { version: Version }, Including { version: Version }, Unbounded }
+
+@derive(Copy, Eq)
+priv enum Side { Lower, Upper }
+
+/// The versions between two limits.
+priv struct Bounds {
+    lower: Limit
+    upper: Limit
+}
+
+/// Any of several sets of versions.
+pub struct Range { priv sets: Vec<Bounds> }
+
+priv struct Partial {
+    major: Option<u64>
+    minor: Option<u64>
+    patch: Option<u64>
+    pre: Vec<Identifier>
+    build: Vec<Identifier>
+}
+
+/// What one word of a range reads as.
+priv enum Word {
+    Set { bounds: Bounds }
+    /// Readable, but accepts nothing on its own (`^*`, `>2 <1`).
+    Nothing
+    /// A wildcard after an operator that needs a number (`=*`, `~x`): the
+    /// whole range is refused.
+    Refused
+}
+
+pub fn Range.parse(text: str) -> Option<Range> {
+    let sets: Vec<Bounds> = []
+    let at: u64 = 0
+    loop {
+        if !alternative(text, mut at, mut sets) { return .None }
+        let next = skip_space(text, at)
+        if !eat(text, mut next, "||") { break }
+        at = skip_space(text, next)
+    }
+    if sets.is_empty() || at != text.len() { return .None }
+    .Some(Range { sets: move sets })
+}
+
+pub fn Range.satisfies(r: Range, version: Version) -> bool {
+    for set in r.sets { if accepts(set, version) { return true } }
+    false
+}
+
+/// The lowest version the range accepts.
+pub fn Range.min_version(r: Range) -> Option<Version> {
+    let lowest: Limit = r.sets[0].lower.clone()
+    for set in r.sets { if order(set.lower, .Lower, lowest, .Lower) == .Less { lowest = set.lower.clone() } }
+    match lowest {
+        .Including { version } => .Some(version.clone()),
+        .Excluding { version } => {
+            let next: Version = version.clone()
+            if next.is_prerelease() { next.pre.push(.Numeric { value: 0 }) } else { next.patch += 1 }
+            .Some(move next)
+        },
+        .Unbounded => {
+            let zero = release(0, 0, 0)
+            if r.satisfies(zero) { return .Some(move zero) }
+            let first = below(0, 0, 0)
+            if r.satisfies(first) { return .Some(move first) }
+            .None
+        },
+    }
+}
+
+/// Space-separated words that must all hold. A word that cannot hold with
+/// the one before it stands as an alternative of its own. `false` refuses
+/// the whole range.
+priv fn alternative(text: str, mut at: u64, mut sets: Vec<Bounds>) -> bool {
+    let own: Vec<Bounds> = []
+    loop {
+        match word(text, mut at) {
+            .Set { bounds } => {
+                match own.try_pop() {
+                    .None => own.push(bounds.clone()),
+                    .Some(last) => match intersect(last, bounds) {
+                        .Some(both) => own.push(both.clone()),
+                        .None => {
+                            own.push(last.clone())
+                            own.push(bounds.clone())
+                        },
+                    },
+                }
+            },
+            .Nothing => (),
+            .Refused => return false,
+        }
+        let next = skip_space(text, at)
+        if next == at { break }
+        at = next
+    }
+    for bounds in own { sets.push(bounds.clone()) }
+    true
+}
+
+priv fn word(text: str, mut at: u64) -> Word {
+    let end = at
+    if hyphen(text, mut end) is .Some(word) { if ends(text, end) { at = end; return word.clone() } }
+    end = at
+    if primitive(text, mut end) is .Some(word) {
+        if word is .Refused { return .Refused }
+        if ends(text, end) { at = end; return word.clone() }
+    }
+    end = at
+    if partial(text, mut end) is .Some(version) {
+        if ends(text, end) { at = end; return plain(version) }
+    }
+    end = at
+    if tilde(text, mut end) is .Some(word) {
+        if word is .Refused { return .Refused }
+        if ends(text, end) { at = end; return word.clone() }
+    }
+    end = at
+    if eat(text, mut end, "^") {
+        end = skip_space(text, end)
+        if partial(text, mut end) is .Some(version) {
+            if ends(text, end) { at = end; return caret(version) }
+        }
+    }
+    while !ends(text, at) { at += text.decode_char(at).len }
+    .Nothing
+}
+
+/// Whether a word stops here: at a space, a `||` or the end.
+priv fn ends(text: str, at: u64) -> bool { at >= text.len() || skip_space(text, at) > at || text.matches_at(at, "||") }
+
+priv fn partial(text: str, mut at: u64) -> Option<Partial> {
+    let next = at
+    let _ = eat(text, mut next, "v")
+    next = skip_space(text, next)
+    let .Some(major) = component(text, mut next) else { return .None }
+    let out = Partial { major, minor: .None, patch: .None, pre: [], build: [] }
+    let after = next
+    if eat(text, mut after, ".") {
+        if component(text, mut after) is .Some(minor) {
+            out.minor = minor
+            next = after
+            if eat(text, mut after, ".") {
+                if component(text, mut after) is .Some(patch) {
+                    out.patch = patch
+                    next = after
+                    let (pre, build) = extras(text, mut next)
+                    out.pre = move pre
+                    out.build = move build
+                }
+            }
+        }
+    }
+    at = next
+    .Some(move out)
+}
+
+/// A number, or `.Some(.None)` for a wildcard.
+priv fn component(text: str, mut at: u64) -> Option<Option<u64>> {
+    if eat(text, mut at, "x") || eat(text, mut at, "X") || eat(text, mut at, "*") { return .Some(.None) }
+    match number(text, mut at) {
+        .Some(value) => .Some(.Some(value)),
+        .None => .None,
+    }
+}
+
+priv fn release(major: u64, minor: u64, patch: u64) -> Version { Version { major, minor, patch } }
+
+/// `major.minor.patch-0`: what an upper bound excludes, so that it also
+/// leaves out the prereleases of the version it stops at.
+priv fn below(major: u64, minor: u64, patch: u64) -> Version {
+    Version { major, minor, patch, pre: [.Numeric { value: 0 }] }
+}
+
+priv fn Partial.version(p: Partial) -> Version {
+    Version { major: p.major ?? 0, minor: p.minor ?? 0, patch: p.patch ?? 0, pre: p.pre.clone(), build: p.build.clone() }
+}
+
+/// As [[Partial.version]], without build metadata.
+priv fn Partial.start(p: Partial) -> Version {
+    Version { major: p.major ?? 0, minor: p.minor ?? 0, patch: p.patch ?? 0, pre: p.pre.clone() }
+}
+
+priv fn set(move lower: Limit, move upper: Limit) -> Word {
+    match bounds(move lower, move upper) {
+        .Some(bounds) => .Set { bounds: bounds.clone() },
+        .None => .Nothing,
+    }
+}
+
+priv fn from_until(move lower: Version, move upper: Version) -> Word {
+    set(.Including { version: move lower }, .Excluding { version: move upper })
+}
+
+priv fn exact(version: Version) -> Word {
+    set(.Including { version: version.clone() }, .Including { version: version.clone() })
+}
+
+priv fn plain(p: Partial) -> Word {
+    let .Some(major) = p.major else { return set(.Including { version: release(0, 0, 0) }, .Unbounded) }
+    let .Some(minor) = p.minor else { return from_until(release(major, 0, 0), below(major + 1, 0, 0)) }
+    if p.patch.is_none() { return from_until(release(major, minor, 0), below(major, minor + 1, 0)) }
+    exact(p.version())
+}
+
+priv fn primitive(text: str, mut at: u64) -> Option<Word> {
+    let op = if eat(text, mut at, ">=") { ">=" } else if eat(text, mut at, ">") { ">" } else if eat(text, mut at, "=") { "=" }
+        else if eat(text, mut at, "<=") { "<=" } else if eat(text, mut at, "<") { "<" } else { return .None }
+    at = skip_space(text, at)
+    let .Some(p) = partial(text, mut at) else { return .None }
+    .Some(match op {
+        ">=" => set(.Including { version: p.version() }, .Unbounded),
+        ">" => above(p),
+        "<" => {
+            let upper = if p.major.is_some() && p.minor.is_some() && p.patch.is_none() {
+                below(p.major ?? 0, p.minor ?? 0, 0)
+            } else { p.version() }
+            set(.Unbounded, .Excluding { version: move upper })
+        },
+        "<=" => {
+            let upper = if p.patch.is_none() { below(p.major ?? 0, p.minor ?? 0, 0) } else { p.version() }
+            set(.Unbounded, .Including { version: move upper })
+        },
+        _ => equal(p),
+    })
+}
+
+priv fn above(p: Partial) -> Word {
+    if p.major is .Some(major) && p.patch.is_none() {
+        let next = if p.minor is .Some(minor) { release(major, minor + 1, 0) } else { release(major + 1, 0, 0) }
+        return set(.Including { version: move next }, .Unbounded)
+    }
+    set(.Excluding { version: p.version() }, .Unbounded)
+}
+
+priv fn equal(p: Partial) -> Word {
+    let .Some(major) = p.major else { return .Refused }
+    let .Some(minor) = p.minor else { return from_until(release(major, 0, 0), below(major + 1, 0, 0)) }
+    if p.patch.is_none() { return from_until(release(major, minor, 0), below(major, minor + 1, 0)) }
+    exact(p.start())
+}
+
+/// `~1.2.3`, and `~>1.2.3` as Ruby writes it.
+priv fn tilde(text: str, mut at: u64) -> Option<Word> {
+    if !eat(text, mut at, "~") { return .None }
+    at = skip_space(text, at)
+    let ruby = eat(text, mut at, ">")
+    at = skip_space(text, at)
+    let .Some(p) = partial(text, mut at) else { return .None }
+    let .Some(major) = p.major else { return .Some(.Refused) }
+    let .Some(minor) = p.minor else {
+        if p.patch.is_some() { return .Some(.Refused) }
+        return .Some(from_until(release(major, 0, 0), below(major + 1, 0, 0)))
+    }
+    let lower = if p.patch.is_some() || ruby { p.start() } else { release(major, minor, 0) }
+    .Some(from_until(move lower, below(major, minor + 1, 0)))
+}
+
+priv fn caret(p: Partial) -> Word {
+    let .Some(major) = p.major else { return .Nothing }
+    let .Some(minor) = p.minor else {
+        if p.patch.is_some() { return .Nothing }
+        if major == 0 { return set(.Unbounded, .Excluding { version: below(1, 0, 0) }) }
+        return from_until(release(major, 0, 0), below(major + 1, 0, 0))
+    }
+    let .Some(patch) = p.patch else {
+        let upper = if major == 0 { below(0, minor + 1, 0) } else { below(major + 1, 0, 0) }
+        return from_until(release(major, minor, 0), move upper)
+    }
+    let upper = if major > 0 { below(major + 1, 0, 0) } else if minor > 0 { below(0, minor + 1, 0) } else { below(0, 0, patch + 1) }
+    from_until(p.start(), move upper)
+}
+
+/// `1.2 - 2`; the first version may be missing (` - 2`).
+priv fn hyphen(text: str, mut at: u64) -> Option<Word> {
+    let lower = partial(text, mut at)
+    for token in ["-", ""] {
+        let next = skip_space(text, at)
+        if next == at { return .None }
+        at = next
+        if !eat(text, mut at, token) { return .None }
+    }
+    let .Some(p) = partial(text, mut at) else { return .None }
+    let upper: Limit = if p.patch.is_some() {
+        .Including { version: p.version() }
+    } else if p.major is .Some(major) {
+        if p.minor is .Some(minor) { .Excluding { version: below(major, minor + 1, 0) } }
+        else { .Excluding { version: below(major + 1, 0, 0) } }
+    } else if p.minor.is_some() {
+        .Including { version: p.version() }
+    } else {
+        .Excluding { version: below(0, 0, 0) }
+    }
+    let from: Limit = match lower {
+        .Some(lower) => .Including { version: lower.version() },
+        .None => .Unbounded,
+    }
+    .Some(set(move from, move upper))
+}
+
+/// The set between two limits, none when nothing can be in it.
+priv fn bounds(move lower: Limit, move upper: Limit) -> Option<Bounds> {
+    match (lower, upper) {
+        (.Including { version: a }, .Including { version: b }) => {
+            if a.cmp(b) == .Equal { return .Some(Bounds { lower: lower.clone(), upper: upper.clone() }) }
+        },
+        (.Excluding { version: a }, .Including { version: b }) => { if a.cmp(b) == .Equal { return .None } },
+        (.Including { version: a }, .Excluding { version: b }) => { if a.cmp(b) == .Equal { return .None } },
+        _ => (),
+    }
+    if order(lower, .Lower, upper, .Upper) != .Less { return .None }
+    .Some(Bounds { lower: move lower, upper: move upper })
+}
+
+/// The versions two sets share. Two upper limits at one version, one that
+/// takes it in and one that does not, each order before the other, so which
+/// of the pair is asked about decides: the second set's limit then wins.
+priv fn intersect(a: Bounds, b: Bounds) -> Option<Bounds> {
+    let lower: Limit = if order(b.lower, .Lower, a.lower, .Lower) == .Less { a.lower.clone() } else { b.lower.clone() }
+    let upper: Limit = if order(b.upper, .Upper, a.upper, .Upper) == .Less { b.upper.clone() } else { a.upper.clone() }
+    bounds(move lower, move upper)
+}
+
+/// The order of two limits on the line of versions.
+priv fn order(a: Limit, a_side: Side, b: Limit, b_side: Side) -> Ordering {
+    let a_open = a is .Unbounded
+    let b_open = b is .Unbounded
+    if a_open && b_open && a_side == b_side { return .Equal }
+    if (a_open && a_side == .Upper) || (b_open && b_side == .Lower) { return .Greater }
+    if a_open || b_open { return .Less }
+    let (x, a_in) = edge(a)
+    let (y, b_in) = edge(b)
+    let versions = x.cmp(y)
+    if versions != .Equal { return versions }
+    // At one version, a lower limit is past an upper one that leaves the
+    // version out (`>1 <1` holds nothing), and `>1` is past `>=1`.
+    if a_side == .Lower && ((b_side == .Upper && !b_in) || (b_side == .Lower && !a_in && b_in)) { return .Greater }
+    if a_in == b_in { .Equal } else { .Less }
+}
+
+/// A limit's version, and whether the limit takes it in.
+priv fn edge(limit: Limit) -> (Version, bool) {
+    match limit {
+        .Including { version } => (version.clone(), true),
+        .Excluding { version } => (version.clone(), false),
+        .Unbounded => (release(0, 0, 0), true),
+    }
+}
+
+/// Whether a version is inside. A prerelease is inside only when a limit
+/// names a prerelease of the same version: `>=1.2.3-0` takes `1.2.3-rc.1`,
+/// `>=1.2.3` does not take `1.3.0-rc.1`.
+priv fn accepts(set: Bounds, version: Version) -> bool {
+    let above = match set.lower {
+        .Including { version: lower } => lower.cmp(version) != .Greater,
+        .Excluding { version: lower } => lower.cmp(version) == .Less,
+        .Unbounded => true,
+    }
+    let under = match set.upper {
+        .Including { version: upper } => version.cmp(upper) != .Greater,
+        .Excluding { version: upper } => version.cmp(upper) == .Less,
+        .Unbounded => true,
+    }
+    if !above || !under { return false }
+    !version.is_prerelease() || names_prerelease(set.lower, version) || names_prerelease(set.upper, version)
+}
+
+priv fn names_prerelease(limit: Limit, version: Version) -> bool {
+    if limit is .Unbounded { return false }
+    let (at, _) = edge(limit)
+    at.is_prerelease() && at.major == version.major && at.minor == version.minor && at.patch == version.patch
+}

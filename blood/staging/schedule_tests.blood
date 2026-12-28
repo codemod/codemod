@@ -1,0 +1,118 @@
+namespace staging
+
+const FILES: u64 = 3
+const WORKERS: u64 = 4
+const JOBS: u64 = 5
+
+/// What a worker did: the marks of the transactions it kept, per file.
+priv struct Done { kept: Vec<(u64, str)> = [], gave_way: u64 = 0, broken: bool = false }
+
+/// Transactions that change a few files in a random order, some of which are
+/// dropped at the end. One that gives way is done again, as a step does it.
+priv fn worker(me: u64, seed: u64) -> Done needs { Staging, std.tasks.Tasks } {
+    let random = std.rand.seeded(seed)
+    let done = Done {}
+    for job in 0..JOBS {
+        let wanted: Vec<u64> = [random.below(FILES) for _ in 0..1 + random.below(FILES)]
+        let keep = random.below(4) > 0
+        loop {
+            Staging.begin(me)
+            let changed: Vec<(u64, str)> = []
+            for at in 0..wanted.len() {
+                let file = wanted[at]
+                let mark = "[${me}.${job}.${at}]"
+                let _ = try std.tasks.sleep(std.time.millis(random.range_i64(0, 3)))
+                let had = Staging.take(me, "/t/${file}", false) catch { _ => break }
+                // A take in the middle of another's change would show here.
+                if had.text.contains("!") { done.broken = true }
+                let _ = Staging.set(had.taken, "${had.text}!")
+                let _ = try std.tasks.sleep(std.time.millis(random.range_i64(0, 3)))
+                let _ = Staging.set(had.taken, "${had.text}${mark}")
+                Staging.give_back(had.taken)
+                changed.push((file, mark))
+            }
+            if Staging.aborted(me) {
+                done.gave_way += 1
+                Staging.give_way(me)
+                continue
+            }
+            if changed.len() < wanted.len() { done.broken = true }
+            Staging.finish(me, keep)
+            if keep { done.kept.append_move(changed) }
+            break
+        }
+    }
+    done
+}
+
+priv fn three_files() -> Base {
+    let files: Map<str, Option<str>> = Map.new()
+    for i in 0..FILES { files.insert("${i}", .Some("")) }
+    .Earlier { target: "/t", root: "/t", files }
+}
+
+/// Every kept change is there once, and nothing of a dropped one.
+priv fn agree(done: [Done]) -> bool needs { Staging } {
+    let expected: Map<str, Vec<str>> = Map.new()
+    for one in done { for (file, mark) in one.kept { expected.push_entry("/t/${file}", mark.clone()) } }
+    let changed = Staging.changed()
+    if changed.len() != expected.len() { return false }
+    for file in changed {
+        let marks = expected.get_cloned(file.path) ?? []
+        let length: u64 = 0
+        for mark in marks {
+            if file.after.count(mark) != 1 { return false }
+            length += mark.len()
+        }
+        if length != file.after.len() { return false }
+    }
+    true
+}
+
+priv fn work_together(seed: u64) -> (u64, bool) needs { Staging, std.tasks.Tasks } {
+    let done: Vec<Done> = scope {
+        let tasks: Vec<std.tasks.Task<Done, std.tasks.NoError>> = Vec.new_linear()
+        for i in 0..WORKERS { tasks.push_linear(fork { worker(i + 1, seed * 31 + i) }) }
+        let done: Vec<Done> = []
+        tasks.drain_with { move task => done.push(std.tasks.Task.join_ok(move task)) }
+        done
+    }
+    let gave_way: u64 = 0
+    let fine = agree(done.view_of())
+    for one in done {
+        gave_way += one.gave_way
+        if one.broken { fine = false }
+    }
+    (gave_way, fine)
+}
+
+/// A disk with nothing on it, that also the VM can run: only there do the
+/// tasks of `Tasks.Deterministic` take turns.
+priv layer NoFiles: std.sys.Fs needs { std.sys.Fs } {
+    fn stat_follow_os(path: std.path.OsPath) -> std.sys.Stat fails { std.sys.IoError } { fail std.sys.IoError { kind: .NotFound, path: "" } }
+    ..
+}
+
+test "any order of work keeps whole transactions only" (seed: u64) {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, std.sys.Fs.Empty } {
+        provide { NoFiles } { provide { InMemory(three_files()) } {
+            let (_, fine) = work_together(seed)
+            assert fine
+        } }
+    }
+}
+
+test "workers that run at the same time keep whole transactions only" {
+    provide { std.tasks.PoolTasks, std.sys.Clock.Live, std.sys.SystemFs } {
+        let gave_way: u64 = 0
+        for seed in 0..40u64 {
+            provide { InMemory(three_files()) } {
+                let (times, fine) = work_together(seed)
+                gave_way += times
+                assert fine
+            }
+        }
+        // Else no cycle was tried.
+        assert gave_way > 0
+    }
+}

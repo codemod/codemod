@@ -1,0 +1,243 @@
+/// `SgRoot` and `SgNode` of `codemod/ast-grep` for Node.js, with the methods
+/// that they have in the engine. Their trees have no semantic provider:
+/// `codemod/semantic`'s questions throw on this host
+/// (`crates/cli/npm/src/runtime/semantic.mts`).
+namespace node_addon
+
+const ROOT_METHODS: [str; 9] = ["root", "nodeByKey", "filename", "relativeFilename", "source", "_language", "_jssgHasSyntaxErrors", "rename", "write"]
+
+const NODE_METHODS: [str; 40] = [
+    "text", "is", "kind", "range", "id", "isLeaf", "isNamed", "isNamedLeaf", "parent", "child", "children", "ancestors", "next", "nextAll", "prev", "prevAll"
+    "field", "fieldChildren", "matches", "inside", "has", "precedes", "follows", "getMatch", "getMultipleMatches", "getTransformed", "find", "findAll"
+    "replace", "edited", "toJSON", "commitEdits", "debug", "getRoot", "key", "equals", "contains", "", "", ""
+]
+
+/// `parse(language, source, filename, relativeFilename)`.
+fn parse(call: Call) -> u64 needs { Napi, Addresses, Trees, engines.C, std.sys.Fs, std.sys.Clock } fails { Thrown } {
+    let language = call.text(0)?
+    let file = call.maybe_text(2)? ?? ""
+    let files = "${file}\n${call.maybe_text(3)? ?? file}"
+    let source = std.bytes.of_str(call.text(1)?)
+    let node = Trees.tree(std.bytes.of_str(language), source, std.bytes.of_str(files))
+    if node == 0 {
+        engines.ready(language) catch { why => fail Thrown { why: "Unsupported language: ${language}. Error: ${why.message}" } }
+        node = Trees.tree(std.bytes.of_str(language), source, std.bytes.of_str(files))
+    }
+    instance(call.env, c"SgRoot", node)?
+}
+
+/// A new object of a class of ours, which has a node.
+priv fn instance(env: u64, class: std.ffi.CStr, node: u64) -> u64 needs { Napi, Addresses } fails { Thrown } { instance_of(env, ours(env, class)?, node)? }
+
+priv fn instance_of(env: u64, class: u64, node: u64) -> u64 needs { Napi, Addresses } fails { Thrown } { wrapped(env, class, node, Addresses.free_node())? }
+
+/// The node, or null for none.
+priv fn give(env: u64, node: u64) -> u64 needs { Napi, Addresses } fails { Thrown } { if node == 0 { null(env) } else { instance(env, c"SgNode", node)? } }
+
+priv fn give_all(env: u64, list: u64) -> u64 needs { Napi, Addresses, Trees } fails { Thrown } {
+    let class = ours(env, c"SgNode")?
+    array(env, [instance_of(env, class, node)? for node in taken(list)])
+}
+
+/// The node of an object of ours.
+priv fn node_in(env: u64, object: u64) -> u64 needs { Napi } fails { Thrown } {
+    let out = [0u64]
+    if Napi.unwrap(env, object, mut out) != 0 { fail refused("expected a node") }
+    out[0]
+}
+
+fn call_root(call: Call, method: str) -> u64 needs { Napi, Addresses, Trees, std.sys.Fs } fails { Thrown } {
+    let env = call.env
+    let node = node_in(env, call.this)?
+    match method {
+        "root" => give(env, Trees.go(node, ROOT, 0, []))?
+        "nodeByKey" => {
+            let key = call.text(0)?
+            let named = read_key(key) ?? fail Thrown { why: "nodeByKey(key): `${key}` is not a node.key() (file:start-end:kind)" }
+            if named.file != canonical_file(node) { return null(env) }
+            give(env, exactly(node, named.start, named.end, named.kind))?
+        }
+        "filename" => text_value(env, files_of(node).0)
+        "relativeFilename" => text_value(env, files_of(node).1)
+        "source" => told(env, node, SOURCE)
+        "_language" => told(env, node, LANGUAGE)
+        "_jssgHasSyntaxErrors" => flag(env, look(node).bits & HAS_ERROR != 0)
+        "rename" => fail Thrown { why: "root.rename() is for jssg transforms; in a forEachFile callback, call file.rename(path)" }
+        _ => fail Thrown { why: "root.write() is for files found through symbols(lang).definition or .references, which roots parsed in a forEachFile callback have none of; call file.write(text) for the callback's file" }
+    }
+}
+
+priv struct Named { file: str, start: u64, end: u64, kind: str }
+
+/// `file:start-end:kind`; a file may have colons of its own.
+priv fn read_key(key: str) -> Option<Named> {
+    let parts = key.split(":")
+    if parts.len() < 3 { return .None }
+    let range = parts[parts.len() - 2].split("-")
+    if range.len() != 2 { return .None }
+    let start: Option<u64> = try std.text.parse_u64(range[0])
+    let end: Option<u64> = try std.text.parse_u64(range[1])
+    .Some(Named { file: std.text.join(parts.slice(0, parts.len() - 2), ":"), start: start?, end: end?, kind: parts[parts.len() - 1].clone() })
+}
+
+/// A text of a node, from where it is.
+priv fn told(env: u64, node: u64, what: u32) -> u64 needs { Napi, Trees } {
+    let size = [0u64]
+    let at = Trees.text(node, what, mut size)
+    text_at(env, at, size[0])
+}
+
+fn call_node(call: Call, method: str) -> u64 needs { Napi, Addresses, Trees, std.sys.Fs } fails { Thrown } {
+    let env = call.env
+    let node = node_in(env, call.this)?
+    match method {
+        "text" => told(env, node, OWN)
+        "is" => flag(env, text_of(node, KIND) == call.text(0)?)
+        "kind" => told(env, node, KIND)
+        "range" => range(env, look(node))
+        // Only its low bits, as 2.1 gave it.
+        "id" => number(env, look(node).id & 0xFFFF_FFFF)
+        "isLeaf" => flag(env, look(node).bits & LEAF != 0)
+        "isNamed" => flag(env, look(node).bits & NAMED != 0)
+        "isNamedLeaf" => flag(env, look(node).bits & NAMED_LEAF != 0)
+        "parent" => give(env, Trees.go(node, PARENT, 0, []))?
+        "child" => give(env, Trees.go(node, CHILD, call.whole(0)?, []))?
+        "children" => give_all(env, Trees.list(node, CHILDREN, []))?
+        "ancestors" => give_all(env, Trees.list(node, ANCESTORS, []))?
+        "next" => give(env, Trees.go(node, NEXT, 0, []))?
+        "nextAll" => give_all(env, Trees.list(node, ALL_NEXT, []))?
+        "prev" => give(env, Trees.go(node, BEFORE, 0, []))?
+        "prevAll" => give_all(env, Trees.list(node, ALL_BEFORE, []))?
+        "field" => give(env, Trees.go(node, FIELD, 0, std.bytes.of_str(call.text(0)?)))?
+        "fieldChildren" => give_all(env, Trees.list(node, FIELDS, std.bytes.of_str(call.text(0)?)))?
+        "matches" => flag(env, is(call, node, 0)?)
+        "inside" => flag(env, is(call, node, 1)?)
+        "has" => flag(env, is(call, node, 2)?)
+        "precedes" => flag(env, is(call, node, 3)?)
+        "follows" => flag(env, is(call, node, 4)?)
+        "getMatch" => give(env, Trees.go(node, MATCHED, 0, std.bytes.of_str(call.text(0)?)))?
+        "getMultipleMatches" => give_all(env, Trees.list(node, ALL_MATCHED, std.bytes.of_str(call.text(0)?)))?
+        "getTransformed" => {
+            let size = [0u64]
+            let at = Trees.transformed(node, std.bytes.of_str(call.text(0)?), mut size)
+            if at == 0 { null(env) } else { text_at(env, at, size[0]) }
+        }
+        "find" => {
+            let matcher = matcher(call, node)?
+            let found = Trees.find(node, matcher)
+            Trees.free_matcher(matcher)
+            give(env, found)?
+        }
+        "findAll" => {
+            let matcher = matcher(call, node)?
+            let found = Trees.find_all(node, matcher)
+            Trees.free_matcher(matcher)
+            give_all(env, found)?
+        }
+        "replace" => replace(call, node)?
+        "edited" => {
+            if look(node).bits & IS_ROOT == 0 { fail Thrown { why: "edited() is a method of the root node: root.edited(edits)" } }
+            let text = commit_edits(call, node)?
+            give(env, Trees.tree(std.bytes.of_str(text_of(node, LANGUAGE)), std.bytes.of_str(text), std.bytes.of_str(text_of(node, FILES))))?
+        }
+        "commitEdits" => text_value(env, commit_edits(call, node)?)
+        "debug" => {
+            let out = ""
+            describe(node, 0, mut out)
+            text_value(env, out)
+        }
+        "getRoot" => instance(env, c"SgRoot", Trees.go(node, ROOT, 0, []))?
+        "key" | "toJSON" => text_value(env, key_of(node))
+        "equals" => flag(env, key_of(node) == key_of(node_in(env, call.arg(0))?))
+        _ => {
+            let other = node_in(env, call.arg(0))?
+            let outer = look(node)
+            let inner = look(other)
+            flag(env, outer.start <= inner.start && inner.end <= outer.end && canonical_file(node) == canonical_file(other))
+        }
+    }
+}
+
+priv fn range(env: u64, at: Look) -> u64 needs { Napi } {
+    let out = object(env)
+    let _ = Napi.set_member(env, out, c"start", position(env, at.start_line, at.start_column, at.start))
+    let _ = Napi.set_member(env, out, c"end", position(env, at.end_line, at.end_column, at.end))
+    out
+}
+
+priv fn position(env: u64, line: u64, column: u64, index: u64) -> u64 needs { Napi } {
+    let out = object(env)
+    let _ = Napi.set_member(env, out, c"line", number(env, line))
+    let _ = Napi.set_member(env, out, c"column", number(env, column))
+    let _ = Napi.set_member(env, out, c"index", number(env, index))
+    out
+}
+
+/// What the first argument looks for. It has to be freed.
+priv fn matcher(call: Call, node: u64) -> u64 needs { Napi, Trees } fails { Thrown } {
+    let given = json_text(call.env, call.arg(0))? ?? "null"
+    let made = Trees.matcher(node, std.bytes.of_str(given))
+    let size = [0u64]
+    let why = Trees.matcher_error(made, mut size)
+    if why == 0 { return made }
+    let told = copied(why, size[0])
+    Trees.free_matcher(made)
+    fail Thrown { why: told }
+}
+
+priv fn is(call: Call, node: u64, how: u32) -> bool needs { Napi, Trees } fails { Thrown } {
+    let matcher = matcher(call, node)?
+    let answer = Trees.is(node, matcher, how) != 0
+    Trees.free_matcher(matcher)
+    answer
+}
+
+/// An edit that puts a text in the node's place: a string, or the `text()` of
+/// a node that `root.builder` made.
+priv fn replace(call: Call, node: u64) -> u64 needs { Napi, Trees } fails { Thrown } {
+    let env = call.env
+    let given = call.arg(0)
+    let not_built = refused("replace() expects a string or a node from root.builder")
+    let text = match kind_of(env, given) {
+        .Text => given
+        .Object => {
+            let made = [0u64]
+            let method = member(env, given, c"text")?
+            if kind_of(env, method) != .Object || Napi.call(env, given, method, 0, [0u64], mut made) != 0 || kind_of(env, made[0]) != .Text { fail not_built }
+            made[0]
+        }
+        _ => fail not_built
+    }
+    let at = look(node)
+    let edit = object(env)
+    let _ = Napi.set_member(env, edit, c"startPos", number(env, at.start))
+    let _ = Napi.set_member(env, edit, c"endPos", number(env, at.end))
+    let _ = Napi.set_member(env, edit, c"insertedText", text)
+    edit
+}
+
+/// `(edits, options)`: the text of the node with the edits. Only where an edit
+/// is and its text count here: this host has no copies in templates.
+priv fn commit_edits(call: Call, node: u64) -> str needs { Napi, Trees } fails { Thrown } {
+    let given = std.json.Value.parse(json_text(call.env, call.arg(0))? ?? "null") catch { _ => fail refused("commitEdits: bad edits") }
+    let made = edits.read_edits(given) catch { why => fail refused(why.message.clone()) }
+    let overlaps: edits.Overlaps = .Refused
+    if kind_of(call.env, call.arg(1)) == .Object {
+        let asked = member(call.env, call.arg(1), c"overlaps")?
+        if kind_of(call.env, asked) != .Nothing {
+            overlaps = match read_text(call.env, asked)? {
+                "error" => .Refused
+                "first-wins" => .FirstWins
+                other => fail Thrown { why: "commitEdits: overlaps is \"error\" or \"first-wins\", not ${wire.quoted(other)}" }
+            }
+        }
+    }
+    // On the root, the whole document: the root node's own text leaves out
+    // leading whitespace and a BOM.
+    let at = look(node)
+    let is_root = at.bits & IS_ROOT != 0
+    let old = text_of(node, if is_root { SOURCE } else { OWN })
+    let plain: Vec<edits.Edit> = [edits.Edit { start: one.edit.start, end: one.edit.end, text: one.edit.text.clone() } for one in made]
+    let done = edits.splice(old, if is_root { 0 } else { at.start }, plain, overlaps) catch { bad => fail Thrown { why: bad.why.clone() } }
+    done.text.clone()
+}

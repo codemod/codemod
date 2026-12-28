@@ -1,0 +1,215 @@
+/// The commands that scripts rely on work with `CI=1` and nothing on standard
+/// input: they end, and never ask.
+namespace e2e
+
+/// Run in the place's own folder as a CI job would, to this exit code.
+priv fn Place.ci(p: Place, registry: str, args: Vec<str>, code: u8) -> Ran needs { Bench } fails { std.sys.IoError } {
+    let ran = p.order(Order { args: args.clone(), env: [("CI", "1"), ("NO_COLOR", "1"), ("CODEMOD_REGISTRY_URL", registry.clone())] })?
+    ran.expect_exit(code)
+    for question in ["not a TTY", "Failed to get user input", "Please open the following URL", "Codemod collects CLI usage", "(y/N)"] { ran.expect_never_says(question) }
+    for line in ran.text().lines() { std.r#test.assert_msg(!line.starts_with("? "), "asks: ${line}") }
+    ran
+}
+
+/// Nothing listens there.
+priv const NO_REGISTRY: str = "http://127.0.0.1:9"
+
+priv const PACKAGE: str = "schema_version: \"1.0\"\nname: ci-fixture\nversion: 1.0.0\ndescription: Fixture\nauthor: Test\nworkflow: workflow.ts\n"
+
+test "in CI a workflow that fails says why, and its JSONL is all events" {
+    provide { Machine } {
+        let p = place_of([
+            ("package/codemod.yaml", PACKAGE)
+            ("package/workflow.ts", r#"
+import { fail } from "codemod/workflow";
+export default async function main() { fail("intentional CI result"); }
+"#)
+        ])?
+        defer p.close()
+        let args: Vec<str> = ["run", p.path("package"), "--target", "target"]
+        assert p.ci(NO_REGISTRY, args, 2)?.err.contains("intentional CI result")
+        // `events` takes nothing but events.
+        assert !p.ci(NO_REGISTRY, with(args, ["--format", "jsonl"]), 2)?.events().is_empty()
+    }
+}
+
+priv const ASKS_FIRST: str = r#"
+import { step, approval, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step(approval("Continue the fixture?"));
+  await step("Check", forEachFile("*.ts", (file) => file.text));
+  return "finished";
+}
+"#
+
+/// Run until the question, and return the run that waits.
+priv fn waiting_in_ci(p: Place) -> str needs { Bench } fails { std.sys.IoError } {
+    let ran = p.ci(NO_REGISTRY, ["workflow", "run", "-w", "package", "--target", "target"], 3)?
+    std.r#test.assert_msg(ran.err.contains("Waiting for approval:"), "does not wait:\n${ran.text()}")
+    let listed = p.ci(NO_REGISTRY, ["workflow", "list", "--format", "json"], 0)?.json()
+    for i in 0..listed.len() { if said(listed, "${i}.status") == "awaiting-approval" { return said(listed, "${i}.id") } }
+    std.r#test.fail_msg("no run waits: ${wire.compact(listed)}")
+    ""
+}
+
+test "in CI a run that waits for an approval is approved or canceled by commands" {
+    provide { Machine } {
+        let p = place_of([
+            ("package/codemod.yaml", PACKAGE)
+            ("package/workflow.ts", ASKS_FIRST)
+        ])?
+        defer p.close()
+        let _ = p.ci(NO_REGISTRY, ["workflow", "validate", "-w", "package"], 0)?
+
+        let id = waiting_in_ci(p)?
+        let status: Vec<str> = ["workflow", "status", "--format", "json", "--id"]
+        let waiting = p.ci(NO_REGISTRY, with(status, [id.clone()]), 0)?.json()
+        assert said(waiting, "status") == "awaiting-approval"
+        let _ = p.ci(NO_REGISTRY, ["workflow", "resume", "--id", id.clone(), "--approve", said(waiting, "question")], 0)?
+        assert said(p.ci(NO_REGISTRY, with(status, [id]), 0)?.json(), "output") == "finished"
+
+        let other = waiting_in_ci(p)?
+        let _ = p.ci(NO_REGISTRY, ["workflow", "cancel", "--id", other.clone()], 0)?
+        assert said(p.ci(NO_REGISTRY, with(status, [other]), 0)?.json(), "status") == "canceled"
+    }
+}
+
+test "in CI a workflow.yaml is upgraded, and a package is made" {
+    provide { Machine } {
+        let p = place_of([("legacy/workflow.yaml", r#"version: "1"
+nodes:
+  - id: run
+    name: Run
+    steps:
+      - name: Hello
+        run: echo hello
+"#)])?
+        defer p.close()
+        let _ = p.ci(NO_REGISTRY, ["workflow", "upgrade", "legacy"], 0)?
+        assert p.has("legacy/workflow.ts")
+
+        let _ = p.ci(NO_REGISTRY, [
+            "init", "new-package", "--no-interactive", "--project-type", "shell", "--package-manager", "npm", "--language", "typescript"
+            "--description", "Fixture", "--author", "Test", "--license", "MIT"
+        ], 0)?
+        assert p.has("new-package/codemod.yaml")
+    }
+}
+
+test "in CI a transform runs and is tested" {
+    provide { Machine } {
+        let before = "const value = 'OLD';\n"
+        let after = "const value = 'NEW';\n"
+        let p = place_of([
+            ("transform.ts", "export default function transform(root: any) { return root.root().text().replace('OLD', 'NEW'); }")
+            ("target/main.ts", before.clone())
+            ("fixtures/rewrite/input/main.ts", before)
+            ("fixtures/rewrite/expected/main.ts", after.clone())
+        ])?
+        defer p.close()
+        let _ = p.ci(NO_REGISTRY, ["jssg", "run", "transform.ts", "--language", "typescript", "--target", "target", "--allow-dirty"], 0)?
+        assert p.read("target/main.ts") == after
+        let _ = p.ci(NO_REGISTRY, ["jssg", "test", "transform.ts", "fixtures", "--language", "typescript"], 0)?
+    }
+}
+
+test "in CI telemetry is turned off and on, but stays off for the invocation" {
+    provide { Machine } {
+        let p = place_of([])?
+        defer p.close()
+        let overridden = "Telemetry is off for this invocation (environment or --disable-analytics)."
+        for (action, answer) in [
+            ("status", overridden.clone())
+            ("off", "Telemetry is off.")
+            ("status", "Telemetry is off.")
+            ("on", overridden.clone())
+            ("status", overridden.clone())
+        ] { assert p.ci(NO_REGISTRY, ["telemetry", action.clone()], 0)?.out.trim() == answer }
+    }
+}
+
+/// A registry that knows one person by their key, and no packages. It is open
+/// until its scope is canceled.
+priv layer Registry: local_server.Site needs { std.sys.Net } {
+    fn goes_on(_interrupted: bool) -> bool { !std.tasks.scope_cancelled() }
+
+    fn visit(mut visit: local_server.Visit) {
+        let known = visit.request.all("authorization") == ["Bearer fixture-secret"]
+        let sent = visit.body(16_000_000) ?? []
+        let asked = "${visit.request.method} ${visit.request.path()}"
+        let answer = if asked == "GET /api/v1/registry/search" {
+            r#"{"total":0,"packages":[]}"#
+        } else if known && asked == "GET /api/auth/oauth2/userinfo" {
+            r#"{"id":"fixture-user","username":"fixture","email":"fixture@example.invalid"}"#
+        } else if known && asked == "POST /api/v1/registry/packages/ci-fixture" && !sent.is_empty() {
+            r#"{"success":true,"package":{"id":"fixture-package","name":"ci-fixture","version":"1.0.0","scope":null,"published_at":"2026-01-01T00:00:00Z"}}"#
+        } else {
+            ""
+        }
+        visit.answer(local_server.Answer { status: if answer.is_empty() { 404 } else { 200 }, headers: [("content-type", "application/json")], body: answer })
+    }
+}
+
+/// Open the registry, tell its port, and answer until the scope is canceled.
+priv fn keep_registry(ports: std.sync.Channel<u16>) needs { local_server.Site, std.sys.Net, std.sys.Poll, std.tasks.Tasks } fails { std.sys.IoError } {
+    // Without a port, nobody waits for one.
+    defer ports.close()
+    let .Some(door) = local_server.listen(0, 1) else { return }
+    defer door.close()
+    let _ = ports.send(door.port)
+    door.serve(.None)?
+}
+
+priv fn use_account(p: Place, registry: str) needs { Bench } fails { std.sys.IoError } {
+    let needed = p.ci(registry, ["login", "--format", "json"], 1)?
+    std.r#test.assert_eq("logged in without a key", json(needed.json(), "logged_in"), "false")
+    expect_has(needed.err, "--api-key")
+
+    let login = p.ci(registry, ["login", "--api-key", "fixture-secret", "--format", "json"], 0)?.json()
+    std.r#test.assert_eq("logged in with a key", json(login, "logged_in"), "true")
+    std.r#test.assert_eq("the user", said(login, "user.username"), "fixture")
+    let again = p.ci(registry, ["login", "--format", "json"], 0)?.json()
+    std.r#test.assert_eq("a second login", wire.compact(again), wire.compact(login))
+
+    let who = p.ci(registry, ["whoami", "--detailed", "--format", "json"], 0)?.json()
+    std.r#test.assert_eq("whoami's user", json(who, "user"), json(login, "user"))
+    std.r#test.assert_eq("the token's type", said(who, "token.type"), "Bearer")
+    for shown in [login.clone(), who.clone()] {
+        std.r#test.assert_eq("the registry", said(shown, "registry"), registry)
+        std.r#test.assert_msg(!wire.compact(shown).contains("fixture-secret"), "shows the key")
+    }
+
+    let published = p.ci(registry, ["publish", "package", "--tag", "preview", "--format", "json"], 0)?.json()
+    std.r#test.assert_eq("published", json(published, "success"), "true")
+    std.r#test.assert_eq("the package", said(published, "package.name"), "ci-fixture")
+    std.r#test.assert_eq("the tag", said(published, "tag"), "preview")
+    let found = p.ci(registry, ["search", "fixture", "--format", "json"], 0)?.json()
+    std.r#test.assert_eq("packages found", json(found, "total"), "0")
+
+    let _ = p.ci(registry, ["logout"], 0)?
+    let nobody = p.ci(registry, ["whoami", "--format", "json"], 1)?.json()
+    std.r#test.assert_eq("logged in after logout", json(nobody, "logged_in"), "false")
+    std.r#test.assert_eq("the user after logout", json(nobody, "user"), "null")
+}
+
+test "in CI a key logs in, a package is published, and logout forgets the key" {
+    provide { Machine } { provide { Registry } {
+        let p = place_of([
+            ("package/codemod.yaml", PACKAGE)
+            ("package/workflow.ts", ASKS_FIRST)
+        ])?
+        defer p.close()
+        let ports: std.sync.Channel<u16> = std.sync.Channel.unbounded<u16>()
+        defer ports.close_drain({ move _ => () })
+        scope {
+            let keeping = fork { keep_registry(ports)? }
+            let port = ports.recv() ?? 0
+            assert port != 0
+            let used = try use_account(p, "http://127.0.0.1:${port}")
+            std.tasks.CancelToken.cancel(std.tasks.scope_token())
+            let kept = std.tasks.Task.join(move keeping)
+            used?
+            kept?
+        }
+    } }
+}

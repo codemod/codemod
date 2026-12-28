@@ -1,0 +1,130 @@
+namespace workflow
+
+/// `planUpgrade()` of what is at `path` in the target, from a step.
+priv const PLANS: str = r#"
+import { step } from "codemod/workflow";
+import { planUpgrade } from "codemod/compat";
+export default async function main({ params }) {
+  return await step("Plan", () => planUpgrade(params.path));
+}
+"#
+
+/// Write a 1.x package at the target whose transform starts with `imports`.
+fn Harness.package_importing(h: Harness, imports: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    h.write("codemod.yaml", "name: demo\nversion: 0.1.0\nworkflow: workflow.yaml\n")?
+    h.write("scripts/codemod.ts", "${imports}\nexport default function transform(root) { return null; }\n")?
+    h.write("workflow.yaml", "version: \"1\"\nnodes:\n  - id: apply\n    name: Apply\n    steps:\n      - name: T\n        js-ast-grep:\n          js_file: scripts/codemod.ts\n")?
+}
+
+/// The plan for a package whose transform starts with `imports`.
+fn Harness.plan_importing(h: Harness, imports: str) -> std.json.Value
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { std.sys.IoError, EngineError, NoOutput } {
+    h.package_importing(imports)?
+    output(h.start(PLANS, json(r#"{ "path": "." }"#))?)?
+}
+
+test "a step plans the upgrade of a 1.x package" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let plan = h.plan_importing("import { parse } from \"codemod:ast-grep\";")?
+            assert at(plan, "problems") == json("[]") && at(plan, "notes") == json("[]")
+            assert at(plan, "package") == json("\".\"")
+            assert at(plan, "create.0.path") == json("\"workflow.ts\"")
+            assert at(plan, "rewrite.0.path") == json("\"codemod.yaml\"")
+            assert at(plan, "remove") == json(r#"["workflow.yaml"]"#)
+            assert at(plan, "converted") == json(r#"[{ "from": "workflow.yaml", "to": "workflow.ts" }]"#)
+            // Planning writes nothing.
+            assert !h.exists("workflow.ts") && h.exists("workflow.yaml")
+        })?
+    }
+}
+
+test "a package whose transform does not load keeps its YAML" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        for (imports, problem) in [
+            ("import net from \"node:net\";", "scripts/codemod.ts does not load in 2.0: it imports 'node:net', which 2.0 workflows don't provide")
+            ("import x from \"./gone.ts\";", "scripts/codemod.ts does not load: it imports './gone.ts', which is not there")
+            ("throw new Error(\"not today\");", "scripts/codemod.ts does not load in 2.0: not today")
+        ] {
+            in_harness({ h =>
+                let plan = h.plan_importing(imports)?
+                assert deps.json.items(at(plan, "problems")).len() == 1
+                assert found(at(plan, "problems.0").as_str())?.starts_with(problem)
+                for list in ["create", "rewrite", "remove", "converted"] { assert deps.json.items(at(plan, list)).is_empty() }
+            })?
+        }
+    }
+}
+
+test "a package that is not installed is noted, and the package upgrades" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let plan = h.plan_importing("import pad from \"not-installed\";")?
+            assert at(plan, "problems") == json("[]")
+            assert found(at(plan, "notes.0").as_str())?.starts_with("scripts/codemod.ts was not checked: it imports 'not-installed'")
+            assert deps.json.items(at(plan, "create")).len() == 1
+        })?
+    }
+}
+
+/// 1.x transforms read files with `fs`, which upgraded ones may, and count with
+/// `codemod:metrics`, which the upgrade rewrites.
+test "a transform is loaded as the upgrade rewrites it" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.package_importing("import { readFileSync } from \"node:fs\";")?
+            h.write("scripts/codemod.ts", r#"
+import { readFileSync } from "node:fs";
+import { useMetricAtom } from "codemod:metrics";
+const hits = useMetricAtom("hits");
+export default function transform(root: any) {
+  hits.increment();
+  return readFileSync("x.txt", "utf8");
+}
+"#)?
+            let plan = output(h.start(PLANS, json(r#"{ "path": "." }"#))?)?
+            assert at(plan, "problems") == json("[]")
+            assert found(at(plan, "rewrite.0.path").as_str())? == "scripts/codemod.ts"
+        })?
+    }
+}
+
+test "a plan sees what earlier steps of a dry run changed" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.package_importing("")?
+            let report = h.dry_run(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { planUpgrade } from "codemod/compat";
+export default async function main() {
+  await step("Rename", forEachFile({ include: "workflow.yaml" }, (file) => file.write(file.text.replace("name: T", "name: Changed"))));
+  return await step("Plan", () => planUpgrade("."));
+}
+"#)?
+            assert found(at(output(report)?, "create.0.text").as_str())?.contains("\"Changed\"")
+        })?
+        // And what the step itself changed.
+        in_harness({ h =>
+            h.package_importing("")?
+            h.bundle_file("scripts/rename.ts", "import fs from \"node:fs\";\nexport default () => fs.writeFileSync(\"workflow.yaml\", fs.readFileSync(\"workflow.yaml\", \"utf8\").replace(\"name: T\", \"name: Changed\"));\n")?
+            let report = h.start("${UPGRADED}${r#"
+import { step } from "codemod/workflow";
+import { planUpgrade } from "codemod/compat";
+import rename from "./scripts/rename.ts";
+export default async function main() {
+  return await step("Plan", () => { rename(); return planUpgrade("."); });
+}
+"#}", .Null)?
+            assert found(at(output(report)?, "create.0.text").as_str())?.contains("\"Changed\"")
+        })?
+    }
+}
+
+test "a plan refuses what is not in the target" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            assert error_of(h.start(PLANS, json(r#"{ "path": "../other" }"#))?).contains("planUpgrade('../other'): the path leaves the target")
+            assert error_of(h.start(PLANS, json(r#"{ "path": "missing" }"#))?).contains("missing does not exist")
+        })?
+    }
+}

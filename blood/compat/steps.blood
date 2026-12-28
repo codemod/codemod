@@ -1,0 +1,251 @@
+/// Writes a workflow.yaml's steps: each becomes `await step("<name>", <task>)`.
+///
+/// An `if:` condition always goes through `evaluate(...)`, and one that cannot
+/// be evaluated skips its step, as in the YAML engine.
+namespace compat
+
+fn Writer.steps(mut w: Writer, steps: Vec<models.Step>, place: Place) -> str {
+    let out = ""
+    for step in steps {
+        let code = "${w.step(step, place)}\n"
+        if step.commit is .Some(commit) { code.push(w.commit(commit)) }
+        if step.condition is .Some(when) { code = "if (${condition(when)}) {\n${indented(code)}}\n" }
+        out.push(indented("${w.take_comments()}${code}"))
+    }
+    out
+}
+
+fn Writer.commit(mut w: Writer, commit: models.Commit) -> str {
+    w.uses.insert("commit")
+    let fields: Vec<(str, str)> = []
+    if commit.add is .Some(add) { fields.push(("add", string_list(add))) }
+    if commit.allow_empty { fields.push(("allowEmpty", "true")) }
+    "await step(${with_options("commit(${template(commit.message)}", fields)});\n"
+}
+
+/// The statement for one step; what it warns about is in `comments`.
+fn Writer.step(mut w: Writer, step: models.Step, place: Place) -> str {
+    // `${{ }}` in a step name is filled in, so matrix steps get distinct labels.
+    let name = template(step.name)
+    let task = match step.action {
+        .RunScript(command) => {
+            let env = place.env.clone()
+            if step.env is .Some(own) { for (key, value) in own.entries() { env.insert(key.clone(), value.clone()) } }
+            let task = w.shell(command, env, place)
+            if w.shares_state && !is_literal_echo(command) {
+                w.uses.insert("applyStateOutputs")
+                return "applyStateOutputs(state, await step(${name}, ${task}));"
+            }
+            task
+        },
+        .AstGrep(rules) => w.ast_grep(step.name, rules, place),
+        .JsAstGrep(js) => {
+            let task = w.jssg(step.name, js, place)
+            if w.mode.v1.state || w.mode.v1.metrics {
+                return "v1Apply(await step(${name}, ${task})${if w.mode.v1.state { ", state" } else { "" }});"
+            }
+            task
+        },
+        .Codemod(codemod) => {
+            w.uses.insert("codemod")
+            if codemod.args.is_some() || codemod.env.is_some() || codemod.working_dir.is_some() {
+                w.warn("step '${step.name}': args, env and working_dir had no effect and are dropped")
+            }
+            let options: Vec<(str, str)> = if w.pass_params { [("params", "params")] } else { [] }
+            with_options("codemod(${js_string(codemod.source)}", options)
+        },
+        .Ai(ai) => w.agent(step.name, ai),
+        .InstallSkill(skill) => {
+            w.uses.insert("installSkill")
+            "installSkill(${json_literal(without_nulls(skill.to_json()))})"
+        },
+        .Shard(shard) => {
+            let state = "state[${js_string(shard.output_state)}]"
+            return "${state} = await step(${name}, ${w.shard(shard, state)});"
+        },
+        .UseTemplate(used) => {
+            let function = w.function("Template", used.template)
+            let params = if used.inputs.is_empty() { "params" } else { "{ ...params, ...${json_literal(models.map_json(used.inputs))} }" }
+            return "await ${function}(${params}, matrix, state${if w.templates_take_target { ", target" } else { "" }});"
+        },
+    }
+    "await step(${name}, ${task});"
+}
+
+priv fn without_nulls(value: std.json.Value) -> std.json.Value {
+    let kept = std.json.object()
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() { if !(values[i] is .Null) { kept.push(keys[i].clone(), values[i].clone()) } }
+    }
+    kept.finish()
+}
+
+fn Writer.shell(mut w: Writer, command: str, env: Map<str, str>, place: Place) -> str {
+    w.uses.insert("shell")
+    let stateful = !is_literal_echo(command)
+    let entries: Vec<str> = []
+    if w.shares_state && stateful {
+        w.uses.insert("stateEnv")
+        entries.push("...stateEnv(state)")
+    }
+    if place.matrix {
+        w.uses.insert("matrixEnv")
+        entries.push("...matrixEnv(matrix)")
+    }
+    let names: Vec<str> = [name.clone() for name in env.keys_view()]
+    names.sort()
+    for name in names { entries.push("${property(name)}: ${js_string(env.lookup(name) ?? "")}") }
+    // External scripts can write state without referencing it in YAML. Only
+    // omit the wrapper for commands we know cannot write state.
+    let captured = stateful && (w.shares_state || std.text.ascii_upper_str(command).contains("STATE_OUTPUTS"))
+    if captured { w.uses.insert("platform") }
+    let written = template(if captured { with_state_outputs(command) } else { command.clone() })
+    if entries.is_empty() { return "shell(${written})" }
+    "shell(${written}, { env: { ${std.text.join(entries, ", ")} } })"
+}
+
+/// A literal `echo` is a builtin of both sh and cmd. Do not attempt to
+/// recognize shell syntax here: variables, redirects, command separators,
+/// etc. can all make a command stateful.
+priv fn is_literal_echo(command: str) -> bool {
+    let .Some(text) = (try std.text.strip_prefix(command, "echo ")).ok() else { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !(std.text.is_ascii_alnum(c) || c == ' ' || c == '.' || c == '_' || c == '-') { return false }
+    }
+    !trim(text).is_empty()
+}
+
+/// The command with `$STATE_OUTPUTS` set to a file, as the YAML engine ran
+/// it. What the command writes there is printed after `STATE_MARKER`, last,
+/// for `applyStateOutputs` to read; the exit code is the command's.
+priv fn with_state_outputs(command: str) -> str {
+    // A subshell, so an `exit` in the command still prints the lines.
+    let run = "(\n${command}\n)"
+    if command.starts_with("#!") {
+        // A script naming its interpreter runs from a file, as it did. The
+        // heredoc ends at the first line equal to its delimiter, so the
+        // delimiter is one the script has no line of.
+        let end = "CODEMOD_SCRIPT_END"
+        while lines(command).contains(end) { end.push("_") }
+        run = "cat > \"$$CODEMOD_STATE_DIR/script\" <<'${end}'\n${command}\n${end}\nchmod +x \"$$CODEMOD_STATE_DIR/script\"\n\"$$CODEMOD_STATE_DIR/script\""
+    }
+    "CODEMOD_STATE_DIR=\"$$(mktemp -d)\" || exit 1\nexport STATE_OUTPUTS=\"$$CODEMOD_STATE_DIR/outputs\"\n: > \"$$STATE_OUTPUTS\"\n${run}\ncodemod_status=$$?\nprintf '\\n%s\\n' '${STATE_MARKER}'\ncat \"$$STATE_OUTPUTS\"\nrm -rf \"$$CODEMOD_STATE_DIR\"\nexit $$codemod_status"
+}
+
+fn Writer.agent(mut w: Writer, step: str, ai: models.Ai) -> str {
+    w.uses.insert("agent")
+    if ai.working_dir.is_some() || ai.env.is_some() || ai.dry_run.is_some() || ai.timeout_ms.is_some() || ai.enable_lakeview.is_some() {
+        w.warn("step '${step}': working_dir, env, dry_run, timeout_ms and enable_lakeview had no effect and are dropped")
+    }
+    let fields: Vec<(str, str)> = []
+    if ai.model is .Some(model) { fields.push(("model", js_string(model))) }
+    if ai.system_prompt is .Some(prompt) { fields.push(("systemPrompt", template(prompt))) }
+    if ai.max_steps is .Some(most) { fields.push(("maxSteps", "${most}")) }
+    if ai.tools is .Some(tools) { fields.push(("tools", "[${std.text.join([js_string(tool) for tool in tools], ",")}]")) }
+    if ai.endpoint is .Some(endpoint) { fields.push(("endpoint", js_string(endpoint))) }
+    if ai.api_key is .Some(key) { fields.push(("apiKey", js_string(key))) }
+    if ai.llm_protocol is .Some(protocol) { fields.push(("llmProtocol", js_string(protocol))) }
+    with_options("agent(${template(ai.prompt)}", fields)
+}
+
+fn Writer.shard(mut w: Writer, shard: models.Shard, state: str) -> str {
+    w.uses.insert("shard")
+    let method: Vec<(str, str)> = []
+    match shard.method {
+        .Builtin(builtin) => {
+            method.push(("type", js_string(builtin.by.name())))
+            method.push(("maxFilesPerShard", count(builtin.max_files_per_shard, "Number")))
+            // One that prints nothing (a null value) leaves the minimum unset.
+            if builtin.min_shard_size is .Some(least) { method.push(("minShardSize", count(least, "optionalCount"))) }
+        },
+        .Function(file) => method.push(("function", w.module(.Shards, file))),
+    }
+    let fields: Vec<(str, str)> = [("method", object(method))]
+    if shard.target is .Some(target) { fields.push(("target", template(target))) }
+    if shard.js_ast_grep is .Some(js) {
+        // The files the transform would change, as the YAML engine's dry run
+        // of it found them.
+        let files: Vec<(str, str)> = []
+        let options: Vec<(str, str)> = []
+        for (key, value) in w.jssg_selector(js, Place {}) {
+            if key == "language" { options.push((key.clone(), value.clone())) }
+            if key == "language" || key == "include" || key == "exclude" { files.push((key.clone(), value.clone())) }
+        }
+        options.append_move(w.jssg_options(js, Place {}))
+        fields.push(("files", object(files)))
+        fields.push(("filter", w.adapted(js, options, "jssgWouldChange")))
+    } else if shard.file_pattern is .Some(pattern) {
+        fields.push(("files", js_string(pattern)))
+    }
+    fields.push(("previous", state.clone()))
+    "shard(${object(fields)})"
+}
+
+/// A shard size: a number, or a `${{ }}` expression evaluated at run time.
+priv fn count(value: std.json.Value, convert: str) -> str {
+    if value is .Str(text) && text.contains(HOLE) { "${convert}(${template(text)})" } else { value.encode() }
+}
+
+fn Writer.ast_grep(mut w: Writer, step: str, rules: models.AstGrep, place: Place) -> str {
+    w.uses.insert("astGrep")
+    if rules.allow_dirty.is_some() { w.warn("step '${step}': allow_dirty had no effect and is dropped") }
+    if rules.max_threads.is_some() { w.warn("step '${step}': max_threads is dropped; the engine picks the number of threads") }
+    let include = rules.include.clone()
+    let exclude = rules.exclude.clone()
+    let base = rules.base_path ?? ""
+    if !is_target(base) {
+        // The YAML engine matched the globs under `base_path`; forEachFile
+        // matches them under the target. A templated glob may stand for
+        // several, which the base is not joined to.
+        let globs: Vec<str> = rules.include.clone() ?? []
+        globs.append_move(rules.exclude.clone() ?? [])
+        if globs.any({ glob => glob.contains(HOLE) }) || trim(base).starts_with("/") || base.replace("\\", "/").split("/").contains("..") {
+            w.warn("step '${step}': base_path '${base}' was joined to the include and exclude globs; check that they still select the same files")
+        }
+        if include is .Some(globs) {
+            include = .Some([rebase_glob(base, glob) for glob in globs])
+        } else if !place.files_of_shard {
+            include = .Some([rebase_glob(base, "**")])
+        }
+        if exclude is .Some(globs) { exclude = .Some([rebase_glob(base, glob) for glob in globs]) }
+    }
+    let selector = files_selected(include, exclude, place)
+    let module = w.module(.Rules, rules.config_file)
+    w.for_each_file(selector, "astGrep(${module})")
+}
+
+/// The fields of a selector that say which files.
+priv fn files_selected(include: Option<Vec<str>>, exclude: Option<Vec<str>>, place: Place) -> Vec<(str, str)> {
+    let fields: Vec<(str, str)> = []
+    if include is .Some(globs) {
+        fields.push(("include", string_list(globs)))
+    } else if place.files_of_shard {
+        // Exact files, as globs.
+        fields.push(("include", "matrix?._meta_files"))
+    }
+    if exclude is .Some(globs) { fields.push(("exclude", string_list(globs))) }
+    fields
+}
+
+/// A YAML `base_path` that means the target itself.
+priv fn is_target(base: str) -> bool {
+    let inner = trim(base)
+    inner.is_empty() || inner == "." || inner == "./"
+}
+
+/// A glob that the YAML engine matched under `base`, as one under the target.
+/// As in `.gitignore`, a glob with no slash (but a trailing one) matches at
+/// any depth, and one with a slash is anchored at the base.
+priv fn rebase_glob(base: str, glob: str) -> str {
+    let above = without_trailing(without_prefix(trim(base), "./"), "/")
+    let positive = without_prefix(glob, "!")
+    let anchored = without_trailing(positive, "/").contains("/")
+    let inner = without_leading(without_prefix(positive, "./"), "/")
+    let negated = if positive.len() < glob.len() { "!" } else { "" }
+    "${negated}${above}/${if anchored || inner.starts_with("**") { "" } else { "**/" }}${inner}"
+}
+
+priv fn without_prefix(text: str, prefix: str) -> str {
+    if text.starts_with(prefix) { text[prefix.len()..].clone() } else { text.clone() }
+}

@@ -1,0 +1,176 @@
+/// Entry points: functions something outside the workspace's own code calls.
+///
+/// `callers()` only returns call sites. Whether a function with no callers is
+/// still used is a separate question, answered here: it is exported through
+/// its package's public API, or a rule on the selector declares it (a route
+/// handler, a task).
+namespace language_core
+
+/// A rule from `entryPoints(lang, { rules })`: functions it matches are
+/// entry points of its `kind`.
+///
+/// ```text
+/// { files: "app/**/route.ts", exports: ["GET", "POST"], kind: "http" }
+/// { decorators: ["*.route", "shared_task"], kind: "handler" }
+/// ```
+@derive(Eq)
+pub struct EntryPointRule {
+    /// A glob over the path relative to the workspace root. Absent: any file.
+    pub files: Option<str> = .None
+    /// Export names that match (`"default"` for the default export). With
+    /// `decorators` too, a function must match both.
+    pub exports: Vec<str> = []
+    /// Decorator names that match, without arguments (`app.route` for
+    /// `@app.route("/x")`); `*` matches any run of characters.
+    pub decorators: Vec<str> = []
+    pub kind: str
+}
+
+/// Why a function is an entry point.
+@derive(Eq, Ord)
+pub struct EntryPoint {
+    /// `"export"` for the package's public API, else the rule's `kind`.
+    pub kind: str
+    /// What reaches it: `@acme/ui#Button`, `GET app/api/users/[id]/route.ts`.
+    pub label: str
+}
+
+/// A function in the workspace that is called from outside its code.
+@derive(Eq)
+pub struct FunctionEntryPoints {
+    pub file_path: str
+    /// The function's range.
+    pub range: ByteRange
+    /// Why it is an entry point; never empty.
+    pub entry_points: Vec<EntryPoint>
+}
+
+/// What a provider knows about one function, for the declared rules.
+pub struct FunctionEntry {
+    /// The file, relative to the workspace root, with `/` separators.
+    pub file: str
+    /// The function's name, for labels.
+    pub name: Option<str> = .None
+    /// Names the function is exported under from its file.
+    pub exports: Vec<str> = []
+    /// Its decorators, as written (`app.route("/x")`).
+    pub decorators: Vec<str> = []
+}
+
+/// Read the rules a codemod passed, as JSON.
+pub fn read_entry_point_rules(json: str) -> Vec<EntryPointRule> fails { wire.BadJson } {
+    let rules: Vec<EntryPointRule> = []
+    wire.parse(std.bytes.of_str(json), { mut r => r.items({ mut r => rules.push(read_rule(mut r)?) })? })?
+    rules
+}
+
+priv fn read_rule(mut r: wire.Reader) -> EntryPointRule fails { wire.BadJson } {
+    let rule = EntryPointRule { kind: "" }
+    let keys = [wire.optional("files"), wire.optional("exports"), wire.optional("decorators"), wire.required("kind")]
+    r.fields("EntryPointRule", keys, { mut r, field =>
+        match field {
+            0 => rule.files = r.opt_text()?
+            1 => rule.exports = r.texts()?
+            2 => rule.decorators = r.texts()?
+            _ => rule.kind = r.text()?
+        }
+    })?
+    rule
+}
+
+/// The entry points `rules` declare for `function`.
+pub fn declared_entry_points(rules: Vec<EntryPointRule>, function: FunctionEntry) -> Vec<EntryPoint> {
+    let out: Vec<EntryPoint> = []
+    for rule in rules {
+        if rule.files is .Some(files) && !glob_matches(files, function.file) { continue }
+        if rule.label(function) is .Some(label) { out.push(EntryPoint { kind: rule.kind.clone(), label }) }
+    }
+    out
+}
+
+/// What reaches `function` by this rule, `None` unless it matches everything
+/// the rule names. A rule without exports and decorators matches nothing.
+priv fn EntryPointRule.label(rule: EntryPointRule, function: FunctionEntry) -> Option<str> {
+    let label: Option<str> = .None
+    if !rule.decorators.is_empty() {
+        let found: Option<str> = .None
+        for written in function.decorators {
+            let name = decorator_name(written)
+            for pattern in rule.decorators {
+                if found.is_none() && wildcard_matches(pattern, name, false) { found = .Some(name.clone()) }
+            }
+        }
+        let .Some(name) = found else { return .None }
+        label = .Some("@${name} ${function.file}:${function.name.clone() ?? "<anonymous>"}")
+    }
+    if !rule.exports.is_empty() {
+        for name in function.exports {
+            if rule.exports.contains(name) { return .Some("${name} ${function.file}") }
+        }
+        return .None
+    }
+    label
+}
+
+/// `app.route("/x")` is `app.route`.
+priv fn decorator_name(written: str) -> str {
+    let end = std.text.find(written, "(") ?? written.len
+    // `std.text.trim` leaves white space that is not ASCII.
+    let name = ""
+    let gap = ""
+    for c in written[0..end].chars() {
+        if std.text.is_whitespace(c) {
+            if !name.is_empty() { gap.push_char(c) }
+        } else {
+            name.push(gap)
+            gap = ""
+            name.push_char(c)
+        }
+    }
+    name
+}
+
+/// A path glob: `**` matches any number of directories, `*` and `?` stay
+/// within one path segment. Brackets are literal (`[id]` is a Next.js
+/// segment, not a character class).
+pub fn glob_matches(pattern: str, path: str) -> bool {
+    let start: u64 = 0
+    while pattern[start..pattern.len].starts_with("./") { start += 2 }
+    let below = pattern[start..pattern.len].clone()
+    segments_match(std.text.split(below, "/"), 0, std.text.split(path, "/"), 0)
+}
+
+priv fn segments_match(pattern: Vec<str>, p: u64, path: Vec<str>, at: u64) -> bool {
+    if p == pattern.len() { return at == path.len() }
+    if pattern[p] == "**" {
+        for skip in at..(path.len() + 1) { if segments_match(pattern, p + 1, path, skip) { return true } }
+        return false
+    }
+    at < path.len() && wildcard_matches(pattern[p], path[at], true) && segments_match(pattern, p + 1, path, at + 1)
+}
+
+/// `*` matches any run of characters, `?` any single one if `question`,
+/// everything else itself.
+priv fn wildcard_matches(pattern: str, text: str, question: bool) -> bool {
+    let p = [c for c in pattern.chars()]
+    let t = [c for c in text.chars()]
+    let i: u64 = 0
+    let at: u64 = 0
+    // The last `*` seen, and where the text it matches ends so far.
+    let star: Option<(u64, u64)> = .None
+    while at < t.len() {
+        if i < p.len() && p[i] == '*' {
+            star = .Some((i, at))
+            i += 1
+        } else if i < p.len() && (p[i] == t[at] || (question && p[i] == '?')) {
+            i += 1
+            at += 1
+        } else if star is .Some((after, end)) {
+            star = .Some((after, end + 1))
+            i = after + 1
+            at = end + 1
+        } else { return false }
+    }
+    while i < p.len() && p[i] == '*' { i += 1 }
+    i == p.len()
+}

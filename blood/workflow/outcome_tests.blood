@@ -1,0 +1,275 @@
+/// How runs end, what `RunFinished` says of it, and the check for uncommitted
+/// changes.
+namespace workflow
+
+/// How a run ended, as its events say it.
+priv struct Finished { status: state.RunStatus, error: Option<str>, output: Bounded, steps: Vec<StepResult> }
+
+priv fn finished() -> Finished needs { Said } fails { std.NotFound } {
+    for event in Said.take() {
+        if event is .RunFinished { status, error, output, steps, .. } { return Finished { status, error: error.clone(), output: output.clone(), steps: steps.clone() } }
+    }
+    fail std.NotFound {}
+}
+
+priv const CHECK: str = r#"
+import { fail, step } from "codemod/workflow";
+export default async function main() {
+  const found = await step("Find", () => ["a.ts"]);
+  const report = { checks: [{ id: "no-var", status: "fail", files: found }] };
+  fail("1 check failed", { output: report });
+}
+"#
+
+test "the end of a run is reported with the output and the step results" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+export default async function main() {
+  const n = await step("Count", () => 2);
+  return { n };
+}
+"#, .Null)?
+            assert report.ending == .Succeeded(json(r#"{ "n": 2 }"#))
+            let end = finished()?
+            assert end.output.value == json(r#"{ "n": 2 }"#)
+            assert end.output.omitted is .None
+            assert end.steps.len() == 1
+            assert end.steps[0].label == "Count"
+            assert end.steps[0].result.value == json("2")
+        })?
+    }
+}
+
+test "a dry run reports its output too" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.dry_run("export default async function main() { return [1, 2]; }\n")?
+            assert finished()?.output.value == json("[1, 2]")
+        })?
+    }
+}
+
+test "fail ends the run failed with its output" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start(CHECK, .Null)?
+            let expected = json(r#"{ "checks": [{ "id": "no-var", "status": "fail", "files": ["a.ts"] }] }"#)
+            assert report.ending == .FailedWithOutput { error: "1 check failed", output: expected.clone(), exit_code: 2 }
+            assert report.run.status == .Failed
+            assert report.run.error == .Some("1 check failed")
+            assert report.run.output == .Some(expected.clone())
+            assert report.run.exit_code == .Some(2)
+            assert at(report.to_json(), "output") == expected
+            assert at(report.to_json(), "exitCode") == json("2")
+
+            let end = finished()?
+            assert end.status == .Failed
+            assert end.error == .Some("1 check failed")
+            assert end.output.value == expected
+        })?
+    }
+}
+
+test "fail takes an exit code from 1 to 125" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let source = "import { fail } from \"codemod/workflow\";\nexport default async function main() { fail(\"no\", { exitCode: @code@ }); }\n"
+            assert h.start(source.replace("@code@", "7"), .Null)?.ending == .FailedWithOutput { error: "no", output: .Null, exit_code: 7 }
+            for bad in ["0", "126", "1.5", "\"2\""] {
+                assert error_of(h.start(source.replace("@code@", bad), .Null)?).contains("exitCode")
+            }
+        })?
+    }
+}
+
+test "fail inside a step is a build error" {
+    provide { Engine } {
+        let built = try workflow_build.Builder.build("workflow.ts", r#"
+import { fail, step } from "codemod/workflow";
+export default async function main() {
+  await step("Inner", () => fail("inner", { output: 1 }));
+}
+"#)
+        assert built is .Err(why) && why.text().contains("uses 'fail' inside a function step")
+    }
+}
+
+test "a failed run resumed to success forgets the exit code" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false) } {
+        in_harness({ h =>
+            let report = h.start(CHECK, .Null)?
+            assert report.run.exit_code == .Some(2)
+            let resumed = h.resume(report, .Some(CHECK.replace("fail(\"1 check failed\", { output: report });", "return report;")))?
+            assert resumed.run.status == .Succeeded
+            assert resumed.run.exit_code == .None
+        })?
+    }
+}
+
+/// What a person was asked.
+priv shareable service Asked { fn all() -> Vec<Approval>; }
+
+/// A person who answers yes to everything, except maybe to the question about
+/// uncommitted changes.
+priv layer Interaction.Person(yes: bool): Interaction, Asked {
+    let asked: Shared<Mutex<Vec<Approval>>> = Shared.new_mutex([])
+
+    fn is_interactive() -> bool { true }
+    fn ask(_ask: Ask, approval: Approval) -> Decision {
+        asked.with_mutex({ mut asked => asked.push(approval.clone()) })
+        if approval is .UncommittedChanges { .. } && !yes { .Denied } else { .Approved }
+    }
+    fn all() -> Vec<Approval> { asked.with_mutex({ mut asked => asked.clone() }) }
+}
+
+priv fn git(dir: str, args: Vec<str>) needs { std.sys.Process } fails { std.sys.IoError } {
+    let command = std.sys.command("git")
+    command.cwd = dir.clone()
+    for arg in ["-c", "user.email=t@t", "-c", "user.name=t"] { command.args.push(arg.clone()) }
+    for arg in args { command.args.push(arg.clone()) }
+    let ran = std.sys.run_bytes(command, 0)?
+    assert ran.status is .Code { code: 0 }
+}
+
+/// A repository with a commit, and a file that is not committed.
+priv fn dirty(h: Harness) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    h.write("a.ts", "var a = 1;\n")?
+    git(h.target, ["init", "-q"])?
+    git(h.target, ["add", "."])?
+    git(h.target, ["commit", "-qm", "init"])?
+    h.write("b.ts", "uncommitted\n")?
+}
+
+priv fn checked_start(h: Harness, source: str) -> Report
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { std.sys.IoError, EngineError } {
+    start(Start { workflow: h.workflow(source)?, target: h.target.clone(), check_uncommitted: true })?
+}
+
+priv const READS: str = r#"
+import { forEachFile, step } from "codemod/workflow";
+export default async function main() {
+  return await step("Read", forEachFile("*.ts", (file) => file.text.length));
+}
+"#
+
+priv const WRITES: str = r#"
+import { forEachFile, step } from "codemod/workflow";
+export default async function main() {
+  await step("Read", forEachFile("*.ts", (file) => file.text.length));
+  await step("Write", forEachFile("a.ts", (file) => file.write("let a = 1;\n")));
+}
+"#
+
+test "a run that only reads never asks about uncommitted changes" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Person(false) } {
+        in_harness({ h =>
+            dirty(h)?
+            assert checked_start(h, READS)?.ending is .Succeeded(_)
+            assert Asked.all().is_empty()
+        })?
+    }
+}
+
+test "the first write asks about uncommitted changes, once" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Person(true) } {
+        in_harness({ h =>
+            dirty(h)?
+            let twice = WRITES.replace("\n}\n", "\n  await step(\"Again\", forEachFile(\"b.ts\", (file) => file.write(\"x\\n\")));\n}\n")
+            assert checked_start(h, twice)?.ending is .Succeeded(_)
+            assert h.read("a.ts")? == "let a = 1;\n"
+            assert Asked.all().len() == 1
+            assert Asked.all()[0] is .UncommittedChanges { not_a_repository: false, .. }
+        })?
+    }
+}
+
+test "a no stops the run before it writes" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Person(false) } {
+        in_harness({ h =>
+            dirty(h)?
+            let report = checked_start(h, WRITES)?
+            assert report.ending is .Failed(_)
+            assert error_of(report).contains("uncommitted changes")
+            assert error_of(report).contains("--allow-dirty")
+            assert h.read("a.ts")? == "var a = 1;\n"
+        })?
+    }
+}
+
+test "unattended runs never write over uncommitted changes" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            dirty(h)?
+            assert checked_start(h, WRITES)?.ending is .Failed(_)
+            assert h.read("a.ts")? == "var a = 1;\n"
+        })?
+    }
+}
+
+test "a clean tree is written without asking" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Person(false) } {
+        in_harness({ h =>
+            dirty(h)?
+            std.sys.Fs.remove(std.path.join(h.target, "b.ts"))?
+            assert checked_start(h, WRITES)?.ending is .Succeeded(_)
+            assert Asked.all().is_empty()
+        })?
+    }
+}
+
+test "a resumed run that never wrote checks again" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Person(false) } {
+        in_harness({ h =>
+            dirty(h)?
+            let report = checked_start(h, WRITES)?
+            assert report.ending is .Failed(_)
+            assert report.run.settings.check_uncommitted
+
+            // Still dirty: the resume stops at the same place, and writes nothing.
+            let again = h.resume(report, .None)?
+            assert error_of(again).contains("uncommitted changes")
+            assert h.read("a.ts")? == "var a = 1;\n"
+            assert Asked.all().len() == 2
+
+            // Committed: the resume writes, and the run no longer checks.
+            git(h.target, ["add", "."])?
+            git(h.target, ["commit", "-qm", "b"])?
+            let resumed = h.resume(report, .None)?
+            assert resumed.ending is .Succeeded(_)
+            assert h.read("a.ts")? == "let a = 1;\n"
+            assert !resumed.run.settings.check_uncommitted
+        })?
+    }
+}
+
+test "a resumed run that already wrote is not checked again" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Person(true) } {
+        in_harness({ h =>
+            dirty(h)?
+            let failing = WRITES.replace("\n}\n", "\n  await step(\"Check\", () => { throw new Error(\"not yet\"); });\n}\n")
+            let report = checked_start(h, failing)?
+            assert report.ending is .Failed(_)
+            assert h.read("a.ts")? == "let a = 1;\n"
+            assert !report.run.settings.check_uncommitted
+            let resumed = h.resume(report, .Some(failing.replace("throw new Error(\"not yet\");", "return 1;")))?
+            assert resumed.ending is .Succeeded(_)
+            assert Asked.all().len() == 1
+        })?
+    }
+}
+
+test "resuming with --allow-dirty skips the check" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Person(false) } {
+        in_harness({ h =>
+            dirty(h)?
+            let report = checked_start(h, WRITES)?
+            assert report.ending is .Failed(_)
+            let resumed = resume(report.run.id, Resume { allow_dirty: true })?
+            assert resumed.ending is .Succeeded(_)
+            assert Asked.all().len() == 1
+            assert !resumed.run.settings.check_uncommitted
+        })?
+    }
+}

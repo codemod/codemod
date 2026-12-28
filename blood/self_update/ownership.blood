@@ -1,0 +1,56 @@
+/// Who may replace the running binary.
+///
+/// Only a script install updates itself: the receipt says `script`, and the
+/// running program is the one in `~/.codemod/bin`. Package managers keep
+/// records of what they installed, so a binary of theirs is never replaced;
+/// the CLI prints their update command instead.
+namespace self_update
+
+pub const INSTALL_COMMAND: str = "curl -fsSL https://codemod.com/install.sh | sh"
+
+@derive(Copy, Eq)
+pub enum Owner {
+    Script
+    /// Run through `npx`, from npm's cache.
+    Npx
+    /// A global or project install by npm, pnpm, Yarn or Bun.
+    NodePackage
+    Homebrew
+    Cargo
+    Unknown
+}
+
+/// Decides from the path of the running program, links followed, from where
+/// the script install would have it, and from the receipt.
+priv fn owner_of(exe: str, script_exe: str, receipt: Option<Receipt>) -> Owner {
+    if paths.components(exe) == paths.components(script_exe) {
+        return if receipt is .Some(r) && r.is_script() { .Script } else { .Unknown }
+    }
+    let plain = if std.os.target() is .Windows { exe.replace("\\", "/") } else { exe.clone() }
+    let names = paths.components(std.text.ascii_lower_str(plain))
+    if names.contains("_npx") { return .Npx }
+    if names.contains("node_modules") { return .NodePackage }
+    for name in ["cellar", "homebrew", ".linuxbrew"] { if names.contains(name) { return .Homebrew } }
+    for i in 1..names.len() { if names[i - 1] == ".cargo" && names[i] == "bin" { return .Cargo } }
+    .Unknown
+}
+
+/// The owner of the running program.
+pub fn owner(i: ScriptInstall) -> Owner needs { std.sys.Fs, std.sys.Process } {
+    let .Some(running) = (try std.sys.Process.self_path()).ok() else { return .Unknown }
+    let .Some(exe) = (try std.sys.Fs.resolve(running)).ok() else { return .Unknown }
+    owner_of(exe, (try std.sys.Fs.resolve(i.exe())).ok() ?? i.exe(), i.receipt())
+}
+
+/// How to update a binary that this CLI may not replace.
+pub fn update_hint(owner: Owner) -> str needs { std.sys.Process } {
+    let exe = (try std.sys.Process.self_path()).ok() ?? "codemod"
+    match owner {
+        .Script => "Run `codemod self-update`.",
+        .Npx => "This codemod runs through npx, which runs the version you ask for: `npx codemod@<version>`.",
+        .NodePackage => "${exe} was installed by a Node.js package manager. Update it with `npm install -g codemod` (or your package manager's equivalent), or switch to the script install: `${INSTALL_COMMAND}`.",
+        .Homebrew => "${exe} was installed by Homebrew. Update it with `brew upgrade codemod`.",
+        .Cargo => "${exe} was installed by cargo. Update it with `cargo install --locked --git https://github.com/codemod/codemod codemod`.",
+        .Unknown => "${exe} was not installed by the codemod install script, so it cannot update itself. Update it the way you installed it, or install with `${INSTALL_COMMAND}`.",
+    }
+}

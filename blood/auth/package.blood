@@ -1,0 +1,9 @@
+Package {
+    name: "auth"
+    deps: [
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "telemetry", source: .Path { path: "../telemetry" } }
+        Dep { name: "web", source: .Path { path: "../web" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+    ]
+}

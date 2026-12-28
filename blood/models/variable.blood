@@ -1,0 +1,233 @@
+/// `${{ }}` expressions: what they can refer to, and filling them in.
+namespace models
+
+/// What `task.` refers to. `id` and `signature` are always there; the rest
+/// comes from `CODEMOD_TASK_*` environment variables, so that
+/// `CODEMOD_TASK_JIRA_TITLE=Fix bug` is `task.jira_title`.
+pub struct TaskContext {
+    pub id: str
+    /// A short hash of the id: the first 8 hex digits of its SHA-256.
+    pub signature: str
+    /// Keys are in lower case, without the `CODEMOD_TASK_` prefix.
+    pub extra: Map<str, str> = Map.new()
+}
+
+/// What an expression can refer to.
+pub struct Scope {
+    pub params: Map<str, std.json.Value> = Map.new()
+    pub state: Map<str, std.json.Value> = Map.new()
+    pub matrix: Map<str, std.json.Value> = Map.new()
+    /// The outputs of each step, by its id.
+    pub steps: Map<str, Map<str, str>> = Map.new()
+    pub task: Option<TaskContext> = .None
+}
+
+/// A value as expressions see it: text that is a number is one, and a list
+/// or an object is its JSON.
+fn from_value(value: std.json.Value) -> expr.Value {
+    match value {
+        .Str(s) => from_text(s),
+        .Number(n) => {
+            let whole = !n.text.contains(".") && !n.text.contains("e") && !n.text.contains("E")
+            if whole { if value.as_i64() is .Some(i) { return expr.Value.Int(i) } }
+            if value.as_f64() is .Some(f) { expr.Value.Float(f) } else { expr.Value.Text(n.text.clone()) }
+        },
+        .Bool(b) => expr.Value.Bool(b),
+        .Null => expr.Value.Empty,
+        _ => expr.Value.Text(value.encode()),
+    }
+}
+
+fn from_text(s: str) -> expr.Value {
+    if expr.parse_float(s) is .Some(x) { expr.Value.Float(x) } else { expr.Value.Text(s.clone()) }
+}
+
+fn without(text: str, prefix: str) -> Option<str> {
+    if text.starts_with(prefix) { .Some(text[prefix.len()..].clone()) } else { .None }
+}
+
+fn of_map(values: Map<str, std.json.Value>, key: str) -> Option<expr.Value> {
+    if values.get_view(key) is .Some(value) { .Some(from_value(value)) } else { .None }
+}
+
+/// The value of a variable in an expression.
+fn Scope.variable(s: Scope, name: str) -> Option<expr.Value> {
+    if without(name, "params.") is .Some(key) { return of_map(s.params, key) }
+    if without(name, "state.") is .Some(key) { return of_map(s.state, key) }
+    if without(name, "matrix.") is .Some(key) { return of_map(s.matrix, key) }
+    if without(name, "steps.") is .Some(rest) {
+        let from: u64 = 0
+        // Either part can have `.outputs.` in it.
+        while (try rest.find_from(".outputs.", from)).ok() is .Some(at) {
+            if s.steps.get_view(rest[..at]) is .Some(outputs) {
+                if outputs.get_view(rest[at + 9..]) is .Some(output) { return .Some(from_text(output.to_owned())) }
+            }
+            from = at + 1
+        }
+        return .None
+    }
+    let .Some(key) = without(name, "task.") else { return .None }
+    if s.task is .Some(task) {
+        if task.extra.get_view(key) is .Some(value) { return .Some(expr.Value.Text(value.to_owned())) }
+        if key == "id" { return .Some(expr.Value.Text(task.id.clone())) }
+        if key == "signature" { return .Some(expr.Value.Text(task.signature.clone())) }
+    }
+    // One that no environment variable sets is empty rather than an error.
+    if is_name(key) { .Some(expr.Value.Text("")) } else { .None }
+}
+
+fn is_name(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+        if !letter && !(i > 0 && c >= '0' && c <= '9') { return false }
+    }
+    !text.is_empty()
+}
+
+/// Evaluate an expression.
+pub fn Scope.eval(s: Scope, expression: str) -> expr.Value fails { Error } {
+    expr.eval(expression, { name => s.variable(name) }) catch { why => fail Error.ExpressionEvaluation(why) }
+}
+
+/// A `${{ }}` in a text: where it is, and the expression in it.
+struct Hole { from: u64, to: u64, expression: str }
+
+/// The first `${{ }}` at or after `from`. An expression cannot have a `}`.
+fn next_hole(text: str, from: u64) -> Option<Hole> {
+    let at = from
+    while (try text.find_from("$${{", at)).ok() is .Some(start) {
+        let close = text.find_from("}", start) ?? text.len()
+        if close > start + 3 && text[close..].starts_with("}}") {
+            return .Some(Hole { from: start, to: close + 2, expression: text[start + 3..close].trim() })
+        }
+        at = start + 1
+    }
+    .None
+}
+
+/// The expression of a text that is one `${{ }}` and nothing else.
+fn only_hole(text: str) -> Option<str> {
+    let .Some(hole) = next_hole(text, 0) else { return .None }
+    if hole.from == 0 && hole.to == text.len() { .Some(hole.expression.clone()) } else { .None }
+}
+
+/// Whether a condition holds. It can be in `${{ }}` or not, and a value that
+/// is not a boolean holds unless it is empty, zero or `"false"`.
+pub fn Scope.holds(s: Scope, condition: str) -> bool fails { Error } {
+    let bare = only_hole(condition.trim()) ?? condition.clone()
+    match s.eval(bare)? {
+        .Bool(b) => b,
+        .Empty => false,
+        .Float(f) => f != 0.0,
+        .Int(i) => i != 0,
+        .Text(t) => !t.is_empty() && t != "false",
+        .Tuple(items) => !items.is_empty(),
+    }
+}
+
+/// A text with its `${{ }}` filled in: `Hello ${{ params.name }}`.
+pub fn Scope.fill(s: Scope, template: str) -> str fails { Error } {
+    let result = template.clone()
+    let at: u64 = 0
+    while next_hole(template, at) is .Some(hole) {
+        result = result.replace(template[hole.from..hole.to], s.eval(hole.expression)?.text())
+        at = hole.to
+    }
+    result
+}
+
+/// A count that is a number, or a text with an expression that gives one.
+pub fn Scope.count(s: Scope, value: std.json.Value) -> u64 fails { Error } {
+    match value {
+        .Number(n) => {
+            let .Some(count) = value.as_u64() else {
+                fail Error.VariableResolution("Expected positive integer, got ${n.text}")
+            }
+            count
+        },
+        .Str(template) => {
+            let filled = s.fill(template)?
+            let digits = if filled.starts_with("+") { filled[1..].clone() } else { filled.clone() }
+            let .Some(count) = (try std.num.parse_u64(digits)).ok() else {
+                fail Error.VariableResolution("Expected integer, got \"${filled}\"")
+            }
+            count
+        },
+        _ => fail Error.VariableResolution("Expected number or expression string, got ${value.encode()}"),
+    }
+}
+
+/// A list of texts with their `${{ }}` filled in. One that is a single
+/// expression for a list, such as `${{ state.files }}`, becomes the elements
+/// of that list; one that comes out empty is left out.
+pub fn Scope.fill_all(s: Scope, items: Vec<str>) -> Vec<str> fails { Error } {
+    let out: Vec<str> = []
+    for item in items {
+        if only_hole(item) is .Some(expression) {
+            if s.list_at(expression) is .Some(found) {
+                for one in found { out.push(one.clone()) }
+                continue
+            }
+        }
+        let filled = s.fill(item)?
+        if !filled.is_empty() { out.push(filled) }
+    }
+    out
+}
+
+fn Scope.list_at(s: Scope, name: str) -> Option<Vec<str>> {
+    let dot = name.find(".") ?? name.len()
+    if dot == name.len() { return .None }
+    let key = name[dot + 1..]
+    let value = match name[..dot] {
+        "state" => s.state.get_cloned(key),
+        "params" => s.params.get_cloned(key),
+        "matrix" => s.matrix.get_cloned(key),
+        _ => Option<std.json.Value>.None,
+    }
+    if value is .Some(value) { strings_of(value) } else { .None }
+}
+
+/// The elements of a list as texts. A string can be a list too, in JSON:
+/// that is how `CODEMOD_STATE_*` environment variables have them.
+pub fn strings_of(value: std.json.Value) -> Option<Vec<str>> {
+    match value {
+        .List(items) => {
+            let out: Vec<str> = []
+            for i in 0..items.len() { out.push(items[i].as_str() ?? items[i].encode()) }
+            .Some(out)
+        },
+        .Str(text) => {
+            let .Some(parsed) = (try parse_json(text)).ok() else { return .None }
+            if parsed.is_array() { strings_of(parsed) } else { .None }
+        },
+        _ => .None,
+    }
+}
+
+/// The value at a dotted path into the state, such as `shards.0.files`.
+pub fn state_at(state: Map<str, std.json.Value>, path: str) -> std.json.Value fails { Error } {
+    let parts = path.split(".")
+    let .Some(current) = state.get_cloned(parts[0]) else {
+        fail Error.VariableResolution("State key not found: ${parts[0]}")
+    }
+    for i in 1..parts.len() {
+        let part = parts[i]
+        let next: Option<std.json.Value> = .None
+        if current.is_object() {
+            next = if current.get_view(part) is .Some(v) { .Some(v.to_owned()) } else { .None }
+            if next.is_none() { fail Error.VariableResolution("Object key not found: ${part}") }
+        } else if current.is_array() {
+            let .Some(index) = (try std.num.parse_u64(part)).ok() else {
+                fail Error.VariableResolution("Invalid array index: ${part}")
+            }
+            next = if current.at_view(index) is .Some(v) { .Some(v.to_owned()) } else { .None }
+            if next.is_none() { fail Error.VariableResolution("Array index out of bounds: ${index}") }
+        } else {
+            fail Error.VariableResolution("Cannot traverse path '${part}' - value is not an object or array")
+        }
+        current = next ?? std.json.Value.Null
+    }
+    current
+}

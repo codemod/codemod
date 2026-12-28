@@ -1,0 +1,92 @@
+/// What must hold before a package is published.
+namespace publishing
+
+priv const MAX_PACKAGE: u64 = 50 * 1024 * 1024
+
+/// Check the package, and list the scripts to bundle for it: paths in the
+/// package, each once, in the order the workflows name them.
+fn check_package(directory: str, m: manifest.Manifest) -> Vec<str>
+    needs { std.sys.Fs, std.Log, behavior.Workflows, workflow_build.Builder }
+    fails { console.Failure } {
+    m.check_workflows() catch { manifest.Problem { message } => fail console.failure(message) }
+    behavior.check_structure(directory, m)?
+    check_metadata(directory, m)?
+    let shape = behavior.detect_shape(directory, .Some(m.clone()))
+    if shape == .Missing {
+        fail console.failure("Invalid package structure in ${directory}: package must include executable workflow steps and/or skill installation steps with authored skill files.")
+    }
+    let scripts: Vec<str> = []
+    for workflow in behavior.workflow_files(directory, m) {
+        if !layout.exists(workflow.path) { fail console.failure("Workflow file not found: ${workflow.path}") }
+        let found = if behavior.is_typescript(workflow.path) {
+            typescript_scripts(directory, workflow.path)?
+        } else {
+            yaml_scripts(directory, workflow.path)?
+        }
+        for script in found { if !scripts.contains(script) { scripts.push(script.clone()) } }
+    }
+    if shape.includes_skill() { let _ = behavior.check_skill(directory, m)? }
+    scripts
+}
+
+priv fn check_metadata(directory: str, m: manifest.Manifest) needs { std.sys.Fs, std.Log } fails { console.Failure } {
+    if m.readme is .Some(readme) {
+        let path = layout.join(directory, readme)
+        if !layout.exists(path) { std.Log.warn("README file not found: ${path}") }
+    }
+    manifest.check_package_name(m.name) catch { manifest.Problem { message } => fail console.failure(message) }
+    if !is_version(m.version) { fail console.failure("Invalid version: ${m.version}. Must be a valid semantic version.") }
+    let size: u64 = 0
+    for file in package_files(directory)? { size += file.size }
+    if size > MAX_PACKAGE { fail console.failure("Package too large: ${size} bytes. Maximum allowed: ${MAX_PACKAGE} bytes.") }
+}
+
+priv fn is_version(text: str) -> bool { (try semver.Version.parse(text)).is_ok() }
+
+/// The scripts of the `js-ast-grep` steps in a workflow.yaml's nodes.
+priv fn yaml_scripts(directory: str, file: str) -> Vec<str> needs { std.sys.Fs, behavior.Workflows } fails { console.Failure } {
+    let text = read(file)?
+    let workflow = models.parse_yaml(text) catch { why => fail console.failure("Invalid workflow YAML: ${why.text()}") }
+    behavior.Workflows.check(workflow, directory) catch { why => fail console.failure("Invalid workflow: ${why.message()}") }
+    let scripts: Vec<str> = []
+    for node in workflow.nodes {
+        for step in node.steps {
+            let .JsAstGrep(js) = step.action else { continue }
+            let .Some(path) = layout.path_within(directory, js.js_file) else {
+                fail console.failure("JS file referenced in workflow must be package-relative and stay within the package root: ${js.js_file}")
+            }
+            if !layout.exists(path) { fail console.failure("JS file referenced in workflow not found: ${path}") }
+            scripts.push(package_relative(directory, path))
+        }
+    }
+    scripts
+}
+
+/// The scripts of a workflow.ts: itself, and the callbacks it imports for
+/// `forEachFile` and `shard`. Bundling takes in what they import from
+/// `node_modules`, which is not published. YAML it imports has to be there,
+/// and is published as it is.
+priv fn typescript_scripts(directory: str, file: str) -> Vec<str>
+    needs { std.sys.Fs, behavior.Workflows, workflow_build.Builder }
+    fails { console.Failure } {
+    let _callbacks = behavior.Workflows.load(file) catch { manifest.Problem { message } => fail console.failure("Invalid workflow: ${message}") }
+    let text = read(file)?
+    let found = workflow_build.Builder.inspect(file, text) catch { why => fail console.failure("Invalid workflow: ${why.text()}") }
+    let scripts: Vec<str> = [package_relative(directory, file)]
+    for name in found.files {
+        let .Some(path) = layout.path_within(layout.directory_of(file) ?? directory, name) else {
+            fail console.failure("File referenced in workflow must stay within the package: ${name}")
+        }
+        if !layout.exists(path) { fail console.failure("File referenced in workflow not found: ${path}") }
+        if is_script(path) { scripts.push(package_relative(directory, path)) }
+    }
+    scripts
+}
+
+priv fn is_script(path: str) -> bool {
+    match layout.extension(path) ?? "" { "js" | "ts" | "mjs" | "mts" | "jsx" | "tsx" => true, _ => false }
+}
+
+/// A file's path in the package in the one spelling that bundles go by:
+/// relative, with `/`, without `.` parts.
+priv fn package_relative(directory: str, path: str) -> str { layout.below(path, directory) ?? path }

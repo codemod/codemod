@@ -1,0 +1,57 @@
+namespace grammars
+
+priv fn library(symbol: str) -> web.Response { web.Response { status: 200, body: std.bytes.of_str("\u{0}first\u{0}_${symbol}\u{0}last\u{0}") } }
+
+priv fn outcome(dir: str, grammars: Vec<Grammar>) -> str needs { std.sys.Fs, web.Web } {
+    try { "${prepare(grammars, dir, "x86_64")?.len()} ready" } catch { why => why.message() }
+}
+
+test "parsers are downloaded once" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("grammars", { dir =>
+            provide { web.Web.Script([library("tree_sitter_less"), library("tree_sitter_xml"), library("tree_sitter_toml")]) } {
+                assert outcome(dir, all()) == "3 ready"
+                assert outcome(dir, all()) == "3 ready"
+            }
+        })?
+    }
+}
+
+test "a cached file that is not the parser is replaced" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("grammars", { dir =>
+            let less: Vec<Grammar> = [all()[0].clone()]
+            provide { web.Web.Script([library("tree_sitter_less")]) } {
+                let path = prepare(less, dir, "x86_64")?[0].library.clone()
+                std.sys.Fs.write(path, std.bytes.of_str("<html>tree_sitter_less</html>"))?
+                assert outcome(dir, less) == "Failed to download parser: HTTP request failed: no answer is left"
+                assert !std.sys.Fs.exists(path)?
+            }
+        })?
+    }
+}
+
+test "what is downloaded has to be the parser" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("grammars", { dir =>
+            let less: Vec<Grammar> = [all()[0].clone()]
+            provide { web.Web.Script([library("tree_sitter_less_scanner"), web.Response { status: 403 }]) } {
+                assert outcome(dir, less) == "Failed to download parser: Downloaded parser for less does not export tree_sitter_less"
+                assert outcome(dir, less).starts_with("Failed to download parser: HTTP 403 for https://tree-sitter-parsers.")
+            }
+        })?
+    }
+}
+
+test "platforms without published parsers are refused" {
+    let error = try { artifact(.Windows, "aarch64")?.file } catch { why => why.message() }
+    assert error == "Unsupported platform: os=windows, arch=aarch64"
+    assert artifact(.MacOs, "aarch64")?.file == "darwin-arm64.dylib"
+    assert artifact(.Linux, "x86_64")?.file == "linux-x64.so"
+}
+
+test "parsers are kept in the user's cache, or where a variable says" {
+    assert cache_dir({ name => if name == "CODEMOD_PARSER_CACHE_DIR" { .Some("/parsers") } else { .None } })? == "/parsers"
+    let at_home = try { cache_dir({ name => if name == "HOME" { .Some("/home/me") } else { .None } })? } catch { why => why.message() }
+    assert std.os.target() is .Windows || (at_home.starts_with("/home/me/") && at_home.ends_with("/codemod/tree-sitter-parsers"))
+}

@@ -1,0 +1,127 @@
+/// Runs the JavaScript of a step, and answers what it asks.
+namespace workflow
+
+fn coded(why: str) -> StepError { .Failed(why.clone()) }
+
+/// A function that the build took out of the workflow, and what it captured.
+fn callback(run: Run, id: str, captures: std.json.Value) -> step_code.Code fails { StepError } {
+    let .Some(source) = run.callbacks.lookup(id) else { fail StepError.Failed("unknown function '${id}'") }
+    step_code.Code { id: id.clone(), source: source.clone(), captures: captures.clone() }
+}
+
+/// The step around `code`.
+fn session_of(run: Run, work: step_code.Work, code: step_code.Code) -> step_code.Step {
+    step_code.Step {
+        work: work.clone()
+        code: code.clone()
+        workflow: run.workflow.clone()
+        dir: run.dir.clone()
+        package: run.package.clone()
+        target: run.target.clone()
+        compat: run.compat
+        yaml: run.is_yaml()
+        legacy_fs: run.legacy_fs
+    }
+}
+
+/// What running the code of a step takes.
+bundle Coding = {
+    workflow_build.Builder, step_code.Library, Events, Halt, assess.DecisionModel, engines.Modules, target.Target, deps.Registry,
+    std.sys.Fs, std.sys.Env, std.sys.Clock, std.tasks.Tasks,
+}
+
+/// Run a step's code until it is over.
+fn run_code(run: Run, step: Step, work: step_code.Step) -> step_code.Done needs { Coding } fails { StepError } {
+    provide { NoFiles } { run_asking(run, step, work).done? }
+}
+
+/// For code that is not run on files.
+layer NoFiles: each_file.Report { fn file(_index: u64, _done: each_file.Done) {} }
+
+/// What came of a step's code.
+struct Ran {
+    done: Result<step_code.Done, StepError>
+    /// What its `ask()` calls used, if there were any.
+    asked: Option<assess.StepUsage>
+}
+
+/// The same, and what its `ask()` calls used.
+fn run_asking(run: Run, step: Step, work: step_code.Step) -> Ran needs { Coding, each_file.Report } {
+    let graphs: Shared<Mutex<Vec<deps.Walk>>> = Shared.new_mutex([])
+    defer Shared.release_mutex(move graphs)
+    run_code_with(run, step, work, graphs)
+}
+
+/// The same, with `graphs` that the code can already ask about.
+fn run_code_with(run: Run, step: Step, work: step_code.Step, graphs: Shared<Mutex<Vec<deps.Walk>>>) -> Ran needs { Coding, each_file.Report } {
+    // A nested codemod's calls get the model that its own package names.
+    let ignore = walk.resolve_global_ignore_env()
+    let coding = work.clone()
+    coding.global_ignore = ignore.clone()
+    let package: Option<str> = if run.key_prefix.is_some() { .Some(run.package.clone()) } else { .None }
+    provide { AskedFiles, AskedModules, assess.Assessments.Run(run.target.clone(), package, ignore.clone()), RunWants } {
+        provide { StepHost(run, step, graphs, ignore) } {
+            let done: Result<step_code.Done, StepError> = match (try step_code.run(coding)) {
+                .Ok(done) => .Ok(done)
+                .Err(bad) => .Err(if stopped() { StepError.Canceled } else { StepError.Failed(bad.why) })
+            }
+            Ran { done, asked: assess.Assessments.take(step.position) }
+        }
+    }
+}
+
+/// Code is wanted until the run or its step is stopped.
+layer RunWants: sandbox.Wanted needs { Halt } { fn is_canceled() -> bool { stopped() } }
+
+/// What a run answers the code of `step`, which can ask about `graphs`.
+priv layer StepHost(run: Run, step: Step, graphs: Shared<Mutex<Vec<deps.Walk>>>, ignore: Option<str>): step_code.Host
+    needs { workflow_build.Builder, step_code.Library, Events, Halt, assess.Assessments, target.Target, deps.Registry, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    fn answer(name: str, args: Vec<std.json.Value>) -> Result<str, str> {
+        match name {
+            "ask" => {
+                experimental("codemod/ai.ask")
+                .Ok(assess.Assessments.ask(step.position, text_of(args, 0)))
+            }
+            "semver" => {
+                experimental("codemod/deps.semver")
+                answer_semver(args)
+            }
+            "upgrade.plan" => upgrade_plan(run, step, text_of(args, 0), if args.len() > 1 { args[1].clone() } else { .Null })
+            _ => answer_deps(run, graphs, ignore, name, args).map({ move value => wire.compact(value) })
+        }
+    }
+    fn log(line: str) { step.log(line) }
+    fn experimental(api: str) { workflow.experimental(api) }
+    fn deprecated(api: str) { workflow.deprecated(api) }
+}
+
+/// `semver.*` of codemod/deps: an operation, an ecosystem and two operands.
+fn answer_semver(args: Vec<std.json.Value>) -> Result<str, str> {
+    (try semver(text_of(args, 0), text_of(args, 1), text_of(args, 2), text_of(args, 3))).map_err({ move refused => refused.why })
+}
+
+/// `step(() => ...)`: the function runs once, where the clock and randomness
+/// are real and the target can be read but nothing else reached; its result is
+/// recorded and replayed on resume.
+fn run_function(run: Run, step: Step, options: Options) -> Outcome
+    needs { Coding, Tally, target.Syntax } fails { StepError } {
+    let code = callback(run, options.required("callback")?, options.value.get("captures") ?? .Null)?
+    let work = session_of(run, .Call { args: .None, ask: true }, code)
+    work.earlier = earlier(run)
+    let ran = provide { NoFiles } { run_asking(run, step, work) }
+    if ran.asked is .Some(usage) { step.log(usage.describe()) }
+    let done = ran.done?
+    let result = returned(done)?
+    commit(run, step, plan_of("the step", done.changes, done.committed)?)?
+    Outcome { result }
+}
+
+/// What the function gave, unless it failed.
+fn returned(done: step_code.Done) -> std.json.Value fails { StepError } {
+    if done.failure is .Some(why) { fail StepError.Failed(why.clone()) }
+    if !(done.returned.get_view("ok") is .Some(.Bool(true))) {
+        let why: Option<str> = if done.returned.get_view("error") is .Some(error) { error.as_str() } else { .None }
+        fail StepError.Failed(why ?? "the function failed")
+    }
+    done.returned.get("result") ?? .Null
+}

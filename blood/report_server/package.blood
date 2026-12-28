@@ -1,0 +1,16 @@
+Package {
+    name: "report_server"
+    deps: [
+        Dep { name: "agents", source: .Path { path: "../agents" }, allow_ffi: true }
+        Dep { name: "auth", source: .Path { path: "../auth" } }
+        Dep { name: "console", source: .Path { path: "../console" } }
+        Dep { name: "core", source: .Path { path: "../core" } }
+        Dep { name: "feedback", source: .Path { path: "../feedback" } }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "local_server", source: .Path { path: "../local_server" } }
+        Dep { name: "web", source: .Path { path: "../web" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+    ]
+    // What `agents` uses to stop an agent with all it started.
+    ffi: Ffi { symbols: ["kill"] }
+}

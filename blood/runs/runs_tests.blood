@@ -1,0 +1,134 @@
+namespace runs
+
+priv fn run_record(id: str) -> state.RunRecord needs { std.sys.Clock } {
+    state.RunRecord { id: id.clone(), workflow_path: "/work/workflow.ts", target: ".", status: .Succeeded, started_at: std.sys.Clock.wall() }
+}
+
+priv fn step(position: u64) -> state.StepRecord {
+    state.StepRecord { position, label: "step ${position}", key: r#"[null,{"kind":"forEachFile"}]"#, status: .Succeeded }
+}
+
+/// The value at a path of keys and positions.
+priv fn at(value: std.json.Value, path: str) -> str {
+    let here = value.clone()
+    for part in path.split("/") {
+        let index: Option<u64> = try std.num.parse_u64(part)
+        here = if index is .Some(i) { here.at(i) ?? .Null } else { here.get(part) ?? .Null }
+    }
+    wire.compact(here)
+}
+
+test "steps show their attempts and files" {
+    provide { std.sys.Host, state.RunStore.At(.Memory) } {
+        let run = run_record("a")
+        state.RunStore.put_run(run)?
+        let (first, second) = (step(0), step(1))
+        first.files = .Some(state.FileCount { failed: 0, total: 3 })
+        second.attempts = .Some(3)
+        let shown = run_json(run, [first.clone(), second.clone()], true)
+        assert at(shown, "steps/0/attempts") == "1"
+        assert at(shown, "steps/0/files") == r#"{"failed":0,"total":3}"#
+        assert at(shown, "steps/0/kind") == "\"forEachFile\""
+        assert at(shown, "steps/1/attempts") == "3"
+        assert at(shown, "steps/1/files") == "null"
+        let listed = run_json(run, [first, second], false)
+        assert at(listed, "failedFiles") == "0"
+        assert listed.get_view("steps").is_none()
+    }
+}
+
+/// Text that looks like a marker is stored escaped (`[redacted!`), and shown
+/// as the run produced it; markers stay markers.
+test "the stored form is shown as the run produced it" {
+    provide { std.sys.Host, state.RunStore.At(.Memory) } {
+        let redactions = state.Redactions { format: state.REDACTIONS_FORMAT, sources: ["param.token"] }
+        let run = run_record("a")
+        run.params = std.json.Value.parse(r#"{"note":"[redacted!:x]","token":"[redacted:param.token]"}"#)?
+        run.redactions = .Some(redactions.clone())
+        let stored = step(0)
+        stored.label = "print [redacted!:x]"
+        stored.result = .Some(std.json.Value.parse(r#"{"stdout":"[redacted:param.token] [redacted!!"}"#)?)
+        stored.error = .Some("[redacted!")
+        stored.redactions = .Some(redactions)
+        let shown = run_json(run, [stored], true)
+        assert at(shown, "params/note") == "\"[redacted:x]\""
+        assert at(shown, "params/token") == "\"[redacted:param.token]\""
+        assert at(shown, "steps/0/label") == "\"print [redacted:x]\""
+        assert at(shown, "steps/0/result/stdout") == "\"[redacted:param.token] [redacted!\""
+        assert at(shown, "steps/0/error") == "\"[redacted\""
+    }
+}
+
+test "a waitForEvent step is found by its event" {
+    let key = r#"[null,{"kind":"waitForEvent","name":"ci-finished"}]"#
+    assert waits_for(key, "ci-finished")
+    assert !waits_for(key, "approval")
+    assert !waits_for(r#"[null,{"kind":"approval","message":"x"}]"#, "approval")
+    assert !waits_for("not json", "approval")
+}
+
+test "attaching prints a hello and the events not yet seen" {
+    provide { std.sys.Host, state.RunStore.At(.Memory) } { provide { std.sys.Stdio.Capture } {
+        state.RunStore.put_run(run_record("a"))?
+        for line in [r#"{"event":"run_log","seq":0}"#, r#"{"event":"run_log","seq":1}"#] { state.RunStore.append_journal("a", line)? }
+        assert Attach { id: "a", from_seq: .Some(1) }.run()? == 0
+        let lines = layout.lines_of(std.sys.Stdio.Capture.stdout_text()?)
+        assert lines.len() == 2
+        assert lines[0].starts_with(r#"{"event":"hello","protocol":1,"#) && lines[0].ends_with(r#""commands":[]}"#)
+        assert lines[1] == r#"{"event":"run_log","seq":1}"#
+        assert std.sys.Stdio.Capture.stderr_text()? == "{\"event\":\"experimental\",\"api\":\"workflow attach\"}\n"
+    } }
+}
+
+test "modules that reach outside are asked about once" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.set_tty(true)
+        provide { console.Prompts.Script([.Yes(true), .Yes(false)]) } {
+            let granted = Granted { modules: ["fetch"] }
+            granted.check(["path", "fetch"], false)?
+            granted.check(["fs"], false)?
+            granted.check(["fs"], false)?
+            assert (try granted.check(["fs", "child_process"], false)) is .Err(why) && why.message == "Aborting due to capabilities warning"
+            // Nobody is asked here.
+            let unattended = Granted {}
+            unattended.check(["fs"], true)?
+        }
+    } }
+}
+
+test "requests to language models are counted by their outcome" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("runs", { dir =>
+            let path = "${dir}/nested/llm-usage.json"
+            let tokens = core.TokenUsage { uncached_input: .Some(60), cache_read_input: .Some(40), output: .Some(20), reasoning: .Some(5), total: .Some(120) }
+            let openai = core.LlmUsageRecord { provider: "openai", model: "gpt-test", succeeded: true, usage: .Some(tokens) }
+            let small = core.TokenUsage { uncached_input: .Some(10), cache_read_input: .Some(4), cache_write_input: .Some(2), output: .Some(3), total: .Some(19) }
+            let claude = core.LlmUsageRecord { provider: "anthropic", model: "claude-test", succeeded: true, usage: .Some(small) }
+            let failed = core.LlmUsageRecord { provider: "openai", model: "gpt-test", succeeded: false }
+            write_llm_usage(path, [openai.clone(), openai, claude, failed])?
+            assert wire.compact(std.json.Value.parse(layout.read_text(path)?)?) == std.text.join([
+                r#"{"schema_version":1,"requests":[{"provider":"anthropic","model":"claude-test","outcome":"success","usage_available":true,"#
+                r#""usage":{"uncached_input_tokens":10,"cache_read_input_tokens":4,"cache_write_input_tokens":2,"output_tokens":3,"#
+                r#""reasoning_tokens":null,"total_tokens":19},"request_count":1},"#
+                r#"{"provider":"openai","model":"gpt-test","outcome":"success","usage_available":true,"#
+                r#""usage":{"uncached_input_tokens":60,"cache_read_input_tokens":40,"cache_write_input_tokens":null,"output_tokens":20,"#
+                r#""reasoning_tokens":5,"total_tokens":120},"request_count":2},"#
+                r#"{"provider":"openai","model":"gpt-test","outcome":"error","usage_available":false,"usage":null,"request_count":1}]}"#
+            ], "")
+
+            // A file from an earlier run is replaced.
+            layout.write_text("${dir}/old.json", "stale data")?
+            write_llm_usage("${dir}/old.json", [])?
+            assert wire.compact(std.json.Value.parse(layout.read_text("${dir}/old.json")?)?) == r#"{"schema_version":1,"requests":[]}"#
+        })?
+    }
+}
+
+test "times, tables and causes are written as other programs read them" {
+    let at = wire.parse_time("2026-10-21T10:14:24.169167Z")?
+    assert wire.compact(time_value(.Some(at))) == "\"2026-10-21T10:14:24.169167+00:00\""
+    // Escape characters take a column in the table.
+    assert table(["a"], [["\u{1b}[1mx"], ["12345"]]) == "+-------+\n| a     |\n+-------+\n| \u{1b}[1mx |\n+-------+\n| 12345 |\n+-------+"
+    let broken = store_failure(.Json { path: "/r/run.json", message: "expected value" })
+    assert broken.text() == "/r/run.json: expected value: expected value"
+}

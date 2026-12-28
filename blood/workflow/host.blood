@@ -1,0 +1,82 @@
+/// What the JavaScript of a workflow asks of its host.
+namespace workflow
+
+/// Something the host refuses: the JavaScript gets it as an exception.
+struct Refused { why: str }
+
+/// Persist the outcome of a step and report it. One that only began to wait
+/// has not finished, so that is saved and not reported.
+fn record_step(run: Run, entry: str, ms: u64) needs { state.RunStore, Events } fails { Refused } {
+    let step = wire.parse(std.bytes.of_str(entry), { mut r => state.read_step(mut r)? }) catch { why => fail Refused { why: why.message } }
+    step.duration_ms = .Some(ms)
+    state.RunStore.put_step(run.id, step) catch { why => fail Refused { why: why.message() } }
+    if step.status is .Waiting | .Started { return }
+    Events.emit(.StepFinished { at: run.at(step.position), label: step.label.clone(), kind: step_kind(step.key), status: step.status, error: step.error.clone(), duration_ms: ms })
+}
+
+/// What the runtime says about a step: `{ type, position, label, kind }`, with
+/// `{ attempt, attempts, error }` for one that is tried again.
+fn announce_step(run: Run, given: str) needs { Events } fails { Refused } {
+    let parsed = std.json.Value.parse(given) catch { why => fail Refused { why: "bad step event: ${why}" } }
+    let event = Options { kind: "event", value: parsed }
+    let at = run.at(event.count("position") ?? 0)
+    let label = event.text("label") ?? ""
+    let kind = event.text("kind")
+    Events.emit(match event.text("type") ?? "" {
+        "stepStarted" => Event.StepStarted { at, label, kind }
+        "stepReplayed" => Event.StepReplayed { at, label, kind }
+        "stepSkipped" => Event.StepFinished { at, label, kind, status: .Skipped, error: .None, duration_ms: 0 }
+        "stepRetrying" => Event.StepRetrying { at, label, attempt: event.count("attempt") ?? 0, attempts: event.count("attempts") ?? 0, error: event.text("error") ?? "" }
+        other => fail Refused { why: "bad step event: unknown variant `${other}`" }
+    })
+}
+
+/// `$${{ ... }}` expressions of workflow.yaml. Gives JSON: a boolean for
+/// `condition`, a string for `string`, and a list of strings for `list` (whose
+/// expression is a JSON list of items). A condition that cannot be evaluated
+/// (it names an unbound parameter, say) is false, so its step is skipped; the
+/// run's log says why.
+fn evaluate(run: Run, kind: str, expression: str, given: str) -> str needs { Events } fails { Refused } {
+    let parsed = std.json.Value.parse(given) catch { why => fail Refused { why: "${why}" } }
+    let scope = models.Scope { params: members(parsed, "params"), state: members(parsed, "state"), matrix: members(parsed, "matrix") }
+    match kind {
+        "condition" => "${scope.holds(expression) catch { why => {
+            log_run(run, "warning: skipping a step: its condition '${expression}' cannot be evaluated: ${why.message()}")
+            false
+        } }}"
+        "string" => wire.compact(wire.text_value(scope.fill(expression) catch { why => fail unfilled(expression, why) }))
+        "list" => {
+            let items = models.strings_of(std.json.Value.parse(expression) ?? .Null) ?? []
+            wire.compact(wire.list_value(scope.fill_all(items) catch { why => fail unfilled(expression, why) }))
+        }
+        _ => fail Refused { why: "unknown expression kind '${kind}'" }
+    }
+}
+
+priv fn unfilled(expression: str, why: models.Error) -> Refused { Refused { why: "cannot evaluate '${expression}': ${why.message()}" } }
+
+priv fn members(v: std.json.Value, name: str) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    if v.get_view(name) is .Some(.Object { keys, values }) {
+        for i in 0..keys.len() { out.insert(keys[i].clone(), values[i].clone()) }
+    }
+    out
+}
+
+/// The operations of `semver`, with JSON for what they give.
+fn semver(op: str, ecosystem: str, a: str, b: str) -> str fails { Refused } {
+    let .Some(of) = deps.Ecosystem.parse(ecosystem) else { fail Refused { why: "unknown ecosystem '${ecosystem}'; use npm, cargo or pypi" } }
+    let value: std.json.Value = match op {
+        "satisfies" => if deps.versions.satisfies(of, b, a) is .Some(yes) { .Bool(yes) } else { .Null }
+        "compare" => std.json.Value.from_i64(match deps.versions.compare(of, a, b) { .Less => -1, .Equal => 0, .Greater => 1 })
+        "breaking" => .Bool(deps.versions.is_breaking(of, a, b))
+        "prerelease" => .Bool(deps.versions.is_prerelease(of, a))
+        "minVersion" => wire.opt_value(deps.versions.min_version(of, a))
+        "major" => if deps.versions.major(of, a) is .Some(major) { std.json.Value.from_u64(major) } else { .Null }
+        "coerce" => wire.opt_value(deps.versions.coerce(a))
+        "validRange" => .Bool(deps.versions.valid_range(of, a))
+        "maxSatisfying" => wire.opt_value(deps.versions.max_satisfying(of, models.strings_of(std.json.Value.parse(a) ?? .Null) ?? [], b))
+        _ => .Null
+    }
+    wire.compact(value)
+}

@@ -1,0 +1,140 @@
+/// The decision models of a run, and how the person running it is asked
+/// whether files may be sent to them.
+///
+/// Every run gets them: a nested codemod (`codemod("./child")`, or a registry
+/// package) shares its parent's, and may call `ask` though the parent does not.
+/// Settings that cannot be read fail the run only when the workflow may call
+/// `ask` itself; otherwise the run has no model and an `ask()` call fails,
+/// saying so. Nothing is asked or required before the run: each call that runs
+/// is checked where it would send files, before anything is sent
+/// ([[assess.DecisionModel.Run]]).
+namespace assess
+
+/// What a run's settings are read from.
+pub struct Setup {
+    /// The directory of the workflow's package.
+    pub package_dir: str
+    /// [[assess.user_config_path]].
+    pub user_config: Option<str> = .None
+    pub env: Map<str, str> = Map.new()
+    /// The CLI's.
+    pub version: str
+    /// The model picked for this run (`--model`, or in the launcher). It takes
+    /// the user config's place: before the environment, and after what the
+    /// call or the workflow's `codemod.yaml` names.
+    pub chosen: Option<ModelPreference> = .None
+}
+
+/// The models of a run. `allow_ai` is `--allow-ai`; `uses_ask` tells whether
+/// the workflow may call `ask` itself, and is looked at only when the settings
+/// cannot be read.
+pub fn run_models(setup: Setup, allow_ai: bool, uses_ask: || -> bool) -> Models needs { std.sys.Fs } fails { Failed } {
+    match (try read_sources(setup)) {
+        .Ok(sources) => .Consenting { sources: sources.clone(), allow_all: allow_ai }
+        .Err(why) => {
+            if uses_ask() { fail Failed { message: why.message.clone() } }
+            .Missing
+        }
+    }
+}
+
+/// The models of a test run (`codemod/testing`): nobody is asked, and a call
+/// without a key fails with what to set.
+pub fn test_models(setup: Setup) -> Models needs { std.sys.Fs } {
+    match (try read_sources(setup)) {
+        .Ok(sources) => .Unasked(sources.clone())
+        .Err(why) => .Unavailable(why.message.clone())
+    }
+}
+
+priv fn read_sources(setup: Setup) -> Sources needs { std.sys.Fs } fails { Failed } {
+    let layers = load_layers(setup.package_dir, setup.user_config)?
+    if setup.chosen is .Some(chosen) { layers.user = chosen.clone() }
+    Sources.new(layers, setup.env, setup.version, setup.user_config)?
+}
+
+/// A line above a question.
+@derive(Eq)
+pub enum Note {
+    /// A yellow warning sign, then the text in bold yellow.
+    Warning(str)
+    Dim(str)
+}
+
+/// The CLI's terminal, for questions. Each call moves the run's progress out of
+/// the way, waits for the run's other questions, and writes an empty line and
+/// the notes, two columns in, before it asks.
+pub shareable service PromptScreen {
+    /// A yes or no question whose default is no; false as well when it is
+    /// left without an answer.
+    fn confirm(notes: Vec<Note>, question: str) -> bool;
+    /// A text that is shown masked and asked once; none when it is left
+    /// without an answer.
+    fn secret(notes: Vec<Note>, label: str) -> Option<str>;
+}
+
+/// Asks in the terminal.
+pub layer ConsentPrompts.Terminal: ConsentPrompts needs { PromptScreen } {
+    fn allow(settings: Settings) -> bool {
+        PromptScreen.confirm([
+            .Warning("AI assessment")
+            .Dim(consent_question(settings))
+            .Dim("This applies to this destination for the current run only; --allow-ai allows it without asking.")
+        ], "Allow it?")
+    }
+
+    fn key(settings: Settings) -> Option<str> {
+        let name = settings.provider.display_name()
+        let notes = [Note.Dim("${settings.provider.key_var()} is not set. Paste a ${name} API key to use for this run; it is not saved.")].to_vec()
+        let key = trimmed(PromptScreen.secret(notes, "${name} API key:")?)
+        if key.is_empty() { .None } else { .Some(key) }
+    }
+}
+
+/// What the person is asked before `ask()` sends files somewhere: where they
+/// go, and with which key.
+pub fn consent_question(settings: Settings) -> str {
+    "ask() from codemod/ai is about to send the contents of files, and of the files they import, to ${describe(settings)}, ${settings.key_note()}."
+}
+
+/// What `runWorkflow` of the npm package gives for a run's decision models.
+pub struct GivenModel {
+    pub provider: Option<str> = .None
+    pub model: Option<str> = .None
+    pub api_key: Option<str> = .None
+    /// The API root, for a proxy or a fake in tests.
+    pub base_url: Option<str> = .None
+}
+
+/// The models of a run that another host runs: chosen as a run of the CLI
+/// chooses them, with `given` over the environment. Nobody is asked: a call
+/// without a key fails, naming what to set. Settings that cannot be read fail
+/// the run only when some are given, or the workflow may ask.
+pub fn given_models(setup: Setup, given: Option<GivenModel>, uses_ask: || -> bool) -> Models needs { std.sys.Fs } fails { Failed } {
+    match (try given_sources(setup, given)) {
+        .Ok(sources) => .Unasked(sources.clone())
+        .Err(why) => {
+            if given.is_some() || uses_ask() { fail Failed { message: why.message.clone() } }
+            .Missing
+        }
+    }
+}
+
+priv fn given_sources(setup: Setup, given: Option<GivenModel>) -> Sources needs { std.sys.Fs } fails { Failed } {
+    let layers = load_layers(setup.package_dir, setup.user_config)?
+    let env = setup.env.clone()
+    if given is .Some(given) {
+        // Over the workflow's choice, as a call's would be.
+        if given.provider.is_some() || given.model.is_some() { layers.workflow = ModelPreference { provider: given.provider.clone(), model: given.model.clone() } }
+        if given.provider is .Some(name) { env.insert("DECISION_PROVIDER", name.clone()) }
+        // The key and address are for the provider named here, else the one that
+        // the run's calls resolve to. A call (or a nested codemod) that picks
+        // another needs that provider's own key, and never gets this one.
+        if given.api_key.is_some() || given.base_url.is_some() {
+            let provider = resolve(ModelPreference {}, layers, env)?.provider
+            if given.api_key is .Some(key) { env.insert(provider.key_var(), key.clone()) }
+            if given.base_url is .Some(url) { env.insert(provider.base_url_var(), url.clone()) }
+        }
+    }
+    Sources.new(layers, env, setup.version, setup.user_config)?
+}

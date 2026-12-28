@@ -1,0 +1,130 @@
+/// Loops and copies over the entries of an object or a module whose names are
+/// known.
+namespace javascript_facts
+
+/// `Object.fromEntries(Object.entries(source).map(([k, v]) => [k, v.bind(…)]))`:
+/// each entry keeps its name. Goes by bindings, not by spelling: a shadowed
+/// `Object`, or another key or value, is something else.
+fn Builder.note_bound_entries(mut b: Builder, at: u64, call: u32) {
+    let (source, bind) = b.bound_entries(at) ?? return
+    let from: flow.EntriesSource = match source {
+        .Module(name) => .Namespace(name)
+        .Object(object) => .Object(b.node(object))
+    }
+    b.facts.bound_entries.insert(call, flow.BoundEntries { source: from, bind: b.node(bind) })
+}
+
+@derive(Copy)
+priv enum Entries { Module(flow.Name), Object(u64) }
+
+/// Whose entries are bound, and the call of `bind`.
+priv fn Builder.bound_entries(b: Builder, at: u64) -> Option<(Entries, u64)> {
+    if !b.is_global(b.method_object(at, "fromEntries") ?? return .None, "Object") { return .None }
+    let mapped = b.only_argument(at, .CallExpression) ?? return .None
+    let entries = b.inner(b.method_object(mapped, "map") ?? return .None)
+    if !(b.kind(entries) is .CallExpression) || b.script.tree.nodes[mapped].is_optional || b.script.tree.nodes[entries].is_optional { return .None }
+    if !b.is_global(b.method_object(entries, "entries") ?? return .None, "Object") { return .None }
+    let given = b.script.tree.arguments(entries)
+    if given.len() != 1 || b.kind(given[0]) is .SpreadElement { return .None }
+    let source = b.entries_of(b.inner(given[0])) ?? return .None
+    let mapper = b.only_argument(mapped, .ArrowFunctionExpression) ?? return .None
+    .Some((source, b.bind_in(mapper) ?? return .None))
+}
+
+/// The object of `object.method(…)`.
+priv fn Builder.method_object(b: Builder, call: u64, method: str) -> Option<u64> {
+    let callee = b.inner(call + 1)
+    if !(b.kind(callee) is .StaticMemberExpression) || b.script.tree.nodes[callee].is_optional || b.text(b.member_name(callee)) != method { return .None }
+    .Some(callee + 1)
+}
+
+/// The only argument of a call, if it is of this kind.
+priv fn Builder.only_argument(b: Builder, call: u64, kind: engines.script.Kind) -> Option<u64> {
+    let arguments = b.script.tree.arguments(call)
+    if arguments.len() != 1 { return .None }
+    let argument = b.inner(arguments[0])
+    if b.kind(argument) == kind { .Some(argument) } else { .None }
+}
+
+/// The call of `bind` in `([k, v]) => [k, v.bind(…)]`.
+priv fn Builder.bind_in(b: Builder, mapper: u64) -> Option<u64> {
+    let node = b.script.tree.nodes[mapper]
+    let parameters = b.script.tree.parameters(mapper)
+    if !node.is_expression() || node.is_async || parameters.len() != 1 || b.script.tree.takes_rest(mapper) { return .None }
+    let (key, value) = b.pair_in(b.script.tree.after_decorators(parameters[0])) ?? return .None
+    let statements = b.script.tree.statements(b.script.tree.function_body(mapper) ?? return .None)
+    if statements.len() != 1 { return .None }
+    let tuple = b.inner(statements[0] + 1)
+    if !(b.kind(tuple) is .ArrayExpression) { return .None }
+    let elements = b.script.tree.children(tuple)
+    if elements.len() != 2 || !b.is_use_of(b.inner(elements[0]), key) { return .None }
+    let bind = b.inner(elements[1])
+    if !(b.kind(bind) is .CallExpression) || b.script.tree.nodes[bind].is_optional { return .None }
+    if b.is_use_of(b.inner(b.method_object(bind, "bind") ?? return .None), value) { .Some(bind) } else { .None }
+}
+
+/// The two names of `[k, v]`.
+priv fn Builder.pair_in(b: Builder, pattern: u64) -> Option<(u64, u64)> {
+    if !(b.kind(pattern) is .ArrayPattern) || b.script.holes.contains(pattern) { return .None }
+    let names = b.script.tree.children(pattern)
+    if names.len() != 2 || names.any({ name => !(b.kind(name) is .BindingIdentifier) }) { return .None }
+    .Some((names[0], names[1]))
+}
+
+priv fn Builder.is_use_of(b: Builder, identifier: u64, declared: u64) -> bool {
+    b.kind(identifier) is .IdentifierReference && b.binding(identifier).is_some() && b.binding(identifier) == b.binding(declared)
+}
+
+/// The entries of an expression, if they cannot change on the way.
+priv fn Builder.entries_of(b: Builder, expression: u64) -> Option<Entries> {
+    let object = expression
+    if b.kind(expression) is .IdentifierReference {
+        let binding = b.binding(expression) ?? return .None
+        if b.facts.imports.lookup(binding) is .Some(imported) { return if imported.is_namespace { .Some(.Module(imported.module)) } else { .None } }
+        object = b.used_once(expression) ?? return .None
+    }
+    if !(b.kind(object) is .ObjectExpression) { return .None }
+    for property in b.script.tree.children(object) { if !b.is_plain_entry(property) { return .None } }
+    .Some(.Object(object))
+}
+
+/// What a variable starts with that is used at this one place and not
+/// exported: nothing else can store a property in it.
+priv fn Builder.used_once(b: Builder, identifier: u64) -> Option<u64> {
+    let symbol = b.script.tree.nodes[identifier].symbol ?? return .None
+    let references = b.script.references(symbol)
+    if references.len != 1 || references[0] != identifier { return .None }
+    let declarator = b.script.declaration(symbol)
+    if !(b.kind(declarator) is .VariableDeclarator) || !b.declares(declarator, symbol) { return .None }
+    let at = b.script.tree.nodes[declarator].parent
+    while at is .Some(around) {
+        if b.kind(around) is .ExportNamedDeclaration | .ExportDefaultDeclaration { return .None }
+        at = b.script.tree.nodes[around].parent
+    }
+    .Some(b.inner(b.script.tree.init(declarator) ?? return .None))
+}
+
+/// Whether a declarator has a symbol as its whole pattern.
+fn Builder.declares(b: Builder, declarator: u64, symbol: u64) -> bool {
+    let identifier = b.script.tree.binding(declarator + 1) ?? return false
+    b.script.tree.nodes[identifier].symbol == .Some(symbol)
+}
+
+/// Not an accessor, spread, computed key or prototype.
+priv fn Builder.is_plain_entry(b: Builder, property: u64) -> bool {
+    let node = b.script.tree.nodes[property]
+    if !(node.kind is .ObjectProperty) || node.is_computed || node.is_getter() || node.is_setter() { return false }
+    let name = b.static_name(property + 1) ?? return false
+    b.text(name) != "__proto__"
+}
+
+/// The object whose values `Object.values(object)` gives a loop.
+fn Builder.iterated_object(b: Builder, expression: u64) -> Option<u64> {
+    let call = b.inner(expression)
+    if !(b.kind(call) is .CallExpression) || b.script.tree.nodes[call].is_optional { return .None }
+    if !b.is_global(b.method_object(call, "values") ?? return .None, "Object") { return .None }
+    let arguments = b.script.tree.arguments(call)
+    if arguments.len() != 1 || b.kind(arguments[0]) is .SpreadElement { return .None }
+    let source = b.inner(arguments[0])
+    if b.entries_of(source).is_some() { .Some(source) } else { .None }
+}

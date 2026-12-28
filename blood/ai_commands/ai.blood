@@ -1,0 +1,127 @@
+/// `codemod ai`, `codemod ai update`, `codemod ai list` and `codemod ai
+/// feedback`: Codemod's skills in the user's coding agents.
+///
+/// The commands of `codemod ai` that show documentation and tools are
+/// elsewhere, but start with `begin` and end with `note_use` too.
+namespace ai_commands
+
+pub enum Command {
+    Install(Install)
+    List(List)
+    Feedback(feedback.Opinion)
+}
+
+/// The command that was typed; None when it is not one of these.
+pub fn command(typed: args.Typed) -> Option<Command> {
+    let name = if typed.commands.len() > 1 { typed.commands[1].clone() } else { "" }
+    match name {
+        "" => .Some(.Install(install_options(typed, false)))
+        "update" => .Some(.Install(install_options(typed, true)))
+        "list" => .Some(.List(List { harness: harness_option(typed), format: format_option(typed) }))
+        "feedback" => .Some(.Feedback(feedback.Opinion { category: typed.text("category"), message: typed.text("message") }))
+        _ => .None
+    }
+}
+
+/// Runs the command; the exit code. `allow_feedback` is `--allow-feedback`.
+pub fn Command.run(c: Command, allow_feedback: bool, sender: telemetry.Sender) -> u8
+    needs { console.Prompts, managed_updates.Signatures, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, web.Web }
+    fails { auth.Error } {
+    begin(allow_feedback)?
+    let (code, name) = match c {
+        .Install(options) => (options.run(sender), if options.update { "update" } else { "install" })
+        .List(options) => (options.run(sender), "list")
+        .Feedback(opinion) => {
+            give_feedback(opinion)?
+            return 0
+        }
+    }
+    if code == 0 { note_use(name) }
+    code
+}
+
+/// What every command of `codemod ai` starts with.
+pub fn begin(allow_feedback: bool) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { auth.Error } {
+    console.warn(console.experimental_notice("codemod ai"))
+    if allow_feedback { let _ = feedback.allow()? }
+}
+
+/// Lets the registry know that the command was used, if the user agreed to
+/// that. `name` is as in `dump_ast`.
+pub fn note_use(name: str) needs { std.sys.Env, std.sys.Fs, web.Web } { feedback.send_event("cli-ai", name, [("command", "codemod.ai.${name}")]) }
+
+priv fn harness_option(typed: args.Typed) -> harness.Harness {
+    match typed.text("harness") {
+        "claude" => .Claude
+        "goose" => .Goose
+        "opencode" => .Opencode
+        "cursor" => .Cursor
+        "codex" => .Codex
+        "antigravity" => .Antigravity
+        _ => .Auto
+    }
+}
+
+priv fn format_option(typed: args.Typed) -> harness.OutputFormat {
+    match typed.text("format") {
+        "table" => .Table
+        "json" => .Json
+        "yaml" => .Yaml
+        _ => .Logs
+    }
+}
+
+priv fn install_options(typed: args.Typed, update: bool) -> Install {
+    Install {
+        update
+        harness: harness_option(typed)
+        no_interactive: typed.has("no-interactive")
+        scope: harness.ScopeFlags { project: typed.has("project"), user: typed.has("user") }
+        force: typed.has("force")
+        policy: match typed.text("update-policy") {
+            "manual" => .Manual
+            "notify" => .Notify
+            _ => .AutoSafe
+        }
+        source: typed.text("update-source")
+        signed: if typed.has("require-signed-manifest") { .Some(true) } else if typed.has("allow-unsigned-manifest") { .Some(false) } else { .None }
+        format: format_option(typed)
+    }
+}
+
+/// Sends what the user, or their agent, has to say, which is also their
+/// consent to that.
+priv fn give_feedback(given: feedback.Opinion) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, web.Web } fails { auth.Error } {
+    let opinion = feedback.Opinion { category: layout.trimmed(given.category), message: layout.trimmed(given.message) }
+    if opinion.category.is_empty() { fail auth.plain("Feedback category cannot be empty.") }
+    if opinion.category.len() > 64 || !is_category(opinion.category) {
+        fail auth.plain("Feedback category must be 64 characters or fewer and contain only letters, numbers, '.', '_', or '-'.")
+    }
+    if opinion.message.is_empty() { fail auth.plain("Feedback message cannot be empty.") }
+    if std.text.char_count(opinion.message) > 40000 { fail auth.plain("Feedback message must be 40000 characters or fewer.") }
+    let agreed = feedback.allow()?
+    feedback.submit(opinion)?
+    console.say("Anonymous feedback submitted.${if agreed is .Some(at) { " Feedback consent recorded at ${at}." } else { "" }}")
+}
+
+priv fn is_category(text: str) -> bool {
+    for c in text.chars() {
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') { return false }
+    }
+    true
+}
+
+/// Telemetry that does not arrive is nothing to bother the user with.
+priv fn send_logged(sender: telemetry.Sender, event: telemetry.Event) needs { std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, web.Web } {
+    sender.send(event) catch { why => std.Log.debug("Failed to deliver telemetry event: ${why.message()}") }
+}
+
+/// An event with these properties, and where it is from.
+priv fn event_of(kind: str, facts: Vec<(str, str)>) -> telemetry.Event needs { std.sys.Env } {
+    let properties: Map<str, str> = Map.new()
+    for (name, value) in facts { properties.insert(name.clone(), value.clone()) }
+    properties.insert("cliVersion", auth.VERSION.clone())
+    properties.insert("os", telemetry.os_name())
+    properties.insert("arch", telemetry.arch_name())
+    telemetry.Event { kind: kind.clone(), properties }
+}

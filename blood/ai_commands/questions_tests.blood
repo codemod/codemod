@@ -1,0 +1,21 @@
+namespace ai_commands
+
+test "the scope of a user says where the skills go" {
+    let roots: [(harness.Harness, str); 3] = [(.Auto, "~/.claude/skills"), (.Opencode, "~/.opencode/skills"), (.Goose, "~/.goose/skills")]
+    for (agent, root) in roots { assert user_root(agent).contains(root) }
+    assert scope_choices(.Opencode)[1].1 == "All my projects (~/.opencode/skills)"
+}
+
+test "Goose is offered the user's scope first, for its command" {
+    let choices = scope_choices(.Goose)
+    assert choices[0].0 is .User
+    assert choices[0].1.contains("/codemod") && choices[0].1.contains("recommended")
+    assert choices[1].0 is .Project
+    assert choices[1].1.contains("skills only")
+}
+
+test "Goose in a project comes with a warning" {
+    let warning = scope_warning(.Goose, .Project).get()?
+    assert warning.contains("/codemod") && warning.contains("project scope installed skills only") && warning.contains("--user")
+    assert scope_warning(.Goose, .User).is_none()
+}

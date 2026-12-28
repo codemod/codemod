@@ -1,0 +1,74 @@
+namespace workflow
+
+priv const SKILL_WORKFLOW: str = r#"
+version: "1"
+nodes:
+  - id: skill
+    name: Skill
+    steps:
+      - name: Install package skill
+        install-skill:
+          package: p
+          path: ./agents/skill/p/SKILL.md
+"#
+
+test "a test run skips installing skills" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            // Only workflow.yaml has install-skill steps.
+            let workflow = h.workflow_file("workflow.yaml", SKILL_WORKFLOW)?
+            let report = start(Start { workflow, target: h.target.clone(), plan: .Some(TestPlan {}) })?
+            let _ = output(report)?
+            assert at(report.steps[0].result ?? .Null, "skipped") == json("true")
+        })?
+    }
+}
+
+test "install skill steps are skipped in unattended runs" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start_loaded(h.workflow_file("workflow.yaml", SKILL_WORKFLOW)?, .Null, false)?
+            let _ = output(report)?
+            assert at(report.steps[0].result ?? .Null, "skipped") == json("true")
+        })?
+    }
+}
+
+test "typescript workflows cannot install skills through the translations module" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { installSkill } from "codemod-internal:yaml-steps";
+export default async function main() {
+  return await step(installSkill({ package: "p" }));
+}
+"#, .Null)?
+            assert error_of(report).contains("codemod-internal:yaml-steps")
+        })?
+    }
+}
+
+/// Says what it was asked to install, or that it cannot.
+layer Skills.Told(works: bool): Skills {
+    fn install(request: core.InstallSkillRequest) -> str fails { core.NotInstalled } {
+        if !works { fail core.NotInstalled { message: "no agent to install it for" } }
+        "installed ${request.install_skill.package}\n\n  for ${request.env.lookup("CODEMOD_TASK_ID") ?? ""}, asking: ${!request.no_interactive}\n"
+    }
+}
+
+test "a host that can installs the skill, and the step has what it printed" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let workflow = h.workflow_file("workflow.yaml", SKILL_WORKFLOW)?
+            let report = provide { Skills.Told(true) } { h.start_loaded(workflow, .Null, false)? }
+            let _ = output(report)?
+            let said = ["installed p", "  for ${report.run.id}:0, asking: false"]
+            assert at(report.steps[0].result ?? .Null, "output") == wire.text_value("${said[0]}\n\n${said[1]}\n")
+            assert logs() == said
+
+            let failed = provide { Skills.Told(false) } { h.start_loaded(workflow, .Null, false)? }
+            assert error_of(failed).contains("no agent to install it for")
+        })?
+    }
+}

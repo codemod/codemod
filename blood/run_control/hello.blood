@@ -1,0 +1,57 @@
+namespace run_control
+
+/// The protocol's version, in `hello`. It goes up when a change would break a
+/// client; new events and fields do not.
+pub const PROTOCOL: u64 = 1
+
+/// How a process comes to print a run's events.
+@derive(Copy, Eq)
+pub enum Mode { Run, Resume, Attach }
+
+/// The first line a client reads. It is not one of the run's events: it has
+/// no `seq`, and the journal does not keep it.
+pub struct Hello {
+    pub run_id: str
+    pub mode: Mode
+    pub dry_run: bool = false
+    pub workflow: str
+    pub target: str
+    pub settings: HelloSettings
+}
+
+pub struct HelloSettings {
+    pub capabilities: Vec<str> = []
+    pub managed_git: bool = false
+    pub agent: Option<str> = .None
+    /// `provider/model`, for `ask` of `codemod/ai`.
+    pub decision_model: Option<str> = .None
+    /// `--approve`, and the questions that `workflow resume --approve` gave.
+    pub approvals: Approvals = Approvals {}
+}
+
+pub fn Hello.to_json(h: Hello) -> std.json.Value {
+    let out = std.json.object()
+    out.push("event", wire.text_value("hello"))
+    out.push("protocol", std.json.Value.from_u64(PROTOCOL))
+    out.push("cli", wire.text_value(workflow.VERSION))
+    out.push("run_id", wire.text_value(h.run_id))
+    out.push("mode", wire.text_value(match h.mode { .Run => "run", .Resume => "resume", .Attach => "attach" }))
+    out.push("dry_run", .Bool(h.dry_run))
+    out.push("workflow", wire.text_value(h.workflow))
+    out.push("target", wire.text_value(h.target))
+    out.push("settings", h.settings.to_json())
+    // Which commands this process reads.
+    out.push("commands", wire.list_value(if h.mode == .Attach { [] } else { COMMANDS.to_vec() }))
+    out.finish()
+}
+
+fn HelloSettings.to_json(s: HelloSettings) -> std.json.Value {
+    let out = std.json.object()
+    out.push("capabilities", wire.list_value(s.capabilities))
+    out.push("managed_git", .Bool(s.managed_git))
+    out.push("agent", wire.opt_value(s.agent))
+    out.push("decision_model", wire.opt_value(s.decision_model))
+    out.push("approve_all", .Bool(s.approvals.all))
+    out.push("approved", wire.list_value(s.approvals.ids))
+    out.finish()
+}

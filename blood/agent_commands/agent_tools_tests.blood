@@ -1,0 +1,96 @@
+namespace agent_commands
+
+/// The published pages are left alone.
+layer Docs.Bundled: agent_docs.Docs {
+    fn read(guide: agent_docs.Guide, _wait_ns: u64) -> str { guide.bundled() }
+    fn serve() {}
+    fn close() {}
+}
+
+layer NoTrees: strictness.Trees { fn parse(_language: str, _text: str) -> strictness.Tree fails { strictness.NoTree } { fail .NoParser } }
+
+layer Agent = { mcp.System, std.sys.ProcSys, std.tasks.PoolTasks, workflow_build.Builder.Live, step_code.LibraryLive, engines.Syntax.Live, NoTrees, Docs.Bundled, std.sys.Stdio.Capture }
+
+/// What was printed since the last time.
+priv fn said_now() -> str needs { std.sys.Stdio.CaptureControl } {
+    let text = std.sys.Stdio.CaptureControl.stdout_text() ?? ""
+    std.sys.Stdio.CaptureControl.clear_stdout()
+    text
+}
+
+test "a syntax tree is shown for standard input or a file" {
+    provide { Agent } {
+        std.sys.Stdio.CaptureControl.feed_text("const x = 23;")
+        assert DumpAst {}.run()? == 0
+        let tree = said_now()
+        assert tree.contains("program") && tree.contains("lexical_declaration")
+        std.r#test.with_temp_dir("agent-tools", { dir =>
+            std.sys.write_text("${dir}/a.py", "x = 1\n")?
+            DumpAst { source: .Some("${dir}/a.py"), json: true }.run()?
+            let tree = said_now()
+            assert tree.starts_with("{\n  \"language\": \"python\",\n  \"text\": \"```\\nmodule\\n")
+            let refused = (try DumpAst { source: .Some("${dir}/none.py") }.run()).err()
+            assert refused is .Some(why) && why.message == "Failed to read source file '${dir}/none.py'" && why.causes == ["No such file or directory (os error 2)"]
+        })?
+    }
+}
+
+test "node types are printed" {
+    provide { Agent } {
+        assert NodeTypes { language: "tsx" }.run()? == 0
+        let types = said_now()
+        assert types.contains("<TREE_SITTER_NODE_TYPES>") && types.contains("jsx_element")
+        assert (try NodeTypes { language: "zz" }.run()).err() is .Some(why) && why.message == "Unsupported language 'zz'"
+    }
+}
+
+test "guides are listed, read and searched" {
+    provide { Agent } {
+        Docs {}.run()
+        let all = said_now()
+        assert all.contains("jssg-instructions") && all.contains("codemod-cli://instructions")
+        Resources {}.run()
+        assert said_now() == all && all.contains("codemod-cli-instructions") && all.contains("jssg-utils://instructions")
+
+        Docs { query: ["codemod-cli"] }.run()
+        let guide = said_now()
+        assert guide.contains("Canonical Codemod CLI and Workflow Documentation") && guide.contains("<!-- Local source: docs/community/cli/reference.mdx -->")
+        ReadResource { uri: "codemod-cli", json: true }.run()?
+        let guide = said_now()
+        assert guide.contains("\"name\": \"codemod-cli-instructions\"") && guide.contains("These instructions are bundled from this release")
+
+        Docs { query: ["CLI Command", "Reference"], json: true }.run()
+        let found = said_now()
+        assert found.contains("\"query\": \"CLI Command Reference\"") && found.contains("\"matches\"") && found.contains("codemod-cli-instructions")
+        Docs { query: ["no such words"] }.run()
+        assert said_now() == "No docs matched 'no such words'.\n"
+        assert (try ReadResource { uri: "missing-resource" }.run()).err() is .Some(why) && why.message == "Unknown MCP resource 'missing-resource'"
+    }
+}
+
+test "a guide is meant by its URI, its name or a part of them" {
+    for (query, name) in [
+        ("jssg", "jssg-instructions"), ("JSSG-Utils", "jssg-utils-instructions"), ("sharding://instructions", "sharding-instructions"), ("gotchas", "jssg-gotchas")
+        ("monorepo", "codemod-maintainer-monorepo-instructions")
+    ] { assert guide_meant(query) is .Some(guide) && guide.name == name }
+}
+
+test "tools are listed, shown and called" {
+    provide { Agent } {
+        Tools { json: true }.run()
+        let all = said_now()
+        assert all.contains("\"dump_ast\"") && all.contains("\"get_node_types\"") && all.contains("\"validate_codemod_package\"")
+        ShowTool { name: "node-types" }.run()?
+        let tool = said_now()
+        assert tool.contains("get_node_types") && tool.contains("\"language\"")
+        assert (try ShowTool { name: "missing-tool" }.run()).err() is .Some(why) && why.message == "Unknown MCP tool 'missing-tool'"
+
+        CallTool { name: "node-types", input: .Some(r#"{"language":"tsx"}"#) }.run()?
+        let types = said_now()
+        assert types.contains("<TREE_SITTER_NODE_TYPES>") && types.contains("jsx_element")
+        let refused = (try CallTool { name: "node-types", input: .Some("{") }.run()).err()
+        assert refused is .Some(why) && why.message == "Failed to parse JSON input" && why.causes == ["EOF while parsing an object at line 1 column 1"]
+        let refused = (try CallTool { name: "run-jssg-tests", input: .Some(r#"{"language":"zz","codemod_file":"","tests":[]}"#) }.run()).err()
+        assert refused is .Some(why) && why.message.starts_with("ErrorData { code: ErrorCode(-32603), message: \"Failed to run JSSG tests: ")
+    }
+}

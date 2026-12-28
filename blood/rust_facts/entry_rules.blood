@@ -1,0 +1,71 @@
+/// Why something outside of a project's own code calls a function. Rust has no
+/// single "export" like JavaScript. It does when the function is
+///
+/// - `main`: the start of a binary;
+/// - `test` or `bench`: run by `cargo test` or `cargo bench`;
+/// - `ffi`: called by its name from C (`#[no_mangle]`, `#[export_name]`);
+/// - `trait-impl`: a method of a trait from outside of the workspace
+///   (`Display::fmt`, `Drop::drop`), which library code calls;
+/// - `export`: public in a library, through `pub mod`s all the way.
+namespace rust_facts
+
+/// `attributes` are as written inside of `#[...]`.
+fn entry_points(file: engines.ra.File, function: engines.ra.Declared, attributes: Vec<str>) -> Vec<language_core.EntryPoint> {
+    let found: Vec<language_core.EntryPoint> = []
+    let path = item_path(file, function.module, function.name)
+    if function.is_main { found.push(entry("main", "${crate_name(file, function.module)} main")) }
+    // `#[tokio::test]` and its like are not expanded, so their names count too.
+    if function.is_test || has_attribute(attributes, "test") { found.push(entry("test", path)) }
+    if function.is_bench || has_attribute(attributes, "bench") { found.push(entry("bench", path)) }
+    if !function.is_main && is_called_from_c(attributes) { found.push(entry("ffi", function.name)) }
+    let api: Option<str> = match function.container {
+        .Module => if function.is_public && is_public(file, function.module) { .Some(path) } else { .None }
+        .Trait(owner) => public_member(file, owner, function.name)
+        .Impl { of, implemented: .None } => if function.is_public && of is .Some(owner) { public_member(file, owner, function.name) } else { .None }
+        .Impl { of, implemented: .Some(implemented) } => {
+            let label = "${implemented.name}::${function.name}"
+            if of is .Some(owner) { label.push(" for ${owner.name}") }
+            if !implemented.is_local { found.push(entry("trait-impl", label)) }
+            .None
+        }
+    }
+    // The public items of a binary are nobody's API.
+    if !file.crates[file.modules[function.module].crate].has_main && api is .Some(label) { found.push(entry("export", label)) }
+    found
+}
+
+priv fn entry(kind: str, label: str) -> language_core.EntryPoint { language_core.EntryPoint { kind: kind.clone(), label: label.clone() } }
+
+priv fn crate_name(file: engines.ra.File, module: u32) -> str { file.crates[file.modules[module].crate].name.clone() ?? "crate" }
+
+/// `crate::a::b::name`, with the crate's own name.
+priv fn item_path(file: engines.ra.File, module: u32, name: str) -> str {
+    let path = crate_name(file, module)
+    // A module inside of a block has no name.
+    for (part, _) in file.modules.view_of()[module].path { if part is .Some(part) { path.push("::$part") } }
+    path.push("::$name")
+    path
+}
+
+/// Whether a module is `pub` all the way from the crate's root.
+priv fn is_public(file: engines.ra.File, module: u32) -> bool { file.modules.view_of()[module].path.all({ part => part.1 }) }
+
+priv fn public_member(file: engines.ra.File, owner: engines.ra.Owner, name: str) -> Option<str> {
+    if owner.is_public && is_public(file, owner.module) { .Some("${item_path(file, owner.module, owner.name)}::$name") } else { .None }
+}
+
+priv fn has_attribute(attributes: Vec<str>, wanted: str) -> bool {
+    attributes.any({ attribute =>
+        let end: u64 = 0
+        while end < attribute.len() && attribute.byte(end) != '(' && attribute.byte(end) != '=' && attribute.byte(end) != ' ' { end += 1 }
+        attribute[..end] == wanted || attribute[..end].ends_with("::$wanted")
+    })
+}
+
+priv fn is_called_from_c(attributes: Vec<str>) -> bool {
+    attributes.any({ attribute =>
+        let start: u64 = 0
+        while attribute[start..].starts_with("unsafe(") { start += 7 }
+        attribute[start..].starts_with("no_mangle") || attribute[start..].starts_with("export_name")
+    })
+}

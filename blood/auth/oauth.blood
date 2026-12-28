@@ -1,0 +1,129 @@
+/// The registry's side of a sign-in: where the browser goes, and the requests
+/// that turn what it brings back into tokens (OAuth 2, RFC 6749).
+namespace auth
+
+/// Where the browser asks the user to let the CLI in.
+priv fn authorize_url(registry: Registry, state: str, challenge: str, redirect: str) -> str fails { Error } {
+    let query: Vec<(str, str)> = [
+        ("response_type", "code"), ("client_id", registry.client_id.clone()), ("state", state.clone())
+        ("code_challenge", challenge.clone()), ("code_challenge_method", "S256"), ("redirect_uri", redirect.clone())
+    ]
+    let scopes = std.text.join(registry.scopes, " ")
+    if !scopes.is_empty() { query.push(("scope", scopes)) }
+    with_query(registry.auth_url, query)?
+}
+
+/// What the registry gives for a code or a refresh token.
+priv struct Grant {
+    access_token: str
+    expires_in: Option<u64> = .None
+    refresh_token: Option<str> = .None
+    scope: Option<Vec<str>> = .None
+}
+
+/// When a grant that lasts this many seconds ends.
+priv fn expiry(expires_in: Option<u64>) -> Option<std.time.Timestamp> needs { std.sys.Clock } {
+    let .Some(seconds) = expires_in else { return .None }
+    let now = std.sys.Clock.wall().ns
+    let most = (I64_MAX - now) / 1_000_000_000
+    .Some(std.time.Timestamp { ns: if seconds > most.to_u64() { I64_MAX } else { now + seconds.to_i64() * 1_000_000_000 } })
+}
+
+priv const I64_MAX: i64 = 9223372036854775807
+
+priv fn code_form(registry: Registry, code: str, verifier: str, redirect: str) -> str {
+    let form = ""
+    push_pair(mut form, "grant_type", "authorization_code")
+    push_pair(mut form, "code", code)
+    push_pair(mut form, "code_verifier", verifier)
+    push_pair(mut form, "client_id", registry.client_id)
+    push_pair(mut form, "redirect_uri", redirect)
+    form
+}
+
+priv fn refresh_form(registry: Registry, refresh_token: str) -> str {
+    let form = ""
+    push_pair(mut form, "grant_type", "refresh_token")
+    push_pair(mut form, "refresh_token", refresh_token)
+    push_pair(mut form, "client_id", registry.client_id)
+    form
+}
+
+/// Ask for tokens. A redirect is not followed: it would carry the secret in
+/// the form elsewhere.
+priv fn ask_token(registry: Registry, form: str, doing: str) -> Grant needs { web.Web } fails { Error } {
+    let request = web.Request {
+        method: "POST"
+        url: address(registry.token_url)?
+        headers: [("user-agent", user_agent()), ("accept", "application/json"), ("content-type", "application/x-www-form-urlencoded")]
+        body: std.bytes.of_str(form)
+        redirects: .Stop
+    }
+    let answer = try web.Web.send(request)
+    match answer {
+        .Err(why) => {
+            let e = unreachable(doing, why)
+            fail Error { message: e.message, causes: with_first("Request failed", e.causes) }
+        }
+        .Ok(response) => read_grant(response) catch { BadGrant { causes } => fail Error { message: doing.clone(), causes } }
+    }
+}
+
+priv fn with_first(first: str, rest: Vec<str>) -> Vec<str> {
+    let all: Vec<str> = [first.clone()]
+    all.append_cloned(rest)
+    all
+}
+
+priv struct BadGrant { causes: Vec<str> }
+
+priv const NOT_PARSED: str = "Failed to parse server response"
+
+priv fn read_grant(response: web.Response) -> Grant fails { BadGrant } {
+    if response.status != 200 {
+        if response.body.is_empty() { fail BadGrant { causes: ["Other error: Server returned empty error response"] } }
+        // What the server says is not repeated.
+        wire.parse<()>(response.body.clone(), { mut r => read_refusal(mut r)? }) catch { wire.BadJson { message } => fail BadGrant { causes: [NOT_PARSED, message] } }
+        fail BadGrant { causes: ["Server returned error response"] }
+    }
+    if response.header("content-type") is .Some(kind) {
+        if !std.text.ascii_lower_str(kind).starts_with("application/json") {
+            fail BadGrant { causes: ["Other error: Unexpected response Content-Type: \"${kind}\", should be `application/json`"] }
+        }
+    }
+    if response.body.is_empty() { fail BadGrant { causes: ["Other error: Server returned empty response body"] } }
+    // serde_json's reader stops at the end of the value here.
+    let r = wire.Reader.new(response.body.clone())
+    if layout.trimmed(response.text()).starts_with("[") {
+        fail BadGrant { causes: [NOT_PARSED, r.fault("invalid type: sequence, expected struct StandardTokenResponse").message] }
+    }
+    read_tokens_answer(mut r) catch { wire.BadJson { message } => fail BadGrant { causes: [NOT_PARSED, message] } }
+}
+
+priv fn read_refusal(mut r: wire.Reader) fails { wire.BadJson } {
+    let names = ["error", "error_description", "error_uri"]
+    r.fields("StandardErrorResponse", [wire.required(names[0]), wire.optional(names[1]), wire.optional(names[2])], { mut r, field =>
+        try { if field == 0 { let _ = r.text()? } else { let _ = r.opt_text()? } } catch { e => fail within(names[field], e) }
+    })?
+}
+
+/// What is wrong in a field, with the name of the field.
+priv fn within(field: str, e: wire.BadJson) -> wire.BadJson { wire.BadJson { message: "${field}: ${e.message}" } }
+
+priv fn read_tokens_answer(mut r: wire.Reader) -> Grant fails { wire.BadJson } {
+    let g = Grant { access_token: "" }
+    let names = ["access_token", "token_type", "expires_in", "refresh_token", "scope"]
+    let keys = [wire.required(names[0]), wire.required(names[1]), wire.optional(names[2]), wire.optional(names[3]), wire.optional(names[4])]
+    r.fields("StandardTokenResponse", keys, { mut r, field =>
+        try {
+            match field {
+                0 => g.access_token = r.text()?
+                1 => { let _ = r.text()? }
+                2 => g.expires_in = r.opt_u64()?
+                3 => g.refresh_token = r.opt_text()?
+                _ => g.scope = if r.opt_text()? is .Some(scopes) { .Some(scopes.split(" ")) } else { .None }
+            }
+        } catch { e => fail within(names[field], e) }
+    })?
+    g
+}

@@ -1,0 +1,39 @@
+/// Base64 in any of its usual forms.
+namespace managed_updates
+
+priv fn decode_base64(text: str) -> Vec<u8> fails { Problem } {
+    let forms: [std.enc.Base64; 4] = [.Standard, .StandardNoPad, .Url, .UrlNoPad]
+    for form in forms {
+        if (try std.enc.base64_decode_vec(text, form)) is .Ok(bytes) { return bytes }
+    }
+    fail Problem { why: base64_fault(text) }
+}
+
+/// What is wrong with `text`, taken as unpadded base64 for URLs, which is the
+/// last form tried.
+priv fn base64_fault(text: str) -> str {
+    let n = text.len()
+    let rest = n % 4
+    if rest == 1 && text.byte(n - 1) != '=' && !is_base64_url(text.byte(n - 1)) { return bad_symbol(text, n - 1) }
+    // The last four may have padding.
+    let whole = if rest > 0 { n - rest } else if n >= 4 { n - 4 } else { 0 }
+    for at in 0..whole { if !is_base64_url(text.byte(at)) { return bad_symbol(text, at) } }
+    let end = whole
+    while end < n && text.byte(end) != '=' {
+        if !is_base64_url(text.byte(end)) { return bad_symbol(text, end) }
+        end += 1
+    }
+    if end < n {
+        if end - whole < 2 { return bad_symbol(text, end) }
+        for at in end..n { if text.byte(at) != '=' { return bad_symbol(text, end) } }
+        return "Invalid padding"
+    }
+    if end - whole < 2 { return "Invalid input length: ${end}" }
+    "Invalid last symbol ${text.byte(end - 1)}, offset ${end - 1}."
+}
+
+priv fn bad_symbol(text: str, at: u64) -> str { "Invalid symbol ${text.byte(at)}, offset ${at}." }
+
+priv fn is_base64_url(c: u8) -> bool {
+    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+}

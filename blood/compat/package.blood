@@ -1,0 +1,13 @@
+Package {
+    name: "compat"
+    deps: [
+        Dep { name: "core", source: .Path { path: "../core" } }
+        Dep { name: "engines", source: .Path { path: "../engines" }, allow_ffi: true }
+        Dep { name: "expr", source: .Path { path: "../expr" } }
+        Dep { name: "models", source: .Path { path: "../models" } }
+        Dep { name: "target_fs", source: .Path { path: "../target_fs" } }
+        Dep { name: "workflow_build", source: .Path { path: "../workflow_build" }, allow_ffi: true }
+    ]
+    // The tests call the engines library.
+    ffi: Ffi { symbols: ["codemod_*"] }
+}

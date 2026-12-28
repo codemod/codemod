@@ -1,0 +1,18 @@
+Package {
+    name: "ai_commands"
+    deps: [
+        Dep { name: "layout" }
+        Dep { name: "args" }
+        Dep { name: "auth" }
+        // For the tests.
+        Dep { name: "command_line" }
+        Dep { name: "console" }
+        Dep { name: "feedback" }
+        Dep { name: "harness", allow_ffi: true }
+        Dep { name: "managed_updates", allow_ffi: true }
+        Dep { name: "telemetry" }
+        Dep { name: "web" }
+        Dep { name: "wire" }
+        Dep { name: "yaml_value" }
+    ]
+}

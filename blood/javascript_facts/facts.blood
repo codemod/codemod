@@ -1,0 +1,36 @@
+/// The facts of a file: what it declares, imports and exports, and where its
+/// values go.
+namespace javascript_facts
+
+@derive(Copy, Eq)
+pub enum Wanted { Symbols, Flow, Both }
+
+pub struct Facts { pub symbols: Symbols, pub flow: Option<flow.Source> }
+
+/// The facts of a file, whose path says which syntax it has, or what is wrong
+/// with it. Names that are used wrong only matter to the symbols.
+pub fn read(path: str, text: str, wanted: Wanted) -> Facts needs { engines.JavaScript } fails { engines.Unparsed } {
+    let script = engines.JavaScript.read(path, text, if wanted is .Symbols { .Module } else { .Whole })
+    let wrong = if script.unparsed.is_empty() && !(wanted is .Flow) { script.misused.clone() } else { script.unparsed.clone() }
+    if !wrong.is_empty() { fail engines.Unparsed { message: std.text.join(wrong, "; ") } }
+    let symbols = Symbols { all: [], imports: [], exports: [] }
+    if !(wanted is .Flow) {
+        let (found, back) = symbols_of(move script)
+        symbols = found
+        script = back
+    }
+    let values: Option<flow.Source> = if wanted is .Symbols { .None } else { .Some(values_of(move script, text.clone())) }
+    Facts { symbols, flow: values }
+}
+
+priv fn values_of(move script: engines.script.Detailed, move text: str) -> flow.Source {
+    let b = Builder.new(move script, move text)
+    b.collect_functions()
+    b.collect_bindings()
+    b.collect_types()
+    b.collect_values()
+    b.collect_descriptors()
+    b.collect_containers()
+    b.link_callbacks()
+    b.finish()
+}

@@ -1,0 +1,10 @@
+Package {
+    name: "target_fs",
+    deps: [
+        Dep { name: "layout", source: .Path { path: "../layout" } },
+        Dep { name: "paths", source: .Path { path: "../paths" } },
+        Dep { name: "selection", source: .Path { path: "../selection" } },
+        Dep { name: "staging", source: .Path { path: "../staging" } },
+        Dep { name: "wire", source: .Path { path: "../wire" } },
+    ],
+}

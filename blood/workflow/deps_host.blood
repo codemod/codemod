@@ -1,0 +1,268 @@
+/// What `codemod/deps` asks its host inside a step: the releases of packages,
+/// the manifests of the target and changes to them, and the graphs of its
+/// lockfiles, whose nodes the code names by their numbers.
+namespace workflow
+
+/// Answer `deps.*` and `graph.*`. A step's code names the graphs it loaded by
+/// their places in `graphs`.
+fn answer_deps(run: Run, graphs: Shared<Mutex<Vec<deps.Walk>>>, ignore: Option<str>, name: str, args: Vec<std.json.Value>) -> Result<std.json.Value, str>
+    needs { deps.Registry, std.sys.Fs } {
+    try {
+        .Ok(match name {
+            "deps.releases" => record([("ok", std.json.Value.Bool(true)), ("found", releases(text_of(args, 0), text_of(args, 1))?)])
+            "deps.manifests" => record([
+                ("packages", wire.list_value(deps.project.discover(run.target, ignore))), ("others", wire.list_value(deps.project.context_files())),
+            ])
+            "deps.project" => fine(project_json(Manifests.read(run, args).project))
+            "deps.edited" => {
+                let manifests = Manifests.read(run, args)
+                wire.list_value(deps.manifests.files(manifests.project, changes_of(text_of(args, 2))?))
+            }
+            "deps.edit" => edited(Manifests.read(run, args), changes_of(text_of(args, 2))?)?
+            "graph.load" => fine(load_graph(run, graphs, ignore, text_of(args, 0))?)
+            "graph.node" => graphs.with_mutex({ loaded =>
+                if loaded.get_view(number_of(args, 0)) is .Some(walk) { node_json(walk.graph, number_of(args, 1)) } else { .Null }
+            })
+            "graph.nodes" => graphs.with_mutex({ loaded =>
+                if loaded.get_view(number_of(args, 0)) is .Some(walk) { nodes_json(walk, text_of(args, 1), text_of(args, 2)) } else { list_value([]) }
+            })
+            "graph.edges" => fine(edges(graphs, args)?)
+            "graph.chains" => fine(chains(graphs, args)?)
+            _ => fail deps.Failed { message: "the step's host has no '${name}'" }
+        })
+    } catch { deps.Failed { message } => .Err(message) }
+}
+
+/// For runs that may not ask package registries.
+pub layer NoRegistry: deps.Registry {
+    fn releases(_ecosystem: deps.Ecosystem, _names: Vec<str>) -> Map<str, Vec<deps.Release>> fails { deps.Failed } {
+        fail deps.Failed { message: "no package registry is available to this run" }
+    }
+}
+
+priv fn fine(value: std.json.Value) -> std.json.Value { record([("ok", std.json.Value.Bool(true)), ("value", value.clone())]) }
+
+/// A number that code gave; one that names nothing when it is none.
+priv fn number_of(args: Vec<std.json.Value>, at: u64) -> u64 { if at < args.len() { args[at].as_u64() ?? wire.MAX_U64 } else { wire.MAX_U64 } }
+
+/// Each named package's releases, as `registry.npm(name)` resolves to.
+priv fn releases(ecosystem: str, names: str) -> std.json.Value needs { deps.Registry } fails { deps.Failed } {
+    let wanted = wire.parse(std.bytes.of_str(names), { mut r => r.texts()? }) catch { why => fail deps.Failed { message: "bad registry lookup: ${why.message}" } }
+    let .Some(of) = deps.Ecosystem.parse(ecosystem) else { fail deps.Failed { message: "unknown ecosystem '${ecosystem}'; use npm, cargo or pypi" } }
+    let found = deps.Registry.releases(of, wanted)?
+    let out = std.json.object()
+    for name in wanted { out.push(name, deps.describe(of, name, found.lookup(name) ?? [])) }
+    out.finish()
+}
+
+/// The manifests as the step's code sees them, with what it changed.
+priv struct Manifests {
+    project: deps.project.Project
+    texts: Map<str, str>
+}
+
+/// From the paths of every package.json, and the texts of all files that
+/// matter, `null` for one that cannot be read.
+priv fn Manifests.read(run: Run, args: Vec<std.json.Value>) -> Manifests needs { std.sys.Fs } {
+    let texts: Map<str, str> = Map.new()
+    if args.len() > 1 { for (path, text) in deps.json.members(args[1]) { if text.as_str() is .Some(known) { texts.insert(path.clone(), known) } } }
+    let paths: Vec<str> = if args.len() > 0 { models.strings_of(args[0]) ?? [] } else { [] }
+    let project = deps.project.read(paths, deps.project.present_root_files(run.target), { path => texts.lookup(path) })
+    Manifests { project, texts }
+}
+
+/// The project as `dependencies()` sees it, with each declaration resolved.
+priv fn project_json(project: deps.project.Project) -> std.json.Value {
+    record([
+        ("packageManager", if project.package_manager is .Some(manager) { manager.to_json() } else { .Null })
+        ("packages", list_value([package_json(project, package) for package in project.packages]))
+        ("catalogs", list_value([catalog_json(catalog) for catalog in project.catalogs]))
+        ("unreadable", list_value([wire.list_value([file.clone(), why.clone()]) for (file, why) in project.unreadable]))
+    ])
+}
+
+priv fn catalog_json(catalog: deps.project.Catalog) -> std.json.Value {
+    let entries = std.json.object()
+    for (name, range) in catalog.entries { entries.push(name, wire.text_value(range)) }
+    record([("name", wire.text_value(catalog.name)), ("file", wire.text_value(catalog.file)), ("entries", entries.finish())])
+}
+
+priv fn package_json(project: deps.project.Project, package: deps.project.Manifest) -> std.json.Value {
+    record([
+        ("dir", wire.text_value(package.dir))
+        ("manifest", wire.text_value(package.manifest))
+        ("name", wire.opt_value(package.name))
+        ("version", wire.opt_value(package.version))
+        ("member", std.json.Value.Bool(package.member))
+        ("declarations", list_value([declaration_json(project, declared) for declared in package.declarations]))
+    ])
+}
+
+priv fn declaration_json(project: deps.project.Project, declared: deps.Declared) -> std.json.Value {
+    let resolved = project.resolve(declared.name, declared.range)
+    let catalog: std.json.Value = if resolved.catalog is .Some((name, file)) { record([("name", wire.text_value(name)), ("file", wire.text_value(file))]) } else { .Null }
+    record([
+        ("name", wire.text_value(declared.name))
+        ("range", wire.text_value(declared.range))
+        ("kind", wire.text_value(declared.kind.as_str()))
+        ("protocol", wire.text_value(resolved.protocol))
+        ("resolved", wire.opt_value(resolved.resolved))
+        ("catalog", catalog)
+        ("local", if resolved.local is .Some(at) { wire.text_value(project.packages[at].dir) } else { .Null })
+        ("readable", std.json.Value.Bool(resolved.readable))
+    ])
+}
+
+priv fn changes_of(text: str) -> Vec<deps.manifests.Change> fails { deps.Failed } {
+    try {
+        let given = deps.json.document(text)?
+        let out: Vec<deps.manifests.Change> = []
+        for change in deps.json.items(given) { out.push(deps.manifests.Change.from_json(change)?) }
+        out
+    } catch { deps.Failed { message } => fail deps.Failed { message: "bad dependency edit: ${message}" } }
+}
+
+/// The new texts of the files that change, and what the code hears.
+priv fn edited(manifests: Manifests, changes: Vec<deps.manifests.Change>) -> std.json.Value fails { deps.Failed } {
+    let texts: Map<str, str> = Map.new()
+    for file in deps.manifests.files(manifests.project, changes) { if manifests.texts.lookup(file) is .Some(text) { texts.insert(file.clone(), text) } }
+    let applied = deps.manifests.apply(manifests.project, changes, texts)?
+    let heard = record([("edits", list_value([edit.to_json() for edit in applied.edits])), ("skipped", list_value([one.to_json() for one in applied.skipped]))])
+    record([("files", texts_json(applied.files)), ("answer", fine(heard))])
+}
+
+priv fn texts_json(texts: Map<str, str>) -> std.json.Value {
+    let out = std.json.object()
+    for name in texts.keys() { out.push(name, wire.text_value(texts.lookup(name) ?? "")) }
+    out.finish()
+}
+
+/// Read the lockfiles, the root ones or those that `only` picks, into one more
+/// graph.
+priv fn load_graph(run: Run, graphs: Shared<Mutex<Vec<deps.Walk>>>, ignore: Option<str>, only: str) -> std.json.Value needs { std.sys.Fs } fails { deps.Failed } {
+    let globs = wire.parse(std.bytes.of_str(only), { mut r => r.texts()? }) catch { why => fail deps.Failed { message: "bad lockfiles option: ${why.message}" } }
+    let graph = deps.lock.load(run.target, globs, ignore)?
+    let lockfiles = wire.list_value(graph.lockfiles)
+    let skipped = skipped_json(graph)
+    let catalogs = catalogs_json(run.target, graph.lockfiles)
+    let walk = deps.Walk.new(move graph)
+    let id = graphs.with_mutex({ mut loaded => {
+        loaded.push(walk)
+        loaded.len() - 1
+    } })
+    record([("id", std.json.Value.from_u64(id)), ("lockfiles", lockfiles), ("skipped", skipped), ("catalogs", catalogs)])
+}
+
+fn skipped_json(graph: deps.Graph) -> std.json.Value { list_value([one.to_json() for one in graph.skipped]) }
+
+/// The specifiers of catalogs that the first of the lockfiles to have any
+/// records, by catalog and name; `null` without, so `needsInstall()` compares
+/// installed versions instead.
+priv fn catalogs_json(target: str, lockfiles: Vec<str>) -> std.json.Value needs { std.sys.Fs } {
+    for lockfile in lockfiles {
+        let .Some(text) = deps.files.read(deps.files.within(target, lockfile)) else { continue }
+        let .Some(entries) = deps.project.locked_catalogs(lockfile, text) else { continue }
+        let catalogs: Map<str, Map<str, str>> = Map.new()
+        for (catalog, name, specifier) in entries {
+            let ranges = catalogs.lookup(catalog) ?? Map.new()
+            ranges.insert(name.clone(), specifier.clone())
+            catalogs.insert(catalog.clone(), ranges)
+        }
+        let out = std.json.object()
+        for catalog in catalogs.keys() { out.push(catalog, texts_json(catalogs.lookup(catalog) ?? Map.new())) }
+        return out.finish()
+    }
+    .Null
+}
+
+priv fn known(loaded: Vec<deps.Walk>, args: Vec<std.json.Value>) -> view deps.Walk fails { deps.Failed } {
+    let .Some(walk) = loaded.get_view(number_of(args, 0)) else { fail deps.Failed { message: "unknown graph" } }
+    walk
+}
+
+priv fn node_json(graph: deps.Graph, id: u64) -> std.json.Value {
+    let .Some(node) = graph.nodes.get_view(id) else { return .Null }
+    record([
+        ("id", std.json.Value.from_u64(id))
+        ("ecosystem", wire.text_value(node.ecosystem.as_str()))
+        ("name", wire.text_value(node.name))
+        ("version", wire.text_value(node.version))
+        ("dir", wire.opt_value(node.workspace))
+    ])
+}
+
+priv fn nodes_json(walk: deps.Walk, which: str, name: str) -> std.json.Value {
+    let ids: Vec<u64> = match which {
+        "workspaces" => walk.workspaces()
+        "named" => walk.nodes_named(name)
+        _ => Vec.from_fn(walk.graph.nodes.len(), { id => id })
+    }
+    list_value([node_json(walk.graph, id) for id in ids])
+}
+
+priv fn edges(graphs: Shared<Mutex<Vec<deps.Walk>>>, args: Vec<std.json.Value>) -> std.json.Value fails { deps.Failed } {
+    let found = graphs.with_mutex({ loaded => (try edges_json(loaded, args)) })
+    found?
+}
+
+priv fn chains(graphs: Shared<Mutex<Vec<deps.Walk>>>, args: Vec<std.json.Value>) -> std.json.Value fails { deps.Failed } {
+    let found = graphs.with_mutex({ loaded => (try chains_json(loaded, args)) })
+    found?
+}
+
+/// The edges out of a node, into it, or that declare a name.
+priv fn edges_json(loaded: Vec<deps.Walk>, args: Vec<std.json.Value>) -> std.json.Value fails { deps.Failed } {
+    let kinds = kinds_of(text_of(args, 3))?
+    let walk: view deps.Walk = known(loaded, args)?
+    let key = text_of(args, 2)
+    let id = (try std.text.parse_u64(key)).ok() ?? wire.MAX_U64
+    let edges: Vec<u64> = match text_of(args, 1) {
+        "out" => walk.dependencies(id, kinds)
+        "in" => walk.dependents(id, kinds)
+        "named" => walk.declaring(key, kinds)
+        _ => []
+    }
+    let out: Vec<std.json.Value> = []
+    for at in edges {
+        let edge: view deps.Edge = walk.graph.edges[at]
+        out.push(record([
+            ("from", std.json.Value.from_u64(edge.from))
+            ("to", if edge.to is .Some(to) { std.json.Value.from_u64(to) } else { .Null })
+            ("name", wire.text_value(edge.name))
+            ("range", wire.opt_value(edge.range))
+            ("kind", wire.text_value(edge.kind.as_str()))
+        ]))
+    }
+    list_value(out)
+}
+
+priv fn chains_json(loaded: Vec<deps.Walk>, args: Vec<std.json.Value>) -> std.json.Value fails { deps.Failed } {
+    let walk: view deps.Walk = known(loaded, args)?
+    let kinds = kinds_of(text_of(args, 3))?
+    let last: Set<u64> = Set.new()
+    for id in ids_of(walk, text_of(args, 2)) { last.insert(id) }
+    let out: Vec<std.json.Value> = []
+    for chain in walk.chains(ids_of(walk, text_of(args, 1)), last, kinds) { out.push(list_value([std.json.Value.from_u64(id) for id in chain])) }
+    list_value(out)
+}
+
+/// The nodes a JSON list names; none when it is not a list of numbers.
+priv fn ids_of(walk: deps.Walk, text: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for given in deps.json.items(std.json.Value.parse(text) ?? .Null) {
+        let .Some(id) = given.as_u64() else { return [] }
+        if id < walk.graph.nodes.len() { out.push(id) }
+    }
+    out
+}
+
+/// Kinds with commas between them; every kind for none.
+priv fn kinds_of(text: str) -> Vec<deps.Kind> fails { deps.Failed } {
+    let out: Vec<deps.Kind> = []
+    for name in text.split(",") {
+        if name.is_empty() { continue }
+        let .Some(kind) = deps.Kind.parse(name) else { fail deps.Failed { message: "unknown dependency kind '${name}'; use prod, dev, peer, optional or build" } }
+        out.push(kind)
+    }
+    out
+}

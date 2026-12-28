@@ -1,0 +1,64 @@
+namespace compat
+
+priv const MANIFEST: str = "name: demo\nversion: 0.1.0\nworkflow: workflow.yaml\n"
+
+/// Plan the upgrade of a package of these files and links, the way a step
+/// does: through the run's view, with what the run has written so far.
+priv fn planned(files: Vec<(str, str)>, links: Vec<(str, str)>, written: Vec<(str, str)>) -> UpgradePlan needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Refused } {
+    std.r#test.with_temp_dir("plan", { dir =>
+        let root = std.sys.Fs.resolve(dir)?
+        write_package(root, files)?
+        for (target, link) in links { std.sys.Fs.symlink(target, join_path(root, link))? }
+        let changed: Map<str, Option<str>> = Map.new()
+        for (name, text) in written { changed.insert(join_path(root, name), .Some(text.clone())) }
+        provide { PackageFiles.Target(root.clone(), changed), Scripts.Canned([], []) } { plan_upgrade(root, ".")? }
+    })?
+}
+
+test "a plan creates workflow.ts, points the manifest at it and removes the YAML" {
+    provide { std.sys.Host } {
+        let workflow = steps_yaml("      - name: Hi\n        run: echo hi\n")
+        let plan = planned([("codemod.yaml", MANIFEST), ("workflow.yaml", workflow.clone())], [], [])?
+        assert plan.problems.is_empty()
+        assert plan.create.len() == 1 && plan.create[0].path == "workflow.ts"
+        assert plan.create[0].text.contains("await step(\"Hi\", shell(\"echo hi\"));")
+        assert plan.rewrite.len() == 1 && plan.rewrite[0].text.ends_with("workflow: workflow.ts\n")
+        assert plan.remove == ["workflow.yaml"]
+        // Files that an earlier step of the run created, not yet on disk, are part
+        // of the package.
+        assert planned([("codemod.yaml", MANIFEST)], [], [("workflow.yaml", workflow)])?.remove == ["workflow.yaml"]
+    }
+}
+
+// The run's view does not follow links, so a linked workflow is a problem,
+// never a package with nothing to upgrade.
+test "a linked workflow is refused rather than skipped" {
+    provide { std.sys.Host } {
+        let files: Vec<(str, str)> = [("codemod.yaml", "workflow: alias.yaml\n"), ("main.yaml", steps_yaml("      - name: Hi\n        run: echo hi\n"))]
+        let why = ""
+        let _ = planned(files, [("main.yaml", "alias.yaml")], []) catch {
+            Refused { why: said } => { why = said; return }
+            std.sys.IoError { .. } => return
+        }
+        assert why == "alias.yaml is a symbolic link: upgrade the file it points to"
+    }
+}
+
+test "a linked transform is named as a link, not as a missing file" {
+    provide { std.sys.Host } {
+        let workflow = steps_yaml("      - name: T\n        js-ast-grep:\n          js_file: scripts/codemod.ts\n")
+        let files: Vec<(str, str)> = [("codemod.yaml", MANIFEST), ("workflow.yaml", workflow), ("scripts/a.txt", ""), ("real.ts", "export default () => null;\n")]
+        let problems = planned(files, [("../real.ts", "scripts/codemod.ts")], [])?.problems
+        assert problems.len() == 1
+        assert problems[0].contains("scripts/codemod.ts is a symbolic link") && !problems[0].contains("not found")
+    }
+}
+
+test "the manifest's path is changed in place, and only when it is exactly the old one" {
+    let listed = "name: demo\nworkflows:\n  - name: main\n    default: true\n    path: workflow.yaml\n"
+    assert point_manifest_at(listed, "workflow.yaml", "workflow.ts") == "name: demo\nworkflows:\n  - name: main\n    default: true\n    path: workflow.ts\n"
+    assert point_manifest_at("workflow: \"flows/a.yaml\"\n", "flows/a.yaml", "a.ts") == "workflow: \"flows/a.ts\"\n"
+    assert point_manifest_at("name: demo\n", "workflow.yaml", "workflow.ts") == "name: demo\nworkflow: workflow.ts\n"
+    let two = "workflows:\n  - name: main\n    path: \"./workflow.yaml\" # the default\n  - name: other\n    path: my-workflow.yaml\n"
+    assert point_manifest_at(two, "./workflow.yaml", "workflow.ts") == "workflows:\n  - name: main\n    path: \"workflow.ts\" # the default\n  - name: other\n    path: my-workflow.yaml\n"
+}

@@ -1,0 +1,97 @@
+/// Reading typed values out of a tree, with the messages people know.
+namespace models
+
+/// What a tree is, as a message calls it.
+fn found(t: Tree) -> str {
+    match t.kind {
+        .Null => "unit value",
+        .Bool(b) => "boolean `${b}`",
+        .Number(n) => if n.as_u64().is_some() || n.as_i64().is_some() {
+            "integer `${n.encode()}`"
+        } else {
+            "floating point `${n.encode()}`"
+        },
+        .Text => "string ${expr.quoted(t.raw)}",
+        .List => "sequence",
+        .Map => "map",
+    }
+}
+
+fn mismatch(t: Tree, wanted: str) -> Bad { t.bad("invalid type: ${found(t)}, expected ${wanted}") }
+
+fn missing(t: Tree, field: str) -> Bad { t.bad("missing field `${field}`") }
+
+pub fn text(t: Tree) -> str fails { Bad } {
+    let scalar = !(t.kind is .List | .Map)
+    if t.kind is .Text || (scalar && !t.strict) { t.raw.clone() } else { fail mismatch(t, "a string") }
+}
+
+pub fn boolean(t: Tree) -> bool fails { Bad } {
+    if t.kind is .Bool(b) { b } else { fail mismatch(t, "a boolean") }
+}
+
+/// A count; `wanted` is the type that messages name.
+pub fn count(t: Tree, wanted: str) -> u64 fails { Bad } {
+    let .Number(n) = t.kind else { fail mismatch(t, wanted) }
+    if n.as_u64() is .Some(size) { return size }
+    if n.as_i64().is_some() { fail t.bad("invalid value: ${found(t)}, expected ${wanted}") }
+    fail mismatch(t, wanted)
+}
+
+pub fn size(t: Tree) -> u64 fails { Bad } { count(t, "usize")? }
+
+/// The value, or nothing for `null`.
+pub fn maybe<T>(t: Tree, read: Tree -> T fails E) -> Option<T> fails E {
+    if t.kind is .Null { .None } else { .Some(read(t)?) }
+}
+
+fn json_or_nothing(t: Tree) -> Option<std.json.Value> { if t.kind is .Null { .None } else { .Some(t.json()) } }
+
+/// Outside of buffered parts, a key without a value is an empty list or map.
+fn nothing(t: Tree) -> bool { t.kind is .Null && !t.strict && t.raw.is_empty() }
+
+pub fn list<T>(t: Tree, read: Tree -> T fails E) -> Vec<T> fails { Bad, E } {
+    if !(t.kind is .List) && !nothing(t) { fail mismatch(t, "a sequence") }
+    let out: Vec<T> = []
+    for item in t.items { out.push(read(item)?) }
+    out
+}
+
+pub fn texts(t: Tree) -> Vec<str> fails { Bad } { list(t, { item => text(item)? })? }
+
+pub fn map<T>(t: Tree, read: Tree -> T fails E) -> Map<str, T> fails { Bad, E } {
+    if !(t.kind is .Map) && !nothing(t) { fail mismatch(t, "a map") }
+    let out: Map<str, T> = Map.new()
+    for i in 0..t.keys.len() { out.insert(t.keys[i].clone(), read(t.items[i])?) }
+    out
+}
+
+pub fn read_env(t: Tree) -> Map<str, str> fails { Bad } { map(t, { item => text(item)? })? }
+
+pub fn jsons(t: Tree) -> Map<str, std.json.Value> fails { Bad } { map(t, { item => item.json() })? }
+
+/// Check that a tree is a map, and gives none of the known fields twice.
+fn fields(t: Tree, name: str, known: Vec<str>) fails { Bad } {
+    if !(t.kind is .Map) && !nothing(t) { fail mismatch(t, "struct ${name}") }
+    for i in 0..t.keys.len() {
+        if !known.contains(t.keys[i]) { continue }
+        for j in 0..i {
+            if t.keys[j] == t.keys[i] { fail t.bad("duplicate field `${t.keys[i]}`") }
+        }
+    }
+}
+
+/// One of a set of names; the answer is its position among them.
+fn choice(t: Tree, names: Vec<str>) -> u64 fails { Bad } {
+    if t.kind is .List | .Map || (t.strict && !(t.kind is .Text)) { fail mismatch(t, "string or map") }
+    for i in 0..names.len() { if names[i] == t.raw { return i } }
+    let shown: Vec<str> = ["`${name}`" for name in names]
+    let expected = if shown.len() == 2 {
+        std.text.join(shown, " or ")
+    } else if shown.len() == 1 {
+        shown[0].clone()
+    } else {
+        "one of ${std.text.join(shown, ", ")}"
+    }
+    fail t.bad("unknown variant `${t.raw}`, expected ${expected}")
+}

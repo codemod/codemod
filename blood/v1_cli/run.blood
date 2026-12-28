@@ -1,0 +1,73 @@
+/// Handing a run over to codemod 1.x.
+namespace v1_cli
+
+/// Options of `codemod run` that codemod 1.x gets. It does not have
+/// `--approve`, `--managed-git`, `--allow-ai` and `--model`.
+pub struct Run {
+    pub package: str
+    pub registry: Option<str> = .None
+    pub force: bool = false
+    pub dry_run: bool = false
+    pub params: Vec<str> = []
+    pub allow_dirty: bool = false
+    pub target: Option<str> = .None
+    pub no_color: bool = false
+    pub report: bool = false
+    pub llm_usage_output: Option<str> = .None
+    pub workflow: Option<str> = .None
+    pub allow_fs: bool = false
+    pub allow_fetch: bool = false
+    pub allow_child_process: bool = false
+    pub no_interactive: bool = false
+    pub agent: Option<str> = .None
+    pub install_skill: bool = false
+    pub jsonl: bool = false
+    pub verbose: bool = false
+    pub disable_analytics: bool = false
+}
+
+/// The arguments for codemod 1.x.
+pub fn Run.args(run: Run) -> Vec<str> {
+    let args: Vec<str> = ["run", run.package.clone()]
+    for (on, name) in [
+        (run.force, "--force"), (run.dry_run, "--dry-run"), (run.allow_dirty, "--allow-dirty"), (run.no_color, "--no-color")
+        (run.report, "--report"), (run.allow_fs, "--allow-fs"), (run.allow_fetch, "--allow-fetch")
+        (run.allow_child_process, "--allow-child-process"), (run.no_interactive, "--no-interactive")
+        (run.install_skill, "--install-skill"), (run.verbose, "--verbose"), (run.disable_analytics, "--disable-analytics")
+    ] { if on { args.push(name.clone()) } }
+    let valued: Vec<(str, Option<str>)> = [("--registry", run.registry.clone())]
+    for param in run.params { valued.push(("--param", .Some(param.clone()))) }
+    valued.push(("--target", run.target.clone()))
+    valued.push(("--llm-usage-output", run.llm_usage_output.clone()))
+    valued.push(("--workflow", run.workflow.clone()))
+    valued.push(("--agent", run.agent.clone()))
+    if run.jsonl { valued.push(("--format", .Some("jsonl"))) }
+    for (name, value) in valued {
+        if value is .Some(given) {
+            args.push(name.clone())
+            args.push(given.clone())
+        }
+    }
+    args
+}
+
+/// Run codemod 1.x with the terminal handed over, for its exit code.
+pub fn Run.start(run: Run, binary: str) -> i32 needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { console.Failure } {
+    let command = std.sys.command(std.sys.which(binary, .AllowScripts) ?? binary)
+    command.args = run.args()
+    // Keep 1.x from handing the run back.
+    let env: Vec<str> = []
+    for (name, value) in std.sys.Env.vars() { if name != "CODEMOD_V1" { env.push("${name}=${value}") } }
+    command.env = .Some(env)
+    let options = std.sys.SpawnOptions {
+        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true
+    }
+    let exit = try { std.sys.spawn_io(command, options)?.close_exit()? } catch {
+        std.sys.IoError { kind, .. } => fail console.because("Could not start codemod ${VERSION} (${binary})", wire.io_text(kind))
+    }
+    match exit {
+        .Code(code) => code.to_i32()
+        .Signal(number) => 128 + number.to_i32()
+        .Unknown => 1
+    }
+}

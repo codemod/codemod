@@ -1,0 +1,94 @@
+namespace semantics
+
+layer Machine = {
+    std.sys.Host, std.tasks.PoolTasks, engines.C, engines.JavaScript.Live, engines.Python.Live, engines.Rust.Live, engines.Assets.Live
+}
+
+fn at(start: u32, end: u32) -> language_core.ByteRange { language_core.ByteRange { start, end } }
+
+test "each language is asked of its own provider, whichever comes first" {
+    provide { Machine } {
+        std.r#test.with_temp_dir("semantics") { made =>
+            let dir = std.sys.Fs.resolve(made)?
+            for (name, text) in [("a.py", "x = 1\nx\n"), ("b.ts", "const x = 1;\nx;\n"), ("c.rs", "fn main() { let x = 1; x; }\n"), ("d.json", "{}"), ("e.css", ".body { color: red; }")] { layout.write_text("${dir}/${name}", text)? }
+            provide { Languages(Scope { target: dir.clone(), workspace: .None }) } {
+                // One without analysis first: it is in nobody's way.
+                language_core.SemanticProvider.notify_file_processed("${dir}/d.json", "{}")?
+                assert language_core.SemanticProvider.get_definition("${dir}/e.css", at(0, 5), language_core.DefinitionOptions {})? is .None
+                assert language_core.SemanticProvider.find_references("${dir}/e.css", at(0, 5))?.files.is_empty()
+                for (name, start) in [("a.py", 6u32), ("b.ts", 13u32), ("c.rs", 23u32)] {
+                    let path = "${dir}/${name}"
+                    language_core.SemanticProvider.notify_file_processed(path, layout.read_text(path)?)?
+                    let found = language_core.SemanticProvider.get_definition(path, at(start, start + 1), language_core.DefinitionOptions {})?
+                    std.r#test.assert_msg(found is .Some(one) && one.location.file_path == path && one.location.range.start < start, name)
+                }
+                assert language_core.SemanticProvider.mode() == .FileScope
+                assert language_core.SemanticProvider.supports_language("python") && !language_core.SemanticProvider.supports_language("css")
+                assert language_core.SemanticProvider.imports("${dir}/e.css")?.is_empty()
+                assert (try language_core.SemanticProvider.resolve_module("${dir}/e.css", "./a")) is .Err(why) && why.message() == "resolveModule: no semantic provider handles ${dir}/e.css (JavaScript, TypeScript and Python are supported)"
+                assert (try language_core.SemanticProvider.list_entry_points("css")) is .Err(why) && why.message() == "entryPoints: css has no semantic analysis"
+            }
+        }?
+    }
+}
+
+/// Finds a definition and references in every file it was told about.
+layer Recording(asked: Shared<Mutex<Vec<str>>>, known: Shared<Mutex<Vec<str>>>): language_core.SemanticProvider {
+    fn get_definition(file_path: str, _range: language_core.ByteRange, _options: language_core.DefinitionOptions) -> Option<language_core.DefinitionResult> fails { language_core.SemanticError } {
+        asked.with_mutex({ mut all => all.push(file_path.clone()) })
+        let last = known.with_mutex({ all => all.clone() })
+        if last.is_empty() { return .None }
+        .Some(language_core.DefinitionResult { location: place(last[last.len() - 1]), content: "", kind: .External, export_name: .None })
+    }
+    fn find_references(file_path: str, _range: language_core.ByteRange) -> language_core.ReferencesResult fails { language_core.SemanticError } {
+        asked.with_mutex({ mut all => all.push(file_path.clone()) })
+        language_core.ReferencesResult { files: [language_core.FileReferences { file_path: path.clone(), content: "", locations: [place(path)] } for path in known.with_mutex({ all => all.clone() })] }
+    }
+    fn get_type(file_path: str, _range: language_core.ByteRange) -> Option<str> fails { language_core.SemanticError } {
+        asked.with_mutex({ mut all => all.push(file_path.clone()) })
+        .None
+    }
+    fn notify_file_processed(file_path: str, _content: str) fails { language_core.SemanticError } { known.with_mutex({ mut all => all.push(file_path.clone()) }) }
+    fn supports_language(_language: str) -> bool { true }
+    fn mode() -> language_core.ProviderMode { .WorkspaceScope }
+}
+
+priv fn place(path: str) -> language_core.SymbolLocation { language_core.SymbolLocation { file_path: path.clone(), range: at(0, 1), kind: .Variable, name: "x" } }
+
+test "files outside of the target are neither read nor told of, links included" {
+    let asked: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
+    defer Shared.release_mutex(move asked)
+    let known: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
+    defer Shared.release_mutex(move known)
+    provide { std.sys.Host, Recording(asked, known) } {
+        std.r#test.with_temp_dir("semantics") { made =>
+            let (target, other) = ("${made}/target", "${made}/other")
+            for dir in [target.clone(), other.clone()] { layout.make_dirs(dir)? }
+            layout.write_text("${other}/secret.ts", "export const x = 1;\n")?
+            layout.write_text("${target}/a.ts", "export const x = 2;\n")?
+            std.sys.Fs.symlink("${other}/secret.ts", "${target}/link.ts")?
+            std.sys.Fs.symlink(other, "${target}/dir")?
+            let inside = Inside.of(target)
+            let own = "${target}/a.ts"
+            provide { Confined(inside) } {
+                for path in ["${target}/link.ts", "${target}/dir/secret.ts", "${other}/secret.ts"] {
+                    language_core.SemanticProvider.notify_file_processed(path, "export const x = 1;\n")?
+                    assert (try language_core.SemanticProvider.get_definition(path, at(0, 1), language_core.DefinitionOptions {})) is .Err(_)
+                    assert (try language_core.SemanticProvider.find_references(path, at(0, 1))) is .Err(_)
+                    assert (try language_core.SemanticProvider.get_type(path, at(0, 1))) is .Err(why) && why.message() == "Failed to read file '${path}': semantic analysis reads only files inside the target"
+                }
+                assert known.with_mutex({ all => all.is_empty() }) && asked.with_mutex({ all => all.is_empty() })
+                language_core.SemanticProvider.notify_file_processed(own, "export const x = 2;\n")?
+                assert language_core.SemanticProvider.get_definition(own, at(0, 1), language_core.DefinitionOptions {})? is .Some(_)
+                // The provider found something in a linked file.
+                known.with_mutex({ mut all => all.push("${target}/link.ts") })
+                assert language_core.SemanticProvider.get_definition(own, at(0, 1), language_core.DefinitionOptions {})? is .None
+                assert [file.file_path.clone() for file in language_core.SemanticProvider.find_references(own, at(0, 1))?.files] == [own.clone()]
+            }
+            // A file that a dry run made is not there yet.
+            assert inside.has("${target}/new/file.ts") && !inside.has("${target}/new/../../x.ts")
+            let scope = Scope { target: target.clone(), workspace: .None, known: [own.clone(), "${target}/link.ts"], texts: [("${other}/secret.ts", "")] }.within(inside)
+            assert scope.known == [own.clone()] && scope.texts.is_empty()
+        }?
+    }
+}

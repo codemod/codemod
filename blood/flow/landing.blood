@@ -1,0 +1,76 @@
+/// Which parameter of a function each argument of a call becomes.
+namespace flow
+
+struct Landing {
+    args: Vec<Passed>
+    /// The parameter that the receiver is (Python's `self`).
+    receiver: Option<u32>
+}
+
+/// An argument, and the parameter it becomes. None for one too many.
+@derive(Copy)
+struct Passed { node: u32, position: Option<u32> }
+
+/// The workspace functions a call may call, in file scope only those of the
+/// same file. Not those that a call hands over, and none of an installed
+/// package: such a call is as good as unknown.
+fn workspace_targets(mut p: Program, call: CallId) -> Vec<Invocation> needs { Files, Host } {
+    if p.call(call).is_jsx { return [] }
+    let targets: Vec<Invocation> = []
+    for target in invocations(mut p, call, true) {
+        let file = target.function.file
+        if target.via is .Callback || p.rules.single_file && file != call.file { continue }
+        if !Host.is_installed(p.path(file).to_owned()) && p.open(file) { targets.push(target.clone()) }
+    }
+    targets
+}
+
+/// Where the arguments of a call land in a function it calls. None when
+/// that cannot be told: a spread or unpacked argument, a bound method that
+/// is called as a plain function.
+fn land(p: Program, id: CallId, target: Invocation) -> Option<Landing> {
+    let caller = p.at(id.file)
+    let call = caller.calls[id.index]
+    let is_method = binds_self(p.at(target.function.file), target.function.index)
+    if is_method && !(target.via is .Method | .Type | .Constructor) { return .None }
+    let .Some(bound) = target.bound.args.clone() else { return .None }
+    let .Some(actual) = target.mode.args(caller, call) else { return .None }
+    let offset = bound.len().to_u32() + if is_method { 1u32 } else { 0u32 }
+    let facts = p.at(target.function.file)
+    let params = facts.parameters.of(target.function.index)
+    let args: Vec<Passed> = []
+    for position in 0..actual.len() {
+        let name: Option<Name> = .None
+        if target.mode is .Direct && position < call.arg_names.len() { name = call.arg_names[position] }
+        if name is .Some(name) && (name == SPREAD || name == UNPACKED || name == UNPACKED_KEYWORDS) { return .None }
+        let lands = if name is .Some(name) { keyword_position(facts, params, name, offset) } else { plain_position(facts, params, position.to_u32() + offset) }
+        args.push(Passed { node: actual[position], position: lands })
+    }
+    .Some(Landing { args, receiver: if is_method && !(target.via is .Constructor) { .Some(0) } else { .None } })
+}
+
+/// Whether the first parameter of a function is the object it is called on.
+priv fn binds_self(facts: Facts, function: u32) -> bool {
+    facts.bound_self && facts.functions[function].class_node.is_some() && !facts.decorators.of(function).any({ name => facts.static_methods.contains(name) })
+}
+
+priv fn plain_position(facts: Facts, params: [u32], position: u32) -> Option<u32> {
+    for param in params { if facts.nodes[param].index == .Some(position) && !facts.variadic.contains(param) { return .Some(position) } }
+    let .Some(rest) = collecting(facts, params, .Positional) else { return .None }
+    if rest <= position { .Some(rest) } else { .None }
+}
+
+priv fn keyword_position(facts: Facts, params: [u32], name: Name, offset: u32) -> Option<u32> {
+    for param in params {
+        let node = facts.nodes[param]
+        if node.name != .Some(name) || facts.variadic.contains(param) { continue }
+        if node.index is .Some(position) && position >= offset { return node.index }
+    }
+    collecting(facts, params, .Keywords)
+}
+
+/// The position of the parameter that collects the rest of the arguments.
+priv fn collecting(facts: Facts, params: [u32], kind: Variadic) -> Option<u32> {
+    for param in params { if facts.variadic.lookup(param) == .Some(kind) { return facts.nodes[param].index } }
+    .None
+}

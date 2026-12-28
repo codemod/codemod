@@ -1,0 +1,359 @@
+/// The globs of selectors and ignore files. They mean what they do in
+/// ripgrep, down to the wording of what is wrong with one.
+///
+/// `*` and `?` stay inside one path component, `**` as a whole component
+/// spans any number of them, `[a-z]` and `[!a-z]` are one byte, `{a,b}` is
+/// either (not nested), and `\` escapes.
+namespace selection
+
+/// What is wrong with a glob: `unclosed character class; missing ']'`.
+pub struct BadGlob { pub message: str }
+
+/// What the parser reads. `**` is one of three tokens, by where it stands.
+priv enum Token {
+    Letter { c: u32 }
+    /// `?`
+    One
+    /// `*`
+    Star
+    /// `**/` at the start: this directory and any below it.
+    AnyDirs
+    /// `/**/`
+    DirsBetween
+    /// `/**` at the end: everything below.
+    Everything
+    Class { bytes: ByteSet }
+    Choice { branches: Vec<Vec<Token>> }
+}
+
+@derive(Copy)
+priv struct ByteSet { low: u64 = 0, mid: u64 = 0, high: u64 = 0, top: u64 = 0 }
+
+priv fn ByteSet.add(mut s: ByteSet, from: u8, to: u8) {
+    for b in from.to_u64()..to.to_u64() + 1 {
+        let one: u64 = 1
+        let bit = one << (b % 64)
+        match b / 64 {
+            0 => s.low |= bit
+            1 => s.mid |= bit
+            2 => s.high |= bit
+            _ => s.top |= bit
+        }
+    }
+}
+
+priv fn ByteSet.has(s: ByteSet, b: u8) -> bool {
+    let word = match b.to_u64() / 64 {
+        0 => s.low
+        1 => s.mid
+        2 => s.high
+        _ => s.top
+    }
+    (word >> (b.to_u64() % 64)) & 1 == 1
+}
+
+priv struct Parser {
+    chars: Vec<u32>
+    at: u64 = 0
+    /// The glob, and above it the branches of the `{` being read.
+    stack: Vec<Vec<Token>> = [[]]
+    /// The character before the one just read.
+    before: Option<u32> = .None
+    current: Option<u32> = .None
+}
+
+priv fn Parser.next(mut p: Parser) -> Option<u32> {
+    p.before = p.current
+    p.current = p.peek()
+    p.at += 1
+    p.current
+}
+
+priv fn Parser.peek(p: Parser) -> Option<u32> { if p.at < p.chars.len() { .Some(p.chars[p.at]) } else { .None } }
+
+priv fn Parser.push(mut p: Parser, move token: Token) {
+    let top = p.stack.len() - 1
+    p.stack[top].push(move token)
+}
+
+priv fn Parser.in_choice(p: Parser) -> bool { p.stack.len() > 1 }
+
+priv fn Parser.stars(mut p: Parser) {
+    let before = p.before
+    if p.peek() != .Some('*') { return p.push(.Star) }
+    let _ = p.next()
+    let top = p.stack.len() - 1
+    let next = p.peek()
+    if p.stack[top].is_empty() && (next is .None || next == .Some('/')) {
+        let _ = p.next()
+        return p.push(.AnyDirs)
+    }
+    let ends = next is .None || (p.in_choice() && (next == .Some(',') || next == .Some('}')))
+    // An escaped `{` or `,` in a branch counts as its start, as in ripgrep.
+    let starts = before == .Some('/') || (p.in_choice() && (before == .Some(',') || before == .Some('{')))
+    if p.stack[top].is_empty() || !starts || !(ends || next == .Some('/')) {
+        p.push(.Star)
+        return p.push(.Star)
+    }
+    if ends {
+        // The end is read too, as ripgrep does: a `}` or `,` is not.
+        if next is .None { let _ = p.next() }
+    } else {
+        let _ = p.next()
+    }
+    // The `/` before the stars is part of their token.
+    let last = p.stack[top].pop() ?? .Star
+    p.push(match move last {
+        .AnyDirs => .AnyDirs
+        .Everything => .Everything
+        _ => if ends { .Everything } else { .DirsBetween }
+    })
+}
+
+priv fn char_bytes(c: u32) -> Vec<u8> {
+    std.bytes.of_str(std.text.from_scalar(c))
+}
+
+/// One range of a class. Its characters are matched a byte at a time, so one
+/// outside ASCII stands for any of its bytes.
+priv fn ByteSet.add_range(mut s: ByteSet, from: u32, to: u32) {
+    let first = char_bytes(from)
+    let last = char_bytes(to)
+    for b in first { s.add(b, b) }
+    for b in last { s.add(b, b) }
+    if from != to { s.add(first[first.len() - 1], last[0]) }
+}
+
+priv fn Parser.class(mut p: Parser) fails { BadGlob } {
+    let negated = p.peek() == .Some('!') || p.peek() == .Some('^')
+    if negated { let _ = p.next() }
+    let ranges: Vec<(u32, u32)> = []
+    let in_range = false
+    loop {
+        let .Some(c) = p.next() else { fail BadGlob { message: "unclosed character class; missing ']'" } }
+        if ranges.is_empty() {
+            ranges.push((c, c))
+            continue
+        }
+        if c == ']' { break }
+        if c == '-' && !in_range {
+            in_range = true
+        } else if in_range {
+            let last = ranges.len() - 1
+            if c < ranges[last].0 {
+                fail BadGlob { message: "invalid range; '${std.text.from_scalar(ranges[last].0)}' > '${std.text.from_scalar(c)}'" }
+            }
+            ranges[last].1 = c
+            in_range = false
+        } else {
+            ranges.push((c, c))
+        }
+    }
+    if in_range { ranges.push(('-', '-')) }
+    let bytes = ByteSet {}
+    for range in ranges { bytes.add_range(range.0, range.1) }
+    if negated { bytes = ByteSet { low: ~bytes.low, mid: ~bytes.mid, high: ~bytes.high, top: ~bytes.top } }
+    p.push(.Class { bytes })
+}
+
+priv fn tokens_of(text: str) -> Vec<Token> fails { BadGlob } {
+    let chars: Vec<u32> = []
+    for c: u32 in text.chars() { chars.push(c) }
+    let p = Parser { chars: move chars }
+    while p.next() is .Some(c) {
+        if c == '?' { p.push(.One) }
+        else if c == '*' { p.stars() }
+        else if c == '[' { p.class()? }
+        else if c == '{' {
+            if p.in_choice() { fail BadGlob { message: "nested alternate groups are not allowed" } }
+            p.stack.push([])
+        } else if c == '}' {
+            let branches: Vec<Vec<Token>> = []
+            while p.in_choice() { branches.push(p.stack.pop() ?? []) }
+            p.push(.Choice { branches: move branches })
+        } else if c == ',' && p.in_choice() {
+            p.stack.push([])
+        } else if c == '\\' {
+            let .Some(escaped) = p.next() else { fail BadGlob { message: "dangling '\\'" } }
+            p.push(.Letter { c: escaped })
+        } else {
+            p.push(.Letter { c })
+        }
+    }
+    if p.in_choice() { fail BadGlob { message: "unclosed alternate group; missing '}' (maybe escape '{' with '[{]'?)" } }
+    p.stack.pop() ?? []
+}
+
+/// One step of a compiled glob: read a byte and go to the next step, or go
+/// on without one.
+@derive(Copy)
+priv enum Step {
+    Byte { want: u8 }
+    /// A byte that is not `/`.
+    InName
+    Any
+    Class { bytes: ByteSet }
+    /// Go on at the next step and at `to`.
+    Split { to: u64 }
+    Jump { to: u64 }
+}
+
+/// How to match a glob: nearly all are one of the simple forms.
+priv enum Form {
+    /// `src/a.ts`
+    Whole { text: str }
+    /// `**/a.ts`, `**/src/a.ts`
+    Tail { text: str }
+    /// `**/*.ts`: how a file name ends.
+    NameEnd { text: str }
+    Steps { steps: Vec<Step> }
+    Never
+}
+
+/// A glob, matched against a path with `/` between components.
+pub struct Glob { form: Form }
+
+pub fn Glob.parse(text: str) -> Glob fails { BadGlob } { Glob { form: form_of(tokens_of(text)?) } }
+
+/// The text of tokens that are all letters.
+priv fn letters(tokens: [Token]) -> Option<str> {
+    let text = ""
+    for token in tokens {
+        let .Letter { c } = token else { return .None }
+        text.push(std.text.from_scalar(c))
+    }
+    .Some(text)
+}
+
+priv fn form_of(tokens: Vec<Token>) -> Form {
+    if letters(tokens) is .Some(text) { return .Whole { text } }
+    let count = tokens.len()
+    if tokens[0] is .AnyDirs {
+        // Alone it is everything; the first token does not say so.
+        if count == 1 { return .Steps { steps: [.Split { to: 3 }, .Any, .Jump { to: 0 }] } }
+        if letters(tokens.view_of()[1..]) is .Some(text) {
+            // ripgrep finds no name in a path that ends with a dot.
+            return if text.ends_with(".") && !text.contains("/") { .Never } else { .Tail { text } }
+        }
+    }
+    if tokens[count - 1] is .Letter { c } && c == '.' { return .Never }
+    if count > 2 && tokens[0] is .AnyDirs && tokens[1] is .Star {
+        if letters(tokens.view_of()[2..]) is .Some(text) && !text.contains("/") { return .NameEnd { text } }
+    }
+    let steps: Vec<Step> = []
+    compile(tokens, mut steps)
+    .Steps { steps }
+}
+
+/// Any run of what `step` reads.
+priv fn many(mut steps: Vec<Step>, step: Step) {
+    let start = steps.len()
+    steps.push(.Split { to: start + 3 })
+    steps.push(step)
+    steps.push(.Jump { to: start })
+}
+
+priv fn compile(tokens: [Token], mut steps: Vec<Step>) {
+    for token in tokens {
+        match token {
+            .Letter { c } => { for b in char_bytes(c) { steps.push(.Byte { want: b }) } }
+            .One => steps.push(.InName)
+            .Star => many(mut steps, .InName)
+            .Everything => {
+                steps.push(.Byte { want: '/' })
+                many(mut steps, .Any)
+            }
+            .AnyDirs | .DirsBetween => {
+                if token is .DirsBetween { steps.push(.Byte { want: '/' }) }
+                steps.push(.Split { to: steps.len() + 5 })
+                many(mut steps, .Any)
+                steps.push(.Byte { want: '/' })
+            }
+            .Class { bytes } => steps.push(.Class { bytes })
+            .Choice { branches } => {
+                // An empty branch counts for nothing: `a{,b}` is `ab` only.
+                let ends: Vec<u64> = []
+                let last: Option<u64> = .None
+                for branch in branches {
+                    let split = steps.len()
+                    steps.push(.Split { to: 0 })
+                    compile(branch, mut steps)
+                    if steps.len() == split + 1 {
+                        steps.truncate(split)
+                        continue
+                    }
+                    ends.push(steps.len())
+                    steps.push(.Jump { to: 0 })
+                    steps[split] = .Split { to: steps.len() }
+                    last = .Some(split)
+                }
+                // The last branch has no other to fall back on.
+                if last is .Some(split) { steps[split] = .Jump { to: split + 1 } }
+                for end in ends { steps[end] = .Jump { to: steps.len() } }
+            }
+        }
+    }
+}
+
+/// Where a matcher is: the steps to try on the next byte.
+priv struct Places { list: Vec<u64> = [], seen: Vec<bool> }
+
+priv fn Places.add(mut p: Places, steps: [Step], from: u64) {
+    let open: Vec<u64> = [from]
+    while (try open.pop()).ok() is .Some(at) {
+        if p.seen[at] { continue }
+        p.seen[at] = true
+        if at < steps.len() {
+            if steps[at] is .Split { to } {
+                open.push(to)
+                open.push(at + 1)
+                continue
+            }
+            if steps[at] is .Jump { to } {
+                open.push(to)
+                continue
+            }
+        }
+        p.list.push(at)
+    }
+}
+
+priv fn Places.clear(mut p: Places) {
+    p.list.clear()
+    for flag in mut p.seen { flag = false }
+}
+
+priv fn run(steps: [Step], path: str) -> bool {
+    let done = steps.len()
+    let now = Places { seen: std.Vec.filled(done + 1, false) }
+    let next = Places { seen: std.Vec.filled(done + 1, false) }
+    now.add(steps, 0)
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        for at in now.list {
+            if at == done { continue }
+            let reads = match steps[at] {
+                .Byte { want } => b == want
+                .InName => b != '/'
+                .Any => true
+                .Class { bytes } => bytes.has(b)
+                .Split { .. } | .Jump { .. } => false
+            }
+            if reads { next.add(steps, at + 1) }
+        }
+        if next.list.is_empty() { return false }
+        std.mem.swap(mut now, mut next)
+        next.clear()
+    }
+    now.seen[done]
+}
+
+pub fn Glob.matches(g: Glob, path: str) -> bool {
+    match g.form {
+        .Whole { text } => path == text
+        .Tail { text } => path.ends_with(text) && (path.len() == text.len() || path.byte(path.len() - text.len() - 1) == '/')
+        .NameEnd { text } => path.ends_with(text)
+        .Steps { steps } => run(steps, path)
+        .Never => false
+    }
+}

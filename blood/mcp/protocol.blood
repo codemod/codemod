@@ -1,0 +1,171 @@
+/// `codemod mcp`: the server of the Model Context Protocol through which
+/// coding agents look at syntax trees, try transforms, check packages and
+/// read the guides. The same tools can be called without a server.
+namespace mcp
+
+/// What a client sends, one JSON document a line.
+priv enum Message {
+    Request(Request)
+    /// Its method. None asks for anything.
+    Notification(str)
+    /// To a request, though this server makes none.
+    Answer
+}
+
+priv struct Request {
+    /// A text or a number.
+    id: std.json.Value
+    method: str
+    /// An object, or `null`.
+    params: std.json.Value
+}
+
+/// Of clients, and the two that only servers make.
+priv const REQUESTS: [str; 15] = [
+    "completion/complete", "initialize", "logging/setLevel", "ping", "prompts/get", "prompts/list", "resources/list", "resources/read"
+    "resources/subscribe", "resources/templates/list", "resources/unsubscribe", "roots/list", "sampling/createMessage", "tools/call", "tools/list"
+]
+/// Whose parameters can be left out.
+priv const LISTS: [str; 4] = ["prompts/list", "resources/list", "resources/templates/list", "tools/list"]
+priv const NOTIFICATIONS: [str; 9] = [
+    "notifications/cancelled", "notifications/initialized", "notifications/message", "notifications/progress", "notifications/prompts/list_changed"
+    "notifications/resources/list_changed", "notifications/resources/updated", "notifications/roots/list_changed", "notifications/tools/list_changed"
+]
+priv const LOG_LEVELS: [str; 8] = ["debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"]
+
+/// The message in a line; none when it is a notification of another protocol,
+/// such as an editor's, or one that is not known yet.
+priv fn read_message(move line: Vec<u8>) -> Option<Message> fails { wire.BadJson } {
+    let reader = wire.Reader.new(move line)
+    let value = reader.value()?
+    let message = message_in(value)
+    if message.is_some() {
+        reader.finish()?
+        return message
+    }
+    if (try reader.finish()).is_ok() && is_foreign(value) { return .None }
+    fail wire.BadJson { message: "data did not match any variant of untagged enum JsonRpcMessage" }
+}
+
+priv fn message_in(value: std.json.Value) -> Option<Message> {
+    if text_at(value, "jsonrpc") != .Some("2.0") { return .None }
+    let params = at(value, "params")
+    if id_in(value) is .Some(id) {
+        if text_at(value, "method") is .Some(method) && has_params(method, params) { return .Some(Message.Request(Request { id, method, params })) }
+        if is_object(at(value, "result")) { return .Some(Message.Answer) }
+    }
+    if text_at(value, "method") is .Some(method) && is_notification(method, params) { return .Some(Message.Notification(method)) }
+    let error = at(value, "error")
+    if id_in(value).is_some() && at(error, "code").as_i64().is_some() && text_at(error, "message").is_some() { return .Some(Message.Answer) }
+    .None
+}
+
+priv fn id_in(value: std.json.Value) -> Option<std.json.Value> {
+    let id = at(value, "id")
+    if id.as_str().is_some() || id.as_i64().is_some() { .Some(id) } else { .None }
+}
+
+/// Whether a request for this method can have these parameters.
+priv fn has_params(method: str, params: std.json.Value) -> bool {
+    // What the protocol allows to be left out is not read either.
+    if method == "ping" { return true }
+    if !is_maybe(params, "_meta", is_object) { return false }
+    if LISTS.to_vec().contains(method) { return params.is_null() || is_object(params) }
+    if !is_object(params) { return false }
+    match method {
+        "initialize" => {
+            let (capabilities, client) = (at(params, "capabilities"), at(params, "clientInfo"))
+            is_text(at(params, "protocolVersion")) && is_object(capabilities) && is_text(at(client, "name")) && is_text(at(client, "version"))
+                && is_maybe(client, "title", is_text) && is_maybe(client, "websiteUrl", is_text) && is_maybe(client, "icons", is_list)
+                && is_maybe(capabilities, "experimental", is_object) && is_maybe(capabilities, "roots", is_object)
+                && is_maybe(capabilities, "sampling", is_object) && is_maybe(capabilities, "elicitation", is_object)
+                && is_maybe(at(capabilities, "roots"), "listChanged", is_flag) && is_maybe(at(capabilities, "elicitation"), "schemaValidation", is_flag)
+        }
+        "tools/call" | "prompts/get" => is_text(at(params, "name")) && is_maybe(params, "arguments", is_object)
+        "resources/read" | "resources/subscribe" | "resources/unsubscribe" => is_text(at(params, "uri"))
+        "logging/setLevel" => LOG_LEVELS.to_vec().contains(text_at(params, "level") ?? "")
+        "completion/complete" => {
+            let (about, argument) = (at(params, "ref"), at(params, "argument"))
+            let known = match text_at(about, "type") ?? "" { "ref/resource" => is_text(at(about, "uri")), "ref/prompt" => is_text(at(about, "name")), _ => false }
+            known && is_text(at(argument, "name")) && is_text(at(argument, "value")) && is_maybe(params, "context", is_object)
+        }
+        _ => false
+    }
+}
+
+priv fn is_notification(method: str, params: std.json.Value) -> bool {
+    match method {
+        "notifications/initialized" | "notifications/roots/list_changed" => true
+        "notifications/cancelled" => id_at(params, "requestId") && is_maybe(params, "reason", is_text)
+        "notifications/progress" => {
+            id_at(params, "progressToken") && at(params, "progress").as_f64().is_some() && is_maybe(params, "total", is_number) && is_maybe(params, "message", is_text)
+        }
+        _ => false
+    }
+}
+
+/// Whether it is a notification that is none of the protocol's.
+priv fn is_foreign(value: std.json.Value) -> bool {
+    let .Some(method) = text_at(value, "method") else { return false }
+    let known = NOTIFICATIONS.to_vec().contains(method)
+    if method.starts_with("notifications/") && !known { return true }
+    value.get_view("id").is_none() && !known && !REQUESTS.to_vec().contains(method)
+}
+
+priv fn at(value: std.json.Value, key: str) -> std.json.Value { if value.get_view(key) is .Some(found) { found.to_owned() } else { std.json.Value.Null } }
+
+priv fn text_at(value: std.json.Value, key: str) -> Option<str> { at(value, key).as_str() }
+
+priv fn id_at(value: std.json.Value, key: str) -> bool {
+    let id = at(value, key)
+    id.as_str().is_some() || id.as_i64().is_some()
+}
+
+priv fn is_text(value: std.json.Value) -> bool { value.as_str().is_some() }
+
+priv fn is_number(value: std.json.Value) -> bool { value.as_f64().is_some() }
+
+priv fn is_flag(value: std.json.Value) -> bool { value is .Bool(_) }
+
+priv fn is_object(value: std.json.Value) -> bool { value is .Object { .. } }
+
+priv fn is_list(value: std.json.Value) -> bool { value is .List { .. } }
+
+/// Whether a field that can be left out is what it should be.
+priv fn is_maybe(value: std.json.Value, key: str, holds: (std.json.Value) -> bool) -> bool {
+    let field = at(value, key)
+    field.is_null() || holds(field)
+}
+
+priv fn text(value: str) -> std.json.Value { wire.text_value(value) }
+
+priv fn record(move fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let out = std.json.object()
+    for (key, value) in move fields { out.push(key, value) }
+    out.finish()
+}
+
+priv fn list(move values: Vec<std.json.Value>) -> std.json.Value {
+    let Vec { items } = values
+    std.json.Value.List(items)
+}
+
+/// A request that cannot be fulfilled.
+priv struct Refusal { code: i64, message: str, data: Option<std.json.Value> = .None }
+
+priv const NO_SUCH_RESOURCE: i64 = -32002
+priv const NO_SUCH_METHOD: i64 = -32601
+priv const BAD_PARAMS: i64 = -32602
+priv const INTERNAL: i64 = -32603
+
+priv fn answer_to(id: std.json.Value, outcome: std.Result<std.json.Value, Refusal>) -> str {
+    let (key, value) = match outcome {
+        .Ok(result) => ("result", result.clone())
+        .Err(refusal) => {
+            let fields: Vec<(str, std.json.Value)> = [("code", std.json.Value.from_i64(refusal.code)), ("message", text(refusal.message))]
+            if refusal.data is .Some(data) { fields.push(("data", data.clone())) }
+            ("error", record(move fields))
+        }
+    }
+    wire.compact(record([("jsonrpc", text("2.0")), ("id", id.clone()), (key, value)]))
+}

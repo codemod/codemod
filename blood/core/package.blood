@@ -1,0 +1,13 @@
+Package {
+    name: "core"
+    deps: [
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "paths", source: .Path { path: "../paths" } }
+        Dep { name: "line_diff", source: .Path { path: "../line_diff" } }
+        Dep { name: "models", source: .Path { path: "../models" } }
+        Dep { name: "semver", source: .Blood }
+        Dep { name: "tar", source: .Blood }
+        Dep { name: "web", source: .Path { path: "../web" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+    ]
+}

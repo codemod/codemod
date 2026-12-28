@@ -1,0 +1,103 @@
+/// What the calls of a file call, and what calls its functions from outside.
+namespace rust_facts
+
+/// A function that a call calls: its file, among `Resolved.files`, and range.
+@derive(Copy)
+pub struct Target { pub file: u32, pub range: language_core.ByteRange, pub via: language_core.CallEdgeKind }
+
+pub struct Resolved {
+    pub files: Map<str, ()>
+    /// By the place of the call. None when it goes through a value, which the
+    /// queries follow themselves. An empty list is something outside of the
+    /// workspace.
+    pub calls: Vec<Option<Vec<Target>>> = []
+    /// The trait methods that are called without a body in the workspace.
+    pub declarations: Map<u32, language_core.FunctionRef> = Map.new()
+    /// By the place of the function, for those that have some.
+    pub entry_points: Map<u32, Vec<language_core.EntryPoint>> = Map.new()
+    /// Where the calls are.
+    pub ranges: Vec<language_core.ByteRange> = []
+}
+
+/// Add what the same calls call in a view of the project. `is_own` as for
+/// `read`.
+pub fn Resolved.merge(mut resolved: Resolved, view_of_file: engines.ra.File, is_own: (str) -> bool) {
+    let calls: Vec<u32> = []
+    for at in 0..view_of_file.tree.elements.len() { if view_of_file.tree.meaning(at.to_u32()) is .Call(_) { calls.push(at.to_u32()) } }
+    let other = Callees.new(view_of_file, is_own).resolve(view_of_file, calls)
+    let places: Map<language_core.ByteRange, u32> = Map.with_capacity(resolved.ranges.len())
+    for at in 0..resolved.ranges.len() { places.insert(resolved.ranges[at], at.to_u32()) }
+    for at in 0..other.calls.len() {
+        let .Some(own) = places.lookup(other.ranges[at]) else { continue }
+        if other.calls[at] is .Some(targets) && !targets.is_empty() {
+            let all = resolved.calls[own].clone() ?? []
+            for target in targets {
+                let file = resolved.files.ensure_str(other.files.keys_view()[target.file], ()).to_u32()
+                if !all.any({ known => known.file == file && known.range == target.range }) { all.push(Target { file, range: target.range, via: target.via }) }
+            }
+            resolved.calls[own] = .Some(move all)
+        }
+        if other.declarations.lookup(at.to_u32()) is .Some(declared) && !resolved.declarations.contains(own) { resolved.declarations.insert(own, declared) }
+    }
+}
+
+/// What is known about the files that calls lead to.
+struct Callees {
+    files: Vec<str>
+    /// Whether each of the files is one of the workspace's.
+    own: Vec<bool>
+}
+
+fn Callees.new(file: engines.ra.File, is_own: (str) -> bool) -> Callees { Callees { files: file.files.clone(), own: [is_own(path) for path in file.files] } }
+
+/// Where a function is written, as a file and range.
+fn place_of(function: engines.ra.Function) -> Option<(u32, language_core.ByteRange)> {
+    let place = function.place ?? return .None
+    .Some((place.file, language_core.ByteRange { start: function.code_start, end: place.range.end }))
+}
+
+/// What the calls at these elements call.
+fn Callees.resolve(callees: Callees, file: engines.ra.File, calls: Vec<u32>) -> Resolved {
+    let resolved = Resolved { files: Map.with_capacity(callees.files.len()) }
+    for path in callees.files { resolved.files.insert(path.clone(), ()) }
+    for at in calls {
+        resolved.ranges.push(file.tree.range(at))
+        let is_method = file.tree.kind(at) is .MethodCallExpr
+        let .Call(number) = file.tree.meaning(at) else {
+            // The queries find nothing for a method without targets.
+            resolved.calls.push(if is_method { .Some([]) } else { .None })
+            continue
+        }
+        let call = file.calls[number]
+        let targets = callees.targets(file, call, is_method)
+        if targets.is_empty() && declaration(file, call) is .Some(declared) { resolved.declarations.insert(resolved.calls.len().to_u32(), declared) }
+        resolved.calls.push(.Some(targets))
+    }
+    resolved
+}
+
+/// The functions of the workspace that a call can run: the one it names, and
+/// for one of a trait those that implement it.
+priv fn Callees.targets(callees: Callees, file: engines.ra.File, call: engines.ra.Call, is_method: bool) -> Vec<Target> {
+    let found: Vec<Target> = []
+    let function = file.functions.view_of()[call.function]
+    if !(function.holder is .Trait) || function.has_body {
+        // `Type::method(x)` is a method that is called as a function.
+        callees.add(mut found, function, if is_method || !(function.receiver is .Without) { .Method } else { .Direct })
+    }
+    if call.implementations is .Some(list) { for number in file.implementations.view_of()[list] { callees.add(mut found, file.functions.view_of()[number], .Type) } }
+    found
+}
+
+priv fn Callees.add(callees: Callees, mut targets: Vec<Target>, function: engines.ra.Function, via: language_core.CallEdgeKind) {
+    let (file, range) = place_of(function) ?? return
+    if callees.own[file] { targets.push(Target { file, range, via }) }
+}
+
+/// The function of a trait, or of a type for a trait, that a call names.
+priv fn declaration(file: engines.ra.File, call: engines.ra.Call) -> Option<language_core.FunctionRef> {
+    let function = file.functions.view_of()[call.function]
+    if function.holder is .Module | .Type { return .None }
+    let (number, range) = place_of(function) ?? return .None
+    .Some(language_core.FunctionRef { file_path: file.files.view_of()[number].clone(), range, name: .Some(function.name.clone()) })
+}

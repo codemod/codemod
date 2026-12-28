@@ -118,7 +118,7 @@ impl HttpDecisionModels {
         };
         let counted = self
             .sent
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |sent| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |sent| {
                 (sent < max).then_some(sent + 1)
             });
         counted.map(|_| ()).map_err(|_| {

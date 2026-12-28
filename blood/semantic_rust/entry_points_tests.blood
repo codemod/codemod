@@ -1,0 +1,99 @@
+/// Functions that something outside of the workspace's own code calls, so having no
+/// callers does not make them dead.
+namespace semantic_rust
+
+test "main of a binary is an entry point" {
+    provide { Live } {
+        in_shop("", [
+            ("src/main.rs", "fn main() {}\n"),
+        ], { shop =>
+            assert shop.entry_points()? == ["main shop main"]
+        })?
+    }
+}
+
+test "a pub fn of a library is an export" {
+    provide { Live } {
+        in_shop("", [
+            ("Cargo.toml", "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+            ("src/lib.rs", """
+                pub mod tax {
+                    pub fn vat() {}
+                }
+                """),
+        ], { shop =>
+            assert shop.entry_points()? == ["export shop::tax::vat"]
+        })?
+    }
+}
+
+test "a pub fn inside a private module is not an export" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                mod tax {
+                    pub fn vat() {}
+                }
+                """),
+        ], { shop =>
+            assert shop.entry_points()?.is_empty()
+        })?
+    }
+}
+
+test "a pub method of a pub type is an export" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                pub struct Cart;
+                impl Cart { pub fn sum(&self) {} }
+                """),
+        ], { shop =>
+            assert shop.entry_points()? == ["export shop::Cart::sum"]
+        })?
+    }
+}
+
+test "a test is an entry point" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                #[cfg(test)]
+                mod tests {
+                    #[test]
+                    fn adds() {}
+                }
+                """),
+        ], { shop =>
+            assert shop.entry_points()? == ["test shop::tests::adds"]
+        })?
+    }
+}
+
+test "an impl of a std trait is called by std" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                struct Money(u32);
+                impl std::fmt::Display for Money {
+                    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, "{}", self.0) }
+                }
+                """),
+        ], { shop =>
+            assert shop.entry_points()? == ["trait-impl Display::fmt for Money"]
+        })?
+    }
+}
+
+test "a no mangle function is called from c" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                #[no_mangle]
+                extern "C" fn shop_init() {}
+                """),
+        ], { shop =>
+            assert shop.entry_points()? == ["ffi shop_init"]
+        })?
+    }
+}

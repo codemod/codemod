@@ -1,0 +1,173 @@
+namespace publishing
+
+/// A gitignored `node_modules` of 49 MB in a real package once made publishing
+/// fail with "Package too large".
+test "ignored files, node_modules and git's own are left out at any depth" {
+    provide { Engines } {
+        in_package([
+            ("codemod.yaml", "name: example\n"), (".gitignore", "*.log\ncoverage/\n"), ("src/lint/.gitignore", "dist\n")
+            ("src/lint/index.ts", "export {};\n"), ("src/lint/dist/index.js", "built\n"), ("src/lint/node_modules/big/index.js", std.text.repeat("x", 1024))
+            ("tests/fixture/node_modules/dep/index.js", "kept out\n"), ("vendor/.git/HEAD", "ref: refs/heads/main\n"), ("debug.log", "noise\n")
+            ("coverage/lcov.info", "noise\n"), ("README.md", "# example\n")
+        ], { root =>
+            let wanted = [("README.md", "# example\n"), ("codemod.yaml", "name: example\n"), ("src/lint/index.ts", "export {};\n")]
+            assert [(file.name.clone(), file.size) for file in package_files(root)?] == [(file.0.clone(), file.1.len()) for file in wanted]
+            assert unpacked(pack(root, manifest_with("workflow.ts", "example"), [])?)? == wanted.to_vec()
+        })?
+    }
+}
+
+test "a file keeps its mode, and a bundled one gets a plain one" {
+    provide { Engines } {
+        in_package([("a.js", "export default 1;\n"), ("run.sh", "#!/bin/sh\n")], { root =>
+            layout.set_mode(std.path.OsPath.from_str("${root}/run.sh"), 0o755)?
+            let entries = entries_of(pack(root, manifest_with("workflow.ts", "example"), ["a.js"])?)?
+            assert [(entry.0.path.clone(), entry.0.mode % 0o1000, entry.0.mtime == 0) for entry in entries] == [("a.js", 0o644u32, true), ("run.sh", 0o755u32, false)]
+        })?
+    }
+}
+
+test "a script that is bundled but not published is an error" {
+    provide { Engines } {
+        in_package([("a.js", "export default 1;\n"), (".gitignore", "a.js\n")], { root =>
+            assert refusal(try pack(root, manifest_with("workflow.ts", "example"), ["a.js"]))
+                == "Cannot publish: 'a.js' was bundled but is not among the package's published files (is it gitignored?)"
+        })?
+    }
+}
+
+test "installed dependencies are bundled, and missing ones are an error before anything is sent" {
+    provide { Engines } {
+        in_package([
+            ("transform.js", "import { helper } from \"local-helper\";\nexport default function transform() {\n  return helper();\n}\n")
+            ("node_modules/local-helper/package.json", r#"{"name":"local-helper","version":"1.0.0","main":"index.js"}"#)
+            ("node_modules/local-helper/index.js", "export function helper() { return \"bundled\"; }")
+            ("missing.js", "import { helper } from \"@nodejs/codemod-utils/ast-grep/require-call\";")
+        ], { root =>
+            let bundled = bundle_script(root, "transform.js")?
+            assert bundled.contains("bundled") && !bundled.contains("\"local-helper\"") && !bundled.contains("'local-helper'")
+            let missing = refusal(try bundle_script(root, "missing.js"))
+            assert missing.contains("Cannot publish") && missing.contains("missing.js") && missing.contains("@nodejs/codemod-utils")
+            let outside = refusal(try bundle_script(root, "../outside.js"))
+            assert outside.contains("Cannot publish") && outside.contains("package root")
+        })?
+    }
+}
+
+/// With the `codemod` package installed, its Node.js files must not be
+/// bundled: the CLI provides these modules.
+test "what the runtime provides stays an import" {
+    provide { Engines } {
+        in_package([
+            ("transform.js", "import { format } from \"node:util\";\nimport path from \"path\";\nimport { readFile } from \"fs/promises\";\nimport { parse } from \"codemod/ast-grep\";\nimport { warn } from \"codemod/runtime\";\nimport { generate } from \"codemod:llm\";\nexport default function transform() {\n  return [format(\"%s\", \"ok\"), path.sep, readFile, parse, warn, generate];\n}\n")
+            ("node_modules/codemod/package.json", r#"{ "name": "codemod", "type": "module", "exports": { "./ast-grep": "./runtime/ast-grep.mjs", "./runtime": "./runtime/runtime.mjs" } }"#)
+            ("node_modules/codemod/runtime/ast-grep.mjs", "export const NODE_SHIM = true;\n"), ("node_modules/codemod/runtime/runtime.mjs", "export const NODE_SHIM = true;\n")
+        ], { root =>
+            let bundled = bundle_script(root, "transform.js")?
+            for name in ["node:util", "path", "fs/promises", "codemod/ast-grep", "codemod/runtime", "codemod:llm"] { assert bundled.contains(name) }
+            assert !bundled.contains("NODE_SHIM")
+        })?
+    }
+}
+
+/// The workflow's imported callback stays an import; a helper's import with
+/// the same specifier names another file, which is bundled.
+test "only the workflow's own imports stay as written" {
+    provide { Engines } {
+        in_package([
+            ("workflow.ts", "import { forEachFile, step } from \"codemod/workflow\";\nimport migrate from \"./migrate.ts\";\nimport { label } from \"./lib/helper.ts\";\n\nexport default async function main() {\n  await step(label, forEachFile(\"**/*.ts\", migrate));\n}\n")
+            ("migrate.ts", "export default function migrate(file: any) { file.write(\"root-migrate\"); }\n")
+            ("lib/helper.ts", "import name from \"./migrate.ts\";\nexport const label = name();\n")
+            ("lib/migrate.ts", "export default function name() { return \"helper-label\"; }\n")
+        ], { root =>
+            let bundled = bundle_script(root, "workflow.ts")?
+            assert bundled.contains("helper-label") && !bundled.contains("root-migrate")
+            assert bundled.split("\"./migrate.ts\"").len() == 2
+        })?
+    }
+}
+
+/// The bundle takes the workflow's place, so it is in the same directory.
+test "a bundled workflow still finds its files through import.meta" {
+    provide { Engines } {
+        in_package([("src/workflow.ts", r#"
+import { step, shell } from "codemod/workflow";
+export default async function main() {
+  await step("Setup", shell`${import.meta.dirname}/scripts/setup.sh`);
+}
+"#)], { root => assert bundle_script(root, "src/workflow.ts")?.contains("import.meta.dirname") })?
+    }
+}
+
+/// Publish the files as `check_package` finds them, install them somewhere
+/// else and run them on `target`. Gives the published files, and how it ended.
+priv fn published_and_run(files: Vec<(str, str)>, scripts: Vec<str>, target: (str, str), after: str) -> Vec<(str, str)>
+    needs {
+        engines.Bundler, behavior.Workflows, std.sys.Host
+        workflow.System, workflow_build.Builder, engines.Syntax, engines.TypeScript, workflow.Stop, std.sys.ProcSys, std.tasks.Tasks
+    }
+    fails { std.sys.IoError, std.Malformed, console.Failure, std.compress.gzip.Error, tar.Error, workflow.EngineError } {
+    let out: Vec<(str, str)> = []
+    in_package(files, { root =>
+        let m = manifest_with("workflow.ts", "example")
+        let found = check_package(root, m)?
+        assert found == scripts
+        out = unpacked(pack(root, m, found)?)?
+    })?
+    in_package(out, { installed => in_package([target.clone()], { directory =>
+        let ending = run_workflow("${installed}/workflow.ts", directory)?
+        assert ending.status() == "succeeded"
+        assert std.sys.Fs.read_text("${directory}/${target.0}")? == after
+    })? })?
+    out
+}
+
+priv fn text_of(files: Vec<(str, str)>, name: str) -> str {
+    for (known, text) in files { if known == name { return text.clone() } }
+    ""
+}
+
+test "a workflow.ts is published with its imported callbacks, each bundled, and runs" {
+    provide { Engines } {
+        let files = published_and_run([
+            ("workflow.ts", "// Generated from workflow.yaml by `codemod workflow upgrade`.\nimport { forEachFile, step } from \"codemod/workflow\";\nimport rewrite from \"./src/rewrite.ts\";\n\nexport default async function main() {\n  await step(\"Rewrite\", forEachFile({ include: [\"**/*.ts\"], language: \"typescript\" }, rewrite));\n}\n")
+            ("src/helper.ts", "export const marker = \"bundled-helper\";\n")
+            ("src/rewrite.ts", "import { marker } from \"./helper.ts\";\nexport default function rewrite(file: { write(text: string): void }) { file.write(marker); }\n")
+        ], ["workflow.ts", "src/rewrite.ts"], ("a.ts", "const a = 1;\n"), "bundled-helper")?
+        let main = text_of(files, "workflow.ts")
+        // Still marked as upgraded: its transforms keep the file access of 1.x.
+        assert main.starts_with(compat.GENERATED_HEADER)
+        assert text_of(files, "src/rewrite.ts").contains("bundled-helper")
+        assert main.contains("\"./src/rewrite.ts\"") && !main.contains("bundled-helper")
+    }
+}
+
+test "imported rules are published as they are, and run" {
+    provide { Engines } {
+        let files = published_and_run([
+            ("workflow.ts", "import { forEachFile, step } from \"codemod/workflow\";\n            import { astGrep } from \"codemod/ast-grep\";\nimport rules from \"./rules/config.yml\";\n\nexport default async function main() {\n  await step(\"Rules\", forEachFile(astGrep(rules)));\n}\n")
+            ("rules/config.yml", "id: no-var\nlanguage: javascript\nrule:\n  pattern: var $$A = $$B\nfix: let $$A = $$B;\n")
+        ], ["workflow.ts"], ("a.js", "var a = 1;\n"), "let a = 1;\n")?
+        assert !text_of(files, "rules/config.yml").is_empty()
+        assert text_of(files, "workflow.ts").contains("\"./rules/config.yml\"")
+    }
+}
+
+/// `node_modules` is not published.
+test "a workflow that imports npm packages runs from its bundle alone" {
+    provide { Engines } {
+        in_package([
+            ("node_modules/shout/package.json", r#"{ "name": "shout", "type": "module", "exports": "./index.js" }"#)
+            ("node_modules/shout/index.js", "export const shout = (text) => text.toUpperCase();\n")
+            ("helpers.ts", "export const suffix: string = \"!\";\n")
+            ("workflow.ts", "\nimport { step, forEachFile } from \"codemod/workflow\";\nimport { shout } from \"shout\";\nimport { suffix } from \"./helpers.ts\";\n\nexport default async function main() {\n  const greeting: string = shout(\"hello\");\n  await step(\"Shout\", forEachFile(\"*.txt\", (file) => {\n    file.write(shout(file.text.trim()) + suffix + \"\\n\");\n  }));\n  return greeting;\n}\n")
+        ], { root =>
+            let bundled = bundle_script(root, "workflow.ts")?
+            assert bundled.contains("codemod/workflow") && !bundled.contains("from \"shout\"")
+            in_package([("published/workflow.ts", bundled.clone()), ("target/a.txt", "quiet\n")], { other =>
+                assert run_workflow("${other}/published/workflow.ts", "${other}/target")? == workflow.Ending.Succeeded(wire.text_value("HELLO"))
+                assert std.sys.Fs.read_text("${other}/target/a.txt")? == "QUIET!\n"
+            })?
+        })?
+    }
+}

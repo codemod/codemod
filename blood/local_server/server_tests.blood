@@ -1,0 +1,112 @@
+namespace local_server
+
+/// Repeats what it is told; `/slow` answers in parts until nobody listens. It
+/// closes at that time.
+priv layer Echo(until: u64): Site needs { std.sys.Net, std.sys.Clock } {
+    fn goes_on(_interrupted: bool) -> bool { std.sys.Clock.now() < until }
+
+    fn visit(mut visit: Visit) {
+        if visit.request.path() == "/slow" {
+            visit.begin(Answer { status: 200 })
+            while !visit.is_gone() && visit.send("tick\n") { std.sys.Clock.sleep(std.time.millis(5)) }
+            return
+        }
+        let body = try visit.body(20)
+        let (status, said) = match body {
+            .Ok(bytes) => (200u16, std.text.from_utf8_lossy(bytes.view_of()))
+            .Err(.TooLarge) => (400u16, "too large")
+            .Err(.Broken) => (400u16, "broken")
+        }
+        visit.answer(Answer { status, headers: [("content-type", "text/plain")], body: "${visit.request.method} ${visit.request.path()} ${said}" })
+    }
+}
+
+/// What comes back for each of these, sent one after the other.
+priv fn answers(requests: Vec<str>) -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    let .Some(door) = listen(0, 1) else { return [] }
+    defer door.close()
+    provide { Echo(std.sys.Clock.now() + 500_000_000) } {
+        scope {
+            let port = door.port
+            let asking = fork { ask_all(port, requests)? }
+            let served = try door.serve(.None)
+            let got = std.tasks.Task.join(move asking)
+            served?
+            got?
+        }
+    }
+}
+
+priv fn ask_all(port: u16, requests: Vec<str>) -> Vec<str> needs { std.sys.Net } fails { std.sys.IoError } {
+    let here = std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }
+    // A browser may open a connection and never use it.
+    let idle = std.sys.Net.connect(here, .None)?
+    defer std.sys.Net.close_quiet(move idle)
+    let out: Vec<str> = []
+    for request in requests {
+        let fd = std.sys.Net.connect(here, .None)?
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.send(fd, request)?
+        let got = std.bytes.Bytes.new()
+        while std.sys.Net.recv(fd, mut got)? > 0 {}
+        let text = std.text.from_utf8_lossy(got.view_of())
+        out.push("${text.split("\r\n")[0]}|${text.split("\r\n\r\n")[1]}")
+    }
+    out
+}
+
+test "requests are answered with what they say" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let long = std.text.repeat("x", 21)
+        let got = answers([
+            "GET /a?b=c HTTP/1.1\r\nHost: x\r\n\r\n"
+            "POST /b HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello"
+            "POST http://here:1/c HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2;x=y\r\nde\r\n0\r\nTrailer: 1\r\n\r\n"
+            "POST /d HTTP/1.1\r\nContent-Length: 21\r\n\r\n${long}"
+            "POST /e HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n"
+            "POST /f HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab"
+            "nonsense\r\n\r\n"
+            "GET / HTTP/1.1\r\nBad Name: 1\r\n\r\n"
+        ])?
+        assert got == [
+            "HTTP/1.1 200 OK|GET /a "
+            "HTTP/1.1 200 OK|POST /b hello"
+            "HTTP/1.1 200 OK|POST /c abcde"
+            "HTTP/1.1 400 Bad Request|POST /d too large"
+            "HTTP/1.1 400 Bad Request|POST /e broken"
+            "HTTP/1.1 400 Bad Request|POST /f broken"
+            "HTTP/1.1 400 Bad Request|"
+            "HTTP/1.1 400 Bad Request|"
+        ]
+    }
+}
+
+/// Hears the beginning of an answer in parts, and leaves.
+priv fn hear_briefly(port: u16) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, "GET /slow HTTP/1.1\r\n\r\n")?
+    let got = std.bytes.Bytes.new()
+    while got.len() < 200 && std.sys.Net.recv(fd, mut got)? > 0 {}
+    std.text.from_utf8_lossy(got.view_of())
+}
+
+test "an answer in parts ends when nobody listens any more" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let .Some(door) = listen(0, 1) else { fail std.NotFound {} }
+        defer door.close()
+        let begun = std.sys.Clock.now()
+        provide { Echo(begun + 300_000_000) } {
+            let port = door.port
+            scope {
+                let hearing = fork { hear_briefly(port)? }
+                // Serving ends only once the answer has.
+                let served = try door.serve(.None)
+                let heard = std.tasks.Task.join(move hearing)?
+                served?
+                assert heard.contains("transfer-encoding: chunked\r\n") && heard.contains("\r\n00000005\r\ntick\n\r\n")
+            }
+        }
+        assert std.sys.Clock.now() - begun < 5_000_000_000
+    }
+}

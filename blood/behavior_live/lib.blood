@@ -1,0 +1,35 @@
+/// The workflow engine, for what `behavior` asks about workflows. It is a
+/// package of its own so that `behavior` does not need the engine.
+namespace behavior_live
+
+pub layer Engine: behavior.Workflows needs { workflow_build.Builder, std.sys.Fs } {
+    fn parse(path: str) -> models.Workflow fails { models.Error } { core.parse_workflow_file(path)? }
+
+    fn check(workflow: models.Workflow, directory: str) fails { models.Error } { core.validate_workflow(workflow, directory)? }
+
+    fn locate(source: str) -> str fails { manifest.Problem } {
+        core.locate_workflow(source, .None) catch { why => fail manifest.Problem { message: why.message.clone() } }
+    }
+
+    fn inspect(file: str, source: str) -> behavior.Inspection fails { manifest.Problem } {
+        let found = workflow_build.Builder.inspect(file, source) catch { why => fail manifest.Problem { message: why.text() } }
+        behavior.Inspection {
+            calls: found.calls
+            skills: [behavior.SkillStep { package: skill.0.clone(), path: skill.1.clone() } for skill in found.install_skills]
+        }
+    }
+
+    fn load(path: str) -> u64 fails { manifest.Problem } {
+        let loaded = workflow.load(path) catch { why => fail manifest.Problem { message: why.message() } }
+        loaded.built.callbacks.len()
+    }
+
+    fn translate(path: str) -> behavior.Translation fails { manifest.Problem } {
+        let done = compat.translate_file(path) catch { compat.Refused { why } => fail manifest.Problem { message: why } }
+        behavior.Translation { source: done.source, warnings: done.warnings }
+    }
+
+    fn build(file: str, source: str) fails { manifest.Problem } {
+        let _built = workflow_build.Builder.build(file, source) catch { why => fail manifest.Problem { message: why.text() } }
+    }
+}

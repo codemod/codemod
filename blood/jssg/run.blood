@@ -1,0 +1,197 @@
+/// `codemod jssg run`: a transform on every file of its language.
+namespace jssg
+
+pub struct Run {
+    pub script: str
+    /// The current directory without.
+    pub target: Option<str> = .None
+    pub language: str
+    pub max_threads: Option<u64> = .None
+    pub dry_run: bool = false
+    pub allow_dirty: bool = false
+    pub no_interactive: bool = false
+    /// Each `key=value`.
+    pub params: Vec<str> = []
+    pub allowed: manifest.Allowed = manifest.Allowed {}
+    /// Lookups see this directory, not only the file they are asked about.
+    pub semantic_workspace: Option<str> = .None
+    /// 2.1 compatibility mode; without, as the script's package declares.
+    pub compat: Option<bool> = .None
+    pub no_color: bool = false
+    pub report: bool = false
+}
+
+/// How a run ended.
+pub struct Finished {
+    pub exit: u8
+    /// What the person wants to see in the browser.
+    pub report: Option<core.Report> = .None
+}
+
+pub fn Run.run(args: Run, usage: telemetry.Sender) -> Finished
+    needs {
+        sandbox.Library, std.tasks.Tasks, GitCheck, Diagnostics, Progress, console.Prompts, web.Web
+        std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.Log
+    }
+    fails { console.Failure } {
+    let target = args.target ?? current_directory()?
+    GitCheck.check(target, args.allow_dirty, args.no_interactive)?
+    check_script(args.script)?
+    let capabilities = capabilities_of(args.script, args.allowed)
+    let began = std.sys.Clock.now()
+    let params = core.parse_params(args.params, { _ => false }) catch { why => fail console.failure("Failed to parse parameters: ${why.message()}") }
+    let compat = compat_mode(args.compat, args.script)
+    let .Some(language) = selection.language(args.language) else { return Finished { exit: unknown_language(args.language) } }
+    confirm_capabilities(capabilities, args.no_interactive)?
+
+    let selected = files_of(target, language)?
+    let files: Vec<str> = [found.file.clone() for found in selected]
+    let work = Transforming { selected: move selected }
+    let transform = transforms.Transform {
+        script: args.script.clone()
+        language: args.language.clone()
+        target: target.clone()
+        capabilities
+        params
+        compat: if compat { .Some(args.semantic_workspace.is_some()) } else { .None }
+        workspace: if args.semantic_workspace is .Some(root) { .Some(transforms.Workspace { root: root.clone(), files: files.clone() }) } else { .None }
+    }
+    Progress.started(files.len())
+    let happened: std.sync.Channel<transforms.Happened> = std.sync.Channel.unbounded()
+    let left = scope {
+        let running = fork { transform.on_files(files, args.max_threads, args.dry_run, happened) }
+        while (try happened.recv()) is .Ok(event) { work.hear(event) }
+        std.tasks.Task.join_ok(move running)
+    }
+    std.sync.Channel.release(move happened)
+    Progress.ended()
+    if work.recovered > 0 { warn_recovered(work.recovered) }
+
+    let diffs: Vec<core.FileDiff> = []
+    let color = !args.no_color && std.sys.Env.var("NO_COLOR").is_none()
+    for change in changes(left) {
+        if args.dry_run { diffs.push(change.show(color)) } else if (try change.write()) is .Err(why) { work.fails_with(why.text()) }
+    }
+    let duration = milliseconds_since(began)
+    console.say(done_line(began))
+    if !work.errors.is_empty() { return Finished { exit: report_errors(work.errors, args.no_color)? } }
+
+    let report: Option<core.Report> = if wants_report(args, diffs.len()) { .Some(args.report_on(target, duration, diffs)?) } else { .None }
+    let id = core.new_execution_id() ?? fail console.failure("Failed to generate an execution id")
+    send(usage, "localJssgExecuted", [
+        ("executionId", id), ("runTimeSeconds", expr.plain_float(duration.to_f64() / 1000.0)), ("language", args.language.clone())
+        ("dirtyRun", "${args.allow_dirty}"), ("dryRun", "${args.dry_run}")
+    ])
+    Finished { exit: 0, report }
+}
+
+/// Send an event about this CLI. Whether it arrives is nobody's concern.
+fn send(usage: telemetry.Sender, kind: str, properties: Vec<(str, str)>) needs { web.Web, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Fs, std.Log } {
+    let event = telemetry.Event { kind: kind.clone() }
+    for (key, value) in properties { event.properties.insert(key.clone(), value.clone()) }
+    for (key, value) in [("cliVersion", auth.VERSION.clone()), ("os", telemetry.os_name()), ("arch", telemetry.arch_name())] { event.properties.insert(key.clone(), value.clone()) }
+    usage.send(event) catch { why => std.Log.debug("Failed to deliver telemetry event: ${why.message()}") }
+}
+
+fn warn_recovered(files: u64) needs { std.sys.Stdio } { console.warn("${files} files had syntax errors; transformed with error recovery") }
+
+/// The modules that need the person's leave, as the question names them.
+priv const UNSAFE: [(str, str); 3] = [("fetch", "Fetch"), ("fs", "Fs"), ("child_process", "ChildProcess")]
+
+/// Ask whether the transform may do what it asks for. Unattended, the flags
+/// given are the grant.
+priv fn confirm_capabilities(capabilities: Vec<str>, no_interactive: bool) needs { console.Prompts, std.sys.Stdio, std.sys.Env, std.Log } fails { console.Failure } {
+    let named: Vec<str> = []
+    for (name, shown) in UNSAFE { if capabilities.contains(name) { named.push(shown.clone()) } }
+    if named.is_empty() || !console.is_interactive(no_interactive) { return }
+    let question = console.YesNo {
+        message: "🛡️  \u{1b}[31mSecurity Notice\u{1b}[0m: This action will grant access to `${std.text.join(named, ", ")}`, which may perform sensitive operations. Are you sure you want to continue?"
+        help: .Some("Press 'y' to continue or 'n' to abort")
+    }
+    let refused = match (try console.Prompts.confirm(question)) {
+        .Ok(true) => return
+        .Ok(false) => "Aborting due to capabilities warning"
+        .Err(why) => "Failed to get user input: ${why.text()}"
+    }
+    std.Log.error("Failed to check capabilities: ${refused}")
+    fail console.failure("Failed to check capabilities: ${refused}")
+}
+
+/// A run while its files are being transformed.
+struct Transforming {
+    selected: Vec<selection.Selected>
+    notices: Notices = Notices {}
+    recovered: u64 = 0
+    /// Each once, in the order they came.
+    errors: Vec<str> = []
+}
+
+priv fn Transforming.fails_with(mut t: Transforming, error: str) { if !t.errors.contains(error) { t.errors.push(error.clone()) } }
+
+priv fn Transforming.hear(mut t: Transforming, event: transforms.Happened) needs { Progress, std.sys.Stdio } {
+    match event {
+        .Started(index) => Progress.at(t.selected[index].file)
+        .Finished => Progress.advanced()
+        .Unwritten { path, why } => t.fails_with(unwritten(path, why))
+        .Done { index, events, recovered, error } => {
+            let file = t.selected[index].clone()
+            if recovered { t.recovered += 1 }
+            if error is .Some(error) {
+                let hint = if missing_capability_flag(error) is .Some(flag) { "\nThe transform needs a capability: pass ${flag}." } else { "" }
+                t.fails_with("Failed to execute codemod on ${file.file}:\n${error}${hint}")
+            }
+            t.notices.print(file.path, events, false)
+        }
+    }
+}
+
+/// The flag that grants what a transform's error says is missing: a module it
+/// could not import, or `fetch`.
+fn missing_capability_flag(error: str) -> Option<str> {
+    if error.contains("fetch is not defined") { return .Some("--allow-fetch") }
+    let parts = error.split("Error resolving module '")
+    if parts.len() < 2 { return .None }
+    let named = parts[1].split("'")
+    if named.len() < 2 { return .None }
+    let module = named[0].clone()
+    while module.starts_with("node:") { module = module["node:".len()..].clone() }
+    match module.split("/")[0] {
+        "fs" => .Some("--allow-fs")
+        "child_process" => .Some("--allow-child-process")
+        _ => .None
+    }
+}
+
+/// Report what went wrong with a run's files. A single error is the
+/// command's.
+priv fn report_errors(errors: Vec<str>, no_color: bool) -> u8 needs { Diagnostics, std.sys.Stdio, std.sys.Env } fails { console.Failure } {
+    if errors.len() == 1 { fail console.failure(errors[0]) }
+    // Each on its own: rendered together, a JavaScript error's diagnostic
+    // would hide the others.
+    for error in errors { console.warn(Diagnostics.render(error)) }
+    let line = "jssg run failed with ${errors.len()} errors (above)."
+    console.warn(if no_color { line } else { console.paint(line, console.Look { color: .Red, bold: true }) })
+    1
+}
+
+priv fn wants_report(args: Run, files: u64) -> bool needs { console.Prompts, std.sys.Stdio, std.sys.Env } {
+    if args.report { return true }
+    if files == 0 || !console.is_interactive(args.no_interactive) { return false }
+    let question = console.YesNo { message: "View results in the browser?", default: true, help: .Some("Everything is processed offline and stays on your machine.") }
+    console.Prompts.confirm(question) ?? false
+}
+
+priv fn Run.report_on(args: Run, target: str, duration: u64, diffs: Vec<core.FileDiff>) -> core.Report needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { console.Failure } {
+    let store = auth.open_store() catch { why => fail console.Failure { message: why.message.clone(), causes: why.causes.clone() } }
+    let config = store.config() catch { why => fail console.Failure { message: why.message.clone(), causes: why.causes.clone() } }
+    core.Report.of(core.ReportedRun {
+        codemod_name: args.script.clone()
+        duration_ms: duration.to_f64()
+        dry_run: args.dry_run
+        target_path: target.clone()
+        cli_version: auth.VERSION.clone()
+        files: core.FileCounts { modified: diffs.len(), unmodified: 0, with_errors: 0 }
+        diffs: diffs.clone()
+        registry_link_url: .Some(core.registry_link(config.default_registry, .None, .None))
+    }) ?? fail console.failure("Failed to generate a report id")
+}

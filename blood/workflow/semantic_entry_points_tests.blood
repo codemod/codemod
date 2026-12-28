@@ -1,0 +1,76 @@
+/// Functions that something outside the workspace calls.
+namespace workflow
+/// `@acme/ui` exports `Button` through a barrel; `helper` is only called by
+/// `Button`, and `unused` by nothing.
+priv fn write_package(h: Harness) needs { std.sys.Fs } fails { std.sys.IoError } {
+    h.write("packages/ui/package.json", r#"{ "name": "@acme/ui", "exports": { ".": "./src/index.ts" } }"#)?
+    h.write("packages/ui/src/index.ts", "export { Button } from \"./button\";\n")?
+    h.write("packages/ui/src/button.ts", "export function Button() { return helper(); }\nfunction helper() { return 1; }\nexport function unused() {}\n")?
+}
+
+/// What `query(fn)` gives on the function named `name` in `file`.
+priv fn ask_about(h: Harness, file: str, name: str, query: str) -> std.json.Value
+    needs { workflow_build.Builder, engines.Syntax, engines.TypeScript, state.RunStore, Events, Interaction, Stop, System, std.sys.ProcSys, std.tasks.Tasks } fails { std.sys.IoError, EngineError, NoOutput } {
+    let function = if file.ends_with(".py") { "function_definition" } else { "function_declaration" }
+    let workflow = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { callGraph, entryPoints } from "codemod/semantic";
+export default async function main() {
+  const found = await step(forEachFile({ include: "@file@" }, (file) => {
+    const lang = file.path.endsWith(".py") ? "python" : "typescript";
+    const fn = parse(file).root().find({ rule: { kind: "identifier", regex: "^@name@$", inside: { kind: "@function@" } } });
+    return (@query@)(fn, lang);
+  }));
+  return found.outputs[0];
+}
+"#.replace("@file@", file).replace("@name@", name).replace("@function@", function).replace("@query@", query)
+    output(h.start(workflow, .Null)?)?
+}
+
+test "callers never returns an entry point" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_package(h)?
+            let callers = ask_about(h, "packages/ui/src/button.ts", "Button", "(fn, lang) => callGraph(lang).callers.get(fn)?.length ?? 0")?
+            assert callers == json("0")
+        })?
+    }
+}
+
+test "an export from a public specifier is an entry point" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_package(h)?
+            let file = "packages/ui/src/button.ts"
+            let query = "(fn, lang) => entryPoints(lang).has(fn.parent())"
+            assert ask_about(h, file, "Button", query)? == json("true")
+            assert ask_about(h, file, "helper", query)? == json("false")
+            assert ask_about(h, file, "unused", query)? == json("false")
+        })?
+    }
+}
+
+test "a declared route export is an entry point" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("app/api/users/[id]/route.ts", "export function GET() {}\nexport function helper() {}\n")?
+            let query = r#"(fn, lang) => entryPoints(lang, { rules: [{ files: "app/**/route.ts", exports: ["GET", "POST"], kind: "http" }] }).has(fn.parent())"#
+            let file = "app/api/users/[id]/route.ts"
+            assert ask_about(h, file, "GET", query)? == json("true")
+            assert ask_about(h, file, "helper", query)? == json("false")
+        })?
+    }
+}
+
+test "a declared decorator is an entry point" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("api/views.py", "@app.route(\"/users\")\ndef users():\n    return []\n\ndef plain():\n    return []\n")?
+            let query = r#"(fn, lang) => entryPoints(lang, { rules: [{ decorators: ["*.route"], kind: "http" }] }).has(fn.parent())"#
+            let file = "api/views.py"
+            assert ask_about(h, file, "users", query)? == json("true")
+            assert ask_about(h, file, "plain", query)? == json("false")
+        })?
+    }
+}

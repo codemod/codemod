@@ -1,0 +1,26 @@
+Package {
+    name: "launcher_ui"
+    deps: [
+        Dep { name: "agent_log" }
+        Dep { name: "agents", allow_ffi: true }
+        Dep { name: "assess", caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "console" }
+        Dep { name: "core" }
+        Dep { name: "screen" }
+        Dep { name: "layout" }
+        Dep { name: "models" }
+        Dep { name: "params", allow_ffi: true }
+        Dep { name: "run_control", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "settings" }
+        Dep { name: "state" }
+        Dep { name: "deps", caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "engines", allow_ffi: true }
+        Dep { name: "run_events", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "web" }
+        Dep { name: "wire" }
+        Dep { name: "workflow", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "workflow_build", source: .Path { path: "../workflow_build" }, allow_ffi: true }
+    ]
+    // The tests call the engine library.
+    ffi: Ffi { symbols: ["codemod_*", "poll"] }
+}

@@ -1,0 +1,135 @@
+/// The check before an edited file is written: an edit that adds a syntax error
+/// fails that file, with where the error is and, for code from
+/// `codemod/ast-edit`, the template that wrote it.
+namespace edits
+
+/// What the check asks of a parser.
+pub shareable service Parser {
+    /// The syntax errors of `text`, in its order and without those inside of
+    /// others; `None` when `language` cannot be parsed here.
+    fn faults(language: str, text: str) -> Option<Vec<Fault>>;
+}
+
+pub enum Fault {
+    /// The parser put a node of this kind at byte `at`, for one that is not
+    /// there.
+    Missing { at: u64, kind: str }
+    /// Nothing can be made of these bytes.
+    Unexpected { start: u64, end: u64 }
+}
+
+priv fn Fault.at(fault: Fault) -> u64 {
+    match fault { .Missing { at, .. } => at, .Unexpected { start, .. } => start }
+}
+
+/// How many commits are remembered: a callback writes what it committed last.
+const KEPT: u64 = 8
+
+/// What the last calls of `commitEdits` returned and what ast-edit edits wrote
+/// of it, so a failed check can name the template. Each isolate has its own.
+pub struct Recent { priv commits: Vec<Spliced> = [] }
+
+pub fn Recent.new() -> Recent { Recent {} }
+
+pub fn Recent.remember(mut recent: Recent, commit: Spliced) {
+    if commit.written.is_empty() { return }
+    if recent.commits.len() == KEPT { recent.commits.drop_front(1) }
+    recent.commits.push(commit.clone())
+}
+
+/// The template that wrote byte `at` of `text`: the innermost one.
+priv fn origin_at(recent: Recent, text: str, at: u64) -> Option<str> {
+    let i = recent.commits.len()
+    while i > 0 {
+        i -= 1
+        if recent.commits[i].text != text { continue }
+        let best: Option<Written> = .None
+        for one in recent.commits[i].written {
+            if one.start > at || at > one.end { continue }
+            if best is .Some(other) && other.end - other.start <= one.end - one.start { continue }
+            best = .Some(one.clone())
+        }
+        return if best is .Some(found) { .Some(found.origin.clone()) } else { .None }
+    }
+    .None
+}
+
+/// Why `after` must not replace `before` in the file `path`: it has more syntax
+/// errors. `language` is the step's, else the path tells it. A file whose
+/// extension says nothing (a .txt, a README) is not checked at all.
+pub fn new_syntax_error(recent: Recent, language: Option<str>, path: str, before: str, after: str) -> Option<str> needs { Parser } {
+    let detected = language_of(layout.extension(path) ?? "") ?? return .None
+    let parsed_as = language ?? detected
+    let added = Parser.faults(parsed_as, after) ?? return .None
+    // Most writes parse cleanly: then the file as it was needs no parsing.
+    if added.is_empty() { return .None }
+    let had = Parser.faults(parsed_as, before) ?? return .None
+    if added.len() <= had.len() { return .None }
+    let fault = first_in(added, changed(before, after))
+    let at = Fault.at(fault)
+    let line_start = if (try after[..at].rfind("\n")).ok() is .Some(found) { found + 1 } else { 0 }
+    let message = "edit produced a syntax error at ${after[..at].count("\n") + 1}:${after[line_start..at].char_count() + 1} (${told(fault, after)})"
+    if origin_at(recent, after, at) is .Some(origin) { message.push(" from template at ${origin}") }
+    .Some(message)
+}
+
+priv fn told(fault: Fault, text: str) -> str {
+    match fault {
+        .Missing { kind, .. } => "missing ${wire.quoted(kind)}"
+        .Unexpected { start, end } => "unexpected ${wire.quoted(first_line(text[start..end], 20))}"
+    }
+}
+
+/// The bytes of `after` that are not as in `before`.
+priv fn changed(before: str, after: str) -> Range {
+    let shorter = std.num.min(before.len(), after.len())
+    let start: u64 = 0
+    while start < shorter && before.byte(start) == after.byte(start) { start += 1 }
+    let same: u64 = 0
+    while same < shorter && same < after.len() - start && before.byte(before.len() - 1 - same) == after.byte(after.len() - 1 - same) { same += 1 }
+    Range { start, end: after.len() - same }
+}
+
+/// The first error in what changed, or the first one.
+priv fn first_in(faults: Vec<Fault>, range: Range) -> Fault {
+    for fault in faults { if Fault.at(fault) >= range.start && Fault.at(fault) <= range.end { return fault.clone() } }
+    faults[0].clone()
+}
+
+/// The language of a file by its extension.
+pub fn language_of(extension: str) -> Option<str> {
+    let name = match std.text.lower(extension) {
+        "js" | "mjs" | "cjs" | "jsx" => "javascript"
+        "ts" | "mts" | "cts" => "typescript"
+        "tsx" => "tsx"
+        "py" | "pyi" => "python"
+        "rs" => "rust"
+        "go" => "go"
+        "java" => "java"
+        "c" => "c"
+        "cpp" | "cc" | "cxx" | "c++" | "h" | "hpp" | "hxx" => "cpp"
+        "cs" => "csharp"
+        "php" => "php"
+        "rb" => "ruby"
+        "swift" => "swift"
+        "kt" | "kts" => "kotlin"
+        "scala" => "scala"
+        "html" | "htm" => "html"
+        "css" => "css"
+        "scss" => "scss"
+        "less" => "less"
+        "json" => "json"
+        "yaml" | "yml" => "yaml"
+        "xml" | "csproj" | "props" | "targets" | "config" | "resx" | "xaml" => "xml"
+        "sql" => "sql"
+        "sh" | "bash" => "bash"
+        "lua" => "lua"
+        "dart" => "dart"
+        "elixir" | "ex" | "exs" => "elixir"
+        "elm" => "elm"
+        "haskell" | "hs" => "haskell"
+        "thrift" => "thrift"
+        _ => return .None
+    }
+    .Some(name)
+}

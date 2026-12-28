@@ -1,0 +1,42 @@
+namespace managed_updates
+
+test "who waits too long for the lock is told how long" {
+    provide { std.sys.Host } { provide { std.sys.Clock.Test } {
+        std.r#test.with_temp_dir("lock", { dir =>
+            let path = "${dir}/auto-safe.lock"
+            let held = take_lock(path, Patience {})?
+            let why = fault(try take_lock(path, Patience { timeout_ms: 40, retry_ms: 10 }))
+            assert why.contains("timed out") && why.contains("40ms") && why.contains("10ms")
+            held.release()?
+            assert !std.sys.Fs.exists(path)?
+        })?
+    } }
+}
+
+test "the lock of a process that is gone is taken over" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("lock", { dir =>
+            let path = "${dir}/auto-safe.lock"
+            paths.write(path, "{\"pid\":4242,\"acquired_at_epoch_secs\":${now_seconds() - 120}}")?
+            let lock = take_lock(path, Patience { timeout_ms: 50, retry_ms: 10, stale_seconds: 1 })?
+            assert lock.warnings.len() == 1
+            assert lock.warnings[0].contains("Recovered stale auto-safe lock")
+            lock.release()?
+        })?
+    }
+}
+
+test "a lock is stale by the time in it" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("lock", { dir =>
+            let path = "${dir}/auto-safe.lock"
+            paths.write(path, "{\"pid\":1,\"acquired_at_epoch_secs\":${now_seconds()}}")?
+            assert stale_reason(path, 5)?.is_none()
+            paths.write(path, "{\"pid\":1,\"acquired_at_epoch_secs\":${now_seconds() - 10}}")?
+            assert stale_reason(path, 1)?.get()?.contains("exceeds stale threshold")
+            // By that of the file when there is none in it.
+            paths.write(path, "")?
+            assert stale_reason(path, 5)?.is_none()
+        })?
+    }
+}

@@ -1,0 +1,118 @@
+namespace runs
+
+/// `codemod workflow attach`: prints a run's events as JSON lines: a `hello`,
+/// every event the run has had so far (from its journal), then, while another
+/// process executes it, its events as they come. Ends when the run stops
+/// executing.
+pub struct Attach {
+    pub id: str
+    /// Skip the events numbered below this: the ones already seen.
+    pub from_seq: Option<u64> = .None
+}
+
+pub fn Attach.read(typed: args.Typed) -> Attach { Attach { id: typed.text("id"), from_seq: (try std.num.parse_u64(typed.text("from-seq"))).ok() } }
+
+/// How often the journal of a run that executes is read for new events.
+priv const POLL_NS: i64 = 200_000_000
+
+pub fn Attach.run(args: Attach) -> u8 needs { state.RunStore, std.sys.Clock, std.sys.Stdio } fails { console.Failure } {
+    // Not among the run's events, whose numbers stay whole.
+    let notice = std.json.object()
+    notice.push("event", wire.text_value("experimental"))
+    notice.push("api", wire.text_value("workflow attach"))
+    console.warn(wire.compact(notice.finish()))
+    let run = stored_run(args.id)?
+    print(wire.compact(run_control.Hello {
+        run_id: run.id.clone()
+        mode: .Attach
+        workflow: run.workflow_path.clone()
+        target: run.target.clone()
+        settings: run_control.HelloSettings {
+            capabilities: run.settings.capabilities.clone(), managed_git: run.settings.managed_git, agent: run.settings.agent.clone()
+        }
+    }.to_json()))?
+    let cursor: u64 = 0
+    loop {
+        // Looked at before reading: whatever a run that just stopped wrote is
+        // read on the way out.
+        let live = state.RunStore.is_held(args.id) catch { why => fail store_failure(why) }
+        let part = state.RunStore.read_journal(args.id, cursor) catch { why => fail store_failure(why) }
+        cursor = part.cursor
+        for line in part.lines {
+            if args.from_seq is .Some(from) { if run_events.seq_of(line) is .Some(seq) { if seq < from { continue } } }
+            print(line)?
+        }
+        if !live { return 0 }
+        std.sys.Clock.sleep(std.time.Duration { ns: POLL_NS })
+    }
+}
+
+/// A line on standard output. Without a reader there is no reason to go on
+/// following.
+priv fn print(line: str) needs { std.sys.Stdio } fails { console.Failure } {
+    std.sys.Stdio.write_out("${line}\n") catch { std.sys.IoError { kind, .. } => fail console.failure(wire.io_text(kind)) }
+}
+
+priv fn stored_run(id: str) -> state.RunRecord needs { state.RunStore } fails { console.Failure } {
+    let found = state.RunStore.get_run(id) catch { why => fail store_failure(why) }
+    found ?? fail no_run(id)
+}
+
+/// `codemod workflow send`: sends an event to a run. A step waiting for it
+/// continues; if no step waits yet, the event is kept until one does. Events
+/// are for `waitForEvent` steps: approvals are given with `workflow resume
+/// --approve`.
+pub struct Send {
+    pub id: str
+    pub event: str
+    /// What the waiting step resolves to, as JSON; null without it.
+    pub data: Option<str> = .None
+}
+
+pub fn Send.read(typed: args.Typed) -> Send { Send { id: typed.text("id"), event: typed.text("event"), data: typed.one("data") } }
+
+pub fn Send.run(args: Send) -> u8 needs { state.RunStore, std.sys.Stdio } fails { console.Failure } {
+    console.warn(console.experimental_notice("workflow send"))
+    let data = json_of(args.data ?? "null")?
+    let run = stored_run(args.id)?
+    let steps = state.RunStore.load_steps(args.id) catch { why => fail store_failure(why) }
+    let awaited = steps.any({ step => step.status == .Waiting && waits_for(step.key, args.event) })
+    // An event does not give an approval: say how to, instead of keeping an
+    // event nothing will take.
+    if run.status == .AwaitingApproval && !awaited {
+        let approve = if run.question is .Some(question) { "--approve ${question}" } else { "--approve" }
+        let asked = if run.awaiting is .Some(message) { " (${message})" } else { "" }
+        fail console.failure("run ${args.id} waits for an approval${asked}, not for an event; give it with: codemod workflow resume --id ${args.id} ${approve}")
+    }
+    workflow.send_event(args.id, args.event, data) catch { why => fail engine_failure(why) }
+    console.say("Sent '${args.event}' to run ${args.id}${if awaited { "." } else { "; no step waits for it yet, so it is kept until one does." }}")
+    0
+}
+
+priv fn json_of(text: str) -> std.json.Value fails { console.Failure } {
+    wire.parse<std.json.Value>(std.bytes.of_str(text), { mut r => r.value()? }) catch { why => fail console.because("--data must be JSON", why.message) }
+}
+
+/// Whether the step with this key (its `[label, task]`) is a
+/// `waitForEvent(name)`.
+priv fn waits_for(key: str, name: str) -> bool {
+    let step = std.json.Value.parse(key) ?? return false
+    let task = step.at(1) ?? return false
+    (task.get("kind") ?? .Null).as_str() == .Some("waitForEvent") && (task.get("name") ?? .Null).as_str() == .Some(name.clone())
+}
+
+/// `codemod workflow cancel`: a run that executes, in any terminal, stops
+/// after the step it is on; any other unfinished run is marked canceled.
+pub struct Cancel { pub id: str }
+
+pub fn Cancel.read(typed: args.Typed) -> Cancel { Cancel { id: typed.text("id") } }
+
+pub fn Cancel.run(args: Cancel) -> u8 needs { state.RunStore, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { console.Failure } {
+    let done = workflow.cancel(args.id) catch { why => fail engine_failure(why) }
+    console.say(match done {
+        .Requested => "Asked run ${args.id} to stop; it stops after the step it is on."
+        .Marked => "Run ${args.id} canceled."
+        .AlreadyFinished(status) => "Run ${args.id} already ${status.as_str()}."
+    })
+    0
+}

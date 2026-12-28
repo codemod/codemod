@@ -1,0 +1,162 @@
+/// The symbols, imports and exports of a file.
+namespace javascript_facts
+
+/// Names by the numbers of their texts.
+priv struct Module {
+    script: engines.script.Detailed
+    /// The first symbol with each name, in whatever scope.
+    first: Map<u64, u32>
+    symbols: Symbols
+}
+
+fn symbols_of(move script: engines.script.Detailed) -> (Symbols, engines.script.Detailed) {
+    let first: Map<u64, u32> = Map.new()
+    let all: Vec<Symbol> = []
+    for id in 0..script.tree.symbols.len() {
+        let symbol: view engines.script.Symbol = script.tree.symbols[id]
+        first.ensure(symbol.text, id.to_u32())
+        all.push(Symbol { name: symbol.name.clone(), kind: kind_of(symbol), range: range_of(symbol.span), references: [range_of(span) for span in script.uses(id)] })
+    }
+    let m = Module { script, first, symbols: Symbols { all, imports: [], exports: [] } }
+    for statement in m.script.tree.statements(0) {
+        match m.script.tree.kind(statement) {
+            .ImportDeclaration => m.add_imports(statement)
+            .TSImportEqualsDeclaration => m.add_required(statement)
+            .ExportNamedDeclaration => m.add_exports(statement)
+            .ExportDefaultDeclaration => m.add_default(statement)
+            .ExportAllDeclaration => m.add_all(statement)
+            .TSExportAssignment => m.add_assignment(statement)
+            _ => ()
+        }
+    }
+    let Module { script, symbols, .. } = move m
+    (symbols, script)
+}
+
+/// Enums and imports of types have no kind of their own.
+priv fn kind_of(symbol: engines.script.Symbol) -> language_core.SymbolKind {
+    if symbol.is(.Function) { .Function }
+    else if symbol.is(.Class) { .Class }
+    else if symbol.is(.Interface) { .Interface }
+    else if symbol.is(.TypeAlias) { .Type }
+    else if symbol.is(.RegularEnum) && symbol.is(.ConstEnum) { .Enum }
+    else if symbol.is(.EnumMember) { .EnumMember }
+    else if symbol.is(.Const) { .Constant }
+    else if symbol.is(.Var) || symbol.is(.Let) { .Variable }
+    else if symbol.is(.Import) { .Import }
+    else if symbol.is(.TypeParameter) { .TypeParameter }
+    else { .Unknown }
+}
+
+priv fn Module.range(m: Module, at: u64) -> language_core.ByteRange { range_of(m.script.tree.nodes[at].span) }
+
+priv fn Module.text(m: Module, at: u64) -> str { m.script.tree.text(at) ?? "" }
+
+/// The symbol with the name of a node.
+priv fn Module.named(m: Module, at: u64) -> Option<u32> { m.first.lookup(m.script.tree.nodes[at].text ?? return .None) }
+
+priv fn Module.add_imports(mut m: Module, statement: u64) {
+    let module = m.text(m.script.tree.module(statement) ?? return)
+    for specifier in m.script.tree.children(statement) {
+        let (local, imported) = match m.script.tree.kind(specifier) {
+            .ImportSpecifier => (m.script.tree.after(specifier + 1), Option<str>.Some(m.text(specifier + 1)))
+            .ImportDefaultSpecifier | .ImportNamespaceSpecifier => (specifier + 1, Option<str>.None)
+            _ => continue
+        }
+        m.symbols.imports.push(Imported {
+            local_name: m.text(local), imported_name: imported, module: module.clone(), range: m.range(specifier)
+            is_default: m.script.tree.kind(specifier) is .ImportDefaultSpecifier
+            is_namespace: m.script.tree.kind(specifier) is .ImportNamespaceSpecifier
+        })
+    }
+}
+
+/// `import x = require("m")`. In `import x = A.B` there is no module.
+priv fn Module.add_required(mut m: Module, statement: u64) {
+    let module = m.script.tree.required_module(statement) ?? return
+    m.symbols.imports.push(Imported {
+        local_name: m.text(m.script.tree.declared_name(statement) ?? return), imported_name: .Some(EXPORT_ASSIGNMENT), module: m.text(module)
+        range: m.range(statement), is_default: false, is_namespace: false
+    })
+}
+
+priv fn Module.export(m: Module, name: str, symbol: Option<u32>, statement: u64) -> Exported {
+    Exported { name: name.clone(), symbol, range: m.range(statement), is_default: false, from: .None, local_name: .None, specifier_range: .None, local_range: .None }
+}
+
+priv fn Module.add_exports(mut m: Module, statement: u64) {
+    let from: Option<str> = if m.script.tree.module(statement) is .Some(module) { .Some(m.text(module)) } else { .None }
+    for part in m.script.tree.children(statement) {
+        match m.script.tree.kind(part) {
+            .ExportSpecifier => {
+                let local = part + 1
+                // With `from`, the name is nothing of this file.
+                let export = m.export(m.text(m.script.tree.after(local)), if from.is_some() { .None } else { m.named(local) }, statement)
+                export.from = from.clone()
+                export.local_name = .Some(m.text(local))
+                export.specifier_range = .Some(m.range(part))
+                export.local_range = .Some(m.range(local))
+                m.symbols.exports.push(export)
+            }
+            .VariableDeclaration => for declarator in m.script.tree.children(part) { m.add_declared(m.script.tree.binding(declarator + 1), statement) }
+            .Function | .Class | .TSTypeAliasDeclaration | .TSInterfaceDeclaration | .TSEnumDeclaration => m.add_declared(m.script.tree.declared_name(part), statement)
+            _ => ()
+        }
+    }
+}
+
+priv fn Module.add_declared(mut m: Module, identifier: Option<u64>, statement: u64) {
+    let identifier = identifier ?? return
+    m.symbols.exports.push(m.export(m.text(identifier), m.named(identifier), statement))
+}
+
+/// The default export of a function or class with a name, or of a name, is
+/// that symbol.
+priv fn Module.add_default(mut m: Module, statement: u64) {
+    let symbol: Option<u32> = match m.script.tree.kind(statement + 1) {
+        .IdentifierReference => m.named(statement + 1)
+        .Function | .Class => m.declared_at(statement + 1)
+        _ => .None
+    }
+    let export = m.export("default", symbol, statement)
+    export.is_default = true
+    m.symbols.exports.push(export)
+}
+
+priv fn Module.declared_at(m: Module, declaration: u64) -> Option<u32> {
+    let range = m.range(m.script.tree.declared_name(declaration) ?? return .None)
+    let id = m.symbols.all.find_index({ symbol => symbol.range == range }) ?? return .None
+    .Some(id.to_u32())
+}
+
+/// `export * from "m"` exports what the module does, and
+/// `export * as name from "m"` one name.
+priv fn Module.add_all(mut m: Module, statement: u64) {
+    let module = m.script.tree.module(statement) ?? return
+    let export = m.export(if module == statement + 1 { "*" } else { m.text(statement + 1) }, .None, statement)
+    export.from = .Some(m.text(module))
+    m.symbols.exports.push(export)
+}
+
+/// `export = x`. With `require("m")` it is what that module exports.
+priv fn Module.add_assignment(mut m: Module, statement: u64) {
+    let value = statement + 1
+    while m.script.tree.kind(value) is .ParenthesizedExpression { value += 1 }
+    let export = m.export(EXPORT_ASSIGNMENT, .None, statement)
+    match m.script.tree.kind(value) {
+        .IdentifierReference => if m.script.tree.nodes[value].symbol is .Some(symbol) { export.symbol = .Some(symbol.to_u32()) }
+        .CallExpression => if m.required(value) is .Some(module) {
+            export.from = .Some(m.text(module))
+            export.local_name = .Some(EXPORT_ASSIGNMENT)
+        }
+        _ => ()
+    }
+    m.symbols.exports.push(export)
+}
+
+priv fn Module.required(m: Module, call: u64) -> Option<u64> {
+    let callee = m.script.tree.inner(call + 1)
+    if !(m.script.tree.kind(callee) is .IdentifierReference) || m.text(callee) != "require" { return .None }
+    let arguments = m.script.tree.arguments(call)
+    if arguments.len() == 1 && m.script.tree.kind(arguments[0]) is .StringLiteral { .Some(arguments[0]) } else { .None }
+}

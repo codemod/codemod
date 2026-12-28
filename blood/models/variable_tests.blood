@@ -1,0 +1,230 @@
+/// Ported from the tests of the Rust crate's `variable.rs`.
+namespace models
+
+priv fn values(text: str) -> Map<str, std.json.Value> fails { Bad } { jsons(from_json(text)?)? }
+
+/// What the tests' expressions refer to.
+priv fn deployment() -> Scope fails { Bad } {
+    Scope {
+        params: values(r#"{"environment":"production","skip_tests":"false","version":"2.1","max_attempts":"5","empty_param":""}"#)?
+        state: values(r#"{"deploy_ready":true,"retry_count":3,"last_status":"success","config_loaded":false,"null_value":null}"#)?
+        matrix: values(r#"{"os":"linux","node_version":18,"parallel":true}"#)?
+    }
+}
+
+priv fn with_params(text: str) -> Scope fails { Bad } { Scope { params: values(text)? } }
+
+priv fn with_state(text: str) -> Scope fails { Bad } { Scope { state: values(text)? } }
+
+priv fn with_task(move extra: Map<str, str>) -> Scope {
+    Scope { task: .Some(TaskContext { id: "test-id", signature: "abcd1234", extra }) }
+}
+
+/// Check what each expression evaluates to, as messages show values.
+priv fn expect_values(s: Scope, cases: Vec<(str, str)>) fails { Error } {
+    for (expression, value) in cases {
+        let actual = s.eval(expression)?.debug()
+        assert "${expression} is ${actual}" == "${expression} is ${value}"
+    }
+}
+
+test "equality" {
+    expect_values(deployment()?, [
+        (r#"params.environment == "production""#, "Boolean(true)"),
+        (r#"params.environment == "staging""#, "Boolean(false)"),
+        (r#"params.environment != "staging""#, "Boolean(true)"),
+        (r#"params.environment != "production""#, "Boolean(false)"),
+        ("state.deploy_ready == true", "Boolean(true)"),
+        ("state.config_loaded == false", "Boolean(true)"),
+    ])?
+}
+
+test "comparisons" {
+    expect_values(deployment()?, [
+        ("params.version > 2.0", "Boolean(true)"),
+        ("params.version >= 2.1", "Boolean(true)"),
+        ("state.retry_count < 5", "Boolean(true)"),
+        ("state.retry_count <= 3", "Boolean(true)"),
+        ("params.version < 2.0", "Boolean(false)"),
+        ("state.retry_count > 5", "Boolean(false)"),
+        ("params.max_attempts > 3", "Boolean(true)"),
+        ("state.retry_count == 3", "Boolean(true)"),
+    ])?
+}
+
+test "and, or and not" {
+    expect_values(deployment()?, [
+        (r#"params.environment == "production" && params.skip_tests == "false""#, "Boolean(true)"),
+        (r#"params.environment == "staging" && params.skip_tests == "false""#, "Boolean(false)"),
+        (r#"params.environment == "production" || params.environment == "staging""#, "Boolean(true)"),
+        (r#"params.environment == "staging" || params.skip_tests == "false""#, "Boolean(true)"),
+        (r#"params.environment == "staging" || params.skip_tests == "true""#, "Boolean(false)"),
+        (r#"!(params.environment == "staging")"#, "Boolean(true)"),
+        ("!(state.config_loaded)", "Boolean(true)"),
+        ("!(state.deploy_ready)", "Boolean(false)"),
+    ])?
+}
+
+test "longer expressions" {
+    expect_values(deployment()?, [
+        (r#"(params.environment == "production" || params.environment == "staging") && params.skip_tests != "true" && state.retry_count < 5"#, "Boolean(true)"),
+        (r#"!(params.skip_tests == "true") && (state.deploy_ready == true)"#, "Boolean(true)"),
+        (r#"params.version >= 2.0 && state.deploy_ready == true && matrix.os == "linux""#, "Boolean(true)"),
+    ])?
+}
+
+test "matrix values" {
+    expect_values(deployment()?, [
+        (r#"matrix.os == "linux""#, "Boolean(true)"),
+        ("matrix.node_version == 18", "Boolean(true)"),
+        ("matrix.parallel == true", "Boolean(true)"),
+        (r#"matrix.os == "linux" && params.environment == "production""#, "Boolean(true)"),
+    ])?
+}
+
+test "expressions need no matrix" {
+    let s = deployment()?
+    s.matrix = Map.new()
+    expect_values(s, [(r#"params.environment == "production" && state.deploy_ready == true"#, "Boolean(true)")])?
+}
+
+test "an empty text equals only an empty text" {
+    expect_values(deployment()?, [
+        ("params.empty_param == true", "Boolean(false)"),
+        (r#"params.empty_param == """#, "Boolean(true)"),
+    ])?
+}
+
+test "the types of values" {
+    expect_values(deployment()?, [
+        ("params.environment", r#"String("production")"#),
+        ("state.retry_count", "Int(3)"),
+        ("params.version", "Float(2.1)"),
+        ("state.deploy_ready", "Boolean(true)"),
+        ("state.retry_count + 2", "Int(5)"),
+        (r#"params.environment + "-env""#, r#"String("production-env")"#),
+        ("params.max_attempts", "Float(5.0)"),
+    ])?
+}
+
+test "conditions" {
+    let s = deployment()?
+    assert s.holds(r#"params.environment == "production" && params.skip_tests != "true""#)?
+    assert !s.holds(r#"params.environment == "staging""#)?
+}
+
+test "a condition that is not a boolean holds unless it is empty, zero or false" {
+    let s = deployment()?
+    assert s.holds("params.environment")?
+    assert !s.holds("params.empty_param")?
+    assert s.holds("state.retry_count")?
+    assert s.holds("state.deploy_ready")?
+    assert !s.holds("state.config_loaded")?
+    assert !with_params(r#"{"false_string":"false"}"#)?.holds("params.false_string")?
+
+    let texts = with_params(r#"{"flag":"true","zero":"0","false_str":"false","empty":"","number":"42"}"#)?
+    assert texts.holds("params.flag")?
+    assert texts.holds("params.number")?
+    assert !texts.holds("params.zero")?
+    assert !texts.holds("params.false_str")?
+    assert !texts.holds("params.empty")?
+    assert texts.holds(r#"params.flag == "true""#)?
+    assert !texts.holds(r#"params.flag == "false""#)?
+}
+
+test "bad expressions are errors" {
+    let s = deployment()?
+    assert (try s.eval("params.environment == ")).ok().is_none()
+    assert (try s.eval("params.nonexistent == true")).ok().is_none()
+    assert (try s.holds("params.nonexistent == true")).ok().is_none()
+}
+
+test "expressions in a text are filled in" {
+    let person = with_params(r#"{"name":"John Doe","age":"25"}"#)?
+    assert person.fill("Hello $${{ params.name }}")? == "Hello John Doe"
+    assert person.fill("Hello $${{ params.name }}, you are $${{ params.age }} years old")? == "Hello John Doe, you are 25 years old"
+    assert person.fill("Hello $${{    params.name    }}")? == "Hello John Doe"
+
+    let nothing = Scope {}
+    assert nothing.fill("Result: $${{ 1 + 2 }}")? == "Result: 3"
+    assert nothing.fill("Calculation: $${{ 10 * 3 - 5 }}")? == "Calculation: 25"
+    assert nothing.fill("Float: $${{ 2.5 + 1.5 }}")? == "Float: 4"
+    assert nothing.fill("Math: $${{  1  +  2  }}")? == "Math: 3"
+
+    let sum = Scope { params: values(r#"{"base":"10","multiplier":"3"}"#)?, state: values(r#"{"bonus":5}"#)? }
+    assert sum.fill("Total: $${{ params.base * params.multiplier + state.bonus }}")? == "Total: 35"
+
+    let deploy = Scope { params: values(r#"{"environment":"production"}"#)?, state: values(r#"{"ready":true,"count":5}"#)? }
+    assert deploy.fill("Ready: $${{ state.ready }}")? == "Ready: true"
+    assert deploy.fill("Is production: $${{ params.environment == \"production\" }}")? == "Is production: true"
+    assert deploy.fill("Deploy ready: $${{ params.environment == \"production\" && state.ready == true && state.count >= 5 }}")? == "Deploy ready: true"
+
+    let matrix = Scope { matrix: values(r#"{"os":"linux","version":18}"#)? }
+    assert matrix.fill("Running on $${{ matrix.os }} with version $${{ matrix.version }}")? == "Running on linux with version 18"
+}
+
+test "a text without expressions stays as it is" {
+    assert Scope {}.fill("Hello world")? == "Hello world"
+    assert Scope {}.fill("Not an expression: {{ params.name }}")? == "Not an expression: {{ params.name }}"
+}
+
+test "a text with a bad expression is an error" {
+    assert (try Scope {}.fill("Invalid: $${{ params.nonexistent }}")).ok().is_none()
+    assert (try Scope {}.fill("Invalid syntax: $${{ 1 + }}")).ok().is_none()
+    assert (try Scope {}.fill("Hello $${{ params.name }}")).ok().is_none()
+}
+
+test "empty values fill in nothing" {
+    assert with_params(r#"{"empty":""}"#)?.fill("Value: '$${{ params.empty }}'")? == "Value: ''"
+    assert with_state(r#"{"null_value":null}"#)?.fill("Null: '$${{ state.null_value }}'")? == "Null: ''"
+}
+
+test "lists of texts" {
+    assert Scope {}.fill_all(["**/*.js", "**/*.ts"])? == ["**/*.js", "**/*.ts"]
+    assert with_state(r#"{"files":["src/a.js","src/b.js","src/c.js"]}"#)?.fill_all(["$${{ state.files }}"])? == ["src/a.js", "src/b.js", "src/c.js"]
+    assert with_state(r#"{"extra":["lib/**/*.ts"]}"#)?.fill_all(["**/*.js", "$${{ state.extra }}"])? == ["**/*.js", "lib/**/*.ts"]
+    assert with_params(r#"{"glob":"src/**/*.tsx"}"#)?.fill_all(["$${{ params.glob }}"])? == ["src/**/*.tsx"]
+    assert with_state(r#"{"batch":"[\"file1.js\",\"file2.js\"]"}"#)?.fill_all(["$${{ state.batch }}"])? == ["file1.js", "file2.js"]
+    assert Scope { matrix: values(r#"{"files":["a.ts","b.ts"]}"#)? }.fill_all(["$${{ matrix.files }}"])? == ["a.ts", "b.ts"]
+    assert Scope {}.fill_all(["$${{ task.missing }}"])?.is_empty()
+}
+
+test "the elements of a list, also of one in a string" {
+    assert strings_of(parse_json(r#"["a","b","c"]"#)?) == .Some(["a", "b", "c"])
+    assert strings_of(std.json.Value.Str(r#"["x","y"]"#)) == .Some(["x", "y"])
+    assert strings_of(std.json.Value.Str("hello")).is_none()
+    assert strings_of(std.json.Value.from_i64(42)).is_none()
+    assert strings_of(std.json.Value.Bool(true)).is_none()
+}
+
+test "counts" {
+    let s = Scope {
+        params: values(r#"{"pr_size":30,"name":"hello"}"#)?
+        state: values(r#"{"shard_size":15,"count":"25"}"#)?
+        matrix: values(r#"{"batch_size":50}"#)?
+    }
+    assert s.count(std.json.Value.from_u64(20))? == 20
+    assert s.count(std.json.Value.Str("$${{ params.pr_size }}"))? == 30
+    assert s.count(std.json.Value.Str("$${{ state.shard_size }}"))? == 15
+    assert s.count(std.json.Value.Str("$${{ matrix.batch_size }}"))? == 50
+    assert s.count(std.json.Value.Str("$${{ state.count }}"))? == 25
+    assert (try s.count(std.json.Value.Str("$${{ params.name }}"))).ok().is_none()
+    assert (try s.count(std.json.Value.from_i64(-5))).ok().is_none()
+    assert (try s.count(std.json.Value.Bool(true))).ok().is_none()
+}
+
+test "a condition can be in the braces of a template" {
+    assert Scope {}.holds("true")?
+    assert !Scope {}.holds("false")?
+    assert with_params(r#"{"flag":true}"#)?.holds("$${{ params.flag }}")?
+    assert !with_params(r#"{"flag":false}"#)?.holds("$${{ params.flag }}")?
+}
+
+test "a task value that is not set is empty" {
+    let nothing = with_task(Map.new())
+    assert nothing.fill("Title: $${{ task.jira_title }}")? == "Title: "
+    assert !nothing.holds("task.missing_var")?
+    let extra: Map<str, str> = Map.new()
+    extra.insert("jira_title", "Fix bug")
+    assert with_task(move extra).fill("Title: $${{ task.jira_title }}")? == "Title: Fix bug"
+}

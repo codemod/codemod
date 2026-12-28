@@ -1,0 +1,66 @@
+/// `shell(command, { env, cwd, allowFailure })`: its result is what the
+/// command printed and how it exited.
+namespace workflow
+
+fn run_shell(run: Run, step: Step, options: Options) -> Outcome
+    needs { System, std.sys.ProcSys, Interaction, Events, Secrets, Halt } fails { StepError } {
+    let command = options.required("command")?
+    if run.dry_run {
+        step.log("skipped: shell commands do not run in a dry run")
+        return skipped()
+    }
+    if options.flag("interpolated") && std.os.target() is .Windows {
+        fail StepError.Failed("shell`…$${value}`: substitutions in a shell template are quoted for a POSIX shell, and in codemod 2.0 commands on Windows run in cmd, so this command is refused rather than run with the wrong quoting. Build the command yourself and pass it as a string, shell(command), which runs on Windows as written")
+    }
+    let approval = Approval.ShellCommand { command: command.clone() }
+    match step.approve(run, approval) {
+        .Approved => {}
+        .Denied => fail step.not_approved("the shell command", approval)
+        .Deferred => fail StepError.AwaitingApproval("approve running: ${command}")
+    }
+    let env = step.env(run)
+    if options.value.get_view("env") is .Some(.Object { keys, values }) {
+        for i in 0..keys.len() { env.insert(keys[i].clone(), values[i].as_str() ?? "") }
+    }
+    let base = if is_file(run.target) { workflow_dir(run.target) } else { run.target.clone() }
+    let cwd = if options.text("cwd") is .Some(inside) { std.path.join(base, inside) } else { base }
+    let ran = runners.Run { command, env, cwd: .Some(cwd), no_input: run.allowed.no_input }
+    let output = try {
+        ran.run({ => stopped() }, { stream, line => step.log(if stream is .Stderr { "[stderr] ${line}" } else { line }) })?
+    } catch {
+        models.Error.Canceled => fail StepError.Canceled
+        why => fail StepError.Failed(why.message())
+    }
+    let stdout = output.stdout
+    let stderr = output.stderr
+    if output.cut {
+        step.log("the command printed more than ${runners.KEPT_OUTPUT / (1024 * 1024)} MiB; the result keeps the end of it")
+        stdout = without_cut_secret(stdout)
+        stderr = without_cut_secret(stderr)
+    }
+    if output.exit_code != 0 && !options.flag("allowFailure") {
+        let printed = if stderr.trim().is_empty() { stdout } else { stderr }
+        // Secrets are replaced before the end is taken, which could start
+        // inside one.
+        fail StepError.Failed("the command exited with code ${output.exit_code}${last_lines(Secrets.text(printed), 20)}")
+    }
+    Outcome { result: record([
+        ("stdout", wire.text_value(stdout)), ("stderr", wire.text_value(stderr)), ("exitCode", std.json.Value.from_i64(output.exit_code.to_i64())),
+    ]) }
+}
+
+/// Kept output without the end of a secret that it starts with. Whole lines
+/// are kept, except one longer than the limit, which keeps its end: up to 3
+/// bytes less than the limit, to start at a character.
+priv fn without_cut_secret(text: str) -> str needs { Secrets } {
+    let first_line = if (try text.find("\n")).ok() is .Some(end) { end + 1 } else { text.len() }
+    if first_line + 4 > runners.KEPT_OUTPUT { Secrets.without_cut_secret(text) } else { text.clone() }
+}
+
+/// The last `count` lines of `text`, on lines of their own after a colon.
+fn last_lines(text: str, count: u64) -> str {
+    let lines = std.text.lines(text.trim_end())
+    if lines.is_empty() { return "" }
+    let from = if lines.len() > count { lines.len() - count } else { 0 }
+    ":\n${std.text.join(lines[from..].to_vec(), "\n")}"
+}

@@ -1,0 +1,398 @@
+/// `codemod jssg run`, with the engine.
+namespace jssg
+
+/// Appends `// touched by <file>` to every `// touch: <path>` the file names
+/// (relative to the target), turns `OLD` into `NEW` in the file itself, and
+/// throws after the touches when the file says `// throw`.
+priv const CROSS_FILE: str = r#"
+import { jssgTransform } from "codemod:ast-grep";
+
+export default async function transform(root: any, options: any) {
+  const text: string = root.root().text();
+  const name = root.filename().split(/[\\/]/).pop();
+  for (const match of text.matchAll(/\/\/ touch: (\S+)/g)) {
+    await jssgTransform(
+      (r: any) => r.root().text() + `// touched by ${name}\n`,
+      `${options.targetDir}/${match[1]}`,
+      "typescript",
+    );
+  }
+  if (text.includes("// throw")) throw new Error(`${name} fails on purpose`);
+  const edit = text.replace("OLD", "NEW");
+  return edit === text ? null : edit;
+}
+"#
+
+priv const TO_NEW: str = "export default (root: any) => { const text = root.root().text(); return text.includes('OLD') ? text.replace('OLD', 'NEW') : null; };"
+
+priv const FILES: u64 = 24
+
+priv fn two(i: u64) -> str { if i < 10 { "0${i}" } else { "${i}" } }
+
+/// `FILES` files that each change `shared/index.ts`, and `more`.
+priv fn shared_by_many(script: str, more: Vec<(str, str)>) -> Vec<(str, str)> {
+    let out = [("codemod.ts", script.clone()), ("t/shared/index.ts", "export {};\n")]
+    for i in 0..FILES { out.push(("t/src/f${two(i)}.ts", "// touch: shared/index.ts\nconst v${i} = 'OLD';\n")) }
+    out.append_cloned(more)
+    out
+}
+
+priv fn Folder.run(f: Folder) -> Run { Run { script: f.path("codemod.ts"), target: .Some(f.path("t")), language: "typescript", max_threads: .Some(8), allow_dirty: true, no_interactive: true } }
+
+/// The lines of the file that many change, sorted.
+priv fn shared_lines(f: Folder) -> Vec<str> needs { std.sys.Fs } {
+    let lines = layout.lines_of(f.read("t/shared/index.ts"))
+    lines.sort_by { a, b => a.cmp(b) }
+    lines
+}
+
+priv fn touched_by_all() -> Vec<str> {
+    let lines: Vec<str> = ["// touched by f${two(i)}.ts" for i in 0..FILES]
+    lines.push("export {};")
+    lines
+}
+
+test "transforms that wait finish, on one thread and on many" {
+    provide { Machine, console.Prompts.Script([]) } {
+        in_folder(shared_by_many("export default async function transform(root: any) {\n  await new Promise(resolve => setTimeout(resolve, 1));\n  return root.root().text().replace(\"OLD\", \"NEW\");\n}\n", []), { f =>
+            for threads in [1u64, 8] {
+                let args = f.run()
+                args.max_threads = .Some(threads)
+                args.dry_run = true
+                args.no_color = true
+                let end = ran({ => try args.finish(nobody()) })
+                assert end.code == 0
+                assert times(end.out, "+const v") == FILES
+            }
+        })?
+    }
+}
+
+test "every file's change to a shared file is kept" {
+    provide { Machine, console.Prompts.Script([]) } {
+        for _attempt in 0..5 {
+            in_folder(shared_by_many(CROSS_FILE, []), { f =>
+                assert ran({ => try f.run().finish(nobody()) }).code == 0
+                assert shared_lines(f) == touched_by_all()
+                for i in 0..FILES { assert f.read("t/src/f${two(i)}.ts") == "// touch: shared/index.ts\nconst v${i} = 'NEW';\n" }
+            })?
+        }
+    }
+}
+
+test "a failed file's changes to other files are dropped" {
+    provide { Machine, console.Prompts.Script([]) } {
+        let bad = "// touch: shared/index.ts\n// throw\nconst bad = 'OLD';\n"
+        in_folder(shared_by_many(CROSS_FILE, [("t/src/bad.ts", bad.clone())]), { f =>
+            let end = ran({ => try f.run().finish(nobody()) })
+            assert end.code != 0
+            assert end.text().contains("bad.ts fails on purpose")
+            // Without a terminal, there are no colors in the error.
+            assert !end.text().contains("\u{1b}")
+            assert shared_lines(f) == touched_by_all()
+            assert f.read("t/src/bad.ts") == bad
+        })?
+    }
+}
+
+test "a transform makes files in the target without --allow-fs" {
+    provide { Machine, console.Prompts.Script([]) } {
+        in_folder(shared_by_many(r#"
+import { files } from "codemod/files";
+export default function transform(root) {
+  if (root.filename().endsWith("index.ts")) {
+    files.create("generated/index.txt", files.read("shared/index.ts"));
+  }
+  return null;
+}
+"#, []), { f =>
+            let args = f.run()
+            args.dry_run = true
+            let dry = ran({ => try args.finish(nobody()) })
+            assert dry.code == 0 && dry.text().contains("generated/index.txt")
+            assert !f.has("t/generated")
+            assert ran({ => try f.run().finish(nobody()) }).code == 0
+            assert f.read("t/generated/index.txt") == "export {};\n"
+        })?
+    }
+}
+
+/// `CROSS_FILE`, but a file that says `// unwritable` is swapped for a
+/// directory while it is transformed, so its change cannot be written.
+priv fn unwritable() -> str {
+    let swap = r#"if (text.includes("// unwritable")) {
+    fs.rmSync(root.filename());
+    fs.mkdirSync(root.filename());
+  }
+  if (text.includes("// throw"))"#
+    "import fs from \"fs\";\n${CROSS_FILE.replace("if (text.includes(\"// throw\"))", swap)}"
+}
+
+test "a file that cannot be written fails the run, and says so once" {
+    provide { Machine, console.Prompts.Script([]) } {
+        in_folder(shared_by_many(unwritable(), [("t/src/ro.ts", "// unwritable\nconst ro = 'OLD';\n")]), { f =>
+            let args = f.run()
+            args.allowed.fs = true
+            let end = ran({ => try args.finish(nobody()) })
+            assert end.code != 0
+            assert times(end.text(), "Failed to write modified file") == 1
+            assert layout.is_dir(f.path("t/src/ro.ts"))
+        })?
+    }
+}
+
+test "without a terminal, the flags given are the grant" {
+    provide { Machine, console.Prompts.Script([]) } {
+        in_folder(shared_by_many(r#"
+import * as childProcess from "child_process";
+export default function transform(root: any) {
+  const text: string = root.root().text();
+  const granted = typeof childProcess.spawn === "function";
+  return granted && text.includes("OLD") ? text.replace("OLD", "NEW") : null;
+}
+"#, []), { f =>
+            let refused = ran({ => try f.run().finish(nobody()) })
+            assert refused.code == 1 && refused.text().contains("pass --allow-child-process")
+            assert f.read("t/src/f00.ts").contains("'OLD'")
+            let args = f.run()
+            args.allowed.child_process = true
+            assert ran({ => try args.finish(nobody()) }).code == 0
+            assert f.read("t/src/f00.ts").contains("'NEW'")
+        })?
+    }
+}
+
+test "every file's error is reported" {
+    provide { Machine, console.Prompts.Script([]) } {
+        in_folder(shared_by_many(unwritable(), [("t/src/bad.ts", "// throw\nconst bad = 'OLD';\n"), ("t/src/ro.ts", "// unwritable\nconst ro = 'OLD';\n")]), { f =>
+            let args = f.run()
+            args.allowed.fs = true
+            let end = ran({ => try args.finish(nobody()) })
+            assert end.code == 1
+            for part in ["bad.ts fails on purpose", "Failed to write modified file", "jssg run failed with 2 errors"] { assert end.text().contains(part) }
+        })?
+    }
+}
+
+test "a dry run shows every change and writes nothing" {
+    provide { Machine, console.Prompts.Script([]) } {
+        in_folder(shared_by_many(CROSS_FILE, []), { f =>
+            let args = f.run()
+            args.dry_run = true
+            args.no_color = true
+            let end = ran({ => try args.finish(nobody()) })
+            assert end.code == 0
+            assert f.read("t/shared/index.ts") == "export {};\n"
+            for i in 0..FILES { assert end.out.contains("+// touched by f${two(i)}.ts") }
+        })?
+    }
+}
+
+test "files that change each other keep both changes" {
+    provide { Machine, console.Prompts.Script([]) } {
+        for _attempt in 0..5 {
+            let pairs: Vec<(str, str)> = []
+            for i in 0..8 {
+                pairs.push(("t/src/p${i}a.ts", "// touch: src/p${i}b.ts\nconst a = 'OLD';\n"))
+                pairs.push(("t/src/p${i}b.ts", "// touch: src/p${i}a.ts\nconst b = 'OLD';\n"))
+            }
+            in_folder(shared_by_many(CROSS_FILE, pairs), { f =>
+                assert ran({ => try f.run().finish(nobody()) }).code == 0
+                for i in 0..8 {
+                    assert f.read("t/src/p${i}a.ts") == "// touch: src/p${i}b.ts\nconst a = 'NEW';\n// touched by p${i}b.ts\n"
+                    assert f.read("t/src/p${i}b.ts") == "// touch: src/p${i}a.ts\nconst b = 'NEW';\n// touched by p${i}a.ts\n"
+                }
+                assert shared_lines(f) == touched_by_all()
+            })?
+        }
+    }
+}
+
+test "a file's change and a later root.write() to it are both kept" {
+    provide { Machine, console.Prompts.Script([]) } {
+        in_folder([("codemod.ts", r#"
+import { symbols } from "codemod:semantic";
+
+export default function transform(root) {
+  const text = root.root().text();
+  if (text.includes("import")) {
+    const spec = root.root().find({ rule: { kind: "import_specifier" } });
+    const [def] = symbols("typescript").definition.get(spec.field("name")) ?? [];
+    const lib = def?.node.getRoot();
+    if (!lib || !lib.filename().endsWith("a_lib.ts")) throw new Error("no definition");
+    lib.write(lib.root().text() + "// written by b_user\n");
+    return null;
+  }
+  const edit = text.replace("OLD", "NEW");
+  return edit === text ? null : edit;
+}
+"#), ("t/a_lib.ts", "export const x = 'OLD';\n"), ("t/b_user.ts", "import { x } from \"./a_lib\";\nconsole.log(x);\n")], { f =>
+            let args = f.run()
+            args.semantic_workspace = args.target.clone()
+            args.max_threads = .Some(1)
+            assert ran({ => try args.finish(nobody()) }).code == 0
+            assert f.read("t/a_lib.ts") == "export const x = 'NEW';\n// written by b_user\n"
+        })?
+    }
+}
+
+test "renaming a link keeps the file it points to" {
+    if std.os.target() is .Windows { return }
+    provide { Machine, console.Prompts.Script([]) } {
+        in_folder([("codemod.ts", r#"
+import { jssgTransform } from "codemod:ast-grep";
+
+export default async function transform(root: any, options: any) {
+  if (!root.filename().endsWith("main.ts")) return null;
+  await jssgTransform(
+    (r: any) => {
+      r.rename("renamed.ts");
+      return r.root().text().replace("OLD", "NEW");
+    },
+    `${options.targetDir}/link.ts`,
+    "typescript",
+  );
+  return null;
+}
+"#), ("t/main.ts", "export {};\n"), ("t/real.ts", "const x = 'OLD';\n")], { f =>
+            std.sys.Fs.symlink(f.path("t/real.ts"), f.path("t/link.ts"))?
+            assert ran({ => try f.run().finish(nobody()) }).code == 0
+            assert f.has("t/real.ts") && !f.has("t/link.ts")
+            assert f.read("t/renamed.ts") == "const x = 'NEW';\n"
+        })?
+    }
+}
+
+test "a transform writes with fs only with --allow-fs" {
+    provide { Machine, console.Prompts.Script([]) } {
+        in_folder([("codemod.ts", r#"
+import fs from "fs";
+
+export default function transform(root: any) {
+  const text = fs.readFileSync(root.filename(), "utf-8");
+  fs.writeFileSync(`${root.filename()}.bak`, text);
+  return null;
+}
+"#), ("t/a.ts", "const a = 1;\n")], { f =>
+            let refused = ran({ => try f.run().finish(nobody()) })
+            assert refused.code != 0
+            assert refused.text().contains("fs.writeFileSync needs the fs capability") && refused.text().contains("--allow-fs")
+            assert !f.has("t/a.ts.bak")
+            let args = f.run()
+            args.allowed.fs = true
+            assert ran({ => try args.finish(nobody()) }).code == 0
+            assert f.read("t/a.ts.bak") == "const a = 1;\n"
+        })?
+    }
+}
+
+test "in 2.1 compatibility mode the first of two overlapping edits wins" {
+    provide { Machine, console.Prompts.Script([]) } {
+        in_folder([("codemod.ts", r#"
+export default function transform(root: any) {
+  const node = root.root();
+  const imports = node.find({ rule: { kind: "named_imports" } });
+  if (!imports) return null;
+  const name = imports.find({ rule: { kind: "identifier", regex: "^tmpDir$" } });
+  return node.commitEdits([imports.replace("{ tmpdir }"), name.replace("tmpdir")]);
+}
+"#), ("t/a.ts", "import { tmpDir } from \"os\";\n")], { f =>
+            // A transform without a codemod.yaml is one of 2.1.
+            let old = ran({ => try f.run().finish(nobody()) })
+            assert old.code == 0
+            assert f.read("t/a.ts") == "import { tmpdir } from \"os\";\n"
+            assert old.err.contains("in 2.1 compatibility mode. Run 'codemod workflow upgrade'")
+            f.put("t/a.ts", "import { tmpDir } from \"os\";\n")?
+            let args = f.run()
+            args.compat = .Some(false)
+            assert ran({ => try args.finish(nobody()) }).text().contains("edits overlap at 7..17")
+            assert f.read("t/a.ts") == "import { tmpDir } from \"os\";\n"
+        })?
+    }
+}
+
+test "only the selected files are transformed, and progress is shown" {
+    provide { Machine, console.Prompts.Script([]) } {
+        provide { Followed } {
+            in_folder([("codemod.ts", TO_NEW), ("t/a.ts", "OLD;"), ("t/nested/b.ts", "OLD;"), ("t/nested/c.py", "OLD;")], { f =>
+                let end = ran({ => try f.run().finish(nobody()) })
+                assert end.code == 0
+                assert f.read("t/a.ts") == "NEW;" && f.read("t/nested/b.ts") == "NEW;" && f.read("t/nested/c.py") == "OLD;"
+                assert end.err.contains("progress: 0 of 2\nprogress: one more\nprogress: one more\nprogress: ended\n")
+            })?
+        }
+    }
+}
+
+test "a run that could not start says why" {
+    provide { Machine, console.Prompts.Script([]) } {
+        in_folder([("codemod.ts", TO_NEW), ("t/a.ts", "OLD;")], { f =>
+            let args = f.run()
+            args.allow_dirty = false
+            assert ran({ => try args.finish(nobody()) }).err == "not committed: ${f.path("t")}\n"
+            args = f.run()
+            args.script = "/nowhere/x.ts"
+            assert ran({ => try args.finish(nobody()) }).err == "JavaScript file '/nowhere/x.ts' does not exist\n"
+            args = f.run()
+            args.params = ["nope"]
+            assert ran({ => try args.finish(nobody()) }).err.starts_with("Failed to parse parameters: ")
+            args = f.run()
+            args.language = "klingon"
+            let end = ran({ => try args.finish(nobody()) })
+            assert end.code == 101 && end.err.ends_with("Invalid language: klingon\n")
+            assert f.read("t/a.ts") == "OLD;"
+        })?
+    }
+}
+
+test "at a terminal, a transform that may do harm is asked about" {
+    for (answer, code) in [(console.Answer.Yes(true), 0u8), (.Yes(false), 1), (.Interrupt, 1)] {
+        provide { Machine, console.Prompts.Script([answer.clone()]) } {
+            std.sys.Stdio.Capture.set_tty(true)
+            in_folder([("codemod.ts", TO_NEW), ("t/a.ts", "OLD;")], { f =>
+                let args = f.run()
+                args.no_interactive = false
+                args.allowed.fs = true
+                args.allowed.child_process = true
+                let end = ran({ => try args.finish(nobody()) })
+                assert end.code == code
+                assert end.err.contains("This action will grant access to `Fs, ChildProcess`, which may perform sensitive operations. Are you sure you want to continue? (y/N) [Press 'y' to continue or 'n' to abort]")
+                assert f.read("t/a.ts") == (if code == 0 { "NEW;" } else { "OLD;" })
+                if answer is .Yes(false) { assert end.err.contains("Failed to check capabilities: Aborting due to capabilities warning") }
+                if answer is .Interrupt { assert end.err.contains("Failed to check capabilities: Failed to get user input: Operation was interrupted by the user") }
+            })?
+        }
+    }
+}
+
+test "a dry run at a terminal offers its report" {
+    for shown in [true, false] {
+        provide { Machine, console.Prompts.Script([.Yes(shown)]) } {
+            std.sys.Stdio.Capture.set_tty(true)
+            in_folder([("codemod.ts", TO_NEW), ("t/a.ts", "OLD;")], { f =>
+                std.sys.Env.Test.set("HOME", f.path("home"))
+                let args = f.run()
+                args.no_interactive = false
+                args.dry_run = true
+                let end = ran({ => try args.finish(nobody()) })
+                assert end.code == 0
+                assert end.err.contains("? View results in the browser? (Y/n) [Everything is processed offline and stays on your machine.]")
+                assert end.err.contains("report: {") == shown
+                if shown { assert end.err.contains("\"JSSG\"") && end.err.contains("+NEW;") }
+            })?
+        }
+    }
+}
+
+test "a run is counted, without names" {
+    provide { Machine, console.Prompts.Script([]) } {
+        in_folder([("codemod.ts", TO_NEW), ("t/a.ts", "OLD;")], { f =>
+            let args = f.run()
+            args.dry_run = true
+            let end = ran({ => try args.finish(counted()) })
+            for part in ["localJssgExecuted", "\"language\":\"typescript\"", "\"dryRun\":\"true\"", "\"dirtyRun\":\"true\"", "\"executionId\":\"", "\"runTimeSeconds\":\"0", "\"cliVersion\":\"2.2.0\""] { assert end.err.contains(part) }
+            let sent = end.err.split("sent: ")
+            assert sent.len() == 2 && !sent[1].contains(f.root)
+        })?
+    }
+}

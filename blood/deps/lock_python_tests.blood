@@ -1,0 +1,345 @@
+namespace deps.lock
+
+priv const UV_LOCK: str = r#"
+version = 1
+requires-python = ">=3.12"
+
+[manifest]
+members = ["app", "lib"]
+
+[[package]]
+name = "app"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [{ name = "lib" }, { name = "requests" }]
+
+[package.optional-dependencies]
+socks = [{ name = "pysocks" }]
+
+[package.dev-dependencies]
+dev = [{ name = "pytest" }]
+
+[package.metadata]
+requires-dist = [
+    { name = "lib", editable = "packages/lib" },
+    { name = "pysocks", marker = "extra == 'socks'", specifier = ">=1.7" },
+    { name = "requests", specifier = ">=2.31" },
+]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8" }]
+
+[[package]]
+name = "lib"
+version = "0.2.0"
+source = { editable = "packages/lib" }
+
+[[package]]
+name = "pysocks"
+version = "1.7.1"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "pytest"
+version = "8.3.4"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "requests"
+version = "2.32.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [{ name = "certifi" }]
+
+[[package]]
+name = "certifi"
+version = "2024.8.30"
+source = { registry = "https://pypi.org/simple" }
+"#
+
+test "a uv workspace takes ranges and kinds from the lock metadata" {
+    assert workspace_dependencies(uv(UV_LOCK)?, []) == [
+        "app@0.1.0 prod lib@0.2.0 *",
+        "app@0.1.0 prod requests@2.32.3 >=2.31",
+        "app@0.1.0 optional pysocks@1.7.1 >=1.7",
+        "app@0.1.0 dev pytest@8.3.4 >=8"
+    ]
+}
+
+test "uv workspace members are workspaces in their own directories" {
+    let graph = uv(UV_LOCK)?
+    assert workspace_dirs(graph) == ["app@.", "lib@packages/lib"]
+}
+
+test "a third party dependency in uv lock has no range" {
+    let walk = deps.Walk.new(move uv(UV_LOCK)?)
+    assert described(walk, walk.declaring("certifi", [])) == ["requests@2.32.3 prod certifi@2024.8.30 ?"]
+}
+
+priv const POETRY_LOCK: str = r#"
+[[package]]
+name = "requests"
+version = "2.32.3"
+optional = false
+python-versions = ">=3.8"
+
+[package.dependencies]
+certifi = ">=2017.4.17"
+PySocks = {version = ">=1.5.6,!=1.5.7", optional = true}
+
+[[package]]
+name = "certifi"
+version = "2024.8.30"
+
+[[package]]
+name = "pysocks"
+version = "1.7.1"
+
+[[package]]
+name = "typing-extensions"
+version = "4.12.2"
+
+[[package]]
+name = "pytest"
+version = "8.3.4"
+
+[metadata]
+lock-version = "2.1"
+python-versions = "^3.12"
+"#
+
+priv const PYPROJECT: str = r#"
+[project]
+name = "App"
+version = "1.0.0"
+dependencies = ["requests[socks] >=2.31 ; python_version < '3.14'"]
+
+[tool.poetry.dependencies]
+python = "^3.12"
+typing_extensions = "^4.12"
+
+[tool.poetry.group.test.dependencies]
+pytest = "^8"
+"#
+
+priv fn poetry_app() -> deps.Graph fails { deps.Failed } {
+    poetry(POETRY_LOCK, { path => only(path, "pyproject.toml", PYPROJECT) })?
+}
+
+test "a poetry project takes its dependencies from pyproject with groups as dev" {
+    assert workspace_dependencies(poetry_app()?, []) == [
+        "app@1.0.0 prod requests@2.32.3 >=2.31",
+        "app@1.0.0 prod typing-extensions@4.12.2 ^4.12",
+        "app@1.0.0 dev pytest@8.3.4 ^8"
+    ]
+}
+
+test "an optional dependency in poetry lock is an optional edge with its range" {
+    let walk = deps.Walk.new(move poetry_app()?)
+    assert described(walk, walk.declaring("pysocks", [])) == ["requests@2.32.3 optional pysocks@1.7.1 >=1.5.6,!=1.5.7"]
+}
+
+test "a poetry dependency resolves to the locked version its range accepts" {
+    let lock = r#"
+[[package]]
+name = "foo"
+version = "1.0"
+
+[[package]]
+name = "foo"
+version = "2.0"
+
+[[package]]
+name = "bar"
+version = "1.0"
+
+[package.dependencies]
+foo = ">=2"
+"#
+    let pyproject = "[tool.poetry]\nname = \"app\"\nversion = \"1.0.0\"\n\n[tool.poetry.dependencies]\nfoo = \"^2\"\n"
+    let graph = poetry(lock, { path => only(path, "pyproject.toml", pyproject) })?
+    let walk = deps.Walk.new(move graph)
+    assert described(walk, walk.declaring("foo", [])) == ["bar@1.0 prod foo@2.0 >=2", "app@1.0.0 prod foo@2.0 ^2"]
+}
+
+test "a poetry project dependency with several constraints keeps their ranges and kind" {
+    let lock = "[[package]]\nname = \"foo\"\nversion = \"2.0\"\n\n[[package]]\nname = \"bar\"\nversion = \"1.0\"\n"
+    let pyproject = r#"
+[tool.poetry]
+name = "app"
+version = "1.0.0"
+
+[tool.poetry.dependencies]
+foo = [
+    { version = "^1", python = "<3.10" },
+    { version = "^2", python = ">=3.10" },
+]
+bar = [
+    { version = "^1", python = "<3.10", optional = true },
+    { version = "^1.1", python = ">=3.10", optional = true },
+]
+"#
+    let graph = poetry(lock, { path => only(path, "pyproject.toml", pyproject) })?
+    assert workspace_dependencies(graph, []) == [
+        "app@1.0.0 optional bar@1.0 ^1 || ^1.1",
+        "app@1.0.0 prod foo@2.0 ^1 || ^2"
+    ]
+}
+
+priv const PIPFILE_LOCK: str = r#"{
+  "_meta": { "pipfile-spec": 6 },
+  "default": {
+    "django": { "version": "==5.1.3" },
+    "asgiref": { "version": "==3.8.1" }
+  },
+  "develop": {
+    "pytest": { "version": "==8.3.4" }
+  }
+}"#
+
+test "pipfile lock edges come only from what the pipfile declares" {
+    let manifest =
+        "[packages]\nDjango = \"~=5.1\"\n\n[dev-packages]\npytest = { version = \"*\" }\n"
+    let graph = pipfile(PIPFILE_LOCK, { path => only(path, "Pipfile", manifest) })?
+    assert workspace_dependencies(graph, []) == [
+        "<.>@0.0.0-use.local prod django@5.1.3 ~=5.1",
+        "<.>@0.0.0-use.local dev pytest@8.3.4 *"
+    ]
+}
+
+test "a poetry lock is read with the pyproject beside it" {
+    provide { std.sys.Host } {
+        let graph = load_files([("poetry.lock", POETRY_LOCK), ("pyproject.toml", PYPROJECT)], [])?
+        let roots: Vec<str> = []
+        for node in graph.nodes { if node.workspace.is_some() { roots.push("${node.name}@${node.version}") } }
+        assert roots == ["app@1.0.0"]
+    }
+}
+
+test "poetry carets tildes and alternatives read as pep 440 ranges" {
+    let answers: Vec<Option<bool>> = [
+        accepts("^8", "9.0"),
+        accepts("~1.2", "1.2.9"),
+        accepts(">=1.5.6,<1.5.7 || >1.5.7", "1.5.7"),
+        accepts("~=5.1", "5.2.19"),
+    ]
+    assert answers == [.Some(false), .Some(true), .Some(false), .Some(true)]
+}
+
+test "a python range that is not pep 440 cannot be read" {
+    assert deps.versions.satisfies(.Pypi, "latest", "1.0") == .None
+}
+
+test "poetry carets and tildes read prerelease and epoch operands" {
+    let answers: Vec<Option<bool>> = [
+        accepts("^1.2rc1", "1.3"),
+        accepts("^1.2rc1", "1.2rc2"),
+        accepts("^1.2rc1", "2.0"),
+        accepts("^1.0.0a1", "1.0.0"),
+        accepts("~1.2rc1", "1.2.5"),
+        accepts("~1.2rc1", "1.3"),
+        accepts("~=2.0rc1", "2.1"),
+        accepts("^1!2.0", "1!2.5"),
+        accepts("^1!2.0", "2.5"),
+    ]
+    assert answers == [
+        .Some(true),
+        .Some(true),
+        .Some(false),
+        .Some(true),
+        .Some(true),
+        .Some(false),
+        .Some(true),
+        .Some(true),
+        .Some(false),
+    ]
+}
+
+test "a python prerelease promotion is not breaking" {
+    let answers: Vec<bool> = [
+        deps.versions.is_breaking(.Pypi, "0.1rc1", "0.1"),
+        deps.versions.is_breaking(.Pypi, "1.0.0a1", "1.0.0"),
+        deps.versions.is_breaking(.Pypi, "1.2", "1.2.post1"),
+        deps.versions.is_breaking(.Pypi, "1.0", "1.0.0"),
+        deps.versions.is_breaking(.Pypi, "1.2", "2.0rc1"),
+        deps.versions.is_breaking(.Pypi, "0.1", "0.2"),
+        deps.versions.is_breaking(.Pypi, "1.0", "1!1.0"),
+    ]
+    assert answers == [false, false, false, false, true, true, true]
+}
+
+test "a poetry range whose upper bound overflows cannot be read" {
+    let max: u64 = 18_446_744_073_709_551_615
+    let answers: Vec<Option<bool>> = [accepts("^${max}", "1.0"), accepts("~${max}", "1.0"), accepts("~1.${max}", "1.0")]
+    assert answers == [.None, .None, .None]
+}
+
+test "a pypi release is yanked only when every file is" {
+    let document = r#"{ "releases": {
+        "1.0": [{ "yanked": true }, { "yanked": false }],
+        "1.1": [{ "yanked": true }]
+    } }"#
+    assert deps.pypi_releases(document)? == [deps.Release { version: "1.0" }, deps.Release { version: "1.1", yanked: true }]
+}
+
+test "a pypi release without files is left out" {
+    let document = r#"{ "releases": {
+        "1.0": [{ "yanked": false }],
+        "2.0": []
+    } }"#
+    assert deps.pypi_releases(document)? == [deps.Release { version: "1.0" }]
+}
+
+// A path dependency outside the repository is someone else's package: a
+// plain node, not one of the repository's own. One inside it stays a
+// workspace, also from a lockfile in a subdirectory.
+test "a path dependency outside the repository is not one of its packages" {
+    provide { std.sys.Host } {
+        let poetry_lock = r#"
+[[package]]
+name = "vendored"
+version = "0.3.0"
+
+[package.source]
+type = "directory"
+url = "../vendor"
+
+[[package]]
+name = "shared"
+version = "0.1.0"
+
+[package.source]
+type = "directory"
+url = "../shared"
+"#
+        let pyproject = "[tool.poetry]\nname = \"app\"\nversion = \"1.0.0\"\n\n[tool.poetry.dependencies]\nvendored = { path = \"../vendor\" }\n"
+        let uv_lock = r#"
+version = 1
+
+[[package]]
+name = "tool"
+version = "0.1.0"
+source = { editable = "." }
+
+[[package]]
+name = "outside"
+version = "2.0.0"
+source = { directory = "../../../outside" }
+"#
+        let pipfile_lock = r#"{ "default": { "local": { "path": "../pipvendor" } }, "develop": {} }"#
+        // At the root, ../vendor is outside.
+        let graph = load_files([("poetry.lock", poetry_lock.clone()), ("pyproject.toml", pyproject.clone())], [])?
+        assert workspace_dirs(graph) == ["app@."]
+        assert graph.nodes.any({ n => n.name == "vendored" && n.version == "0.3.0" && n.workspace.is_none() })
+
+        // From apps/py, ../vendor and ../shared are inside; from apps/tool,
+        // ../../../outside is not.
+        graph = load_files([
+            ("apps/py/poetry.lock", poetry_lock),
+            ("apps/py/pyproject.toml", pyproject),
+            ("apps/tool/uv.lock", uv_lock),
+            ("Pipfile.lock", pipfile_lock),
+        ], ["**/poetry.lock", "**/uv.lock", "Pipfile.lock"])?
+        assert workspace_dirs(graph) == ["app@apps/py", "shared@apps/shared", "tool@apps/tool", "vendored@apps/vendor"]
+        for name in ["outside", "local"] { assert graph.nodes.any({ n => n.name == name && n.workspace.is_none() }) }
+    }
+}

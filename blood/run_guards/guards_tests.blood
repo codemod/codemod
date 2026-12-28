@@ -1,0 +1,86 @@
+namespace run_guards
+
+/// Says how often it was asked, and about what last.
+service Asked { fn times() -> u64; fn last() -> str; }
+
+layer Says(yes: bool): DirtyApproval, Asked {
+    let asked: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
+    fn allow(request: core.DirtyGitApproval) -> bool fails { console.Failure } {
+        asked.with_mutex({ mut all => all.push("${if request.kind == .NotTracked { "not tracked" } else { "uncommitted" }} ${request.path}") })
+        yes
+    }
+    fn times() -> u64 { asked.with_mutex({ all => all.len() }) }
+    fn last() -> str { asked.with_mutex({ all => if all.is_empty() { "" } else { all[all.len() - 1].clone() } }) }
+}
+
+priv const NOWHERE: str = "/definitely/not/a/git/repo"
+
+priv fn checked(mut c: TreeCheck, path: str) -> str needs { DirtyApproval, std.sys.Process } {
+    match (try c.check(path, false)) { .Ok(_) => "", .Err(why) => why.text() }
+}
+
+test "a directory is asked about until it passes" {
+    provide { std.sys.Host, Says(false) } {
+        let c = TreeCheck.new()
+        assert checked(mut c, NOWHERE) == "The target path '${NOWHERE}' is not tracked by Git. Use --allow-dirty to proceed anyway."
+        assert !checked(mut c, NOWHERE).is_empty()
+        assert Asked.times() == 2
+        c.check(NOWHERE, true)?
+        assert Asked.times() == 2
+    }
+    provide { std.sys.Host, Says(true) } {
+        let c = TreeCheck.new()
+        assert checked(mut c, NOWHERE) == ""
+        assert checked(mut c, NOWHERE) == ""
+        assert Asked.times() == 1 && Asked.last() == "not tracked ${NOWHERE}"
+    }
+}
+
+test "uncommitted changes are asked about, a clean tree is not" {
+    provide { std.sys.Host, Says(false) } {
+        std.r#test.with_temp_dir("guards", { root =>
+            let _ = git(root, ["init", "-q"])
+            let c = TreeCheck.new()
+            assert checked(mut c, "${root}/.git").contains("is not tracked by Git")
+            layout.write_text("${root}/a.txt", "a")?
+            assert checked(mut c, root) == "You have uncommitted changes in ${root}. Use --allow-dirty to proceed anyway."
+            assert Asked.last() == "uncommitted ${root}"
+            std.sys.Fs.remove("${root}/a.txt")?
+            assert checked(mut c, root) == ""
+            // It passed, so it is not looked at again.
+            layout.write_text("${root}/a.txt", "a")?
+            assert checked(mut c, root) == ""
+        })?
+    }
+}
+
+priv fn answered(tty: bool, no_interactive: bool, move answers: Vec<console.Answer>, kind: core.DirtyGit) -> str
+    needs { std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Env } {
+    std.sys.Stdio.Capture.set_tty(tty)
+    provide { console.Prompts.Script(move answers) } { provide { DirtyApproval.Terminal(no_interactive) } {
+        match (try DirtyApproval.allow(core.DirtyGitApproval { path: "/x", kind })) { .Ok(yes) => "${yes}", .Err(why) => why.text() }
+    } }
+}
+
+test "the terminal is asked where someone can answer" {
+    provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        assert answered(true, false, [.Yes(true)], .UncommittedChanges) == "true"
+        assert answered(true, false, [.Enter], .NotTracked) == "false"
+        assert std.sys.Stdio.Capture.stderr_text()? == "? You have uncommitted changes in /x. Do you want to proceed anyway? (y/N)\n? The target path '/x' is not tracked by Git. Do you want to proceed anyway? (y/N)\n"
+        assert answered(true, false, [.Interrupt], .NotTracked) == "Failed to get user input: Operation was interrupted by the user"
+        assert answered(true, true, [], .NotTracked) == "false"
+        assert answered(false, false, [], .NotTracked) == "false"
+    }
+}
+
+test "a Pro codemod is announced where someone reads it" {
+    provide { std.sys.Host } { provide { std.sys.Stdio.Capture, std.sys.Env.Test } {
+        let rest = "Preview changes and insights for free with no login or code sharing. Applying changes and advanced insights requires a Pro plan and signing in. Learn more: codemod.com/contact.\n"
+        let pro: Pro = .Codemod
+        pro.notify(true)
+        assert std.sys.Stdio.Capture.stdout_text()?.is_empty() && std.sys.Stdio.Capture.stderr_text()?.is_empty()
+        pro.notify(false)
+        assert std.sys.Stdio.Capture.stderr_text()? == "This is a Pro codemod. ${rest}"
+        assert std.sys.Stdio.Capture.stdout_text()?.is_empty()
+    } }
+}

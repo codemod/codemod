@@ -1,0 +1,223 @@
+/// The files of a workspace as far as they were read, for any number of
+/// questions at a time.
+namespace flow
+
+/// Questions share what is `known`, which therefore only changes while no
+/// question is being answered.
+pub struct Workspace {
+    rules: Rules
+    known: Shared<Mutex<Current>>
+    common: Common
+}
+
+/// What questions add to while they are answered.
+struct Common { numbers: Shared<Mutex<Numbers>>, tables: Tables }
+
+/// Names and paths by number. Numbers are given out for good.
+struct Numbers { names: Map<str, ()>, paths: Map<str, ()> = Map.new() }
+
+priv linear struct Current { known: Shared<Known> }
+
+struct Known {
+    /// A beginning of the `Numbers`.
+    names: Map<str, ()> = Map.new()
+    paths: Map<str, ()> = Map.new()
+    slots: Vec<FileSlot> = []
+    files: Vec<ReadFile> = []
+    /// Contents that tables were made from and that have changed since, by
+    /// revision.
+    older: Map<u64, str> = Map.new()
+    /// About how much memory `files` takes.
+    bytes: u64 = 0
+}
+
+/// What the facts of a file and its text take, for one byte of text.
+priv const BYTES_FOR_ONE: u64 = 9
+
+@derive(Copy)
+enum FileSlot { Unread, Missing, Read(u32) }
+
+/// `revision` is a hash of the text.
+struct ReadFile { file: File, facts: Facts, text: str, revision: u64 }
+
+fn ReadFile.of(mut p: Program, file: File, move source: Source) -> ReadFile {
+    let text = std.mem.take(mut source.text)
+    ReadFile { file, facts: Facts.adopt(mut p, move source), revision: std.hash.xxh64(text, 0), text }
+}
+
+fn Known.slot(known: Known, file: File) -> FileSlot {
+    if file.id < known.slots.len().to_u32() { known.slots[file.id] } else { .Unread }
+}
+
+pub fn Workspace.new(rules: Rules) -> Workspace {
+    let names: Map<str, ()> = Map.new()
+    number_known_names(mut names)
+    let known = Known { names: names.clone() }
+    Workspace {
+        rules,
+        known: Shared.new_mutex(Current { known: Shared.new(move known) }),
+        common: Common { numbers: Shared.new_mutex(Numbers { names }), tables: Tables.new() },
+    }
+}
+
+pub fn Workspace.release(move workspace: Workspace) {
+    let Workspace { known, common, .. } = move workspace
+    let Common { numbers, tables } = move common
+    Tables.release(move tables)
+    Shared.release_mutex_with(move known, { move current => release_current(move current) })
+    Shared.release_mutex(move numbers)
+}
+
+priv fn release_current(move current: Current) {
+    let Current { known } = move current
+    Shared.release(move known)
+}
+
+/// Answer a question, or several that look at the same files.
+pub fn Workspace.ask<R>(workspace: Workspace, question: (mut Program) -> R) -> R needs { std.sys.Clock } {
+    let known = workspace.known.with_mutex({ current => current.known.share() })
+    let (answer, news) = Shared.with(known, { known =>
+        let program = Program { rules: workspace.rules, known, common: workspace.common }
+        let answer = question(mut program)
+        let Program { slots, read, callers, incoming, projected, .. } = move program
+        drop_made(move callers)
+        drop_made(move incoming)
+        drop_made(move projected)
+        let missing = [file for file in slots.keys_view() if slots.lookup(file) is .Some(.Missing)]
+        (answer, News { missing, read })
+    })
+    Shared.release(move known)
+    if !news.missing.is_empty() || !news.read.is_empty() { workspace.add(move news) }
+    answer
+}
+
+/// What a question found out about files.
+priv struct News { missing: Vec<File>, read: Vec<ReadFile> }
+
+priv fn Workspace.add(workspace: Workspace, move news: News) needs { std.sys.Clock } {
+    workspace.known.with_mutex({ mut current =>
+        let known = current.take(workspace.common)
+        known.add(move news)
+        known.keep_within(workspace.rules.memory, workspace.common.tables)
+        current.give_back(move known)
+    })
+}
+
+/// Use these contents of a file from now on. None is a file that cannot be
+/// read or parsed. The table of callers stays as it was: its answers leave
+/// out calls that are no longer there.
+pub fn Workspace.put(workspace: Workspace, path: str, move source: Option<Source>) needs { std.sys.Clock } {
+    let (file, contents) = workspace.ask({ mut p =>
+        let file = p.file(path)
+        let contents: Option<ReadFile> = .None
+        if move std.mem.replace(mut source, .None) is .Some(source) { contents = .Some(ReadFile.of(mut p, file, move source)) }
+        (file, contents)
+    })
+    workspace.known.with_mutex({ mut current =>
+        let known = current.take(workspace.common)
+        known.replace(file, move contents, workspace.common.tables)
+        known.keep_within(workspace.rules.memory, workspace.common.tables)
+        current.give_back(move known)
+    })
+}
+
+/// Forget the tables, for the next question to make them from the files as
+/// they are then.
+pub fn Workspace.clear_tables(workspace: Workspace) needs { std.sys.Clock } {
+    workspace.known.with_mutex({ mut current =>
+        let known = current.take(workspace.common)
+        workspace.common.tables.clear()
+        known.older.clear()
+        current.give_back(move known)
+    })
+}
+
+/// Forget the files as well.
+pub fn Workspace.clear(workspace: Workspace) needs { std.sys.Clock } {
+    workspace.known.with_mutex({ mut current =>
+        let known = current.take(workspace.common)
+        workspace.common.tables.clear()
+        known = Known { names: known.names, paths: known.paths, slots: [.Unread for _ in known.slots] }
+        current.give_back(move known)
+    })
+}
+
+/// What is known, to change it. Holds back new questions until those that
+/// are under way have ended.
+priv fn Current.take(mut current: Current, common: Common) -> Known needs { std.sys.Clock } {
+    let taken = std.mem.replace(mut current.known, Shared.new(Known {}))
+    loop {
+        match Shared.try_unwrap(move taken) {
+            .Ok(known) => {
+                let known = move known
+                common.numbers.with_mutex({ numbers => known.catch_up(numbers) })
+                return known
+            }
+            .Err(busy) => taken = move busy
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 1000 })
+    }
+}
+
+priv fn Current.give_back(mut current: Current, move known: Known) {
+    Shared.release(std.mem.replace(mut current.known, Shared.new(move known)))
+}
+
+priv fn Known.catch_up(mut known: Known, numbers: Numbers) {
+    for name in numbers.names.keys_view()[known.names.len()..] { known.names.insert(name.clone(), ()) }
+    for path in numbers.paths.keys_view()[known.paths.len()..] { known.paths.insert(path.clone(), ()) }
+    while known.slots.len() < known.paths.len() { known.slots.push(.Unread) }
+}
+
+/// Two questions can have read the same file; the first one's stays.
+priv fn Known.add(mut known: Known, move news: News) {
+    let News { missing, read } = move news
+    for file in missing { if known.slot(file) is .Unread { known.slots[file.id] = .Missing } }
+    for found in move read {
+        if known.slot(found.file) is .Read(_) { continue }
+        known.slots[found.file.id] = .Read(known.files.len().to_u32())
+        known.bytes += found.bytes()
+        known.files.push(move found)
+    }
+}
+
+priv fn ReadFile.bytes(file: ReadFile) -> u64 { file.text.len() * BYTES_FOR_ONE }
+
+/// Forget the files that were read first, when all take more than `limit`.
+/// A question that needs one reads it again and finds the same. Goes below
+/// the limit, not to do this for every file.
+priv fn Known.keep_within(mut known: Known, limit: u64, tables: Tables) {
+    if known.bytes <= limit { return }
+    let was = 0u32
+    for file in move std.mem.replace(mut known.files, []) {
+        let is_current = known.slot(file.file) is .Read(slot) && slot == was
+        was += 1
+        if is_current && known.bytes <= limit / 10 * 9 {
+            known.slots[file.file.id] = .Read(known.files.len().to_u32())
+            known.files.push(move file)
+            continue
+        }
+        known.bytes -= file.bytes()
+        if !is_current { continue }
+        // Its calls are looked up in this text, whatever the file says then.
+        if tables.has_calls_of(file.file, file.revision) { known.older.insert(file.revision, file.text.clone()) }
+        known.slots[file.file.id] = .Unread
+    }
+}
+
+priv fn Known.replace(mut known: Known, file: File, move contents: Option<ReadFile>, tables: Tables) {
+    if known.slot(file) is .Read(slot) {
+        let revision = known.files[slot].revision
+        if contents is .Some(new) && new.revision == revision { return }
+        if tables.has_calls_of(file, revision) { known.older.insert(revision, known.files[slot].text.clone()) }
+        if move contents is .Some(new) {
+            known.bytes = known.bytes - known.files[slot].bytes() + new.bytes()
+            known.files[slot] = move new
+        } else {
+            known.slots[file.id] = .Missing
+        }
+        return
+    }
+    known.slots[file.id] = .Unread
+    known.add(if move contents is .Some(new) { News { missing: [], read: [move new] } } else { News { missing: [file], read: [] } })
+}

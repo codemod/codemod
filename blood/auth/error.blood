@@ -1,0 +1,31 @@
+/// Accounts at the registries: signing in and out, and what the CLI keeps
+/// about it in its configuration directory.
+///
+/// Tokens are only in `Tokens`, the files that hold them and the requests they
+/// are for: nothing here prints or logs one.
+namespace auth
+
+/// What failed, for the user, and what is behind it, from the outside in.
+pub struct Error {
+    pub message: str
+    pub causes: Vec<str> = []
+}
+
+/// The message and its causes on one line.
+pub fn Error.text(e: Error) -> str {
+    let parts: Vec<str> = [e.message.clone()]
+    parts.append_cloned(e.causes)
+    std.text.join(parts, ": ")
+}
+
+pub fn plain(message: str) -> Error { Error { message: message.clone() } }
+
+/// `doing` failed because of `why`.
+pub fn because(doing: str, why: str) -> Error { Error { message: doing.clone(), causes: [why.clone()] } }
+
+/// `doing` failed because no response came.
+pub fn unreachable(doing: str, u: web.Unreachable) -> Error {
+    let e = because(doing, u.reason)
+    e.causes.append_cloned(u.causes)
+    e
+}

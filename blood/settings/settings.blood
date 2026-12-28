@@ -1,0 +1,146 @@
+/// What the user prefers for their runs, kept in the CLI's `config.json` next
+/// to the registries:
+///
+/// ```json
+/// { "agent": "claude-code", "decisionModel": { "provider": "systemone", "model": "jev-latest" } }
+/// ```
+///
+/// `agent` is the coding agent of `agent(...)` steps, and `decisionModel` the
+/// model that decides and assesses. Flags win over these.
+namespace settings
+
+/// A model and who serves it.
+@derive(Eq)
+pub struct DecisionModel {
+    pub provider: str = "systemone"
+    pub model: str = "jev-latest"
+}
+
+pub struct BadModel { pub message: str }
+
+/// `provider/model`, or a bare `model` of the default provider.
+pub fn DecisionModel.parse(text: str) -> DecisionModel fails { BadModel } {
+    let given = layout.trimmed(text)
+    let usual = DecisionModel {}
+    let (provider, model) = (usual.provider.clone(), given.clone())
+    if given.contains("/") {
+        let at = given.find("/") ?? 0
+        provider = std.text.ascii_lower_str(layout.trimmed(given[..at]))
+        model = layout.trimmed(given[at + 1..])
+    }
+    if provider.is_empty() || model.is_empty() {
+        fail BadModel { message: "invalid model '${given}': use <provider>/<model>, e.g. ${usual.id()}" }
+    }
+    // The names `ask` of `codemod/ai` accepts for System One.
+    if provider == "system-one" || provider == "typesafe" { provider = usual.provider.clone() }
+    DecisionModel { provider, model }
+}
+
+/// `provider/model`.
+pub fn DecisionModel.id(m: DecisionModel) -> str { "${m.provider}/${m.model}" }
+
+@derive(Eq)
+pub struct Settings {
+    pub agent: Option<str> = .None
+    pub decision_model: Option<DecisionModel> = .None
+}
+
+/// The coding agent to use: the flag's, else the saved one.
+pub fn Settings.agent_for(s: Settings, flag: Option<str>) -> Option<str> {
+    let chosen = layout.trimmed(flag ?? s.agent ?? "")
+    if chosen.is_empty() { .None } else { .Some(chosen) }
+}
+
+/// The model to use: the flag's, else the saved one, else the default.
+pub fn Settings.model_for(s: Settings, flag: Option<DecisionModel>) -> DecisionModel { (flag ?? s.decision_model ?? DecisionModel {}).clone() }
+
+/// The CLI's own configuration file, the one `codemod login` uses too.
+pub fn usual_path() -> Option<str> needs { std.sys.Env } {
+    let .Some(dir) = layout.config_folder() else { return .None }
+    .Some("${dir}/codemod/config.json")
+}
+
+/// The saved settings, or none when the configuration directory is unknown.
+pub fn load() -> Settings needs { std.sys.Env, std.sys.Fs } {
+    let .Some(path) = usual_path() else { return Settings {} }
+    load_from(path)
+}
+
+/// The settings in a file. Whatever cannot be read, or has another shape,
+/// counts as not saved: preferences never stop a run.
+pub fn load_from(path: str) -> Settings needs { std.sys.Fs } {
+    let text = auth.read_text(path) ?? return Settings {}
+    let saved = parse_json(text) ?? return Settings {}
+    if !(saved is .Object) { return Settings {} }
+    let settings = Settings {}
+    if saved.get_view("agent") is .Some(agent) && agent.as_str() is .Some(name) { settings.agent = .Some(name.clone()) }
+    if saved.get_view("decisionModel") is .Some(model) { settings.decision_model = (try read_model(model)).ok() }
+    settings
+}
+
+priv fn parse_json(text: str) -> std.json.Value fails { wire.BadJson } { wire.parse<std.json.Value>(std.bytes.of_str(text), { mut r => r.value()? })? }
+
+priv fn read_model(value: std.json.Value) -> DecisionModel fails { wire.BadJson } {
+    wire.parse<DecisionModel>(std.bytes.of_str(wire.compact(value)), { mut r =>
+        let m = DecisionModel {}
+        r.fields("DecisionModel", [wire.required("provider"), wire.required("model")], { mut r, field =>
+            if field == 0 { m.provider = r.text()? } else { m.model = r.text()? }
+        })?
+        m
+    })?
+}
+
+/// Save the settings; `.None` removes one. Every other key of the file stays.
+///
+/// A file without registries, of someone who never logged in, gets the usual
+/// ones: versions 1.x and 2.0 before alpha.7 cannot read it without, and fail
+/// at every command that does.
+pub fn Settings.save(s: Settings, path: str) needs { std.sys.Env, std.sys.Fs } fails { auth.Error } {
+    let keys = read_keys(path)?
+    set(mut keys, "agent", if s.agent is .Some(agent) { .Some(wire.text_value(agent)) } else { .None })
+    set(mut keys, "decisionModel", if s.decision_model is .Some(model) { .Some(model.to_json()) } else { .None })
+    let registry = if keys.find({ k => k.0 == "default_registry" }) is .Some(found) { found.1.as_str() ?? "" } else { "" }
+    if layout.trimmed(registry).is_empty() {
+        let usual = auth.preset(auth.preset_registry()).to_json()
+        for key in ["default_registry", "registries"] { set(mut keys, key, (try usual.get(key)).ok()) }
+    }
+    let file = std.json.object()
+    for (key, value) in keys { file.push(key, value) }
+    let dir = std.path.parent(path) ?? "."
+    auth.make_dir(dir) catch { auth.Failed { why, .. } => fail auth.because("Failed to create ${dir}", why) }
+    auth.write_text(path, wire.pretty(file.finish())) catch { auth.Failed { why, .. } => fail auth.because("Failed to write ${path}", why) }
+}
+
+/// What a file has now. One that is not understood is never written over.
+priv fn read_keys(path: str) -> Vec<(str, std.json.Value)> needs { std.sys.Fs } fails { auth.Error } {
+    let text = auth.read_text(path) catch {
+        auth.Failed { missing, why } => {
+            if missing { return [] }
+            fail auth.because("Failed to read ${path}", why)
+        }
+    }
+    let all: Vec<(str, std.json.Value)> = []
+    let saved = parse_json(text) ?? std.json.Value.Null
+    let .Object { keys, values } = saved else { fail auth.plain("${path} is not a JSON object; not saving preferences") }
+    for i in 0..keys.len() { all.push((keys.get(i).clone(), values.get(i).clone())) }
+    all
+}
+
+/// As a map of `serde_json` keeps its order: a new key comes last, and the
+/// last one takes the place of one that is removed.
+priv fn set(mut keys: Vec<(str, std.json.Value)>, key: str, value: Option<std.json.Value>) {
+    let at = keys.find_index({ k => k.0 == key })
+    match (at, value) {
+        (.Some(at), .Some(new)) => keys[at].1 = new.clone()
+        (.None, .Some(new)) => keys.push((key.clone(), new.clone()))
+        (.Some(at), .None) => { let _ = keys.swap_remove(at) ?? return }
+        (.None, .None) => {}
+    }
+}
+
+fn DecisionModel.to_json(m: DecisionModel) -> std.json.Value {
+    let out = std.json.object()
+    out.push("provider", wire.text_value(m.provider))
+    out.push("model", wire.text_value(m.model))
+    out.finish()
+}

@@ -1,0 +1,80 @@
+/// What a run reports. Events, approvals and endings are taken as the JSON
+/// they are written as (`crates/cli/npm/types/protocol.d.ts`): the engine's
+/// own types stay in the engine, and which of their fields can hold a secret
+/// is said once, here.
+namespace redact
+
+/// A run's parameters as they are reported: secret ones replaced by name,
+/// known secrets in the others replaced.
+pub fn Secrets.params(s: Secrets, params: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = params else { return s.value(params) }
+    let out = Fields {}
+    for i in 0..keys.len() {
+        let by_name = s.params.contains(keys.get(i)) && !values.get(i).is_null()
+        out.set(keys.get(i), if by_name { wire.text_value(marker("param.${keys.get(i)}")) } else { values.get(i).clone() })
+    }
+    s.value(out.finish())
+}
+
+/// An event as it is reported. One of a kind not known here has everything in
+/// it replaced.
+pub fn Secrets.event(s: Secrets, event: std.json.Value) -> std.json.Value {
+    match tag(event, "event") {
+        "experimental" | "deprecated" | "compat" | "step_progress" | "question_closed" => event.clone()
+        "run_started" => change(event, ["params"], { _, params => s.params(params) })
+        "step_started" | "step_replayed" => fields(s, event, ["label"])
+        "step_log" | "run_log" => fields(s, event, ["line"])
+        "step_agent" => fields(s, event, ["activity"])
+        "step_retrying" | "step_finished" => fields(s, event, ["label", "error"])
+        "step_diff" | "run_diff" => fields(s, event, ["path", "diff"])
+        "control_error" => fields(s, event, ["message", "line"])
+        "question" => change(event, ["message", "approval"], { key, value => if key == "approval" { s.approval(value) } else { s.value(value) } })
+        "run_finished" => change(event, ["error", "awaiting", "output", "partial_steps", "steps"], { key, value =>
+            if key == "partial_steps" || key == "steps" { each(value, { step => fields(s, step, ["label", "result"]) }) } else { s.value(value) }
+        })
+        _ => s.value(event)
+    }
+}
+
+/// A question as it is asked: the person sees, and the journal keeps, markers
+/// in place of secrets.
+pub fn Secrets.approval(s: Secrets, approval: std.json.Value) -> std.json.Value {
+    match tag(approval, "kind") {
+        "capabilities" | "uncommitted-changes" => approval.clone()
+        "manual" => fields(s, approval, ["message"])
+        "shell-command" => fields(s, approval, ["command"])
+        "pull-request" => fields(s, approval, ["title", "branch"])
+        "interrupted-step" => fields(s, approval, ["label"])
+        "agent" => fields(s, approval, ["prompt", "endpoint"])
+        "http-request" => fields(s, approval, ["url"])
+        _ => s.value(approval)
+    }
+}
+
+/// How a run ended, as it is reported.
+pub fn Secrets.ending(s: Secrets, ending: std.json.Value) -> std.json.Value {
+    if tag(ending, "status") != "failed-with-output" { return fields(s, ending, ["detail"]) }
+    change(ending, ["detail"], { _, detail => fields(s, detail, ["error", "output"]) })
+}
+
+/// Which variant of an enum `value` is.
+priv fn tag(value: std.json.Value, key: str) -> str { if value.get_view(key) is .Some(name) { name.as_str() ?? "" } else { "" } }
+
+/// `value` with known secrets replaced in the fields `names`, and only there.
+priv fn fields(s: Secrets, value: std.json.Value, names: Vec<str>) -> std.json.Value { change(value, names, { _, field => s.value(field) }) }
+
+priv fn change(value: std.json.Value, names: Vec<str>, how: (str, std.json.Value) -> std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = value else { return value.clone() }
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        out.push(keys.get(i), if names.contains(keys.get(i)) { how(keys.get(i), values.get(i)) } else { values.get(i).clone() })
+    }
+    out.finish()
+}
+
+priv fn each(value: std.json.Value, how: std.json.Value -> std.json.Value) -> std.json.Value {
+    let .List { items } = value else { return value.clone() }
+    let out = std.buf.new<std.json.Value>()
+    for i in 0..items.len() { out.push(how(items.get(i))) }
+    .List { items: move out }
+}

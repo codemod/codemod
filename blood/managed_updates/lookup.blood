@@ -1,0 +1,192 @@
+/// Getting the manifest, from its source or from the copy we keep.
+namespace managed_updates
+
+/// How a command wants to deal with updates.
+pub struct Wanted {
+    pub policy: harness.UpdatePolicy
+    /// What `--update-source` says.
+    pub source: str = DEFAULT_SOURCE
+    /// Whether the manifest has to be signed; None leaves it to the policy.
+    pub signed: Option<bool> = .None
+}
+
+/// What is known about updates.
+pub struct Updates {
+    pub policy: harness.UpdatePolicy
+    pub source: Source
+    /// Nothing is there when the policy asks for nothing, or it cannot be had.
+    pub manifest: Option<Found> = .None
+    pub warnings: Vec<str> = []
+}
+
+/// A manifest and where it is from.
+pub struct Found {
+    pub address: str
+    pub manifest: Manifest
+    /// Whether a trusted key signed it.
+    pub verified: bool
+}
+
+/// How long a copy of the manifest is as good as a new one.
+priv const FRESH_SECONDS: u64 = 3600
+
+/// Finds out what is published. That it cannot be had is a warning.
+pub fn look_up(wanted: Wanted) -> Updates needs { Signatures, std.sys.Clock, std.sys.Env, std.sys.Fs, web.Web } fails { Problem } {
+    let updates = Updates { policy: wanted.policy, source: parse_source(wanted.source)? }
+    let proof = Proof { required: wanted.signed ?? (wanted.policy is .AutoSafe), keys: .None }
+    match (try trusted_keys()) {
+        .Ok(keys) => proof.keys = .Some(keys)
+        .Err(Problem { why }) => updates.warnings.push(why)
+    }
+    if wanted.policy is .Manual { return updates }
+    if updates.source is .Local {
+        updates.warnings.push("Update policy `${wanted.policy.as_str()}` requested with local-only source; applying deterministic local fallback.")
+        return updates
+    }
+    let warnings: Vec<str> = []
+    match (try find(updates.source, proof, mut warnings)) {
+        .Ok(found) => {
+            updates.warnings.append_cloned(warnings)
+            updates.manifest = .Some(found)
+        }
+        .Err(Problem { why }) => {
+            // A registry that has no manifests is nothing to talk about.
+            let usual = updates.source is .Registry { .. } && (why.starts_with("HTTP 404 ") || why.starts_with("HTTP 500 "))
+            if !usual { updates.warnings.push("Remote update manifest lookup failed (${why}). Applying deterministic local fallback.") }
+        }
+    }
+    updates
+}
+
+/// The copy when it is fresh, else what the source has, else an old copy.
+priv fn find(source: Source, proof: Proof, mut warnings: Vec<str>) -> Found needs { Signatures, std.sys.Clock, std.sys.Env, std.sys.Fs, web.Web } fails { Problem } {
+    let old: Option<Copy> = .None
+    match (try kept_copy(source, proof.required)) {
+        .Ok(.Some(copy)) => {
+            if copy.age <= FRESH_SECONDS {
+                warnings.push("Using cached remote update manifest from ${copy.found.address} (age ${copy.age}s, ttl ${FRESH_SECONDS}s). Deterministic local install fallback remains active until remote apply is implemented.")
+                return copy.found.clone()
+            }
+            old = .Some(copy)
+        }
+        .Ok(.None) => {}
+        .Err(Problem { why }) => {
+            warnings.push("Could not read remote manifest cache (${why}); attempting network lookup.")
+            warnings.push("Could not read stale remote manifest cache (${why}); proceeding without cache fallback.")
+        }
+    }
+    match (try fetch(source, proof)) {
+        .Ok(found) => {
+            // Without a copy the next run asks again.
+            let _kept: Option<()> = try keep(source, found)
+            found
+        }
+        .Err(problem) => if old is .Some(copy) { copy.found.clone() } else { fail problem }
+    }
+}
+
+priv fn fetch(source: Source, proof: Proof) -> Found needs { Signatures, std.sys.Clock, std.sys.Env, std.sys.Fs, web.Web } fails { Problem } {
+    let address = source.endpoint()
+    let response = source.get(address) catch { web.Unreachable { reason, .. } => fail Problem { why: "request failed: ${reason}" } }
+    if !response.ok() { fail Problem { why: refusal(response) } }
+    // A header that is not ASCII is as good as none.
+    let signatures = response.header(SIGNATURES_HEADER)
+    if signatures is .Some(text) { if !std.text.is_ascii(text) { signatures = .None } }
+    let verified = proof.check(response.body, signatures)?
+    let manifest = try { wire.parse<Manifest>(response.body.clone(), { mut r => read_manifest(mut r)? })? } catch {
+        wire.BadJson { message } => fail Problem { why: "failed to parse remote manifest JSON: ${message}" }
+    }
+    manifest.check()?
+    Found { address, manifest, verified }
+}
+
+priv fn refusal(response: web.Response) -> str needs { std.sys.Clock } {
+    let status = "HTTP ${web.status_text(response.status)} while fetching remote manifest"
+    if response.status == 429 {
+        let wait = if retry_after(response) is .Some(seconds) { "; retry after ${seconds}s" } else { "" }
+        return "${status} (rate limited${wait}): ${body_summary(response.text())}"
+    }
+    if response.status >= 500 { return "${status}: remote manifest service unavailable" }
+    "${status}: ${body_summary(response.text())}"
+}
+
+/// How many seconds a server that has had enough wants us to wait.
+priv fn retry_after(response: web.Response) -> Option<u64> needs { std.sys.Clock } {
+    if response.header("retry-after") is .Some(text) { if whole_number(layout.trimmed(text)) is .Some(seconds) { return .Some(seconds) } }
+    let .Some(text) = response.header("x-ratelimit-reset") else { return .None }
+    let .Some(at) = whole_number(layout.trimmed(text)) else { return .None }
+    // Some say it in milliseconds.
+    let seconds = if at > 10_000_000_000 { at / 1000 } else { at }
+    .Some(std.num.max(seconds_between(now_seconds(), seconds), 1))
+}
+
+/// The start of a body, on one line.
+priv fn body_summary(body: str) -> str {
+    let line = std.text.join(layout.words(body), " ")
+    if line.is_empty() { return "<empty response body>" }
+    let count: u64 = 0
+    for (at, _) in line.char_indices() {
+        if count == 240 { return "${line[..at]}..." }
+        count += 1
+    }
+    line
+}
+
+/// A manifest we got before.
+priv struct Copy {
+    found: Found
+    /// In seconds.
+    age: u64
+}
+
+priv fn copy_path(source: Source) -> str needs { std.sys.Env } fails { Problem } {
+    paths.join(cache_folder()?, "ai/managed-component-manifests/${sha256_text(layout.trimmed(source.name()))}.json")
+}
+
+priv fn kept_copy(source: Source, signed: bool) -> Option<Copy> needs { std.sys.Clock, std.sys.Env, std.sys.Fs } fails { Problem } {
+    let path = copy_path(source)?
+    if !paths.is_there(path) { return .None }
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { kind, .. } => fail Problem { why: "failed to read remote manifest cache file ${path}: ${wire.io_text(kind)}" } }
+    let record = try { wire.parse<Record>(bytes, { mut r => read_copy(mut r)? })? } catch {
+        wire.BadJson { message } => fail Problem { why: "failed to parse remote manifest cache file ${path}: ${message}" }
+    }
+    if layout.trimmed(record.source) != layout.trimmed(source.name()) { fail Problem { why: "cache source mismatch in ${path}" } }
+    if signed && !record.found.verified { fail Problem { why: "cached manifest at ${path} was not authenticity-verified" } }
+    record.found.manifest.check()?
+    .Some(Copy { age: seconds_between(record.at, now_seconds()), found: record.found })
+}
+
+/// What the file of a copy says.
+priv struct Record {
+    source: str = ""
+    /// When we got it.
+    at: u64 = 0
+    found: Found
+}
+
+priv fn read_copy(mut r: wire.Reader) -> Record fails { wire.BadJson } {
+    let record = Record { found: Found { address: "", manifest: Manifest { components: [] }, verified: false } }
+    let keys = [wire.required("remoteSource"), wire.required("endpoint"), wire.required("fetchedAtEpochSecs"), wire.optional("authenticityVerified"), wire.required("manifest")]
+    r.fields("CachedManifestEnvelope", keys, { mut r, field =>
+        match field {
+            0 => record.source = r.text()?
+            1 => record.found.address = r.text()?
+            2 => record.at = r.unsigned("u64", wire.MAX_U64)?
+            3 => record.found.verified = r.boolean()?
+            _ => record.found.manifest = read_manifest(mut r)?
+        }
+    })?
+    record
+}
+
+priv fn keep(source: Source, found: Found) needs { std.sys.Clock, std.sys.Env, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let path = copy_path(source)?
+    let out = std.json.object()
+    out.push("remoteSource", wire.text_value(source.name()))
+    out.push("endpoint", wire.text_value(found.address))
+    out.push("fetchedAtEpochSecs", std.json.Value.from_u64(now_seconds()))
+    out.push("authenticityVerified", .Bool(found.verified))
+    out.push("manifest", found.manifest.to_json())
+    make_folders(paths.directory_of(path) ?? ".")?
+    paths.write(path, wire.compact(out.finish()))?
+}

@@ -1,0 +1,10 @@
+Package {
+    name: "assess"
+    deps: [
+        Dep { name: "expr" }
+        Dep { name: "models" }
+        Dep { name: "web" }
+        Dep { name: "wire" }
+        Dep { name: "walk", source: .Blood, caps: [.Env, .Fs], allow_ffi: true }
+    ]
+}

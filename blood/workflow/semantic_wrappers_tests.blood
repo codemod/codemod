@@ -1,0 +1,103 @@
+/// Data flow through functions that wrap a call.
+namespace workflow
+priv fn write_wrappers(h: Harness) needs { std.sys.Fs } fails { std.sys.IoError } {
+    h.write("src/jwt.js", r#"
+export function sign(payload, key, alg) {
+  return lib.sign(payload, key, { algorithm: alg });
+}
+export const arrowSign = (payload, key, alg) => lib.sign(payload, key, { algorithm: alg });
+export const JWT = {
+  sign(payload, key, alg) {
+    return lib.sign(payload, key, { algorithm: alg });
+  },
+};
+export const Assigned = {};
+Assigned.sign = function assignedSign(payload, key, alg) {
+  return lib.sign(payload, key, { algorithm: alg });
+};
+export class StaticJWT {
+  static sign(payload, key, alg) {
+    return new SignJWT(payload).setProtectedHeader({ alg }).sign(key);
+  }
+}
+"#)?
+    h.write("src/app.ts", r#"
+import { sign, arrowSign, JWT, Assigned, StaticJWT } from "./jwt.js";
+sign(plainPayload, plainKey, plainAlg);
+sign(otherPayload, otherKey, otherAlg);
+arrowSign(arrowPayload, arrowKey, "HS256");
+JWT.sign(objectPayload, objectKey, "HS256");
+Assigned.sign(assignedPayload, assignedKey, "HS256");
+StaticJWT.sign(staticPayload, staticKey, "ES256");
+"#)?
+}
+
+/// Whether an edge of `texts` starts at `node` and says `what`.
+priv fn has_edge(texts: Vec<str>, node: str, what: str) -> bool { texts.any({ t => t.starts_with("${node}:") && t.contains(what) }) }
+
+test "wrapper call sites are reached from the sink and back" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            write_wrappers(h)?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { crawl, dataflow } from "codemod/semantic";
+
+const argsOf = (call) => call.field("arguments").children().filter((n) => n.isNamed());
+
+export default async function main() {
+  const found = await step(forEachFile({ include: "src/jwt.js" }, async (file) => {
+    const root = parse(file).root();
+    const { sources, returns } = dataflow("typescript");
+    const text = (edges) => [...edges.values()].filter(Boolean).map((e) =>
+      `${e.node.text()}:${e.kind}:${e.via}:${e.index ?? ""}:${e.crossing ?? ""}`);
+    const back = [];
+    for (const call of root.findAll("lib.sign($$$)")) {
+      back.push(text(await crawl([sources, returns], argsOf(call)[1])));
+    }
+    for (const call of root.findAll("$_.sign($K)")) {
+      const key = call.getMatch("K");
+      if (!key || key.text() !== "key") continue;
+      back.push(text(await crawl([sources, returns], key)));
+    }
+    return { back };
+  }));
+  const forward = await step(forEachFile({ include: "src/app.ts" }, async (file) => {
+    const root = parse(file).root();
+    const { uses, calls } = dataflow("typescript");
+    const out = [];
+    for (const name of ["plainKey", "otherKey", "arrowKey", "objectKey", "assignedKey", "staticKey"]) {
+      const node = root.find({ rule: { kind: "identifier", regex: "^" + name + "$" } });
+      const reached = await crawl([uses, calls], node);
+      out.push([...reached.values()].filter(Boolean).map((e) => e.node.text()));
+    }
+    return out;
+  }));
+  if (found.failures.length) throw new Error(found.failures[0].error);
+  if (forward.failures.length) throw new Error(forward.failures[0].error);
+  return { back: found.outputs[0].back, forward: forward.outputs[0] };
+}
+"#, .Null)?
+            let value = output(report)?
+            let back = [found(models.strings_of(edges))? for edges in items(at(value, "back"))]
+            // Four lib.sign wrappers (function, arrow, object method, property
+            // assignment) plus the jose chain in the static method.
+            assert back.len() == 5
+            let keys: Vec<Vec<str>> = [["plainKey", "otherKey"], ["arrowKey"], ["objectKey"], ["assignedKey"], ["staticKey"]]
+            for i in 0..5 {
+                assert back[i].any({ t => t.contains(":parameter:") })
+                for key in keys[i] { assert has_edge(back[i], key, ":out") }
+            }
+            assert !back[1].any({ t => t.contains("otherKey") })
+
+            let forward = [found(models.strings_of(reached))? for reached in items(at(value, "forward"))]
+            // From plainKey, otherKey, arrowKey, objectKey, assignedKey and
+            // staticKey.
+            assert forward.len() == 6
+            for i in 0..5 { assert forward[i].any({ t => t.contains("lib.sign") }) }
+            assert forward[5].any({ t => t.contains(".sign(key)") })
+            assert !forward[0].contains("otherKey")
+        })?
+    }
+}

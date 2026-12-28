@@ -1,0 +1,175 @@
+/// `schemas/workflow.json`, the published schema of workflow.yaml, and the
+/// parser accept the same: workflows are made from every branch of the schema.
+namespace models
+
+priv struct Published { defs: std.json.Value }
+
+test "the published schema and the parser agree" {
+    let text = provide { std.sys.Host } { std.sys.Fs.read_text("../schemas/workflow.json")? }
+    let whole = std.json.Value.parse(text)?
+    let made = Published { defs: whole.get("$$defs")? }
+    let good = made.accepted(whole, [])
+    let bad = made.refused(whole, [])
+    assert good.len() > 300 && bad.len() > 300
+    let wrongly_refused = good.filter({ text => (try parse_json_workflow(text)).is_err() })
+    assert wrongly_refused == []
+    let wrongly_accepted = bad.filter({ text => (try parse_json_workflow(text)).is_ok() })
+    assert wrongly_accepted == []
+}
+
+/// Texts that the schema allows: each property in every way, with only the
+/// required ones beside it. Within itself, a definition has its first way.
+priv fn Published.accepted(all: Published, schema: std.json.Value, within: Vec<str>) -> Vec<str> {
+    if schema.get_view("$$ref") is .Some(target) {
+        let name = definition(target.to_owned())
+        let .Some(known) = all.defs.get_view(name) else { return [] }
+        if within.contains(name) { return [all.first(known.clone())] }
+        let inside = within.clone()
+        inside.push(name.clone())
+        return all.accepted(known.clone(), inside)
+    }
+    let out: Vec<str> = []
+    if is_object(schema) {
+        for fields in all.objects(schema, within) { out.push(written(fields)) }
+    } else if alternatives(schema) is .Some(ways) {
+        for way in ways { out.append_cloned(all.accepted(way, within)) }
+    } else {
+        out.append_cloned(all.plain(schema, within))
+    }
+    if types_of(schema).contains("null") { out.push("null") }
+    out
+}
+
+/// Texts with one thing in them that the schema does not allow: a required
+/// property missing, or a value of another type.
+priv fn Published.refused(all: Published, schema: std.json.Value, within: Vec<str>) -> Vec<str> {
+    if schema.get_view("$$ref") is .Some(target) {
+        let name = definition(target.to_owned())
+        let .Some(known) = all.defs.get_view(name) else { return [] }
+        if within.contains(name) { return [] }
+        let inside = within.clone()
+        inside.push(name.clone())
+        return all.refused(known.clone(), inside)
+    }
+    if !is_object(schema) {
+        let types = types_of(schema)
+        if types.contains("array") {
+            let out: Vec<str> = ["true"]
+            if schema.get_view("items") is .Some(items) { for text in all.refused(items.to_owned(), within) { out.push("[${text}]") } }
+            return out
+        }
+        // One way or nothing.
+        if alternatives(schema) is .Some(ways) && ways.len() == 2 && types_of(ways[1]).contains("null") { return all.refused(ways[0].clone(), within) }
+        return if types.is_empty() { [] } else { ["[[]]"] }
+    }
+    let out: Vec<str> = ["true"]
+    for way in ways_of(schema) {
+        let least = all.least(schema, way)
+        for part in [schema.clone(), way.clone()] {
+            for name in names(part, "required") { out.push(written(dropping(least, name))) }
+            for (name, inner) in properties(part) {
+                for text in all.refused(inner, within) { out.push(written(replaced(least, name, text))) }
+            }
+        }
+    }
+    out
+}
+
+priv fn Published.objects(all: Published, schema: std.json.Value, within: Vec<str>) -> Vec<Vec<(str, str)>> {
+    let out: Vec<Vec<(str, str)>> = []
+    for way in ways_of(schema) {
+        let least = all.least(schema, way)
+        out.push(least.clone())
+        for part in [schema.clone(), way.clone()] {
+            for (name, inner) in properties(part) {
+                for text in all.accepted(inner, within) { out.push(replaced(least, name, text)) }
+            }
+        }
+    }
+    if schema.get_view("additionalProperties") is .Some(inner) && inner.is_object() {
+        for text in all.accepted(inner.clone(), within) { out.push([("anything", text.clone())]) }
+    }
+    out
+}
+
+/// The required properties, each in its first way.
+priv fn Published.least(all: Published, schema: std.json.Value, way: std.json.Value) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for part in [schema.clone(), way.clone()] {
+        let required = names(part, "required")
+        for (name, inner) in properties(part) { if required.contains(name) { out.push((name.clone(), all.first(inner))) } }
+    }
+    out
+}
+
+priv fn Published.first(all: Published, schema: std.json.Value) -> str {
+    if schema.get_view("$$ref") is .Some(target) {
+        let .Some(known) = all.defs.get_view(definition(target.to_owned())) else { return "null" }
+        return all.first(known.clone())
+    }
+    if is_object(schema) { return written(all.least(schema, ways_of(schema)[0].clone())) }
+    if alternatives(schema) is .Some(ways) { return all.first(ways[0].clone()) }
+    all.plain(schema, [])[0].clone()
+}
+
+priv fn Published.plain(all: Published, schema: std.json.Value, within: Vec<str>) -> Vec<str> {
+    if schema.get_view("const") is .Some(only) { return [only.encode()] }
+    if schema.get_view("enum") is .Some(_) { return names(schema, "enum").map({ name => "\"${name}\"" }) }
+    let types = types_of(schema)
+    if types.contains("string") { return ["\"some text\""] }
+    if types.contains("integer") { return ["3"] }
+    if types.contains("number") { return ["1.5", "2"] }
+    if types.contains("boolean") { return ["true", "false"] }
+    if types.contains("array") {
+        let .Some(items) = schema.get_view("items") else { return ["[]"] }
+        let out: Vec<str> = ["[]"]
+        for text in all.accepted(items.clone(), within) { out.push("[${text}]") }
+        return out
+    }
+    if !types.is_empty() { return [] }
+    // Any value.
+    ["\"text\"", "[1]", "{\"a\":null}"]
+}
+
+/// The name in `#/$$defs/Name`.
+priv fn definition(target: std.json.Value) -> str { (target.as_str() ?? "").replace("#/$$defs/", "") }
+
+priv fn types_of(schema: std.json.Value) -> Vec<str> {
+    let .Some(given) = schema.get_view("type") else { return [] }
+    if given.as_str() is .Some(one) { [one] } else { names(schema, "type") }
+}
+
+priv fn is_object(schema: std.json.Value) -> bool { types_of(schema).contains("object") || schema.get_view("properties") is .Some(_) }
+
+/// What else an object has, one way at a time.
+priv fn ways_of(schema: std.json.Value) -> Vec<std.json.Value> { alternatives(schema) ?? [std.json.object().finish()] }
+
+priv fn alternatives(schema: std.json.Value) -> Option<Vec<std.json.Value>> {
+    let ways = schema.get_view("oneOf") ?? schema.get_view("anyOf")?
+    let out: Vec<std.json.Value> = []
+    for i in 0..ways.len() { out.push(ways.at_view(i)?.to_owned()) }
+    .Some(out)
+}
+
+priv fn properties(schema: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let out: Vec<(str, std.json.Value)> = []
+    if schema.get_view("properties") is .Some(.Object { keys, values }) { for i in 0..keys.len() { out.push((keys[i].clone(), values[i].clone())) } }
+    out
+}
+
+priv fn names(schema: std.json.Value, key: str) -> Vec<str> {
+    let .Some(list) = schema.get_view(key) else { return [] }
+    let out: Vec<str> = []
+    for i in 0..list.len() { if list.at_view(i) is .Some(item) { if item.as_str() is .Some(name) { out.push(name) } } }
+    out
+}
+
+priv fn written(fields: Vec<(str, str)>) -> str { "{${std.text.join(fields.map({ field => "\"${field.0}\":${field.1}" }), ",")}}" }
+
+priv fn dropping(fields: Vec<(str, str)>, name: str) -> Vec<(str, str)> { fields.filter({ field => field.0 != name }) }
+
+priv fn replaced(fields: Vec<(str, str)>, name: str, text: str) -> Vec<(str, str)> {
+    let out = dropping(fields, name)
+    out.push((name.clone(), text.clone()))
+    out
+}

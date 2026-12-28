@@ -1,0 +1,83 @@
+/// What the flow queries ask about Python: its files and what imports, types
+/// and entry points say.
+namespace semantic_python
+
+layer Files(tree: Tree): flow.Files needs { std.sys.Fs, engines.Python } {
+    fn read(path: str) -> Option<flow.Source> { tree.source(path) }
+    fn canonical(path: str) -> str { tree.texts.canonical(path) }
+}
+
+layer Host(tree: Tree): flow.Host needs { flow.Files, std.sys.Fs, engines.Python } {
+    fn resolve_import(mut program: flow.Program, from: flow.File, module: flow.Name, name: flow.Name) -> Option<flow.Place> {
+        let file = module_of(tree, mut program, from, module)?
+        if !program.open(file) { return .None }
+        let facts = program.at(file)
+        let binding = facts.module_bindings.lookup(name)?
+        .Some(flow.Place { file, range: facts.nodes[binding].range })
+    }
+    fn module_file(mut program: flow.Program, from: flow.File, module: flow.Name) -> Option<flow.File> { module_of(tree, mut program, from, module) }
+    fn submodule(mut program: flow.Program, from: flow.File, module: flow.Name, name: flow.Name) -> Option<flow.Name> {
+        let joined = tree.submodule(program.path(from), program.text(module), program.text(name))?
+        .Some(program.name(joined))
+    }
+    fn workspace_files() -> Vec<str> { tree.files() }
+    fn import_parse_error(mut program: flow.Program, from: flow.File, module: flow.Name) -> Option<language_core.UnparsedFile> {
+        let file = module_of(tree, mut program, from, module)?
+        if program.open(file) { return .None }
+        let path = program.path(file).to_owned()
+        .Some(language_core.UnparsedFile { message: tree.texts.failure(path)?, file_path: path })
+    }
+    fn parse_failures() -> Vec<language_core.UnparsedFile> { tree.unparsed() }
+    /// `repo.save()` that the values left open (`repo` is a parameter, a
+    /// field, a call's result): the methods that ty says `save` is.
+    fn typed_method_targets(mut program: flow.Program, call: flow.CallId) -> Vec<flow.FunctionId> {
+        let found: Vec<flow.FunctionId> = []
+        for (path, range) in called_members(tree, program, call) {
+            if !tree.is_own(path) { continue }
+            let file = program.known_file(path)
+            if !program.open(file) { continue }
+            let functions = program.at(file).functions.view_of()
+            for index in 0..functions.len() {
+                if functions[index].name_range == .Some(range) {
+                    found.push(flow.FunctionId { file, index: index.to_u32() })
+                    break
+                }
+            }
+        }
+        found
+    }
+    fn typed_declaration(mut program: flow.Program, call: flow.CallId) -> Option<language_core.FunctionRef> {
+        let members = called_members(tree, program, call)
+        if members.is_empty() { return .None }
+        let (path, range) = members[0]
+        let name: Option<str> = if program.at(call.file).calls[call.index].callee is .Member { property, .. } { .Some(program.text(property).to_owned()) } else { .None }
+        .Some(language_core.FunctionRef { file_path: path.clone(), range, name })
+    }
+    fn entry_points_of(mut program: flow.Program, function: flow.FunctionId) -> Vec<language_core.EntryPoint> { tree.entry_points_of(program, function) }
+    fn relative_path(path: str) -> str { tree.relative(path) }
+}
+
+priv fn module_of(tree: Tree, mut program: flow.Program, from: flow.File, module: flow.Name) -> Option<flow.File> needs { std.sys.Fs } {
+    let path = tree.module_path(program.path(from), program.text(module))?
+    .Some(program.file(path))
+}
+
+/// Where ty says that the member a call names is declared.
+priv fn called_members(tree: Tree, program: flow.Program, id: flow.CallId) -> Vec<(str, language_core.ByteRange)> needs { engines.Python } {
+    let .Some(root) = tree.root else { return [] }
+    if !tree.types { return [] }
+    let facts = program.at(id.file)
+    let call = facts.calls.get_view(id.index.to_u64()) ?? return []
+    let .Member { object, property } = call.callee else { return [] }
+    // The name is where it is first written after the object: only a dot,
+    // white space and comments come between.
+    let source = program.source(id.file)
+    let after = facts.nodes[object].range.end.to_u64()
+    let end = call.range.end.to_u64()
+    if end > source.len() { end = source.len() }
+    if after > end { return [] }
+    let between = std.text.get_view(source, after, end) ?? return []
+    let offset = (try between.find(program.text(property))).ok() ?? return []
+    let ty = tree.texts.ty(root)
+    [(place.path.clone(), language_core.ByteRange { start: place.start, end: place.end }) for place in engines.Python.member(ty, program.path(id.file).to_owned(), (after + offset).to_u32()) if !place.in_library]
+}

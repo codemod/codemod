@@ -1,0 +1,92 @@
+/// Shell steps.
+namespace workflow
+
+test "shell runs in the target by default" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("cwd-marker.txt", "target")?
+            let report = h.start(r#"
+import { step, shell } from "codemod/workflow";
+export default async function main() {
+  return (await step(shell("echo ok < cwd-marker.txt"))).exitCode;
+}
+"#, .Null)?
+            assert output(report)? == json(r#"0"#)
+        })?
+    }
+}
+
+test "shell honors cwd for shebang scripts" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("sub dir/cwd-marker.txt", "subdir")?
+            let report = h.start(r##"
+import { step, shell } from "codemod/workflow";
+export default async function main() {
+  return (await step(shell("#!/bin/sh\ncat cwd-marker.txt", { cwd: "sub dir" }))).stdout;
+}
+"##, .Null)?
+            assert output(report)? == wire.text_value("subdir")
+        })?
+    }
+}
+
+test "a shell step returns what the command printed" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start(r#"
+import { step, shell } from "codemod/workflow";
+export default async function main() {
+  const { stdout, stderr, exitCode } = await step(shell(
+    'echo "$GREETING" && echo careful >&2 && echo \'{"count":2}\'',
+    { env: { GREETING: "hi" } },
+  ));
+  const lines = stdout.trim().split("\n");
+  return { first: lines[0], parsed: JSON.parse(lines.at(-1)), stderr, exitCode };
+}
+"#, .Null)?
+            assert output(report)? == json(r#"{ "first": "hi", "parsed": { "count": 2 }, "stderr": "careful\n", "exitCode": 0 }"#)
+        })?
+    }
+}
+
+test "a failing shell command fails the step with what it printed" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start(r#"
+import { step, shell } from "codemod/workflow";
+export default async function main() { await step("Fail", shell("echo nope >&2 && exit 3")); }
+"#, .Null)?
+            let error = error_of(report)
+            assert error.contains("step 'Fail' failed")
+            assert error.contains("exited with code 3:\nnope")
+        })?
+    }
+}
+
+test "a shell step that allows failure returns the exit code" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start(r#"
+import { step, shell } from "codemod/workflow";
+export default async function main() {
+  return (await step(shell("exit 3", { allowFailure: true }))).exitCode;
+}
+"#, .Null)?
+            assert output(report)? == json(r#"3"#)
+        })?
+    }
+}
+
+test "shell steps are skipped in a dry run" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.dry_run(r#"
+import { step, shell } from "codemod/workflow";
+export default async function main() { return step(shell("touch should-not-exist")); }
+"#)?
+            assert output(report)? == json(r#"{ "skipped": true }"#)
+            assert !h.exists("should-not-exist")
+        })?
+    }
+}

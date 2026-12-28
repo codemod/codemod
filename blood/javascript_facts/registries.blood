@@ -1,0 +1,253 @@
+/// Tables of functions: `const table = { a: f }` or a `Map`, only used in the
+/// block that makes it. For each read it is known which value it gets, or
+/// that it is not known. Others never get to be one: fields, and what goes on
+/// under another name.
+namespace javascript_facts
+
+struct Registry {
+    block: u64
+    /// Where what it starts with ends.
+    start: u64
+    is_valid: bool = true
+    has_write: bool = false
+    events: Vec<(u64, Event)>
+}
+
+@derive(Copy)
+priv enum Event {
+    Write(Key, u32)
+    ForgetKey(Key)
+    Forget
+    Read(Lookup)
+}
+
+@derive(Copy)
+priv struct Lookup {
+    key: Option<Key>
+    node: u32
+    /// It runs where it stands, after what is before it.
+    is_local: bool
+    /// The call that has the read as its method.
+    member_call: Option<language_core.ByteRange>
+}
+
+/// The key of an entry, by its text. A `Map` tells `1` from `"1"`.
+@derive(Copy, Eq, Hash)
+priv enum Key { Text(flow.Name), Number(flow.Name), Boolean(flow.Name), Null }
+
+/// The name of what `object[key]` gives.
+fn Builder.computed_key(mut b: Builder, member: u64) -> Option<flow.Name> {
+    if b.written_key(member) is .Some(name) { return .Some(name) }
+    if b.key_of(b.script.tree.after(member + 1), .Object) is .Some(.Text(name)) { .Some(name) } else { .None }
+}
+
+priv const LONGEST_ALIAS: u64 = 8
+
+/// The key that an expression is, also under the name of a constant. No other
+/// name says which key it is.
+priv fn Builder.key_of(b: Builder, expression: u64, kind: Container) -> Option<Key> {
+    let at = expression
+    for _ in 0..LONGEST_ALIAS {
+        at = b.inner(at)
+        if b.literal_key(at, kind) is .Some(key) { return .Some(key) }
+        if !(b.kind(at) is .IdentifierReference) { return .None }
+        let symbol = b.script.tree.nodes[at].symbol ?? return .None
+        let known: view engines.script.Symbol = b.script.tree.symbols[symbol]
+        let declarator = b.script.declaration(symbol)
+        if !known.is(.Const) || !(b.kind(declarator) is .VariableDeclarator) || !(b.kind(declarator + 1) is .BindingIdentifier) { return .None }
+        if b.span(declarator).end > b.span(at).start { return .None }
+        at = b.script.tree.init(declarator) ?? return .None
+    }
+    .None
+}
+
+priv fn Builder.literal_key(b: Builder, at: u64, kind: Container) -> Option<Key> {
+    match b.kind(at) {
+        .StringLiteral => .Some(.Text(b.name_at(at)))
+        .NumericLiteral if kind is .Map => .Some(.Number(b.name_at(at)))
+        .NumericLiteral if flow.position_in(b.text(b.name_at(at))).is_some() => .Some(.Text(b.name_at(at)))
+        .BooleanLiteral if kind is .Map => .Some(.Boolean(b.name_at(at)))
+        .NullLiteral if kind is .Map => .Some(.Null)
+        _ => .None
+    }
+}
+
+/// The table that a variable starts with.
+fn Builder.new_registry(mut b: Builder, declarator: u64, init: u64) -> Option<Registry> {
+    let block = b.parent(b.parent(declarator))
+    if !b.is_block(block) { return .None }
+    let events: Vec<(u64, Event)> = []
+    let made = b.inner(init)
+    match b.kind(made) {
+        .ObjectExpression => for property in b.script.tree.children(made) {
+            let node = b.script.tree.nodes[property]
+            if !(node.kind is .ObjectProperty) || node.is_computed || node.is_getter() || node.is_setter() { return .None }
+            let name = b.static_name(property + 1) ?? return .None
+            if b.text(name) == "__proto__" { return .None }
+            events.push((node.span.end, .Write(.Text(name), b.node(b.script.tree.after(property + 1)))))
+        }
+        .NewExpression => if !b.script.tree.arguments(made).is_empty() || !b.is_global(made + 1, "Map") { return .None }
+        _ => return .None
+    }
+    .Some(Registry { block, start: b.span(init).end, events })
+}
+
+priv fn Builder.is_block(b: Builder, at: u64) -> bool { b.kind(at) is .Program | .FunctionBody | .BlockStatement }
+
+/// The expression with the parentheses and types around it.
+fn Builder.with_wrappers(b: Builder, expression: u64) -> u64 {
+    let at = expression
+    while b.parent_kind(at) is .ParenthesizedExpression | .TSAsExpression | .TSNonNullExpression | .TSSatisfiesExpression | .TSTypeAssertion { at = b.parent(at) }
+    at
+}
+
+/// Note a use of a table. False when it may change it in a way that is not
+/// followed.
+fn Builder.use_registry(mut b: Builder, mut registry: Registry, kind: Container, receiver: u64) -> bool {
+    let member = b.parent(receiver)
+    if kind is .Object && b.is_harmless_use(registry, receiver, member) { return true }
+    let is_receiver = b.kind(member) is .StaticMemberExpression | .ComputedMemberExpression && b.span(member + 1) == b.span(receiver)
+    // It is assigned to, gets another name or is passed on.
+    if !is_receiver { return false }
+    let key: Option<Key> = if b.kind(member) is .StaticMemberExpression { .Some(.Text(b.member_name(member))) } else { b.key_of(b.script.tree.after(member + 1), kind) }
+    if b.span(receiver).start < registry.start { registry.is_valid = false }
+    let outer = b.with_wrappers(member)
+    match kind {
+        .Map => if key is .Some(.Text(method)) { b.use_map(mut registry, member, outer, method) } else { false }
+        .Object => b.use_object(mut registry, member, outer, key)
+        _ => false
+    }
+}
+
+/// `return table` at the end of the block changes no read before it, and
+/// `"key" in table` gives the table to nobody.
+priv fn Builder.is_harmless_use(b: Builder, registry: Registry, receiver: u64, user: u64) -> bool {
+    match b.kind(user) {
+        .ReturnStatement => b.parent(user) == registry.block
+        .BinaryExpression => b.text(b.name_at(user)) == "in" && b.script.tree.after(receiver) == b.script.tree.after(user) && b.kind(b.inner(user + 1)) is .StringLiteral
+        _ => false
+    }
+}
+
+priv fn Builder.use_map(mut b: Builder, mut registry: Registry, member: u64, outer: u64, method: flow.Name) -> bool {
+    let call = b.parent(outer)
+    if !(b.kind(call) is .CallExpression) || b.span(call + 1) != b.span(outer) { return false }
+    let arguments = b.script.tree.arguments(call)
+    let count = arguments.len()
+    match b.text(method) {
+        "set" if count == 2 && !(b.kind(arguments[1]) is .SpreadElement) => {
+            let key = b.key_of(arguments[0], .Map)
+            let value = b.node(arguments[1])
+            registry.write(b.span(call).end, key, value, b.is_statement_of(call, registry.block))
+            true
+        }
+        "get" if count == 1 => b.read_registry(mut registry, .Map, member, call, b.key_of(arguments[0], .Map), .None)
+        "has" => count == 1
+        "clear" | "delete" => {
+            let forgets = count == (if b.text(method) == "clear" { 0 } else { 1 }) && b.is_statement_of(call, registry.block)
+            if forgets { registry.events.push((b.span(call).end, .Forget)) }
+            forgets
+        }
+        _ => false
+    }
+}
+
+priv fn Builder.use_object(mut b: Builder, mut registry: Registry, member: u64, outer: u64, key: Option<Key>) -> bool {
+    let site = b.parent(outer)
+    let is_first = b.span(site + 1) == b.span(outer)
+    if b.kind(site) is .CallExpression && is_first { return b.read_registry(mut registry, .Object, member, member, key, .Some(b.range(site))) }
+    if !(b.kind(site) is .AssignmentExpression) || !is_first { return b.read_registry(mut registry, .Object, member, member, key, .None) }
+    let is_ordinary = key is .Some(.Text(name)) && b.text(name) != "__proto__"
+    let is_simple = is_ordinary && b.text(b.name_at(site)) == "="
+    let is_certain = is_simple && b.is_statement_of(site, registry.block)
+    let end = b.span(site).end
+    // Under an `if` it may not happen: the key is unknown after it, but not in
+    // the value itself. A loop can come back to it.
+    if is_simple && !is_certain && b.parent_kind(site) is .ExpressionStatement && b.is_under_ifs(b.parent(site), registry.block) && key is .Some(key) {
+        registry.has_write = true
+        registry.events.push((end, .ForgetKey(key)))
+        return true
+    }
+    let value = b.node(b.script.tree.after(site + 1))
+    registry.write(end, key, value, is_certain)
+    true
+}
+
+priv fn Builder.is_statement_of(b: Builder, expression: u64, block: u64) -> bool {
+    let statement = b.parent(expression)
+    b.kind(statement) is .ExpressionStatement && b.parent(statement) == block
+}
+
+/// Whether nothing but `if` is between a statement and a block.
+priv fn Builder.is_under_ifs(b: Builder, statement: u64, block: u64) -> bool {
+    let at = statement
+    while at != block {
+        let parent = b.parent(at)
+        match b.kind(parent) {
+            .IfStatement => if b.span(at) == b.span(parent + 1) { return false }
+            .BlockStatement | .FunctionBody => ()
+            _ => return false
+        }
+        at = parent
+    }
+    true
+}
+
+priv fn Registry.write(mut registry: Registry, end: u64, key: Option<Key>, value: u32, is_certain: bool) {
+    registry.has_write = true
+    if is_certain { registry.events.push((end, if key is .Some(key) { Event.Write(key, value) } else { .Forget })) } else { registry.is_valid = false }
+}
+
+/// Note a read, unless it turns out to be a change after all: `table.a.b = 1`,
+/// `delete table.a`.
+priv fn Builder.read_registry(mut b: Builder, mut registry: Registry, kind: Container, member: u64, read: u64, key: Option<Key>, member_call: Option<language_core.ByteRange>) -> bool {
+    let at = b.parent(read)
+    while !b.is_block(at) {
+        match b.kind(at) {
+            // What is in there can run at another time.
+            .ArrowFunctionExpression | .Function | .Class => break
+            .TaggedTemplateExpression => return false
+            _ => if b.changes(at, member) {
+                registry.has_write = true
+                return false
+            }
+        }
+        at = b.parent(at)
+    }
+    let is_local = at == registry.block || kind is .Object && b.is_block(at) && b.is_under_ifs(at, registry.block)
+    let node = b.node(read)
+    registry.events.push((b.span(read).start, .Read(Lookup { key, node, is_local, member_call })))
+    true
+}
+
+priv fn Builder.changes(b: Builder, around: u64, member: u64) -> bool {
+    match b.kind(around) {
+        .AssignmentExpression => b.span(around + 1).holds(b.span(member))
+        .UnaryExpression => b.text(b.name_at(around)) == "delete"
+        .UpdateExpression | .ForInStatement | .ForOfStatement => true
+        _ => false
+    }
+}
+
+/// Go through what happens to a table in order, and note what each read gets.
+fn Builder.finish_registry(mut b: Builder, move registry: Registry, kind: Container) {
+    // An object that nobody adds to is an ordinary one.
+    if kind is .Object && !registry.has_write { return }
+    let is_valid = registry.is_valid
+    // A write that ends where a read starts comes first.
+    let events = registry.events
+    events.sort_by_key({ event => event.0 * 2 + (if event.1 is .Read(_) { 1 } else { 0 }) })
+    let stored: Map<Key, u32> = Map.new()
+    for (_, event) in events {
+        match event {
+            .Write(key, value) => { stored.insert(key, value) }
+            .ForgetKey(key) => { stored.remove(key) }
+            .Forget => stored.clear()
+            .Read(lookup) => {
+                let value: Option<u32> = if is_valid && lookup.is_local && lookup.key is .Some(key) { stored.lookup(key) } else { .None }
+                b.facts.registry_reads.insert(lookup.node, value)
+                if lookup.member_call is .Some(call) { b.facts.registry_member_calls.insert(call, lookup.node) }
+            }
+        }
+    }
+}

@@ -1,0 +1,286 @@
+namespace harness
+
+/// What a project's Claude hook runs.
+priv const PROJECT_COMMAND: str = "\"$$CLAUDE_PROJECT_DIR\"/.claude/codemod/periodic-update/check-updates.sh"
+/// What older installs wrote.
+priv const OLD_RUNNER: str = "/machine-a/project/.claude/codemod/periodic-update/check-updates.sh"
+priv const USER_NOTIFY: str = "notify = [\"python3\", \"/home/me/notify.py\"]\n"
+
+/// The commands Claude Code runs when a session starts.
+priv fn session_commands(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for entry in list_items(json_file(path, ["hooks", "SessionStart"])) ?? [] {
+        for hook in list_items(member(entry, "hooks") ?? .Null) ?? [] {
+            if member_text(hook, "command") is .Some(command) { out.push(command.clone()) }
+        }
+    }
+    out
+}
+
+/// An entry that runs one command.
+priv fn entry_text(command: str) -> str { "{\"hooks\":[{\"type\":\"command\",\"command\":${std.json.Value.Str(command.clone()).encode()}}]}" }
+
+/// A project's settings with these `SessionStart` entries.
+priv fn put_settings(box: Sandbox, entries: Vec<str>) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "${box.runtime.cwd}/.claude/settings.json"
+    put_file(path, "{\"hooks\":{\"SessionStart\":[${std.text.join(entries, ",")}]}}")?
+    path
+}
+
+priv fn install_claude_check(box: Sandbox) -> UpdateCheck needs { std.sys.Fs } fails { HarnessError } { install_update_check(.Claude, .Project, .Manual, box.runtime)? }
+
+priv fn codex_notify(path: str) -> Option<Vec<str>> needs { std.sys.Fs } fails { HarnessError } { notify_command(parse_codex(file_text(path), "")?)? }
+
+test "an old hook with a full path is replaced, and the user's hooks stay" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let path = put_settings(box, [entry_text(OLD_RUNNER), entry_text("echo user-hook")])?
+        let _ = install_claude_check(box)?
+        assert session_commands(path) == [PROJECT_COMMAND, "echo user-hook"]
+
+        put_file(path, "{\"permissions\":{\"allow\":[\"Bash(ls)\"]},\"hooks\":{\"SessionStart\":[${entry_text(OLD_RUNNER)}]}}")?
+        let _ = install_claude_check(box)?
+        assert same_json(json_file(path, ["permissions"]), json_of("{\"allow\":[\"Bash(ls)\"]}"))
+        // Another install finds nothing to do.
+        assert !install_claude_check(box)?.updated_paths.contains(path)
+    }
+}
+
+test "old hooks that someone changed stay" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let changed: Vec<str> = [
+            "{\"matcher\":\"resume\",\"hooks\":[{\"type\":\"command\",\"command\":\"${OLD_RUNNER}\"}]}",
+            "{\"hooks\":[{\"type\":\"command\",\"command\":\"${OLD_RUNNER}\",\"timeout\":30}]}",
+            "{\"matcher\":\"startup\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo user-hook\"}]}",
+            "{\"hooks\":[]}",
+        ]
+        let path = put_settings(box, ["${entry_text(OLD_RUNNER)},${std.text.join(changed, ",")}"])?
+        let _ = install_claude_check(box)?
+        assert same_json(json_file(path, ["hooks", "SessionStart"]), json_of("[${entry_text(PROJECT_COMMAND)},${std.text.join(changed, ",")}]"))
+
+        // A hook for some sessions does not replace the one for all.
+        let resume = "{\"matcher\":\"resume\",\"hooks\":[{\"type\":\"command\",\"command\":${std.json.Value.Str(PROJECT_COMMAND).encode()}}]}"
+        let path = put_settings(box, [entry_text(OLD_RUNNER), resume.clone()])?
+        let _ = install_claude_check(box)?
+        assert same_json(json_file(path, ["hooks", "SessionStart"]), json_of("[${entry_text(PROJECT_COMMAND)},${resume}]"))
+    }
+}
+
+test "only a bare full path to the runner is an old hook" {
+    let relative = ".claude/codemod/periodic-update/check-updates.sh"
+    for command in [
+        OLD_RUNNER,
+        "D:/work/project/.claude/codemod/periodic-update/check-updates.sh",
+        "C:/.claude/codemod/periodic-update/check-updates.sh",
+        "/.claude/codemod/periodic-update/check-updates.sh",
+    ] {
+        assert is_project_runner(command, relative)
+    }
+    for command in [
+        PROJECT_COMMAND,
+        "/Users/dev/my project/.claude/codemod/periodic-update/check-updates.sh",
+        r#"C:\Users\dev\my project\.claude\codemod\periodic-update\check-updates.sh"#,
+        "/bin/echo --runner=/old/.claude/codemod/periodic-update/check-updates.sh",
+        "/bin/sh\t/p/.claude/codemod/periodic-update/check-updates.sh",
+        "/p/*/.claude/codemod/periodic-update/check-updates.sh",
+        "/p/(custom)/.claude/codemod/periodic-update/check-updates.sh",
+        ".claude/codemod/periodic-update/check-updates.sh",
+        "C:project/.claude/codemod/periodic-update/check-updates.sh",
+        "C:../project/.claude/codemod/periodic-update/check-updates.sh",
+        r#"C:project\.claude\codemod\periodic-update\check-updates.sh"#,
+        "/bin/sh /p/.claude/codemod/periodic-update/check-updates.sh",
+        "cd /p && /p/.claude/codemod/periodic-update/check-updates.sh",
+        "\"/p\"/.claude/codemod/periodic-update/check-updates.sh",
+        "/p/.claude/codemod/periodic-update/check-updates.sh --verbose",
+        "/p/other/check-updates.sh",
+        "/bin/custom\n/p/.claude/codemod/periodic-update/check-updates.sh",
+        "/bin/custom\r/p/.claude/codemod/periodic-update/check-updates.sh",
+    ] {
+        assert !is_project_runner(command, relative)
+    }
+}
+
+test "the user's hook has the runner's full path" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let _ = install_update_check(.Claude, .User, .Manual, box.runtime)?
+        assert session_commands("${box.home}/.claude/settings.json") == ["${box.home}/.claude/codemod/periodic-update/check-updates.sh"]
+    }
+}
+
+test "a project's hook runs the pinned npm package after the project moves" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let runtime = npx_runtime(box.root, "my project")?
+        let _ = install_update_check(.Claude, .Project, .Manual, runtime)?
+        let moved = "${box.root}/moved project dir"
+        std.sys.Fs.rename(runtime.cwd, moved)?
+        for tool in ["codemod", "npx"] {
+            put_program("${box.root}/fake bin/${tool}", "#!/bin/sh\nprintf '${tool} cwd=%s args=%s\\n' \"$$(pwd -P)\" \"$$*\" >> \"$$FAKE_LOG\"\n")?
+        }
+        // The way Claude Code runs it.
+        let command = std.sys.command("/bin/sh")
+        command.args = ["-c", PROJECT_COMMAND]
+        command.cwd = "${box.root}/home dir"
+        command.env = .Some(["CLAUDE_PROJECT_DIR=${moved}", "FAKE_LOG=${box.root}/log", "PATH=${box.root}/fake bin:/usr/bin:/bin"])
+        let _ = std.sys.Process.run_status(command)?
+        assert file_text("${box.root}/log") == "npx cwd=${moved} args=-y codemod@${TEST_VERSION} ai --harness claude --project --update-policy manual --require-signed-manifest --format json\n"
+    }
+}
+
+test "every agent gets the check and what starts it" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        for harness in ALL_HARNESSES {
+            let result = install_update_check(harness, .Project, .AutoSafe, box.runtime)?
+            let runner = "${harness_root(harness, .Project, box.runtime)?}/codemod/periodic-update/check-updates.sh"
+            let trigger = trigger_path(harness, .Project, box.runtime)?
+            assert paths.is_there(runner)
+            assert result.tracked_paths.contains(runner)
+            assert paths.is_there(trigger)
+            assert result.tracked_paths.contains(trigger)
+            let text = file_text(trigger)
+            match harness {
+                .Claude => {
+                    assert trigger == "${box.runtime.cwd}/.claude/settings.json"
+                    assert text.contains("SessionStart")
+                    assert session_commands(trigger) == [PROJECT_COMMAND]
+                },
+                .Goose => {
+                    assert trigger == "${box.runtime.cwd}/.goosehints"
+                    assert text.contains(CHECK_BEGIN)
+                    assert text.contains(runner)
+                },
+                .Cursor => {
+                    assert trigger == "${box.runtime.cwd}/.cursor/hooks.json"
+                    assert (member(json_of(text), "version") ?? .Null).as_u64() == .Some(1)
+                    let hooks = list_items(below(json_of(text), ["hooks", "afterAgentResponse"])) ?? []
+                    assert hooks.any({ hook => has_text(hook, "command", runner) })
+                },
+                .Opencode => {
+                    assert trigger == "${box.runtime.cwd}/.opencode/plugins/codemod-periodic-update.js"
+                    assert text.contains("export async function CodemodPeriodicUpdate")
+                    assert text.contains("session.idle")
+                    assert text.contains(runner)
+                },
+                .Codex => {
+                    assert trigger == "${box.runtime.cwd}/.codex/config.toml"
+                    assert codex_notify(trigger)? == .Some(["sh", runner])
+                },
+                _ => {
+                    assert trigger == "${box.runtime.cwd}/.agents/CODEMOD_PERIODIC_UPDATE.md"
+                    assert text.contains(CHECK_BEGIN)
+                    assert text.contains(runner)
+                },
+            }
+        }
+    }
+}
+
+test "the check has the chosen policy and wants a signed manifest" {
+    let runtime = Runtime { version: TEST_VERSION, cwd: "/w", home: .Some("/h"), codex_home: .None, executable: .None, path: .None }
+    for (policy, name) in [(UpdatePolicy.AutoSafe, "auto-safe"), (UpdatePolicy.Manual, "manual")] {
+        let script = runner_script(.Claude, .Project, policy, "/tmp/codemod/periodic-update/state", runtime)
+        for part in ["--update-policy", name.clone(), "--require-signed-manifest", "--format", "json"] { assert script.contains(part) }
+    }
+}
+
+test "OpenCode's user plugin goes into its config directory" {
+    let runtime = Runtime { version: TEST_VERSION, cwd: "/w", home: .Some("/h"), codex_home: .None, executable: .None, path: .None }
+    assert trigger_path(.Opencode, .User, runtime)?.ends_with(".config/opencode/plugins/codemod-periodic-update.js")
+}
+
+test "installing the check again changes nothing" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        // Antigravity's file grows by an empty line each time, as in Rust.
+        for harness in WITH_MCP {
+            assert !install_update_check(harness, .Project, .AutoSafe, box.runtime)?.updated_paths.is_empty()
+            assert install_update_check(harness, .Project, .AutoSafe, box.runtime)?.updated_paths.is_empty()
+        }
+        assert session_commands("${box.runtime.cwd}/.claude/settings.json") == [PROJECT_COMMAND]
+        let runner = "${box.runtime.cwd}/.cursor/codemod/periodic-update/check-updates.sh"
+        let hooks = list_items(json_file("${box.runtime.cwd}/.cursor/hooks.json", ["hooks", "afterAgentResponse"])) ?? []
+        assert hooks.filter({ hook => has_text(hook, "command", runner) }).len() == 1
+        assert occurrences(file_text("${box.runtime.cwd}/.opencode/plugins/codemod-periodic-update.js"), "export async function CodemodPeriodicUpdate") == 1
+    }
+}
+
+test "a project's own Codex notify stays" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let path = "${box.runtime.cwd}/.codex/config.toml"
+        let original = "model = \"o3\"\nnotify = [\"notify-send\", \"codex\"]\n"
+        put_file(path, original)?
+        assert !install_update_check(.Codex, .Project, .AutoSafe, box.runtime)?.updated_paths.contains(path)
+        assert file_text(path) == original
+        // Also when the user has one.
+        put_file("${box.home}/.codex/config.toml", USER_NOTIFY)?
+        assert !install_update_check(.Codex, .Project, .AutoSafe, box.runtime)?.updated_paths.contains(path)
+        assert file_text(path) == original
+    }
+}
+
+test "a project never hides the user's own Codex notify" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let user = "${box.home}/.codex/config.toml"
+        put_file(user, USER_NOTIFY)?
+        let result = install_update_check(.Codex, .Project, .AutoSafe, box.runtime)?
+        let path = "${box.runtime.cwd}/.codex/config.toml"
+        assert !result.updated_paths.contains(path)
+        assert !paths.is_there(path)
+        assert result.notes.any({ note => note.contains("Skipped Codex periodic update notify") })
+        assert file_text(user) == USER_NOTIFY
+    }
+}
+
+test "the user's Codex config is the one in CODEX_HOME" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        box.runtime.codex_home = .Some("${box.root}/custom-codex-home")
+        put_file("${box.root}/custom-codex-home/config.toml", USER_NOTIFY)?
+        let notes = install_update_check(.Codex, .Project, .AutoSafe, box.runtime)?.notes.clone()
+        assert notes.any({ note => note.contains("Skipped Codex periodic update notify") })
+    }
+}
+
+test "our old notify leaves a project when the user has one" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let path = "${box.runtime.cwd}/.codex/config.toml"
+        let _ = install_update_check(.Codex, .Project, .AutoSafe, box.runtime)?
+        put_file(path, "# project settings\nmodel = \"o3\"\n${file_text(path)}")?
+        assert codex_notify(path)? == .Some(["sh", "${box.runtime.cwd}/.codex/codemod/periodic-update/check-updates.sh"])
+        let user = "${box.home}/.codex/config.toml"
+        put_file(user, USER_NOTIFY)?
+        let result = install_update_check(.Codex, .Project, .AutoSafe, box.runtime)?
+        assert codex_notify(path)? == .None
+        assert file_text(path) == "# project settings\nmodel = \"o3\"\n"
+        assert result.updated_paths.contains(path)
+        assert result.notes.any({ note => note.contains("Removed Codemod-managed `notify`") })
+        assert file_text(user) == USER_NOTIFY
+    }
+}
+
+test "our notify in the user's Codex config does not count as theirs" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        let _ = install_update_check(.Codex, .User, .AutoSafe, box.runtime)?
+        let result = install_update_check(.Codex, .Project, .AutoSafe, box.runtime)?
+        assert result.updated_paths.contains("${box.runtime.cwd}/.codex/config.toml")
+    }
+}

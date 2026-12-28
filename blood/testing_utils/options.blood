@@ -1,0 +1,50 @@
+namespace testing_utils
+
+pub struct TestOptions {
+    /// Run only what has this in its name.
+    pub filter: Option<str> = .None
+    /// Write what the codemod made over what was expected.
+    pub update_snapshots: bool = false
+    pub fail_fast: bool = false
+    pub watch: bool = false
+    pub reporter: ReporterType = .Console
+    /// Whether outcomes are printed in color: see `wants_color`.
+    pub color: bool = false
+    /// How long the codemod may take for one file.
+    pub timeout_ns: u64 = 30_000_000_000
+    /// For `Strict`: ignore blank lines, and white space around lines.
+    pub ignore_whitespace: bool = false
+    /// Lines shown around a difference.
+    pub context_lines: u64 = 3
+    /// The codemod has to throw in tests with one of these in their name.
+    pub expect_errors: Vec<str> = []
+    pub strictness: strictness.Strictness = .Strict
+    /// The language to compare in, else a file's extension tells it.
+    pub language: Option<str> = .None
+    /// The extension of `expected`, where it is not that of `input`.
+    pub expected_extension: Option<str> = .None
+}
+
+@derive(Copy, Eq)
+pub enum ReporterType { Console, Json, Terse }
+
+pub struct UnknownReporter { pub message: str }
+
+pub fn reporter_named(name: str) -> ReporterType fails { UnknownReporter } {
+    match std.text.lower(name) {
+        "console" => .Console
+        "json" => .Json
+        "terse" => .Terse
+        _ => fail UnknownReporter { message: "Invalid reporter type: $name. Valid options: console, json, terse" }
+    }
+}
+
+/// Whether to print in color, given whether standard output is a terminal.
+pub fn wants_color(is_terminal: bool) -> bool needs { std.sys.Env } {
+    if !(std.sys.Env.var("NO_COLOR") ?? "").is_empty() { return false }
+    if !(std.sys.Env.var("CLICOLOR_FORCE") ?? "").is_empty() { return true }
+    let asked = std.sys.Env.var("CLICOLOR")
+    if asked == .Some("0") || !is_terminal { return false }
+    let term = std.sys.Env.var("TERM")
+    (term.is_some() && term != .Some("dumb")) || asked.is_some() || std.sys.Env.var("CI").is_some()
+}

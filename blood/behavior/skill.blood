@@ -1,0 +1,153 @@
+namespace behavior
+
+/// Where a package's skill is, or should be.
+pub struct SkillFile {
+    pub path: str
+    /// Whether a workflow names this path. Otherwise the package may have its
+    /// only skill under another name.
+    pub explicit: bool = false
+}
+
+/// The skill file of the package `name`. Without a manifest the workflow is
+/// the first of the usual files.
+pub fn skill_file(directory: str, m: Option<manifest.Manifest>, name: str) -> SkillFile needs { std.sys.Fs, Workflows } fails { console.Failure } {
+    let paths: Vec<str> = []
+    let last = ""
+    for file in files_to_read(directory, m) {
+        if !layout.is_file(file) { continue }
+        let steps: Vec<SkillStep> = []
+        for step in behavior_of(file)?.skills { if same_package(step.package, name) { steps.push(step.clone()) } }
+        if steps.is_empty() { continue }
+        if configured_path(directory, file, name, steps)? is .Some(path) { if !paths.contains(path) { paths.push(path) } }
+        last = file.clone()
+    }
+    if paths.len() > 1 {
+        fail console.failure("Workflow files for package `${name}` declare conflicting install-skill `path` values (last seen in ${last}). Ensure matching install-skill steps across all workflows resolve to a single skill path.")
+    }
+    if paths.is_empty() { return SkillFile { path: layout.authored_skill_file(directory, name) } }
+    SkillFile { path: paths[0].clone(), explicit: true }
+}
+
+priv fn files_to_read(directory: str, m: Option<manifest.Manifest>) -> Vec<str> needs { std.sys.Fs } {
+    if m is .Some(found) { return [file.path.clone() for file in workflow_files(directory, found)] }
+    for name in ["workflow.ts", "src/workflow.ts"] {
+        let path = layout.join(directory, name)
+        if layout.is_file(path) { return [path] }
+    }
+    [layout.join(directory, manifest.WORKFLOW_FILE)]
+}
+
+priv fn same_package(a: str, b: str) -> bool { std.text.ascii_lower_str(layout.trimmed(a)) == std.text.ascii_lower_str(layout.trimmed(b)) }
+
+/// The one path the steps of a workflow name for the package's skill.
+priv fn configured_path(directory: str, file: str, name: str, steps: Vec<SkillStep>) -> Option<str> fails { console.Failure } {
+    let paths: Vec<str> = []
+    for step in steps {
+        let .Some(configured) = step.path.clone() else { continue }
+        let path = layout.trimmed(configured)
+        let package = layout.trimmed(step.package)
+        let has = "Workflow file ${file} has an install-skill step with"
+        if path.is_empty() { fail console.failure("${has} an empty `path` value for package `${package}`.") }
+        if path.starts_with("/") {
+            fail console.failure("${has} absolute `path` value `${path}` for package `${package}`. Use a package-relative path.")
+        }
+        if layout.parts_of(path).contains("..") {
+            fail console.failure("${has} parent-directory traversal in `path` value `${path}` for package `${package}`. Use a package-relative path inside the package root.")
+        }
+        let .Some(found) = layout.configured_skill_file(directory, path) else {
+            fail console.failure("${has} invalid `path` value `${path}` for package `${package}`.")
+        }
+        if !paths.contains(found) { paths.push(found) }
+    }
+    if paths.len() > 1 {
+        fail console.failure("Workflow file ${file} has conflicting install-skill `path` values for package `${name}`. Ensure matching install-skill steps resolve to a single skill path.")
+    }
+    if paths.is_empty() { .None } else { .Some(paths[0].clone()) }
+}
+
+priv fn is_skill_there(directory: str, name: str, skill: SkillFile) -> bool needs { std.sys.Fs } {
+    if skill.explicit { layout.is_file(skill.path) } else { layout.find_authored_skill(directory, .Some(name.clone())).is_some() }
+}
+
+pub struct CheckedSkill {
+    pub directory: str
+    pub links: u64
+}
+
+/// Check a package's skill: its header and markers, and that the files its
+/// index of references links to are there.
+pub fn check_skill(directory: str, m: manifest.Manifest) -> CheckedSkill needs { std.sys.Fs, Workflows } fails { console.Failure } {
+    let skill = skill_file(directory, .Some(m.clone()), m.name)?
+    if !skill.explicit {
+        let .Some(folder) = layout.find_authored_skill(directory, .Some(m.name.clone())) else {
+            fail console.failure("Skill behavior is missing. Expected authored skill at ${skill.path}.")
+        }
+        skill.path = layout.join(folder, layout.SKILL_FILE)
+    }
+    if !layout.is_file(skill.path) { fail console.failure("Skill behavior is missing SKILL.md at ${skill.path}.") }
+    let folder = layout.directory_of(skill.path) ?? ""
+    let text = try { layout.read_text(skill.path)? } catch {
+        layout.Unreadable { why } => fail console.failure("Failed to read skill file ${skill.path}: ${why}")
+    }
+    check_header(text, skill.path)?
+
+    let references = layout.join(folder, "references")
+    if !layout.is_dir(references) { fail console.failure("Skill references directory is missing at ${references}.") }
+    let index = layout.join(references, "index.md")
+    if !layout.is_file(index) { fail console.failure("Skill references index is missing at ${index}.") }
+    let listing = try { layout.read_text(index)? } catch {
+        layout.Unreadable { why } => fail console.failure("Failed to read skill references index ${index}: ${why}")
+    }
+    let links = links_in(listing)
+    for link in links {
+        if ["http://", "https://", "mailto:", "#"].any({ start => link.starts_with(start) }) { continue }
+        let target = layout.trimmed(link.split("#")[0])
+        if target.is_empty() { continue }
+        let .Some(path) = layout.path_within(references, target) else {
+            fail console.failure("Skill references index ${index} has invalid relative link target `${target}`. Links must stay within ${references}.")
+        }
+        if !layout.exists(path) { fail console.failure("Skill references index ${index} links missing path: ${path}") }
+    }
+    CheckedSkill { directory: folder, links: links.len() }
+}
+
+priv fn check_header(text: str, path: str) fails { console.Failure } {
+    let .Some(header) = header_of(text) else { fail console.failure("Skill file ${path} is missing YAML frontmatter.") }
+    let lines: Vec<str> = [layout.trimmed(line) for line in layout.lines_of(header)]
+    for key in ["name:", "description:", "allowed-tools:"] {
+        if !lines.any({ line => line.starts_with(key) }) {
+            fail console.failure("Skill file ${path} is missing required frontmatter key: ${key}")
+        }
+    }
+    try { yaml_value.read(header)? } catch {
+        why => fail console.failure("Skill file ${path} frontmatter is invalid YAML: ${why.text()}")
+    }
+    for (marker, what) in [("codemod-compatibility", "compatibility"), ("codemod-skill-version", "version")] {
+        if !text.contains("${marker}:") { fail console.failure("Skill file ${path} is missing ${what} marker (`${marker}`).") }
+    }
+}
+
+/// What is between the `---` a file starts with and the next one.
+priv fn header_of(text: str) -> Option<str> {
+    if !text.starts_with("---") { return .None }
+    let rest = text[3..].clone()
+    let .Some(end) = place_of(rest, "\n---", 0) else { return .None }
+    .Some(layout.trimmed(rest[..end]))
+}
+
+/// The targets of Markdown's `[text](target)`.
+priv fn links_in(markdown: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in layout.lines_of(markdown) {
+        let at = 0
+        while place_of(line, "](", at) is .Some(start) {
+            let .Some(end) = place_of(line, ")", start + 2) else { break }
+            let link = layout.trimmed(line[start + 2..end])
+            if !link.is_empty() { out.push(link) }
+            at = end + 1
+        }
+    }
+    out
+}
+
+priv fn place_of(text: str, what: str, from: u64) -> Option<u64> { std.text.find_sub_in(text, from, text.len(), what) }

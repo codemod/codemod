@@ -1,0 +1,54 @@
+/// Reading and writing the JSON of messages. What a message lacks reads as
+/// empty: the library is built from the same commit.
+namespace engines
+
+fn text(v: std.json.Value, key: str) -> str { maybe_text(v, key) ?? "" }
+
+fn maybe_text(v: std.json.Value, key: str) -> Option<str> {
+    if v.get_view(key) is .Some(found) { found.as_str() } else { .None }
+}
+
+fn flag(v: std.json.Value, key: str) -> bool {
+    if v.get_view(key) is .Some(found) { found.as_bool() ?? false } else { false }
+}
+
+fn count(v: std.json.Value, key: str) -> u64 {
+    if v.get_view(key) is .Some(found) { found.as_u64() ?? 0 } else { 0 }
+}
+
+/// The elements of a list; none when it is not one.
+fn elements(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v.get_view(key) is .Some(.List(found)) {
+        for i in 0..found.len() { out.push(found[i].clone()) }
+    }
+    out
+}
+
+fn texts(v: std.json.Value, key: str) -> Vec<str> { [value.as_str() ?? "" for value in elements(v, key)] }
+
+fn list(move values: Vec<std.json.Value>) -> std.json.Value {
+    let Vec { items } = values
+    std.json.Value.List(items)
+}
+
+fn strings(texts: Vec<str>) -> std.json.Value { list([string(text) for text in texts]) }
+
+fn string(text: str) -> std.json.Value { std.json.Value.Str(text.clone()) }
+
+fn maybe_string(text: Option<str>) -> std.json.Value {
+    match text { .Some(given) => string(given), .None => std.json.Value.Null }
+}
+
+/// The member of an object, unless it is null.
+fn maybe(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    if v.get_view(key) is .Some(found) && !found.is_null() { .Some(found.to_owned()) } else { .None }
+}
+
+fn text_at(v: std.json.Value, at: u64) -> Option<str> {
+    if v.at_view(at) is .Some(found) { found.as_str() } else { .None }
+}
+
+fn number_at(v: std.json.Value, at: u64) -> u64 {
+    if v.at_view(at) is .Some(found) { found.as_u64() ?? 0 } else { 0 }
+}

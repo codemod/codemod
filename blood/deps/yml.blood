@@ -1,0 +1,171 @@
+/// Reading YAML values the way lockfiles mean them: aliases followed, and
+/// plain scalars as the numbers, flags and nulls they are.
+namespace deps.yml
+
+/// Every document in a text. A key written twice in one mapping is an error,
+/// since either value may be the one that was meant.
+pub fn documents(text: str) -> yaml.Doc fails { deps.Failed } {
+    let options = yaml.Options.default()
+    options.allow_duplicate_keys = false
+    // A large repository's lockfile is far past the parser's defaults, which
+    // guard against hostile input.
+    options.max_nodes = 100_000_000
+    options.max_decoded_bytes = 1_073_741_824
+    try { yaml.parse_all_with(text, options)? } catch {
+        yaml.Error { msg, line, col, .. } => fail deps.Failed { message: "${msg} at line ${line} column ${col}" },
+    }
+}
+
+/// The value at `key` of a mapping.
+pub fn field(doc: yaml.Doc, id: yaml.NodeId, key: str) -> Option<yaml.NodeId> {
+    let map = doc.resolve(id)?
+    if doc.kind(map) != .Map { return .None }
+    doc.resolve(doc.get(map, key)?)
+}
+
+pub fn is_map(doc: yaml.Doc, id: yaml.NodeId) -> bool {
+    if doc.resolve(id) is .Some(node) { doc.kind(node) == .Map } else { false }
+}
+
+/// A mapping's keys and values, in order; nothing for any other value.
+pub fn entries(doc: yaml.Doc, id: yaml.NodeId) -> Vec<(yaml.NodeId, yaml.NodeId)> {
+    let out: Vec<(yaml.NodeId, yaml.NodeId)> = []
+    let .Some(map) = doc.resolve(id) else { return out }
+    if doc.kind(map) != .Map { return out }
+    let next = doc.first_child(map)
+    while next is .Some(key) {
+        let .Some(value) = doc.next_child(map, key) else { break }
+        next = doc.next_child(map, value)
+        let .Some(real_key) = doc.resolve(key) else { continue }
+        let .Some(real_value) = doc.resolve(value) else { continue }
+        out.push((real_key, real_value))
+    }
+    out
+}
+
+/// A string: not a plain scalar that YAML reads as a number, flag or null.
+pub fn string(doc: yaml.Doc, id: yaml.NodeId) -> Option<str> {
+    let node = doc.resolve(id)?
+    if doc.kind(node) != .Scalar { return .None }
+    let text = doc.as_str(node)?
+    if doc.scalar_style(node) == .Plain && !(plain(text) is .Text) { return .None }
+    .Some(text)
+}
+
+/// A string, number or flag as text: numbers as YAML means them, so `0x10`
+/// is "16".
+pub fn text(doc: yaml.Doc, id: yaml.NodeId) -> Option<str> {
+    let node = doc.resolve(id)?
+    if doc.kind(node) != .Scalar { return .None }
+    let written = doc.as_str(node)?
+    if doc.scalar_style(node) != .Plain { return .Some(written) }
+    match plain(written) {
+        .Null => .None,
+        .Text => .Some(written),
+        .Known { text } => .Some(text.clone()),
+    }
+}
+
+/// Whether a value is `true` or `false`.
+pub fn is_flag(doc: yaml.Doc, id: yaml.NodeId) -> bool {
+    let .Some(node) = doc.resolve(id) else { return false }
+    if doc.kind(node) != .Scalar || doc.scalar_style(node) != .Plain { return false }
+    let read = text(doc, node)
+    read == .Some("true") || read == .Some("false")
+}
+
+pub fn is_true(doc: yaml.Doc, id: yaml.NodeId) -> bool { is_flag(doc, id) && text(doc, id) == .Some("true") }
+
+/// The string, number and flag values of a mapping by key, "" for others.
+pub fn pairs(doc: yaml.Doc, id: Option<yaml.NodeId>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let .Some(map) = id else { return out }
+    for (key, value) in entries(doc, map) {
+        let .Some(name) = text(doc, key) else { continue }
+        out.push((name.clone(), text(doc, value) ?? ""))
+    }
+    out
+}
+
+/// What a scalar without quotes is.
+priv enum Plain {
+    Null
+    Text
+    /// A flag or number, in its usual spelling.
+    Known { text: str }
+}
+
+priv fn plain(text: str) -> Plain {
+    match text {
+        "" => return .Null,
+        "~" => return .Null,
+        "null" => return .Null,
+        "Null" => return .Null,
+        "NULL" => return .Null,
+        "true" => return .Known { text: "true" },
+        "True" => return .Known { text: "true" },
+        "TRUE" => return .Known { text: "true" },
+        "false" => return .Known { text: "false" },
+        "False" => return .Known { text: "false" },
+        "FALSE" => return .Known { text: "false" },
+        _ => (),
+    }
+    let first = text.byte(0)
+    if !std.text.is_ascii_digit(first) && first != '-' && first != '+' && first != '.' { return .Text }
+    let negative = first == '-'
+    let digits: str = if negative || first == '+' { text[1..].clone() } else { text.clone() }
+    if digits.is_empty() || digits.starts_with("-") || digits.starts_with("+") { return .Text }
+    if integer(digits) is .Some(value) {
+        if value == 0 && negative { return .Known { text: "0" } }
+        if !negative { return .Known { text: "${value}" } }
+        if value <= 9_223_372_036_854_775_808 { return .Known { text: "-${value}" } }
+    }
+    // Digits after a zero are text (`007`), as YAML 1.2 has no octal of
+    // that spelling.
+    if digits.len() > 1 && digits.byte(0) == '0' && all_digits(digits) { return .Text }
+    match digits {
+        ".inf" => return .Known { text: if negative { "-.inf" } else { ".inf" } },
+        ".Inf" => return .Known { text: if negative { "-.inf" } else { ".inf" } },
+        ".INF" => return .Known { text: if negative { "-.inf" } else { ".inf" } },
+        _ => (),
+    }
+    if text == ".nan" || text == ".NaN" || text == ".NAN" { return .Known { text: ".nan" } }
+    if !decimal(digits) { return .Text }
+    let .Ok(value) = try std.num.parse_f64(digits) else { return .Text }
+    if !value.is_finite() { return .Text }
+    .Known { text: if negative { "${-value}" } else { "${value}" } }
+}
+
+/// A whole number, in base ten or with a `0x`, `0o` or `0b` prefix.
+priv fn integer(digits: str) -> Option<u64> {
+    for (prefix, radix) in [("0x", 16u8), ("0o", 8u8), ("0b", 2u8)] {
+        if !digits.starts_with(prefix) { continue }
+        let rest: str = digits[2..].clone()
+        if rest.skip_bytes(0, { b => std.text.is_ascii_hexdigit(b) }) != rest.len() || rest.is_empty() { return .None }
+        return (try std.num.parse_u64_radix(rest, radix)).ok()
+    }
+    if !all_digits(digits) || (digits.len() > 1 && digits.byte(0) == '0') { return .None }
+    (try digits.parse_u64()).ok()
+}
+
+priv fn all_digits(text: str) -> bool { text.skip_bytes(0, { b => std.text.is_ascii_digit(b) }) == text.len() }
+
+/// `12.5`, `.5`, `5.`, `1e3`: digits with at most one point and exponent.
+priv fn decimal(text: str) -> bool {
+    let point = text.skip_bytes(0, { b => std.text.is_ascii_digit(b) })
+    let end = point
+    let count = point
+    if end < text.len() && text.byte(end) == '.' {
+        end = text.skip_bytes(end + 1, { b => std.text.is_ascii_digit(b) })
+        count += end - point - 1
+    }
+    if count == 0 { return false }
+    if end < text.len() && (text.byte(end) == 'e' || text.byte(end) == 'E') {
+        end += 1
+        if end < text.len() && (text.byte(end) == '-' || text.byte(end) == '+') { end += 1 }
+        let exponent = text.skip_bytes(end, { b => std.text.is_ascii_digit(b) })
+        if exponent == end { return false }
+        end = exponent
+    }
+    end == text.len()
+}

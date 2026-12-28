@@ -1,0 +1,26 @@
+namespace self_update
+
+priv const SCRIPT_EXE: str = "/home/ada/.codemod/bin/codemod"
+
+test "the script's binary with a script's receipt is a script install" {
+    assert owner_of(SCRIPT_EXE, SCRIPT_EXE, .Some(Receipt { method: "script" })) == .Script
+}
+
+test "the script's place without its receipt is not ours" {
+    assert owner_of(SCRIPT_EXE, SCRIPT_EXE, .None) == .Unknown
+    assert owner_of(SCRIPT_EXE, SCRIPT_EXE, .Some(Receipt { method: "manual" })) == .Unknown
+}
+
+test "a script's receipt does not claim binaries elsewhere" {
+    let cases: Vec<(str, Owner)> = [
+        ("/usr/local/lib/node_modules/@codemod.com/cli-darwin-arm64/codemod", .NodePackage),
+        ("/home/ada/.local/share/pnpm/global/5/node_modules/.pnpm/@codemod.com+cli-linux-x64-gnu@2.1.0/node_modules/@codemod.com/cli-linux-x64-gnu/codemod", .NodePackage),
+        ("/home/ada/.npm/_npx/0123abcd/node_modules/@codemod.com/cli-linux-x64-gnu/codemod", .Npx),
+        ("/opt/homebrew/Cellar/codemod/2.1.0/bin/codemod", .Homebrew),
+        ("/home/linuxbrew/.linuxbrew/Cellar/codemod/2.1.0/bin/codemod", .Homebrew),
+        ("/home/ada/.cargo/bin/codemod", .Cargo),
+        ("/usr/local/bin/codemod", .Unknown),
+        ("/home/ada/codemod/target/release/codemod", .Unknown),
+    ]
+    for (exe, owner) in cases { assert owner_of(exe, SCRIPT_EXE, .Some(Receipt { method: "script" })) == owner }
+}

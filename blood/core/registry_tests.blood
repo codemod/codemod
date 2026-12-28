@@ -1,0 +1,266 @@
+namespace core
+
+const HOST: str = "http://registry"
+priv const INFO: str = "http://registry/api/v1/registry/packages/@codemod/example"
+priv const DOWNLOAD: str = "http://registry/api/v1/registry/packages/@codemod/example/download/1.0.0"
+priv const CDN: str = "http://cdn/example/1.0.0/public.tar.gz?X-Signature=abc"
+
+/// Answers with the files that `/routes` names for the addresses of the
+/// registry and the CDN, and writes a line for each request in `/requests`.
+/// There are no other hosts.
+layer Served: web.Web needs { std.sys.Fs } {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        let line = "${request.method} ${request.url}"
+        for (name, value) in request.headers { line.push(" ${name}=${value}") }
+        std.sys.write_text("/requests", "${std.sys.Fs.read_text("/requests") ?? ""}${line}\n") ?? ()
+        for route in text_lines(std.sys.Fs.read_text("/routes") ?? "") {
+            if !route.ends_with(" ${request.url}") { continue }
+            let body = std.sys.Fs.read(route.split(" ")[0]) ?? Vec.new()
+            let headers: Vec<(str, str)> = [("content-length", "${body.len()}"), ("content-encoding", "gzip")]
+            return web.Response { status: 200, headers, body: if request.method == "HEAD" { Vec.new() } else { body } }
+        }
+        if request.url.starts_with(HOST) || request.url.starts_with("http://cdn") { return web.Response { status: 404 } }
+        fail web.Unreachable { url: request.url.clone(), reason: "error sending request for url (${request.url})", causes: ["client error (Connect)", "tcp connect error"] }
+    }
+}
+
+layer LoggedIn: Credentials {
+    fn token(registry: str) -> Option<str> { .Some("registry-token") }
+}
+
+/// The registry's answer about a package whose version 1.0.0 is `archive`.
+fn info_json(name: str, scope: str, archive: Vec<u8>, size: u64) -> str {
+    let digest = std.enc.hex_str(std.crypto.sha256(archive.view_of()))
+    """
+    {"id": "pkg_1", "name": "${name}", "scope": ${scope}, "is_legacy": false, "latest_version": "1.0.0", "more": [],
+     "versions": {"1.0.0": {"version": "1.0.0", "description": null, "checksum": "sha256:${digest}", "size": ${size}}}}
+    """
+}
+
+/// Where the registry sends for an archive that is behind a signed address.
+fn envelope(cdn: str, more: str) -> str { "{\"download_url\": \"${cdn}\", \"expires_at\": \"2099-01-01T00:00:00Z\"${more}}" }
+
+/// Resolve `sources` one after the other with an empty cache, from what
+/// `routes` serve, `served` being the archive. Returns the last package's files
+/// or why there is none, then the requests.
+priv fn resolving(sources: Vec<str>, info: str, download: str, served: Vec<u8>, routes: str, force: bool) -> (str, Vec<str>)
+    needs { std.sys.Fs, std.sys.Random, std.Log, web.Web, Credentials } fails { std.sys.IoError } {
+    std.sys.Fs.remove_tree("/cache") ?? ()
+    std.sys.write_text("/requests", "")?
+    std.sys.write_text("/routes", routes)?
+    std.sys.write_text("/info", info)?
+    std.sys.write_text("/envelope", download)?
+    std.sys.Fs.write("/archive", served)?
+    let registry = Registry.new(HOST, "/cache", "2.2.0")
+    let said = ""
+    for source in sources {
+        said = try {
+            let package = registry.resolve(source, .None, force, { _, _ => })?
+            let marks = "${package.version} ${package.dry_run_only}"
+            if package.origin is .Some(origin) { marks.push(" ${origin.registry} ${origin.path} ${origin.access ?? "-"}") }
+            for path in files_in(package.dir) { marks.push(" ${path[package.dir.len() + 1..]}") }
+            marks
+        } catch { why => "${why.message()} ${std.text.join(files_in("/cache"), " ")}" }
+    }
+    (said, text_lines(std.sys.Fs.read_text("/requests") ?? ""))
+}
+
+priv const DIRECT: str = "/info ${INFO}
+/archive ${DOWNLOAD}"
+priv const SIGNED: str = "/info ${INFO}
+/envelope ${DOWNLOAD}
+/archive ${CDN}"
+
+test "a download has the size and the digest that were told" {
+    let bytes = std.bytes.of_str("fixture")
+    let version = PackageVersion { version: "1", size: 7, checksum: "sha256:${std.enc.hex_str(std.crypto.sha256(bytes.view_of()))}" }
+    assert (try version.verify(bytes)).is_ok()
+    assert (try version.verify(std.bytes.of_str("Fixture"))).is_err()
+    version.size = 0
+    assert (try version.verify(bytes)).is_err()
+}
+
+priv fn tagged() -> PackageInfo {
+    let one = PackageVersion { version: "1.0.0", checksum: "sha256:latest", size: 1 }
+    let versions: Map<str, PackageVersion> = Map.new()
+    versions.insert("1.0.0", one.clone())
+    versions.insert("0.0.1-codemod-builder.1", one)
+    let tags: Map<str, str> = Map.new()
+    tags.insert("latest", "1.0.0")
+    tags.insert("codemod-builder", "0.0.1-codemod-builder.1")
+    PackageInfo { id: "pkg_1", name: "example", scope: .Some("@codemod"), is_legacy: false, latest_version: .Some("1.0.0"), dist_tags: tags, versions }
+}
+
+priv fn chosen(info: PackageInfo, version: Option<str>) -> str {
+    try { info.version_for(PackageSpec { scope: .Some("@codemod"), name: "example", version: version.clone() })? } catch { why => why.message() }
+}
+
+test "a version is an exact one, a tag, or else the latest" {
+    let info = tagged()
+    assert chosen(info, .Some("codemod-builder")) == "0.0.1-codemod-builder.1"
+    assert chosen(info, .Some("0.0.1-codemod-builder.1")) == "0.0.1-codemod-builder.1"
+    assert chosen(info, .Some("3.0.0")) == "Version 3.0.0 not found for package @codemod/example@3.0.0"
+    // The tag goes before the field of old registries.
+    assert chosen(PackageInfo { latest_version: .Some("0.9.0"), ..tagged() }, .None) == "1.0.0"
+    assert chosen(PackageInfo { dist_tags: Map.new(), ..tagged() }, .Some("latest")) == "1.0.0"
+    info.dist_tags.insert("latest", "2.0.0")
+    assert chosen(info, .None) == "1.0.0"
+}
+
+test "without a latest release, the builder's version is used" {
+    let info = tagged()
+    info.dist_tags.remove("latest")
+    info.latest_version = .None
+    assert chosen(info, .None) == "0.0.1-codemod-builder.1"
+    info.dist_tags = Map.new()
+    assert chosen(info, .None) == "No version specified and no latest version available for package @codemod/example"
+}
+
+test "a package is downloaded under the name the registry has for it" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.Log.Null, Served, LoggedIn } {
+        let archive = package_archive()?
+        for (asked, scope, found) in [("alias-package", "null", "canonical-package"), ("@alias/alias-package", "\"@codemod\"", "@codemod/canonical-package"), ("@alias/alias-package", "\"codemod\"", "@codemod/canonical-package")] {
+            let download = "http://registry/api/v1/registry/packages/${found}/download/1.0.0"
+            let info = info_json("canonical-package", scope, archive, archive.len())
+            let (said, requests) = resolving(["${asked}@1.0.0"], info, "", archive, "/info http://registry/api/v1/registry/packages/${asked}\n/archive ${download}", true)?
+            assert said == "1.0.0 false http://registry ${found} - codemod.yaml workflow.yaml"
+            assert requests.len() == 3
+            assert requests[1].starts_with("HEAD ${download} ") && requests[2].starts_with("GET ${download} ")
+        }
+    }
+}
+
+/// How often a package is asked about and downloaded when `source` is resolved
+/// `times` times.
+priv fn asked_for(source: str, times: u64, force: bool) -> (u64, u64) needs { std.sys.Fs, std.sys.Random, std.Log, web.Web, Credentials } fails { std.sys.IoError, tar.Error } {
+    let archive = package_archive()?
+    let (said, requests) = resolving([source.clone() for _ in 0..times], info_json("example", "\"@codemod\"", archive, archive.len()), "", archive, DIRECT, force)?
+    let (infos, downloads) = (0u64, 0u64)
+    for line in requests {
+        if line.starts_with("GET ${INFO} ") { infos += 1 }
+        if line.starts_with("GET ${DOWNLOAD} ") { downloads += 1 }
+    }
+    if said.ends_with(" codemod.yaml workflow.yaml") { (infos, downloads) } else { (0, 0) }
+}
+
+test "the registry is asked once about an exact version" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.Log.Null, Served, LoggedIn } {
+        assert asked_for("@codemod/example@1.0.0", 3, false)? == (1, 1)
+        assert asked_for("@codemod/example@latest", 2, false)? == (2, 1)
+        assert asked_for("@codemod/example@1.0.0", 2, true)? == (2, 2)
+    }
+}
+
+test "the answers that are remembered are bounded" {
+    provide { std.sys.Host, std.Log.Null, Credentials.Nobody } {
+        let archive = package_archive()?
+        let answer = web.Response { status: 200, body: std.bytes.of_str(info_json("example", "null", archive, 1)) }
+        provide { web.Web.Script(Vec.filled(REMEMBERED + 1, answer)) } {
+            let registry = Registry.new(HOST, "/cache", "2.2.0")
+            for i in 0..REMEMBERED + 1 { registry.package_info(HOST, PackageSpec { name: "package-${i}", version: .Some("1.0.0") }, true)? }
+            assert registry.known.len() == REMEMBERED
+            assert !registry.known.contains("${HOST}|package-0@1.0.0") && registry.known.contains("${HOST}|package-${REMEMBERED}@1.0.0")
+        }
+    }
+}
+
+test "an archive is verified as it is stored, and a signed address gets no token" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.Log.Null, Served, LoggedIn } {
+        let archive = package_archive()?
+        let info = info_json("example", "\"@codemod\"", archive, archive.len())
+        let done = "1.0.0 false http://registry @codemod/example - codemod.yaml workflow.yaml"
+        let ours = "user-agent=codemod-cli/2.2.0 x-supports-dry-run-only=true authorization=Bearer registry-token"
+        let (direct, requests) = resolving(["@codemod/example@1.0.0"], info, "", archive, DIRECT, false)?
+        assert direct == done
+        assert requests == ["GET ${INFO} ${ours}", "HEAD ${DOWNLOAD} ${ours}", "GET ${DOWNLOAD} ${ours}"]
+        let (signed, more) = resolving(["@codemod/example@1.0.0"], info, envelope(CDN, ""), archive, SIGNED, false)?
+        assert signed == done
+        assert more == [
+            "GET ${INFO} ${ours}", "HEAD ${DOWNLOAD} ${ours}", "GET ${DOWNLOAD} ${ours}",
+            "HEAD ${CDN} user-agent=codemod-cli/2.2.0", "GET ${CDN} user-agent=codemod-cli/2.2.0",
+        ]
+    }
+}
+
+test "a download host that is not reached is named with the cause" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.Log.Null, Served, LoggedIn } {
+        let archive = package_archive()?
+        let info = info_json("example", "\"@codemod\"", archive, archive.len())
+        let (said, _) = resolving(["@codemod/example@1.0.0"], info, envelope("http://127.0.0.1:1/x", ""), archive, SIGNED, false)?
+        assert said.starts_with("Could not download package: error sending request for url (http://127.0.0.1:1/x): client error (Connect): tcp connect error. If you are behind")
+        assert !said.contains("500")
+    }
+}
+
+test "a download that is not what was told is not kept" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.Log.Null, Served, LoggedIn } {
+        let good = package_archive()?
+        let other = good.clone()
+        other[other.len() - 1] ^= 0xff
+        for (served, size) in [(other, good.len()), (good.clone(), good.len() + 1)] {
+            let info = info_json("example", "\"@codemod\"", good, size)
+            let (direct, _) = resolving(["@codemod/example@1.0.0"], info, "", served, DIRECT, false)?
+            let (signed, _) = resolving(["@codemod/example@1.0.0"], info, envelope(CDN, ""), served, SIGNED, false)?
+            assert direct == "Registry package does not match the advertised size or SHA-256 checksum "
+            assert signed == direct
+        }
+    }
+}
+
+test "a package that may only be tried is downloaded each time" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.Log.Null, Served, LoggedIn } {
+        let archive = package_archive()?
+        let info = info_json("example", "\"@codemod\"", archive, archive.len())
+        let source = "@codemod/example@1.0.0"
+        let (said, requests) = resolving([source.clone(), source], info, envelope(CDN, ", \"dry_run_only\": true"), archive, SIGNED, false)?
+        assert said == "1.0.0 true http://registry @codemod/example - .dry_run_only codemod.yaml workflow.yaml"
+        assert requests.len() == 9
+    }
+}
+
+test "what the registry refuses is told" {
+    provide { std.sys.Host, std.Log.Null, Credentials.Nobody } {
+        let refusals: Vec<(u16, str, str)> = [
+            (404, "", "Package not found: a@1.0.0"), (403, "", "Access denied to package: a@1.0.0. You may need to login."),
+            (500, "why", "Failed to fetch package info (500): why"), (200, "{}", "HTTP request failed"),
+            (200, "{\"id\":\"\",\"name\":\"a\",\"is_legacy\":true,\"versions\":{}}", "Package is legacy: a@1.0.0"),
+            (200, "{\"id\":\"\",\"name\":\"a\",\"is_legacy\":true,\"versions\":{},\"dist_tags\":null}", "HTTP request failed"),
+        ]
+        for (status, body, message) in refusals {
+            provide { web.Web.Script([web.Response { status, body: std.bytes.of_str(body) }]) } {
+                let registry = Registry.new(HOST, "/cache", "2.2.0")
+                let said = try { registry.resolve("a@1.0.0", .None, false, { _, _ => })?; "" } catch { why => why.message() }
+                assert said == message
+            }
+        }
+    }
+}
+
+test "a link in the cache is not followed" {
+    provide { std.sys.Host, std.Log.Null, Credentials.Nobody } {
+        std.r#test.with_temp_dir("cache", { dir =>
+            std.sys.Fs.make_dir_all("${dir}/elsewhere")?
+            std.sys.Fs.symlink("${dir}/elsewhere", "${dir}/global")?
+            let archive = package_archive()?
+            provide { web.Web.Script([web.Response { status: 200, body: std.bytes.of_str(info_json("a", "null", archive, 1)) }]) } {
+                let registry = Registry.new(HOST, dir, "2.2.0")
+                let refused = try { registry.resolve("a@1.0.0", .None, false, { _, _ => })?; false } catch { why => why is .InvalidComponent }
+                assert refused
+            }
+        })?
+    }
+}
+
+test "a directory is a package too" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work/demo")?
+        std.sys.write_text("/work/demo/codemod.yaml", "name: x\n")?
+        std.sys.write_text("/work/demo/workflow.ts", "")?
+        let package = local_package("/work/demo/")?
+        assert package.spec.text() == "demo@local" && package.version == "local" && package.dir == "/work/demo/" && package.origin.is_none()
+        for (path, message) in [("/work/none", "Local package path does not exist: /work/none"), ("/work/demo/workflow.ts", "Local package path is not a directory: /work/demo/workflow.ts"), ("/work", "Invalid package: missing codemod.yaml in /work")] {
+            let why = try { local_package(path)?; "" } catch { e => e.message() }
+            assert why == message
+        }
+    }
+}

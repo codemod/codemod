@@ -1,0 +1,3252 @@
+// Written by the test in templates_tests.blood; see lib.blood.
+namespace templates
+
+/// The template at `path` in `crates/cli/src/templates`.
+pub fn find(path: str) -> Option<str> {
+    .Some(match path {
+        "astgrep-yaml/rules/config.c.yml" => r#"# Codemod Studio uses ast-grep to match and rewrite code.
+# https://ast-grep.github.io/guide/rule-config.html#rule
+id: replace-gets
+language: c
+rule:
+  pattern:
+    context: "void f(void) { gets($BUF); }"
+    selector: call_expression
+fix: fgets($BUF, sizeof($BUF), stdin)
+"#
+        "astgrep-yaml/rules/config.cpp.yml" => r#"# Codemod Studio uses ast-grep to match and rewrite code.
+# https://ast-grep.github.io/guide/rule-config.html#rule
+id: modernize-raw-pointers
+language: cpp
+rule:
+  pattern: $TYPE* $VAR = new $CONSTRUCTOR($$$ARGS);
+fix: auto $VAR = std::make_unique<$TYPE>($$$ARGS);
+---
+id: modernize-raw-arrays
+language: cpp
+rule:
+  pattern: $TYPE* $VAR = new $TYPE[$SIZE];
+fix: std::vector<$TYPE> $VAR($SIZE);
+"#
+        "astgrep-yaml/rules/config.cs.yml" => r#"# Codemod Studio uses ast-grep to match and rewrite code.
+# https://ast-grep.github.io/guide/rule-config.html#rule
+id: replace-console-calls
+language: csharp
+rule:
+  any:
+    - pattern: Console.WriteLine($ARG)
+    - pattern: Console.Write($ARG)
+fix:
+  Logger.Log($ARG)
+"#
+        "astgrep-yaml/rules/config.css.yml" => r#"id: remove-redundant-vendor-prefixes
+language: css
+rule:
+  kind: declaration
+  has:
+    kind: property_name
+    regex: "^(-webkit-|-moz-|-ms-|-o-)"
+  inside:
+    kind: block
+    has:
+      kind: declaration
+      has:
+        kind: property_name
+        regex: "^(border-radius|box-shadow|transition|transform|background|flex-direction)$"
+fix: ""
+"#
+        "astgrep-yaml/rules/config.ex.yml" => r#"# Codemod Studio uses ast-grep to match and rewrite code.
+# https://ast-grep.github.io/guide/rule-config.html#rule
+id: replace-io-puts-with-logger
+language: elixir
+rule:
+  pattern: IO.puts($ARG)
+fix: Logger.info($ARG)
+---
+id: replace-io-inspect-with-logger
+language: elixir
+rule:
+  pattern: IO.inspect($$$ARGS)
+fix: Logger.debug($$$ARGS)
+"#
+        "astgrep-yaml/rules/config.go.yml" => r#"# Codemod Studio uses ast-grep to match and rewrite code.
+# https://ast-grep.github.io/guide/rule-config.html#rule
+id: replace-fmt-println-with-log
+language: go
+rule:
+  pattern: fmt.Println($$$ARGS)
+fix: log.Println($$$ARGS)
+---
+id: replace-fmt-printf-with-log
+language: go
+rule:
+  pattern: fmt.Printf($$$ARGS)
+fix: log.Printf($$$ARGS)
+"#
+        "astgrep-yaml/rules/config.html.yml" => r#"# Modernize HTML4 to HTML5
+id: migrate-center-tags
+language: html
+rule:
+  pattern: "<center>$CONTENT</center>"
+fix: "<div style=\"text-align: center\">$CONTENT</div>"
+---
+id: migrate-font-tags
+language: html
+rule:
+  pattern: "<font color=\"$COLOR\">$CONTENT</font>"
+fix: "<span style=\"color: $COLOR\">$CONTENT</span>"
+---
+id: migrate-frameset-tags
+language: html
+rule:
+  pattern: "<frameset $$$>$$$CONTENT</frameset>"
+fix: "<div class=\"frameset-container\">\n  $$$CONTENT</div>"
+---
+id: migrate-align-attribute
+language: html
+rule:
+  pattern: "<$T align=\"$ALIGN\">"
+fix: "<$T style=\"text-align: $ALIGN\">"
+"#
+        "astgrep-yaml/rules/config.java.yml" => r#"id: java-for-loop-to-streams
+language: java
+rule:
+  pattern: |
+    for ($TYPE $VAR : $COLLECTION) {
+      if ($CONDITION) {
+        $TARGET.add($EXPRESSION);
+      }
+    }
+fix: |
+  $COLLECTION.stream()
+      .filter($VAR -> $CONDITION)
+      .map($VAR -> $EXPRESSION)
+      .forEach(item -> $TARGET.add(item));
+"#
+        "astgrep-yaml/rules/config.json.yml" => r#"# Convert snake_case JSON keys to camelCase
+# This helps modernize API responses and configuration files
+id: snake-case-to-camel-case
+language: json
+rule:
+  # The text of a key, without its quotes
+  kind: string_content
+  pattern: $KEY
+  regex: ^[a-z][a-z0-9]*(_[a-z0-9]+)+$
+  inside:
+    kind: string
+    inside:
+      kind: pair
+      field: key
+transform:
+  CAMEL_CASE:
+    convert:
+      source: $KEY
+      toCase: camelCase
+fix: $CAMEL_CASE
+"#
+        "astgrep-yaml/rules/config.kt.yml" => r#"# Kotlin null safety modernization
+id: single-if-statement
+language: kotlin
+rule:
+  any:
+    - pattern: "if ($VAR == null) { return $DEFAULT }"
+    - pattern: "if ($VAR == null) return $DEFAULT"
+transform:
+  SAFEVARSEP:
+    replace:
+      by: $var-Safe
+      replace: (?<var>.*)
+      source: $VAR
+  SAFEVAR:
+    convert:
+      toCase: camelCase
+      source: $SAFEVARSEP
+fix: "val $SAFEVAR = $VAR ?: return $DEFAULT"
+---
+id: if-else-statement
+language: kotlin
+rule:
+  pattern: |
+    if ($VAR != null) {
+      $BODY
+    } else {
+      return $DEFAULT
+    }
+transform:
+  SAFEVARSEP:
+    replace:
+      by: $var-Safe
+      replace: (?<var>.*)
+      source: $VAR
+  SAFEVAR:
+    convert:
+      toCase: camelCase
+      source: $SAFEVARSEP
+fix: |-
+  val $SAFEVAR = $VAR ?: return $DEFAULT
+  $BODY
+"#
+        "astgrep-yaml/rules/config.php.yml" => r#"# Convert deprecated MySQL functions to modern PDO equivalents
+# This helps modernize legacy PHP codebases
+id: mysql-query-to-pdo
+language: php
+rule:
+  pattern: mysql_query($$$ARGS)
+fix: $pdo->query($$$ARGS)
+---
+id: mysql-fetch-array-to-pdo
+language: php
+rule:
+  pattern: mysql_fetch_array($RESULT)
+fix: $RESULT->fetch(PDO::FETCH_BOTH)
+---
+id: mysql-fetch-assoc-to-pdo
+language: php
+rule:
+  pattern: mysql_fetch_assoc($RESULT)
+fix: $RESULT->fetch(PDO::FETCH_ASSOC)
+"#
+        "astgrep-yaml/rules/config.py.yml" => r#"# Codemod Studio uses ast-grep to match and rewrite code.
+# https://ast-grep.github.io/guide/rule-config.html#rule
+id: python2-to-python3-except-clause
+language: python
+rule:
+  pattern: ","
+  inside:
+    kind: except_clause
+fix: " as"
+"#
+        "astgrep-yaml/rules/config.rb.yml" => r#"# Codemod Studio uses ast-grep to match and rewrite code.
+# https://ast-grep.github.io/guide/rule-config.html#rule
+id: replace-puts-with-logger
+language: ruby
+rule:
+  pattern: puts $$$ARGS
+fix:
+  logger.info($$$ARGS)
+"#
+        "astgrep-yaml/rules/config.rs.yml" => r#"# Codemod Studio uses ast-grep to match and rewrite code.
+# https://ast-grep.github.io/guide/rule-config.html#rule
+id: replace-println-with-logging
+language: rust
+rule:
+  pattern: println!($$$ARGS)
+fix: log::info!($$$ARGS)
+"#
+        "astgrep-yaml/rules/config.ts.yml" => r#"# Codemod Studio uses ast-grep to match and rewrite code.
+# https://ast-grep.github.io/guide/rule-config.html#rule
+id: replace-console-log
+language: typescript
+rule:
+  any:
+    - pattern: console.log($ARG)
+    - pattern: console.debug($ARG)
+fix: logger.log($ARG)
+"#
+        "astgrep-yaml/rules/config.xml.yml" => r#"# Modernize legacy .NET framework XML project metadata
+id: legacy-target-framework-version
+language: xml
+rule:
+  pattern: <TargetFrameworkVersion>$VALUE</TargetFrameworkVersion>
+fix: <TargetFramework>$VALUE</TargetFramework>
+"#
+        "astgrep-yaml/rules/config.yaml.yml" => r#"# Modernize Docker Compose v2 to v3 format
+# This helps update legacy Docker Compose configurations
+id: docker-compose-v2-to-v3
+language: yaml
+rule:
+  kind: block_mapping_pair
+  all:
+    - has:
+        field: key
+        regex: ^version$
+    - has:
+        field: value
+        regex: ^['"]?2(\.\d+)?['"]?$
+fix: "version: '3.8'"
+---
+# Remove deprecated links configuration
+id: remove-docker-compose-links
+language: yaml
+rule:
+  kind: block_mapping_pair
+  has:
+    field: key
+    regex: ^links$
+  inside:
+    stopBy: end
+    kind: block_mapping_pair
+    has:
+      field: key
+      regex: ^services$
+fix: |-
+  # links removed - use networks instead
+  networks:
+    - default
+"#
+        "codemod.yaml" => r#"schema_version: "1.0"
+# The engine API the package is written for: 2.2 runs it without 2.1
+# compatibility mode.
+engine: "2.2"
+
+name: "{name}"
+version: "0.1.0"
+description: "{description}"
+author: "{author}"
+license: "{license}"
+{repository}
+
+targets:
+  # Keep this aligned with the files matched in {workflow}.
+  languages: ["{language}"]
+
+keywords: ["transformation", "migration"]
+
+registry:
+  access: "{access}"
+  visibility: "{visibility}"
+
+capabilities: []
+
+workflows:
+  - name: main
+    default: true
+    path: {workflow}
+"#
+        "common/.gitignore" => r#"# Dependencies
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Build artifacts
+target/
+dist/
+build/
+
+# Temporary files
+*.tmp
+*.temp
+.cache/
+
+# Environment files
+.env
+.env.local
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Package bundles
+*.tar.gz
+*.tgz
+"#
+        "common/README.md" => r#"# {name}
+
+{description}
+
+## Installation
+
+```bash
+# Install from registry
+codemod run {name}
+
+# Or run locally
+codemod workflow run -w {workflow}
+```
+
+## Usage
+
+Document the exact migration this codemod performs before publishing. At minimum, cover:
+
+- The concrete syntax or API patterns it rewrites
+- The file types or paths it targets
+- Important preserve/no-op cases and exclusions
+
+## Development
+
+```bash
+# Test the transformation
+{test_command}
+
+# Validate the workflow
+codemod workflow validate -w {workflow}
+
+# Publish to registry
+codemod login
+codemod publish
+```
+
+## License
+
+{license}
+"#
+        "common/publish-builder.yml" => r#"# Managed by Codemod Builder for __PACKAGE_NAME__.
+name: Publish __PACKAGE_NAME__
+
+on:
+  push:
+    branches:
+      - __DEFAULT_BRANCH__
+    paths:
+      - __PACKAGE_PATH_GLOB__
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: codemod-publish-__PACKAGE_HASH__
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check whether the package version changed
+        id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+          PACKAGE_JSON: __PACKAGE_JSON_PATH__
+        run: |
+          if [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CURRENT_VERSION="$(node -p "require('./' + process.env.PACKAGE_JSON).version")"
+          PREVIOUS_VERSION="$(git show "$BEFORE:$PACKAGE_JSON" 2>/dev/null | node -e "let input=''; process.stdin.on('data', chunk => input += chunk); process.stdin.on('end', () => { try { process.stdout.write(JSON.parse(input).version ?? '') } catch {} })")"
+          if [ -z "$PREVIOUS_VERSION" ] || [ "$CURRENT_VERSION" != "$PREVIOUS_VERSION" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish codemod
+        if: steps.version.outputs.changed == 'true'
+        uses: codemod/publish-action@v1
+        with:
+          path: __PACKAGE_DIRECTORY__
+"#
+        "common/publish-workspace.yml" => r#"name: Publish Codemod
+on:
+  push:
+    tags:
+      - "*@v*"
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract codemod name from tag
+        id: extract
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          CODEMOD_NAME="${TAG%@v*}"
+          echo "codemod_name=$CODEMOD_NAME" >> $GITHUB_OUTPUT
+
+      - name: Publish codemod
+        uses: codemod/publish-action@v1
+        with:
+          path: codemods/${{ steps.extract.outputs.codemod_name }}
+"#
+        "common/publish.yml" => r#"name: Publish Codemod
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Publish codemod
+        uses: codemod/publish-action@v1
+"#
+        "common/workspace-skill-root-README.md" => r#"# {title}
+
+Official codemods for {org_label} to help users adopt new features and handle breaking changes with less manual work.
+
+Community contributions are welcome. Use this repository to create, validate, and publish codemods from a shared monorepo.
+
+## One-time setup
+
+1. Create this codemod repository in {org_label}.
+2. Sign in to [Codemod](https://app.codemod.com) with your GitHub account.
+3. Install the Codemod GitHub app for this repository so publishes can be associated with your organization.
+4. Configure a [trusted publisher](https://docs.codemod.com) in Codemod so GitHub Actions can publish with OIDC.
+5. {scope_guidance}
+
+Use [Codemod MCP](https://docs.codemod.com/community/model-context-protocol) and `npx codemod init` to create new codemods from this monorepo.
+
+## Repository layout
+
+Each codemod lives under `codemods/<slug>/`.
+
+```text
+codemods/<slug>/
+  workflow.ts
+  codemod.yaml
+  scripts/
+  tests/
+```
+
+Keep each codemod self-contained so maintainers can validate and publish packages independently.
+
+## Creating codemods
+
+- Scaffold new codemods with `npx codemod init`.
+- Use Codemod MCP when creating or refining codemods, especially when symbol definitions or cross-file references matter.
+- Validate package workflows with `npx codemod workflow validate codemods/<slug>/workflow.ts`.
+- Run package tests from the codemod directory before publishing.
+
+## Running codemods
+
+> [!CAUTION]
+> Codemods modify code. Run them only on Git-tracked files, and commit or stash changes first.
+
+### From the registry
+
+```bash
+npx codemod <codemod-name>
+```
+
+### From source
+
+```bash
+npx codemod workflow run -w codemods/<slug>/workflow.ts
+```
+
+By default, codemods run in the current folder. Add `--target /path/to/repo` to run elsewhere.
+
+## Publishing and contribution guidance
+
+- Use the generated GitHub Actions workflow to publish after review and merge.
+- Add a `CONTRIBUTING.md` in this repository to document review, testing, and release expectations for contributors.
+- See the [Codemod docs](https://go.codemod.com/docs) for CLI and publishing details.
+"#
+        "hybrid/tests/fixtures/expected.c" => r#"// sprintf() calls are rewritten to the bounded snprintf().
+#include <stdio.h>
+
+void greet(const char *name) {
+    char message[64];
+    snprintf(message, sizeof(message), "Hello, %s!", name);
+    puts(message);
+}
+
+void report(int count, double ratio) {
+    char line[32];
+    snprintf(line, sizeof(line), "%d items (%.2f)", count, ratio);
+    puts(line);
+
+    // Already bounded: left alone.
+    char summary[32];
+    snprintf(summary, sizeof(summary), "%d items", count);
+    puts(summary);
+}
+
+void read_name(void) {
+    char name[16];
+    fgets(name, sizeof(name), stdin);
+    greet(name);
+}
+"#
+        "hybrid/tests/fixtures/expected.css" => r#"/* CSS with vendor prefixes that should be modernized */
+.legacy-box {
+  
+  
+  border-radius: 10px;
+
+  
+  
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+
+  
+  
+  
+  transition: all 0.3s ease;
+
+  
+  
+  
+  transform: scale(1.1);
+}
+
+.gradient-background {
+  background: -webkit-linear-gradient(top, #ff6b6b, #4ecdc4);
+  background: -moz-linear-gradient(top, #ff6b6b, #4ecdc4);
+  background: -ms-linear-gradient(top, #ff6b6b, #4ecdc4);
+  background: -o-linear-gradient(top, #ff6b6b, #4ecdc4);
+  background: linear-gradient(to bottom, #ff6b6b, #4ecdc4);
+}
+
+.flex-container {
+  display: -webkit-box;
+  display: -moz-box;
+  display: -ms-flexbox;
+  display: flex;
+
+  
+  
+  flex-direction: column;
+}
+
+/* Modern CSS - should remain unchanged */
+.modern-grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+}
+"#
+        "hybrid/tests/fixtures/expected.go" => r#"package main
+
+import (
+	"fmt"
+	"errors"
+)
+
+func main() {
+	// These fmt calls will be matched and replaced
+	log.Info("message", "args", []interface{}{"Hello, World!"})
+	log.Infof("User %s logged in
+", "john")
+	
+	name := "Alice"
+	age := 30
+	log.Info("message", "args", []interface{}{"User info:", name, age})
+	
+	if err := doSomething(); err != nil {
+		log.Printf("Error occurred: %v
+", err)
+	}
+	
+	// This should not be matched (string literal)
+	message := "fmt.Println should not match this"
+	
+	// This should be matched
+	log.Info("message", "args", []interface{}{"Processing complete"})
+}
+
+func doSomething() error {
+	log.Infof("Starting operation at %s
+", "now")
+	return errors.New("something went wrong")
+}
+"#
+        "hybrid/tests/fixtures/expected.html" => r##"<!DOCTYPE html>
+<html>
+<head>
+  <title>HTML Modernization Example</title>
+</head>
+<body>
+  <!-- Old HTML4 structure with deprecated tags -->
+  <div style="text-align: center">This text is centered</div>
+  
+  <font size="4" color="blue">This text is styled with font tag</font>
+  
+  <div style="text-align: right">Right-aligned with align attribute</div>
+  
+  <table width="100%" border="1" cellspacing="0" cellpadding="5">
+    <tr>
+      <td bgcolor="#f0f0f0">Table cell with bgcolor</td>
+    </tr>
+  </table>
+  
+  <!-- Deprecated frame elements -->
+  <div class="frameset-container">
+    <frame src="menu.html">
+    <frame src="content.html">
+  </div>
+  
+  <!-- Already modern HTML5 elements -->
+  <main>
+    <article>
+      <header>
+        <h1>This is modern HTML5</h1>
+      </header>
+      <section>
+        <p>This section uses proper HTML5 elements</p>
+      </section>
+    </article>
+  </main>
+</body>
+</html>
+"##
+        "hybrid/tests/fixtures/expected.java" => r#"import java.util.ArrayList;
+import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
+
+public class LegacyCollectionExample {
+    
+    public void processItems() {
+        List<String> items = new ArrayList<>();
+        items.add("apple");
+        items.add("banana");
+        items.add("cherry");
+        
+        // Old style iteration and filtering
+        List<String> filteredItems = new ArrayList<>();
+        items.stream()
+            .filter(item -> item.startsWith("a"))
+            .map(item -> item.toUpperCase())
+            .forEach(item -> filteredItems.add(item));
+        
+        
+        // Old style mapping
+        List<Integer> lengths = new ArrayList<>();
+        
+      items.stream()
+          .map(item -> item.length())
+          .forEach(item -> lengths.add(item));
+    
+        
+        // Old style aggregation
+        int total = 0;
+        for (Integer length : lengths) {
+            total += length;
+        }
+        
+        // Already using modern style
+        items.stream()
+            .filter(s -> s.contains("a"))
+            .forEach(System.out::println);
+    }
+    
+    public void handleMap() {
+        Map<String, Integer> scores = new HashMap<>();
+        scores.put("Alice", 95);
+        scores.put("Bob", 80);
+        scores.put("Charlie", 90);
+        
+        // Old style map iteration
+        for (Map.Entry<String, Integer> entry : scores.entrySet()) {
+            if (entry.getValue() > 85) {
+                System.out.println(entry.getKey() + " is a top student");
+            }
+        }
+    }
+}
+"#
+        "hybrid/tests/fixtures/expected.rs" => r#"// println! macros will be matched by pattern!
+// click diff tab to see rewrite and import addition.
+
+fn main() {
+    log::info!("Starting application");
+
+    let user_id = 42;
+    log::info!("User ID: {}", user_id);
+
+    if let Some(config) = load_config() {
+        log::info!("Config loaded: {:?}", config);
+    } else {
+        log::info!("Failed to load config");
+    }
+
+    // This is a comment with println!("not matched")
+    let debug_msg = "println!(\"also not matched\")";
+
+    match process_data() {
+        Ok(result) => {
+            log::info!("Processing completed successfully: {:?}", result);
+        }
+        Err(e) => {
+            log::info!("Error processing data: {}", e);
+        }
+    }
+}
+
+fn load_config() -> Option<String> {
+    Some("config".to_string())
+}
+
+fn process_data() -> Result<String, String> {
+    Ok("data".to_string())
+}
+"#
+        "hybrid/tests/fixtures/expected.ts" => r#"const oldVariable = "should be const";
+const anotherVar = 42;
+logger.log("debug statement");
+"#
+        "hybrid/tests/fixtures/expected.yaml" => r#"# Docker Compose v2 format - should be modernized to v3+
+version: '3.8'
+
+services:
+  web:
+    image: nginx:alpine
+    ports:
+      - "80:80"
+    volumes:
+      - ./html:/usr/share/nginx/html
+    depends_on:
+      - api
+    # links removed - use networks instead
+    networks:
+      - default
+    
+  api:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      DB_HOST: database
+    depends_on:
+      - database
+    # links removed - use networks instead
+    networks:
+      - default
+      
+  database:
+    image: postgres:13
+    environment:
+      POSTGRES_DB: myapp
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+    volumes:
+      - db_data:/var/lib/postgresql/data
+
+volumes:
+  db_data:
+
+# Already modern v3 format - should remain unchanged
+---
+version: '3.8'
+
+services:
+  modern-app:
+    image: node:16-alpine
+    ports:
+      - "8000:8000"
+    networks:
+      - app-network
+
+networks:
+  app-network:
+    driver: bridge
+"#
+        "js-astgrep/package.json" => r#"{
+  "name": "{name}",
+  "version": "0.1.0",
+  "description": "{description}",
+  "packageManager": "{package_manager}",
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.ts\"",
+    "validate": "codemod workflow validate -w src/workflow.ts",
+    "check-types": "tsc --noEmit && tsc --noEmit -p tests"
+  },
+  "dependencies": {
+    "codemod": "^{cli_version}"
+  },
+  "devDependencies": {
+    "@types/node": "latest",
+    "typescript": "latest"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}
+"#
+        "js-astgrep/tests/fixtures/expected.c" => r#"// sprintf() calls are rewritten to the bounded snprintf().
+#include <stdio.h>
+
+void greet(const char *name) {
+    char message[64];
+    snprintf(message, sizeof(message), "Hello, %s!", name);
+    puts(message);
+}
+
+void report(int count, double ratio) {
+    char line[32];
+    snprintf(line, sizeof(line), "%d items (%.2f)", count, ratio);
+    puts(line);
+
+    // Already bounded: left alone.
+    char summary[32];
+    snprintf(summary, sizeof(summary), "%d items", count);
+    puts(summary);
+}
+
+void read_name(void) {
+    char name[16];
+    gets(name);
+    greet(name);
+}
+"#
+        "js-astgrep/tests/fixtures/expected.cpp" => r#"// Raw pointer allocations will be converted to smart pointers
+// This demonstrates modernizing manual memory management to RAII
+
+#include <memory>
+#include <vector>
+#include <string>
+
+class Widget {
+public:
+    Widget(int value) : value_(value) {}
+    int getValue() const { return value_; }
+private:
+    int value_;
+};
+
+int main() {
+    // These raw pointer allocations will be transformed
+    auto widget = std::make_unique<Widget>(42);
+    std::vector<int> numbers(10);
+    auto message = std::make_unique<std::string>("Hello");
+    
+    // Usage patterns
+    widget->getValue();
+    numbers[0] = 5;
+    *message = "Updated";
+    
+    // This won't be matched (already smart pointer)
+    auto smart_widget = std::make_unique<Widget>(100);
+    
+    // Complex allocation
+    auto complex = std::make_unique<Widget>(widget->getValue() + 10);
+    
+    // Manual cleanup (will need to be removed)
+    // Automatic cleanup with smart pointers
+    // Automatic cleanup with smart pointers
+    // Automatic cleanup with smart pointers
+    // Automatic cleanup with smart pointers
+    
+    return 0;
+}
+"#
+        "js-astgrep/tests/fixtures/expected.cs" => r#"// Console.WriteLine() will be matched by pattern!
+// click diff tab to see rewrite.
+
+using System;
+
+namespace MyApp
+{
+    public class Program
+    {
+        public static void Main(string[] args)
+        {
+            Logger.Log("Hello, World!");
+            Logger.Log("Debug message: ");
+            Logger.Log($"User ID: {userId}");
+            
+            if (isDebugMode)
+            {
+                Logger.Log("Application started successfully");
+                Logger.Log("Processing...");
+            }
+            
+            // This won't be matched
+            var message = "Console.WriteLine(\"not me\")";
+            SomeOtherClass.WriteLine("also not matched");
+        }
+        
+        private static void ProcessData()
+        {
+            Logger.Log("Processing data");
+            Logger.Log("Progress: 50%");
+        }
+    }
+}
+"#
+        "js-astgrep/tests/fixtures/expected.css" => r#"/* CSS with vendor prefixes that should be modernized */
+.legacy-box {
+  
+  
+  border-radius: 10px;
+
+  
+  
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+
+  
+  
+  
+  transition: all 0.3s ease;
+
+  
+  
+  
+  transform: scale(1.1);
+}
+
+.gradient-background {
+  background: -webkit-linear-gradient(top, #ff6b6b, #4ecdc4);
+  background: -moz-linear-gradient(top, #ff6b6b, #4ecdc4);
+  background: -ms-linear-gradient(top, #ff6b6b, #4ecdc4);
+  background: -o-linear-gradient(top, #ff6b6b, #4ecdc4);
+  background: linear-gradient(to bottom, #ff6b6b, #4ecdc4);
+}
+
+.flex-container {
+  display: -webkit-box;
+  display: -moz-box;
+  display: -ms-flexbox;
+  display: flex;
+
+  -webkit-flex-direction: column;
+  -ms-flex-direction: column;
+  flex-direction: column;
+}
+
+/* Modern CSS - should remain unchanged */
+.modern-grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+}
+"#
+        "js-astgrep/tests/fixtures/expected.ex" => r#"# IO.puts and IO.inspect will be matched by pattern!
+# Click diff tab to see rewrite.
+
+defmodule MyApp.UserService do
+  def create_user(params) do
+    Logger.info("Creating user with params")
+    Logger.debug(params, label: "User params")
+    
+    case validate_params(params) do
+      {:ok, valid_params} ->
+        Logger.info("Validation successful")
+        create_user_record(valid_params)
+      
+      {:error, reason} ->
+        Logger.debug(reason, label: "Validation error")
+        {:error, reason}
+    end
+  end
+  
+  def process_batch(users) when is_list(users) do
+    Logger.info("Processing batch of #{length(users)} users")
+    
+    users
+    |> Enum.map(fn user ->
+      Logger.debug(user.id, label: "Processing user")
+      process_single_user(user)
+    end)
+  end
+  
+  defp validate_params(%{email: email} = params) do
+    Logger.info("Validating email: #{email}")
+    # validation logic here
+    {:ok, params}
+  end
+end
+"#
+        "js-astgrep/tests/fixtures/expected.go" => r#"package main
+
+import (
+	"fmt"
+	"errors"
+)
+
+func main() {
+	// These fmt calls will be matched and replaced
+	log.Info("message", "args", []interface{}{"Hello, World!"})
+	log.Infof("User %s logged in
+", "john")
+	
+	name := "Alice"
+	age := 30
+	log.Info("message", "args", []interface{}{"User info:", name, age})
+	
+	if err := doSomething(); err != nil {
+		fmt.Printf("Error occurred: %v
+", err)
+	}
+	
+	// This should not be matched (string literal)
+	message := "fmt.Println should not match this"
+	
+	// This should be matched
+	log.Info("message", "args", []interface{}{"Processing complete"})
+}
+
+func doSomething() error {
+	log.Infof("Starting operation at %s
+", "now")
+	return errors.New("something went wrong")
+}
+"#
+        "js-astgrep/tests/fixtures/expected.html" => r##"<!DOCTYPE html>
+<html>
+<head>
+  <title>HTML Modernization Example</title>
+</head>
+<body>
+  <!-- Old HTML4 structure with deprecated tags -->
+  <div style="text-align: center">This text is centered</div>
+  
+  <font size="4" color="blue">This text is styled with font tag</font>
+  
+  <div align="right">Right-aligned with align attribute</div>
+  
+  <table width="100%" border="1" cellspacing="0" cellpadding="5">
+    <tr>
+      <td bgcolor="#f0f0f0">Table cell with bgcolor</td>
+    </tr>
+  </table>
+  
+  <!-- Deprecated frame elements -->
+  <frameset cols="25%,75%">
+    <frame src="menu.html">
+    <frame src="content.html">
+  </frameset>
+  
+  <!-- Already modern HTML5 elements -->
+  <main>
+    <article>
+      <header>
+        <h1>This is modern HTML5</h1>
+      </header>
+      <section>
+        <p>This section uses proper HTML5 elements</p>
+      </section>
+    </article>
+  </main>
+</body>
+</html>
+"##
+        "js-astgrep/tests/fixtures/expected.java" => r#"import java.util.ArrayList;
+import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
+
+public class LegacyCollectionExample {
+    
+    public void processItems() {
+        List<String> items = new ArrayList<>();
+        items.add("apple");
+        items.add("banana");
+        items.add("cherry");
+        
+        // Old style iteration and filtering
+        List<String> filteredItems = new ArrayList<>();
+        
+      items.stream()
+          .filter(item -> item.startsWith("a"))
+          .map(item -> item.toUpperCase())
+          .forEach(item -> filteredItems.add(item));
+    
+        
+        // Old style mapping
+        List<Integer> lengths = new ArrayList<>();
+        
+      items.stream()
+          .map(item -> item.length())
+          .forEach(item -> lengths.add(item));
+    
+        
+        // Old style aggregation
+        int total = 0;
+        for (Integer length : lengths) {
+            total += length;
+        }
+        
+        // Already using modern style
+        items.stream()
+            .filter(s -> s.contains("a"))
+            .forEach(System.out::println);
+    }
+    
+    public void handleMap() {
+        Map<String, Integer> scores = new HashMap<>();
+        scores.put("Alice", 95);
+        scores.put("Bob", 80);
+        scores.put("Charlie", 90);
+        
+        // Old style map iteration
+        for (Map.Entry<String, Integer> entry : scores.entrySet()) {
+            if (entry.getValue() > 85) {
+                System.out.println(entry.getKey() + " is a top student");
+            }
+        }
+    }
+}
+"#
+        "js-astgrep/tests/fixtures/expected.js" => r#"const oldVariable = "should be const";
+const anotherVar = 42;
+console.log("debug statement");
+"#
+        "js-astgrep/tests/fixtures/expected.json" => r#"{
+  "userName": "john_doe",
+  "emailAddress": "john@example.com",
+  "phoneNumber": "+1234567890",
+  "homeAddress": {
+    "streetName": "123 Main St",
+    "cityName": "Springfield",
+    "zipCode": "12345",
+    "countryCode": "US"
+  },
+  "userPreferences": {
+    "themeColor": "dark",
+    "notificationSettings": {
+      "emailNotifications": true,
+      "pushNotifications": false,
+      "marketingEmails": false
+    },
+    "privacySettings": {
+      "profileVisibility": "public",
+      "dataSharingEnabled": false
+    }
+  },
+  "accountMetadata": {
+    "creationDate": "2023-01-15T10:30:00Z",
+    "lastLoginDate": "2024-01-20T14:45:00Z",
+    "subscriptionType": "premium",
+    "billingCycle": "monthly"
+  },
+  "alreadyCamelcase": {
+    "modernField": "this should not change",
+    "anotherField": "this is already correct"
+  }
+}
+"#
+        "js-astgrep/tests/fixtures/expected.kt" => r#"package com.example.modernization
+
+// Example class with Java-style null checking patterns
+class UserManager(private val userService: UserService) {
+    
+    fun getUserName(userId: String): String {
+        // Java-style null checking
+        val user = userService.findUserById(userId)
+        val userSafe = user ?: return "Unknown User"
+        return user.name
+    }
+    
+    fun getUserEmail(userId: String): String {
+        val user = userService.findUserById(userId)
+        if (user != null) {
+            val email = user.getEmail()
+            val emailSafe = email ?: return "No email available"
+            return email
+        }
+        return "User not found"
+    }
+    
+    fun getFullAddress(userId: String): String {
+        val user = userService.findUserById(userId)
+        val userSafe = user ?: return "No address found"
+        
+        val address = user.getAddress()
+        val addressSafe = address ?: return "No address found"
+        
+        val street = address.getStreet()
+        val city = address.getCity()
+        val zip = address.getZipCode()
+        
+        if (street == null || city == null || zip == null) {
+            return "Incomplete address"
+        }
+        
+        return "$street, $city, $zip"
+    }
+    
+    // Already using Kotlin idioms
+    fun getUserProfile(userId: String): Profile {
+        val user = userService.findUserById(userId) ?: return Profile("Unknown", "")
+        val email = user.getEmail() ?: "No email"
+        
+        return Profile(user.name, email)
+    }
+}
+
+class Profile(val name: String, val email: String)
+
+interface UserService {
+    fun findUserById(id: String): User?
+}
+
+interface User {
+    val name: String
+    fun getEmail(): String?
+    fun getAddress(): Address?
+}
+
+interface Address {
+    fun getStreet(): String?
+    fun getCity(): String?
+    fun getZipCode(): String?
+}
+"#
+        "js-astgrep/tests/fixtures/expected.php" => r#"<?php
+// Deprecated MySQL functions that should be converted to PDO
+class DatabaseManager {
+    private $connection;
+    
+    public function connect() {
+        // Old MySQL connection - should be converted
+        $this->connection = mysql_connect('localhost', 'user', 'pass');
+        mysql_select_db('my_database');
+    }
+    
+    public function getUsers() {
+        // Old MySQL query - should be converted
+        $result = $pdo->query("SELECT * FROM users WHERE active = 1");
+        $users = array();
+        
+        // Old fetch method - should be converted
+        while ($row = $result->fetch(PDO::FETCH_BOTH)) {
+            $users[] = $row;
+        }
+        
+        return $users;
+    }
+    
+    public function getUserById($id) {
+        // Another query that needs conversion
+        $query = "SELECT * FROM users WHERE id = " . $id;
+        $result = $pdo->query($query);
+        return $result->fetch(PDO::FETCH_ASSOC);
+    }
+    
+    public function closeConnection() {
+        mysql_close($this->connection);
+    }
+}
+?>
+"#
+        "js-astgrep/tests/fixtures/expected.py" => r#"# Example of Python 2-style exception handling
+# This codemod will modernize exception syntax
+
+# Old except syntax with comma
+try:
+    with open("file.txt", "r") as f:
+        data = f.read()
+except IOError as e:
+    print("Error reading file: {}".format(e))
+
+# Another example with variable
+try:
+    config = json.loads(data)
+except ValueError as err:
+    logging.error("Invalid JSON format: %s", err)
+
+# Handling multiple exceptions (old style)
+try:
+    result = process_data(data)
+except (KeyError, TypeError) as error:
+    print("Processing failed: {}".format(error))
+
+# Not everything needs updating
+try:
+    # This is already using modern syntax
+    response = requests.get("https://api.example.com/data")
+    response.raise_for_status()
+except requests.RequestException as e:
+    print(f"API request failed: {e}")
+"#
+        "js-astgrep/tests/fixtures/expected.rb" => r#"# puts calls will be matched by pattern!
+# click diff tab to see rewrite.
+
+def process_data(data)
+    logger.info("Processing data: #{data}")
+    
+    if data.nil?
+      logger.info("Warning: data is nil")
+      return false
+    end
+    
+    result = data.transform(&:upcase)
+    logger.info("Result: #{result}")
+    
+    # This string won't be matched
+    message = "puts 'not me'"
+    
+    # Multiple argument puts
+    logger.info("Status:", "completed")
+    
+    result
+  end
+  
+  class DataProcessor
+    def initialize(name)
+      @name = name
+      logger.info("Created processor: #{@name}")
+    end
+    
+    def log_status
+      logger.info("Processor #{@name} is ready")
+    end
+  end
+"#
+        "js-astgrep/tests/fixtures/expected.rs" => r#"use log::info;
+
+// println! macros will be matched by pattern!
+// click diff tab to see rewrite and import addition.
+
+fn main() {
+    log::info!("Starting application");
+
+    let user_id = 42;
+    log::info!("User ID: {}", user_id);
+
+    if let Some(config) = load_config() {
+        log::info!("Config loaded: {:?}", config);
+    } else {
+        log::info!("Failed to load config");
+    }
+
+    // This is a comment with println!("not matched")
+    let debug_msg = "println!(\"also not matched\")";
+
+    match process_data() {
+        Ok(result) => {
+            log::info!("Processing completed successfully: {:?}", result);
+        }
+        Err(e) => {
+            log::info!("Error processing data: {}", e);
+        }
+    }
+}
+
+fn load_config() -> Option<String> {
+    Some("config".to_string())
+}
+
+fn process_data() -> Result<String, String> {
+    Ok("data".to_string())
+}
+"#
+        "js-astgrep/tests/fixtures/expected.toml" => r#"[project]
+name = "example"
+version = "0.1.0"
+
+[tool.codemod]
+package-manager = "pnpm@9.0.0"
+"#
+        "js-astgrep/tests/fixtures/expected.xml" => r#"<Project>
+  <PropertyGroup>
+    <TargetFramework>v4.7.2</TargetFramework>
+  </PropertyGroup>
+</Project>
+"#
+        "js-astgrep/tests/fixtures/expected.yaml" => r#"# Docker Compose v2 format - should be modernized to v3+
+version: '3.8'
+
+services:
+  web:
+    image: nginx:alpine
+    ports:
+      - "80:80"
+    volumes:
+      - ./html:/usr/share/nginx/html
+    depends_on:
+      - api
+    links:
+      - api:backend
+    
+  api:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      DB_HOST: database
+    depends_on:
+      - database
+    links:
+      - database:db
+      
+  database:
+    image: postgres:13
+    environment:
+      POSTGRES_DB: myapp
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+    volumes:
+      - db_data:/var/lib/postgresql/data
+
+volumes:
+  db_data:
+
+# Already modern v3 format - should remain unchanged
+---
+version: '3.8'
+
+services:
+  modern-app:
+    image: node:16-alpine
+    ports:
+      - "8000:8000"
+    networks:
+      - app-network
+
+networks:
+  app-network:
+    driver: bridge
+"#
+        "js-astgrep/tests/fixtures/input.c" => r#"// sprintf() calls are rewritten to the bounded snprintf().
+#include <stdio.h>
+
+void greet(const char *name) {
+    char message[64];
+    sprintf(message, "Hello, %s!", name);
+    puts(message);
+}
+
+void report(int count, double ratio) {
+    char line[32];
+    sprintf(line, "%d items (%.2f)", count, ratio);
+    puts(line);
+
+    // Already bounded: left alone.
+    char summary[32];
+    snprintf(summary, sizeof(summary), "%d items", count);
+    puts(summary);
+}
+
+void read_name(void) {
+    char name[16];
+    gets(name);
+    greet(name);
+}
+"#
+        "js-astgrep/tests/fixtures/input.cpp" => r#"// Raw pointer allocations will be converted to smart pointers
+// This demonstrates modernizing manual memory management to RAII
+
+#include <memory>
+#include <vector>
+#include <string>
+
+class Widget {
+public:
+    Widget(int value) : value_(value) {}
+    int getValue() const { return value_; }
+private:
+    int value_;
+};
+
+int main() {
+    // These raw pointer allocations will be transformed
+    Widget* widget = new Widget(42);
+    int* numbers = new int[10];
+    std::string* message = new std::string("Hello");
+    
+    // Usage patterns
+    widget->getValue();
+    numbers[0] = 5;
+    *message = "Updated";
+    
+    // This won't be matched (already smart pointer)
+    auto smart_widget = std::make_unique<Widget>(100);
+    
+    // Complex allocation
+    Widget* complex = new Widget(widget->getValue() + 10);
+    
+    // Manual cleanup (will need to be removed)
+    delete widget;
+    delete[] numbers;
+    delete message;
+    delete complex;
+    
+    return 0;
+}
+"#
+        "js-astgrep/tests/fixtures/input.cs" => r#"// Console.WriteLine() will be matched by pattern!
+// click diff tab to see rewrite.
+
+using System;
+
+namespace MyApp
+{
+    public class Program
+    {
+        public static void Main(string[] args)
+        {
+            Console.WriteLine("Hello, World!");
+            Console.Write("Debug message: ");
+            Console.WriteLine($"User ID: {userId}");
+            
+            if (isDebugMode)
+            {
+                Console.WriteLine("Application started successfully");
+                Console.Write("Processing...");
+            }
+            
+            // This won't be matched
+            var message = "Console.WriteLine(\"not me\")";
+            SomeOtherClass.WriteLine("also not matched");
+        }
+        
+        private static void ProcessData()
+        {
+            Console.WriteLine("Processing data");
+            Console.Write("Progress: 50%");
+        }
+    }
+}
+"#
+        "js-astgrep/tests/fixtures/input.css" => r#"/* CSS with vendor prefixes that should be modernized */
+.legacy-box {
+  -webkit-border-radius: 10px;
+  -moz-border-radius: 10px;
+  border-radius: 10px;
+
+  -webkit-box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+  -moz-box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+
+  -webkit-transition: all 0.3s ease;
+  -moz-transition: all 0.3s ease;
+  -o-transition: all 0.3s ease;
+  transition: all 0.3s ease;
+
+  -webkit-transform: scale(1.1);
+  -moz-transform: scale(1.1);
+  -ms-transform: scale(1.1);
+  transform: scale(1.1);
+}
+
+.gradient-background {
+  background: -webkit-linear-gradient(top, #ff6b6b, #4ecdc4);
+  background: -moz-linear-gradient(top, #ff6b6b, #4ecdc4);
+  background: -ms-linear-gradient(top, #ff6b6b, #4ecdc4);
+  background: -o-linear-gradient(top, #ff6b6b, #4ecdc4);
+  background: linear-gradient(to bottom, #ff6b6b, #4ecdc4);
+}
+
+.flex-container {
+  display: -webkit-box;
+  display: -moz-box;
+  display: -ms-flexbox;
+  display: flex;
+
+  -webkit-flex-direction: column;
+  -ms-flex-direction: column;
+  flex-direction: column;
+}
+
+/* Modern CSS - should remain unchanged */
+.modern-grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+}
+"#
+        "js-astgrep/tests/fixtures/input.ex" => r#"# IO.puts and IO.inspect will be matched by pattern!
+# Click diff tab to see rewrite.
+
+defmodule MyApp.UserService do
+  def create_user(params) do
+    IO.puts("Creating user with params")
+    IO.inspect(params, label: "User params")
+    
+    case validate_params(params) do
+      {:ok, valid_params} ->
+        IO.puts("Validation successful")
+        create_user_record(valid_params)
+      
+      {:error, reason} ->
+        IO.inspect(reason, label: "Validation error")
+        {:error, reason}
+    end
+  end
+  
+  def process_batch(users) when is_list(users) do
+    IO.puts("Processing batch of #{length(users)} users")
+    
+    users
+    |> Enum.map(fn user ->
+      IO.inspect(user.id, label: "Processing user")
+      process_single_user(user)
+    end)
+  end
+  
+  defp validate_params(%{email: email} = params) do
+    IO.puts("Validating email: #{email}")
+    # validation logic here
+    {:ok, params}
+  end
+end
+"#
+        "js-astgrep/tests/fixtures/input.go" => r#"package main
+
+import (
+	"fmt"
+	"errors"
+)
+
+func main() {
+	// These fmt calls will be matched and replaced
+	fmt.Println("Hello, World!")
+	fmt.Printf("User %s logged in
+", "john")
+	
+	name := "Alice"
+	age := 30
+	fmt.Println("User info:", name, age)
+	
+	if err := doSomething(); err != nil {
+		fmt.Printf("Error occurred: %v
+", err)
+	}
+	
+	// This should not be matched (string literal)
+	message := "fmt.Println should not match this"
+	
+	// This should be matched
+	fmt.Println("Processing complete")
+}
+
+func doSomething() error {
+	fmt.Printf("Starting operation at %s
+", "now")
+	return errors.New("something went wrong")
+}
+"#
+        "js-astgrep/tests/fixtures/input.html" => r##"<!DOCTYPE html>
+<html>
+<head>
+  <title>HTML Modernization Example</title>
+</head>
+<body>
+  <!-- Old HTML4 structure with deprecated tags -->
+  <center>This text is centered</center>
+  
+  <font size="4" color="blue">This text is styled with font tag</font>
+  
+  <div align="right">Right-aligned with align attribute</div>
+  
+  <table width="100%" border="1" cellspacing="0" cellpadding="5">
+    <tr>
+      <td bgcolor="#f0f0f0">Table cell with bgcolor</td>
+    </tr>
+  </table>
+  
+  <!-- Deprecated frame elements -->
+  <frameset cols="25%,75%">
+    <frame src="menu.html">
+    <frame src="content.html">
+  </frameset>
+  
+  <!-- Already modern HTML5 elements -->
+  <main>
+    <article>
+      <header>
+        <h1>This is modern HTML5</h1>
+      </header>
+      <section>
+        <p>This section uses proper HTML5 elements</p>
+      </section>
+    </article>
+  </main>
+</body>
+</html>
+"##
+        "js-astgrep/tests/fixtures/input.java" => r#"import java.util.ArrayList;
+import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
+
+public class LegacyCollectionExample {
+    
+    public void processItems() {
+        List<String> items = new ArrayList<>();
+        items.add("apple");
+        items.add("banana");
+        items.add("cherry");
+        
+        // Old style iteration and filtering
+        List<String> filteredItems = new ArrayList<>();
+        for (String item : items) {
+            if (item.startsWith("a")) {
+                filteredItems.add(item.toUpperCase());
+            }
+        }
+        
+        // Old style mapping
+        List<Integer> lengths = new ArrayList<>();
+        for (String item : items) {
+            lengths.add(item.length());
+        }
+        
+        // Old style aggregation
+        int total = 0;
+        for (Integer length : lengths) {
+            total += length;
+        }
+        
+        // Already using modern style
+        items.stream()
+            .filter(s -> s.contains("a"))
+            .forEach(System.out::println);
+    }
+    
+    public void handleMap() {
+        Map<String, Integer> scores = new HashMap<>();
+        scores.put("Alice", 95);
+        scores.put("Bob", 80);
+        scores.put("Charlie", 90);
+        
+        // Old style map iteration
+        for (Map.Entry<String, Integer> entry : scores.entrySet()) {
+            if (entry.getValue() > 85) {
+                System.out.println(entry.getKey() + " is a top student");
+            }
+        }
+    }
+}
+"#
+        "js-astgrep/tests/fixtures/input.js" => r#"var oldVariable = "should be const";
+var anotherVar = 42;
+console.log("debug statement");
+"#
+        "js-astgrep/tests/fixtures/input.json" => r#"{
+  "user_name": "john_doe",
+  "email_address": "john@example.com",
+  "phone_number": "+1234567890",
+  "home_address": {
+    "street_name": "123 Main St",
+    "city_name": "Springfield",
+    "zip_code": "12345",
+    "country_code": "US"
+  },
+  "user_preferences": {
+    "theme_color": "dark",
+    "notification_settings": {
+      "email_notifications": true,
+      "push_notifications": false,
+      "marketing_emails": false
+    },
+    "privacy_settings": {
+      "profile_visibility": "public",
+      "data_sharing_enabled": false
+    }
+  },
+  "account_metadata": {
+    "creation_date": "2023-01-15T10:30:00Z",
+    "last_login_date": "2024-01-20T14:45:00Z",
+    "subscription_type": "premium",
+    "billing_cycle": "monthly"
+  },
+  "already_camelCase": {
+    "modernField": "this should not change",
+    "anotherField": "this is already correct"
+  }
+}
+"#
+        "js-astgrep/tests/fixtures/input.kt" => r#"package com.example.modernization
+
+// Example class with Java-style null checking patterns
+class UserManager(private val userService: UserService) {
+    
+    fun getUserName(userId: String): String {
+        // Java-style null checking
+        val user = userService.findUserById(userId)
+        if (user == null) {
+            return "Unknown User"
+        }
+        return user.name
+    }
+    
+    fun getUserEmail(userId: String): String {
+        val user = userService.findUserById(userId)
+        if (user != null) {
+            val email = user.getEmail()
+            if (email != null) {
+                return email
+            } else {
+                return "No email available"
+            }
+        }
+        return "User not found"
+    }
+    
+    fun getFullAddress(userId: String): String {
+        val user = userService.findUserById(userId)
+        if (user == null) return "No address found"
+        
+        val address = user.getAddress()
+        if (address == null) return "No address found"
+        
+        val street = address.getStreet()
+        val city = address.getCity()
+        val zip = address.getZipCode()
+        
+        if (street == null || city == null || zip == null) {
+            return "Incomplete address"
+        }
+        
+        return "$street, $city, $zip"
+    }
+    
+    // Already using Kotlin idioms
+    fun getUserProfile(userId: String): Profile {
+        val user = userService.findUserById(userId) ?: return Profile("Unknown", "")
+        val email = user.getEmail() ?: "No email"
+        
+        return Profile(user.name, email)
+    }
+}
+
+class Profile(val name: String, val email: String)
+
+interface UserService {
+    fun findUserById(id: String): User?
+}
+
+interface User {
+    val name: String
+    fun getEmail(): String?
+    fun getAddress(): Address?
+}
+
+interface Address {
+    fun getStreet(): String?
+    fun getCity(): String?
+    fun getZipCode(): String?
+}
+"#
+        "js-astgrep/tests/fixtures/input.php" => r#"<?php
+// Deprecated MySQL functions that should be converted to PDO
+class DatabaseManager {
+    private $connection;
+    
+    public function connect() {
+        // Old MySQL connection - should be converted
+        $this->connection = mysql_connect('localhost', 'user', 'pass');
+        mysql_select_db('my_database');
+    }
+    
+    public function getUsers() {
+        // Old MySQL query - should be converted
+        $result = mysql_query("SELECT * FROM users WHERE active = 1");
+        $users = array();
+        
+        // Old fetch method - should be converted
+        while ($row = mysql_fetch_array($result)) {
+            $users[] = $row;
+        }
+        
+        return $users;
+    }
+    
+    public function getUserById($id) {
+        // Another query that needs conversion
+        $query = "SELECT * FROM users WHERE id = " . $id;
+        $result = mysql_query($query);
+        return mysql_fetch_assoc($result);
+    }
+    
+    public function closeConnection() {
+        mysql_close($this->connection);
+    }
+}
+?>
+"#
+        "js-astgrep/tests/fixtures/input.py" => r#"# Example of Python 2-style exception handling
+# This codemod will modernize exception syntax
+
+# Old except syntax with comma
+try:
+    with open("file.txt", "r") as f:
+        data = f.read()
+except IOError, e:
+    print("Error reading file: {}".format(e))
+
+# Another example with variable
+try:
+    config = json.loads(data)
+except ValueError, err:
+    logging.error("Invalid JSON format: %s", err)
+
+# Handling multiple exceptions (old style)
+try:
+    result = process_data(data)
+except (KeyError, TypeError), error:
+    print("Processing failed: {}".format(error))
+
+# Not everything needs updating
+try:
+    # This is already using modern syntax
+    response = requests.get("https://api.example.com/data")
+    response.raise_for_status()
+except requests.RequestException as e:
+    print(f"API request failed: {e}")
+"#
+        "js-astgrep/tests/fixtures/input.rb" => r#"# puts calls will be matched by pattern!
+# click diff tab to see rewrite.
+
+def process_data(data)
+    puts "Processing data: #{data}"
+    
+    if data.nil?
+      puts "Warning: data is nil"
+      return false
+    end
+    
+    result = data.transform(&:upcase)
+    puts "Result: #{result}"
+    
+    # This string won't be matched
+    message = "puts 'not me'"
+    
+    # Multiple argument puts
+    puts "Status:", "completed"
+    
+    result
+  end
+  
+  class DataProcessor
+    def initialize(name)
+      @name = name
+      puts "Created processor: #{@name}"
+    end
+    
+    def log_status
+      puts "Processor #{@name} is ready"
+    end
+  end
+"#
+        "js-astgrep/tests/fixtures/input.rs" => r#"// println! macros will be matched by pattern!
+// click diff tab to see rewrite and import addition.
+
+fn main() {
+    println!("Starting application");
+
+    let user_id = 42;
+    println!("User ID: {}", user_id);
+
+    if let Some(config) = load_config() {
+        println!("Config loaded: {:?}", config);
+    } else {
+        println!("Failed to load config");
+    }
+
+    // This is a comment with println!("not matched")
+    let debug_msg = "println!(\"also not matched\")";
+
+    match process_data() {
+        Ok(result) => {
+            println!("Processing completed successfully: {:?}", result);
+        }
+        Err(e) => {
+            println!("Error processing data: {}", e);
+        }
+    }
+}
+
+fn load_config() -> Option<String> {
+    Some("config".to_string())
+}
+
+fn process_data() -> Result<String, String> {
+    Ok("data".to_string())
+}
+"#
+        "js-astgrep/tests/fixtures/input.toml" => r#"[project]
+name = "example"
+version = "0.1.0"
+
+[tool.codemod]
+package-manager = "npm@10.0.0"
+"#
+        "js-astgrep/tests/fixtures/input.xml" => r#"<Project>
+  <PropertyGroup>
+    <TargetFrameworkVersion>v4.7.2</TargetFrameworkVersion>
+  </PropertyGroup>
+</Project>
+"#
+        "js-astgrep/tests/fixtures/input.yaml" => r#"# Docker Compose v2 format - should be modernized to v3+
+version: '2'
+
+services:
+  web:
+    image: nginx:alpine
+    ports:
+      - "80:80"
+    volumes:
+      - ./html:/usr/share/nginx/html
+    depends_on:
+      - api
+    links:
+      - api:backend
+    
+  api:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      DB_HOST: database
+    depends_on:
+      - database
+    links:
+      - database:db
+      
+  database:
+    image: postgres:13
+    environment:
+      POSTGRES_DB: myapp
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+    volumes:
+      - db_data:/var/lib/postgresql/data
+
+volumes:
+  db_data:
+
+# Already modern v3 format - should remain unchanged
+---
+version: '3.8'
+
+services:
+  modern-app:
+    image: node:16-alpine
+    ports:
+      - "8000:8000"
+    networks:
+      - app-network
+
+networks:
+  app-network:
+    driver: bridge
+"#
+        "js-astgrep/tests/tsconfig.json" => r#"{
+  // The tests run in Node.js, so they get Node's types; the workflow in src/
+  // does not, since the codemod CLI runs it without Node's APIs.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["codemod", "node"]
+  },
+  "include": ["."],
+  // Fixtures are sample input for the workflow, not code to check.
+  "exclude": ["fixtures"]
+}
+"#
+        "js-astgrep/tests/workflow.test.ts" => r#"import { describe, test } from "node:test";
+import { assertTree, fixtures, runWorkflow } from "codemod/testing";
+
+const workflow = new URL("../src/workflow.ts", import.meta.url);
+
+describe("{name}", () => {
+  // Each directory under tests/fixtures is one case: its `input` is copied
+  // into a temporary directory, the workflow runs there, and the files it
+  // leaves must match `expected`. Run with CODEMOD_UPDATE_FIXTURES=1 to
+  // update the expected files from the runs.
+  for (const fixture of fixtures(new URL("./fixtures", import.meta.url))) {
+    test(fixture.name, async () => {
+      const run = await runWorkflow(workflow, {
+        target: fixture.input,
+        params: fixture.params,
+      });
+      assertTree(run, fixture.expected);
+    });
+  }
+});
+"#
+        "js-astgrep/tsconfig.json" => r#"{
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["codemod"],
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "strict": true,
+    "strictNullChecks": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true
+  },
+  "include": ["src"]
+}
+"#
+        "js-astgrep/workflows/c.ts" => r#"import { parse } from "codemod/ast-grep";
+import type C from "codemod/ast-grep/langs/c";
+import { forEachFile, step } from "codemod/workflow";
+
+// The files the transform runs on.
+const files = {
+  include: ["**/*.{c,h}"],
+  exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
+};
+
+export default async function main() {
+  await step("Bound sprintf calls", forEachFile(files, (file) => {
+    const sgRoot = parse<C>(file, { language: "c" });
+    const rootNode = sgRoot.root();
+
+    // sprintf(buffer, format, ...) can write past the end of buffer.
+    const calls = rootNode.findAll({
+      rule: { pattern: "sprintf($BUF, $$$ARGS)" },
+    });
+
+    // snprintf(buffer, sizeof(buffer), format, ...) cannot.
+    const edits = calls.map((node) => {
+      const buffer = node.getMatch("BUF")?.text();
+      const args = node
+        .getMultipleMatches("ARGS")
+        .filter((arg) => arg.isNamed())
+        .map((arg) => arg.text())
+        .join(", ");
+      return node.replace(`snprintf(${buffer}, sizeof(${buffer}), ${args})`);
+    });
+
+    if (edits.length === 0) return;
+    file.write(rootNode.commitEdits(edits));
+  }));
+}
+"#
+        "js-astgrep/workflows/cpp.ts" => r#"import { parse } from "codemod/ast-grep";
+import type Cpp from "codemod/ast-grep/langs/cpp";
+import { forEachFile, step } from "codemod/workflow";
+
+// The files the transform runs on.
+const files = {
+  include: ["**/*.{cpp,cc,cxx,hpp,hh,hxx}"],
+  exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
+};
+
+export default async function main() {
+  await step("Replace raw pointers with smart pointers", forEachFile(files, (file) => {
+    const sgRoot = parse<Cpp>(file, { language: "cpp" });
+    const rootNode = sgRoot.root();
+
+    // Raw pointer declarations with new
+    const ptrDeclarations = rootNode.findAll({
+      rule: {
+        pattern: "$TYPE* $VAR = new $CONSTRUCTOR($$$ARGS)",
+      },
+    });
+
+    // Array allocations
+    const arrayDeclarations = rootNode.findAll({
+      rule: {
+        pattern: "$TYPE* $VAR = new $TYPE[$SIZE]",
+      },
+    });
+
+    // Delete statements
+    const deleteStatements = rootNode.findAll({
+      rule: {
+        any: [{ pattern: "delete $VAR;" }, { pattern: "delete[] $VAR;" }],
+      },
+    });
+
+    const edits = [
+      // Convert new allocations to make_unique
+      ...ptrDeclarations.map((node) => {
+        const type = node.getMatch("TYPE")?.text();
+        const varName = node.getMatch("VAR")?.text();
+        const argsText = node
+          .getMultipleMatches("ARGS")
+          .filter((arg) => arg.isNamed())
+          .map((arg) => arg.text())
+          .join(", ");
+        return node.replace(`auto ${varName} = std::make_unique<${type}>(${argsText});`);
+      }),
+
+      // Convert array allocations to vectors
+      ...arrayDeclarations.map((node) => {
+        const type = node.getMatch("TYPE")?.text();
+        const varName = node.getMatch("VAR")?.text();
+        const size = node.getMatch("SIZE")?.text();
+        return node.replace(`std::vector<${type}> ${varName}(${size});`);
+      }),
+
+      // Remove delete statements
+      ...deleteStatements.map((node) => node.replace("// Automatic cleanup with smart pointers")),
+    ];
+
+    if (edits.length === 0) return;
+    file.write(rootNode.commitEdits(edits));
+  }));
+}
+"#
+        "js-astgrep/workflows/csharp.ts" => r#"import { parse } from "codemod/ast-grep";
+import type CSharp from "codemod/ast-grep/langs/c_sharp";
+import { forEachFile, step } from "codemod/workflow";
+
+// The files the transform runs on.
+const files = {
+  include: ["**/*.cs"],
+  exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
+};
+
+export default async function main() {
+  await step("Replace Console writes with Logger", forEachFile(files, (file) => {
+    const sgRoot = parse<CSharp>(file, { language: "csharp" });
+    const rootNode = sgRoot.root();
+
+    const nodes = rootNode.findAll({
+      rule: {
+        any: [{ pattern: "Console.WriteLine($ARG)" }, { pattern: "Console.Write($ARG)" }],
+      },
+    });
+
+    const edits = nodes.map((node) => {
+      const arg = node.getMatch("ARG")?.text();
+      return node.replace(`Logger.Log(${arg})`);
+    });
+
+    if (edits.length === 0) return;
+    file.write(rootNode.commitEdits(edits));
+  }));
+}
+"#
+        "js-astgrep/workflows/css.ts" => r#"import { parse } from "codemod/ast-grep";
+import type CSS from "codemod/ast-grep/langs/css";
+import { forEachFile, step } from "codemod/workflow";
+
+// The files the transform runs on.
+const files = {
+  include: ["**/*.css"],
+  exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
+};
+
+export default async function main() {
+  await step("Remove vendor-prefixed properties", forEachFile(files, (file) => {
+    const sgRoot = parse<CSS>(file, { language: "css" });
+    const rootNode = sgRoot.root();
+
+    // Vendor-prefixed properties that have standard equivalents
+    const vendorPrefixedDeclarations = rootNode.findAll({
+      rule: {
+        kind: "declaration",
+        has: {
+          kind: "property_name",
+          regex: "^(-webkit-|-moz-|-ms-|-o-)(border-radius|box-shadow|transition|transform|background)",
+        },
+      },
+    });
+
+    const edits = vendorPrefixedDeclarations.map((declaration) => declaration.replace(""));
+
+    if (edits.length === 0) return;
+    file.write(rootNode.commitEdits(edits));
+  }));
+}
+"#
+        "js-astgrep/workflows/elixir.ts" => r#"import { parse } from "codemod/ast-grep";
+import type Elixir from "codemod/ast-grep/langs/elixir";
+import { forEachFile, step } from "codemod/workflow";
+
+// The files the transform runs on.
+const files = {
+  include: ["**/*.{ex,exs}"],
+  exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
+};
+
+export default async function main() {
+  await step("Replace IO calls with Logger", forEachFile(files, (file) => {
+    const sgRoot = parse<Elixir>(file, { language: "elixir" });
+    const rootNode = sgRoot.root();
+
+    // IO.puts calls
+    const ioPutsNodes = rootNode.findAll({
+      rule: {
+        pattern: "IO.puts($ARG)",
+      },
+    });
+
+    // IO.inspect calls
+    const ioInspectNodes = rootNode.findAll({
+      rule: {
+        pattern: "IO.inspect($$$ARGS)",
+      },
+    });
+
+    const edits = [
+      ...ioPutsNodes.map((node) => {
+        const arg = node.getMatch("ARG")?.text();
+        return node.replace(`Logger.info(${arg})`);
+      }),
+      ...ioInspectNodes.map((node) => {
+        const args = node
+          .getMultipleMatches("ARGS")
+          .map((x) => x.text())
+          .filter((x) => x !== ",")
+          .join(", ");
+        // Logger.debug keeps the inspection behaviour
+        return node.replace(`Logger.debug(${args})`);
+      }),
+    ];
+
+    if (edits.length === 0) return;
+    file.write(rootNode.commitEdits(edits));
+  }));
+}
+"#
+        "js-astgrep/workflows/go.ts" => r#"import { parse } from "codemod/ast-grep";
+import type Go from "codemod/ast-grep/langs/go";
+import { forEachFile, step } from "codemod/workflow";
+
+// The files the transform runs on.
+const files = {
+  include: ["**/*.go"],
+  exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
+};
+
+export default async function main() {
+  await step("Replace fmt printing with log", forEachFile(files, (file) => {
+    const sgRoot = parse<Go>(file, { language: "go" });
+    const rootNode = sgRoot.root();
+
+    // Calls to fmt.<name>
+    const fmtCalls = (name: string) =>
+      rootNode.findAll({
+        rule: {
+          kind: "call_expression",
+          has: {
+            field: "function",
+            all: [
+              { has: { field: "operand", regex: "^fmt$" } },
+              { has: { field: "field", regex: `^${name}$` } },
+            ],
+          },
+        },
+      });
+
+    const edits = [
+      // Replace fmt.Println with log.Info
+      ...fmtCalls("Println").map((node) => {
+        const argsNode = node.field("arguments");
+        if (argsNode && argsNode.children().some((child) => child.isNamed())) {
+          const args = argsNode
+            .children()
+            .filter((child) => child.isNamed())
+            .map((child) => child.text())
+            .join(", ");
+          return node.replace(`log.Info("message", "args", []interface{}{${args}})`);
+        }
+        return node.replace('log.Info("message")');
+      }),
+
+      // Replace fmt.Printf with log.Infof
+      ...fmtCalls("Printf").map((node) => {
+        const argsNode = node.field("arguments");
+        if (argsNode && argsNode.children().some((child) => child.isNamed())) {
+          const args = argsNode
+            .children()
+            .filter((child) => child.isNamed())
+            .map((child) => child.text())
+            .join(", ");
+          return node.replace(`log.Infof(${args})`);
+        }
+        return node.replace('log.Info("message")');
+      }),
+    ];
+
+    if (edits.length === 0) return;
+    file.write(rootNode.commitEdits(edits));
+  }));
+}
+"#
+        "js-astgrep/workflows/html.ts" => r#"import { parse } from "codemod/ast-grep";
+import type Html from "codemod/ast-grep/langs/html";
+import { forEachFile, step } from "codemod/workflow";
+
+// The files the transform runs on.
+const files = {
+  include: ["**/*.html"],
+  exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
+};
+
+export default async function main() {
+  await step("Replace center and font tags", forEachFile(files, (file) => {
+    const sgRoot = parse<Html>(file, { language: "html" });
+    const rootNode = sgRoot.root();
+
+    // Replace <center> tags with a styled div
+    const centerNodes = rootNode.findAll({
+      rule: {
+        pattern: "<center>$CONTENT</center>",
+      },
+    });
+
+    const edits = centerNodes.map((node) => {
+      const content = node.getMatch("CONTENT")?.text();
+      return node.replace(`<div style="text-align: center">${content}</div>`);
+    });
+
+    // Replace <font> tags with a styled span
+    const fontNodes = rootNode.findAll({
+      rule: {
+        pattern: "<font $ATTRS>$CONTENT</font>",
+      },
+    });
+
+    for (const node of fontNodes) {
+      const content = node.getMatch("CONTENT")?.text();
+      const attrs = node.getMatch("ATTRS")?.text();
+
+      // Convert color and size attributes to inline CSS
+      let style = "";
+      const colorMatch = attrs?.match(/color="([^"]*)"/);
+      if (colorMatch) {
+        style += `color: ${colorMatch[1]}; `;
+      }
+      const sizeMatch = attrs?.match(/size="([^"]*)"/);
+      if (sizeMatch) {
+        const fontSize = parseInt(sizeMatch[1] ?? "0") * 4 + 8;
+        style += `font-size: ${fontSize}px; `;
+      }
+
+      edits.push(node.replace(`<span style="${style.trim()}">${content}</span>`));
+    }
+
+    if (edits.length === 0) return;
+    file.write(rootNode.commitEdits(edits));
+  }));
+}
+"#
+        "js-astgrep/workflows/java.ts" => r#"import { parse } from "codemod/ast-grep";
+import type Java from "codemod/ast-grep/langs/java";
+import { forEachFile, step } from "codemod/workflow";
+
+// The files the transform runs on.
+const files = {
+  include: ["**/*.java"],
+  exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
+};
+
+export default async function main() {
+  await step("Replace collection loops with streams", forEachFile(files, (file) => {
+    const sgRoot = parse<Java>(file, { language: "java" });
+    const rootNode = sgRoot.root();
+
+    // For-each loops that filter a collection into another collection
+    const filterMapLoops = rootNode.findAll({
+      rule: {
+        pattern: `
+          for ($TYPE $VAR : $COLLECTION) {
+            if ($CONDITION) {
+              $TARGET.add($EXPRESSION);
+            }
+          }
+        `,
+      },
+    });
+
+    const edits = filterMapLoops.map((node) => {
+      const variable = node.getMatch("VAR")?.text();
+      const collection = node.getMatch("COLLECTION")?.text();
+      const condition = node.getMatch("CONDITION")?.text();
+      const target = node.getMatch("TARGET")?.text();
+      const expression = node.getMatch("EXPRESSION")?.text();
+
+      return node.replace(`
+      ${collection}.stream()
+          .filter(${variable} -> ${condition})
+          .map(${variable} -> ${expression})
+          .forEach(item -> ${target}.add(item));
+    `);
+    });
+
+    // For-each loops that map one collection to another
+    const simpleMappingLoops = rootNode.findAll({
+      rule: {
+        pattern: `
+          for ($TYPE $VAR : $COLLECTION) {
+            $TARGET.add($EXPRESSION);
+          }
+        `,
+      },
+    });
+
+    const moreEdits = simpleMappingLoops.map((node) => {
+      const variable = node.getMatch("VAR")?.text();
+      const collection = node.getMatch("COLLECTION")?.text();
+      const target = node.getMatch("TARGET")?.text();
+      const expression = node.getMatch("EXPRESSION")?.text();
+
+      return node.replace(`
+      ${collection}.stream()
+          .map(${variable} -> ${expression})
+          .forEach(item -> ${target}.add(item));
+    `);
+    });
+
+    if (edits.length + moreEdits.length === 0) return;
+    file.write(rootNode.commitEdits([...edits, ...moreEdits]));
+  }));
+}
+"#
+        "js-astgrep/workflows/javascript.ts" => r#"import { parse } from "codemod/ast-grep";
+import type JS from "codemod/ast-grep/langs/javascript";
+import { forEachFile, step } from "codemod/workflow";
+
+// `parse` reads each file as the language you give it:
+// - "tsx" for files with JSX (.tsx, .jsx);
+// - "typescript" for TypeScript without JSX;
+// - "javascript" for plain JavaScript.
+// When you change it, change the type given to `parse` and the files below to match.
+
+// The files the transform runs on.
+const files = {
+  include: ["**/*.{js,jsx,mjs,cjs}"],
+  exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
+};
+
+export default async function main() {
+  await step("Replace var with const", forEachFile(files, (file) => {
+    const sgRoot = parse<JS>(file, { language: "javascript" });
+    const rootNode = sgRoot.root();
+
+    const nodes = rootNode.findAll({
+      rule: {
+        pattern: "var $VAR = $VALUE",
+      },
+    });
+
+    const edits = nodes.map((node) => {
+      const varName = node.getMatch("VAR")?.text();
+      const value = node.getMatch("VALUE")?.text();
+      // The matched declaration includes its trailing semicolon (when present), so keep it.
+      const semicolon = node.text().endsWith(";") ? ";" : "";
+      return node.replace(`const ${varName} = ${value}${semicolon}`);
+    });
+
+    // Without edits the file is left as it is.
+    if (edits.length === 0) return;
+    file.write(rootNode.commitEdits(edits));
+  }));
+}
+"#
+        "js-astgrep/workflows/json.ts" => r#"import { parse, type Edit } from "codemod/ast-grep";
+import type Json from "codemod/ast-grep/langs/json";
+import { forEachFile, step } from "codemod/workflow";
+
+// The files the transform runs on.
+const files = {
+  include: ["**/*.json"],
+  exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
+};
+
+export default async function main() {
+  await step("Rename snake_case keys to camelCase", forEachFile(files, (file) => {
+    const sgRoot = parse<Json>(file, { language: "json" });
+    const rootNode = sgRoot.root();
+
+    // All property names
+    const keyNodes = rootNode.findAll({
+      rule: {
+        kind: "string",
+        inside: {
+          kind: "pair",
+          field: "key",
+        },
+      },
+    });
+
+    const edits = keyNodes
+      .map((node) => {
+        // The key without its quotes
+        const keyContent = node.text().slice(1, -1);
+        if (!keyContent.includes("_") || /^[a-z][a-zA-Z0-9]*$/.test(keyContent)) {
+          return null;
+        }
+        const camelCaseKey = keyContent
+          .split("_")
+          .map((word, index) =>
+            index === 0
+              ? word.toLowerCase()
+              : word.charAt(0).toUpperCase() + word.slice(1).toLowerCase(),
+          )
+          .join("");
+        return node.replace(`"${camelCaseKey}"`);
+      })
+      .filter(Boolean) as Edit[];
+
+    if (edits.length === 0) return;
+    file.write(rootNode.commitEdits(edits));
+  }));
+}
+"#
+        "js-astgrep/workflows/kotlin.ts" => r#"import { parse } from "codemod/ast-grep";
+import type Kotlin from "codemod/ast-grep/langs/kotlin";
+import { forEachFile, step } from "codemod/workflow";
+
+// The files the transform runs on.
+const files = {
+  include: ["**/*.kt"],
+  exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
+};
+
+export default async function main() {
+  await step("Replace null checks with the elvis operator", forEachFile(files, (file) => {
+    const sgRoot = parse<Kotlin>(file, { language: "kotlin" });
+    const rootNode = sgRoot.root();
+
+    // Null checks followed by a return
+    const simpleNullChecks = rootNode.findAll({
+      rule: {
+        pattern: "if ($VAR == null) { return $DEFAULT }",
+      },
+    });
+
+    const edits = simpleNullChecks.map((node) => {
+      const variableName = node.getMatch("VAR")?.text();
+      const defaultValue = node.getMatch("DEFAULT")?.text();
+      return node.replace(`val ${variableName}Safe = ${variableName} ?: return ${defaultValue}`);
+    });
+
+    // Negated null checks with nested operations
+    const negatedNullChecks = rootNode.findAll({
+      rule: {
+        pattern: `
+          if ($VAR != null) {
+            $BODY
+          } else {
+            return $DEFAULT
+          }
+        `,
+      },
+    });
+
+    for (const node of negatedNullChecks) {
+      const variableName = node.getMatch("VAR")?.text();
+      const body = node.getMatch("BODY")?.text();
+      const defaultValue = node.getMatch("DEFAULT")?.text();
+      edits.push(
+        node.replace(`val ${variableName}Safe = ${variableName} ?: return ${defaultValue}
+            ${body}`),
+      );
+    }
+
+    // Inline null checks
+    const inlineNullChecks = rootNode.findAll({
+      rule: {
+        pattern: "if ($VAR == null) return $DEFAULT",
+      },
+    });
+
+    for (const node of inlineNullChecks) {
+      const variableName = node.getMatch("VAR")?.text();
+      const defaultValue = node.getMatch("DEFAULT")?.text();
+      edits.push(
+        node.replace(`val ${variableName}Safe = ${variableName} ?: return ${defaultValue}`),
+      );
+    }
+
+    if (edits.length === 0) return;
+    file.write(rootNode.commitEdits(edits));
+  }));
+}
+"#
+        "js-astgrep/workflows/php.ts" => r#"import { parse } from "codemod/ast-grep";
+import type PHP from "codemod/ast-grep/langs/php";
+import { forEachFile, step } from "codemod/workflow";
+
+// The files the transform runs on.
+const files = {
+  include: ["**/*.php"],
+  exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
+};
+
+export default async function main() {
+  await step("Replace mysql_* calls with PDO", forEachFile(files, (file) => {
+    const sgRoot = parse<PHP>(file, { language: "php" });
+    const rootNode = sgRoot.root();
+
+    // Calls to the function `name`
+    const calls = (name: string) =>
+      rootNode.findAll({
+        rule: {
+          kind: "function_call_expression",
+          has: { field: "function", kind: "name", regex: `^${name}$` },
+        },
+      });
+
+    const edits = [
+      // Convert mysql_query to a PDO query
+      ...calls("mysql_query").map((node) => {
+        const argsText = node.field("arguments")?.text() ?? "()";
+        return node.replace(`$pdo->query${argsText}`);
+      }),
+
+      // Convert mysql_fetch_array to a PDO fetch
+      ...calls("mysql_fetch_array").map((node) =>
+        node.replace(`$result->fetch(PDO::FETCH_BOTH)`),
+      ),
+
+      // Convert mysql_fetch_assoc to a PDO fetch
+      ...calls("mysql_fetch_assoc").map((node) =>
+        node.replace(`$result->fetch(PDO::FETCH_ASSOC)`),
+      ),
+    ];
+
+    if (edits.length === 0) return;
+    file.write(rootNode.commitEdits(edits));
+  }));
+}
+"#
+        "js-astgrep/workflows/python.ts" => r#"import { parse } from "codemod/ast-grep";
+import type Python from "codemod/ast-grep/langs/python";
+import { forEachFile, step } from "codemod/workflow";
+
+// The files the transform runs on.
+const files = {
+  include: ["**/*.py"],
+  exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
+};
+
+export default async function main() {
+  await step("Replace Python 2 except clauses", forEachFile(files, (file) => {
+    const sgRoot = parse<Python>(file, { language: "python" });
+    const rootNode = sgRoot.root();
+
+    // Find all Python 2-style exception handlers (using comma instead of 'as')
+    const nodes = rootNode.findAll({
+      rule: {
+        pattern: ",",
+        inside: {
+          kind: "except_clause",
+        },
+      },
+    });
+
+    // Replace the comma with "as"
+    const edits = nodes.map((node) => node.replace(" as"));
+
+    if (edits.length === 0) return;
+    file.write(rootNode.commitEdits(edits));
+  }));
+}
+"#
+        "js-astgrep/workflows/ruby.ts" => r#"import { parse } from "codemod/ast-grep";
+import type Ruby from "codemod/ast-grep/langs/ruby";
+import { forEachFile, step } from "codemod/workflow";
+
+// The files the transform runs on.
+const files = {
+  include: ["**/*.rb"],
+  exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
+};
+
+export default async function main() {
+  await step("Replace puts with logger", forEachFile(files, (file) => {
+    const sgRoot = parse<Ruby>(file, { language: "ruby" });
+    const rootNode = sgRoot.root();
+
+    const nodes = rootNode.findAll({
+      rule: {
+        pattern: "puts $ARGS",
+      },
+    });
+
+    const edits = nodes.map((node) => {
+      const args = node.getMatch("ARGS")?.text();
+      return node.replace(`logger.info(${args})`);
+    });
+
+    if (edits.length === 0) return;
+    file.write(rootNode.commitEdits(edits));
+  }));
+}
+"#
+        "js-astgrep/workflows/rust.ts" => r#"import { parse } from "codemod/ast-grep";
+import type Rust from "codemod/ast-grep/langs/rust";
+import { forEachFile, step } from "codemod/workflow";
+
+// The files the transform runs on.
+const files = {
+  include: ["**/*.rs"],
+  exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
+};
+
+export default async function main() {
+  await step("Replace println! with log::info!", forEachFile(files, (file) => {
+    const sgRoot = parse<Rust>(file, { language: "rust" });
+    const rootNode = sgRoot.root();
+
+    // Find all println! macro calls
+    const nodes = rootNode.findAll({
+      rule: {
+        pattern: "println!($$$ARGS)",
+      },
+    });
+    if (nodes.length === 0) return;
+
+    // Check if log::info is already imported
+    const hasLogImport = rootNode.find({
+      rule: {
+        any: [
+          { pattern: "use log::info;" },
+          { pattern: "use log::*;" },
+          { pattern: "use log::{$$$, info, $$$};" },
+        ],
+      },
+    });
+
+    const edits = [];
+
+    // Add import if not present
+    if (!hasLogImport) {
+      const firstUseStatement = rootNode.find({
+        rule: { pattern: "use $$$;" },
+      });
+
+      if (firstUseStatement) {
+        // Insert before the first use statement
+        edits.push(
+          firstUseStatement.replace(`use log::info;
+${firstUseStatement.text()}`),
+        );
+      } else {
+        // No existing imports, add at the beginning of the file
+        const firstItem = rootNode.children()[0];
+        if (firstItem) {
+          edits.push(
+            firstItem.replace(`use log::info;
+
+${firstItem.text()}`),
+          );
+        }
+      }
+    }
+
+    // Transform all println! calls
+    for (const node of nodes) {
+      const args = node
+        .getMultipleMatches("ARGS")
+        .map((x) => x.text())
+        .filter((x) => x !== ",")
+        .join(", ");
+      edits.push(node.replace(`log::info!(${args})`));
+    }
+
+    file.write(rootNode.commitEdits(edits));
+  }));
+}
+"#
+        "js-astgrep/workflows/toml.ts" => r#"import { parse } from "codemod/ast-grep";
+import type Toml from "codemod/ast-grep/langs/toml";
+import { forEachFile, step } from "codemod/workflow";
+
+// The files the transform runs on.
+const files = {
+  include: ["**/*.toml"],
+  exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
+};
+
+export default async function main() {
+  await step("Pin the package manager", forEachFile(files, (file) => {
+    const sgRoot = parse<Toml>(file, { language: "toml" });
+    const rootNode = sgRoot.root();
+
+    const packageManagerPairs = rootNode.findAll({
+      rule: {
+        kind: "pair",
+        has: {
+          kind: "bare_key",
+          regex: "^package-manager$",
+        },
+      },
+    });
+
+    const edits = packageManagerPairs
+      .filter((node) => node.text() !== 'package-manager = "pnpm@9.0.0"')
+      .map((node) => node.replace('package-manager = "pnpm@9.0.0"'));
+
+    if (edits.length === 0) return;
+    file.write(rootNode.commitEdits(edits));
+  }));
+}
+"#
+        "js-astgrep/workflows/typescript.ts" => r#"import { parse } from "codemod/ast-grep";
+import type TS from "codemod/ast-grep/langs/typescript";
+import { forEachFile, step } from "codemod/workflow";
+
+// `parse` reads each file as the language you give it:
+// - "tsx" for files with JSX (.tsx, .jsx);
+// - "typescript" for TypeScript without JSX;
+// - "javascript" for plain JavaScript.
+// When you change it, change the type given to `parse` and the files below to match.
+
+// The files the transform runs on.
+const files = {
+  include: ["**/*.{ts,tsx,mts,cts}"],
+  exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
+};
+
+export default async function main() {
+  await step("Replace var with const", forEachFile(files, (file) => {
+    const sgRoot = parse<TS>(file, { language: "typescript" });
+    const rootNode = sgRoot.root();
+
+    const nodes = rootNode.findAll({
+      rule: {
+        pattern: "var $VAR = $VALUE",
+      },
+    });
+
+    const edits = nodes.map((node) => {
+      const varName = node.getMatch("VAR")?.text();
+      const value = node.getMatch("VALUE")?.text();
+      // The matched declaration includes its trailing semicolon (when present), so keep it.
+      const semicolon = node.text().endsWith(";") ? ";" : "";
+      return node.replace(`const ${varName} = ${value}${semicolon}`);
+    });
+
+    // Without edits the file is left as it is.
+    if (edits.length === 0) return;
+    file.write(rootNode.commitEdits(edits));
+  }));
+}
+"#
+        "js-astgrep/workflows/xml.ts" => r#"import { parse, type Edit } from "codemod/ast-grep";
+import type Xml from "codemod/ast-grep/langs/xml";
+import { forEachFile, step } from "codemod/workflow";
+
+// The files the transform runs on.
+const files = {
+  include: ["**/*.{xml,csproj,props,targets,config,resx,xaml}"],
+  exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
+};
+
+export default async function main() {
+  await step("Replace TargetFrameworkVersion", forEachFile(files, (file) => {
+    const sgRoot = parse<Xml>(file, { language: "xml" });
+    const rootNode = sgRoot.root();
+
+    const legacyFrameworkNodes = rootNode.findAll({
+      rule: {
+        pattern: "<TargetFrameworkVersion>$VALUE</TargetFrameworkVersion>",
+      },
+    });
+
+    const edits = legacyFrameworkNodes
+      .map((node) => {
+        const rawValue = node.getMatch("VALUE")?.text()?.trim();
+        if (!rawValue) return null;
+        return node.replace(`<TargetFramework>${rawValue}</TargetFramework>`);
+      })
+      .filter(Boolean) as Edit[];
+
+    if (edits.length === 0) return;
+    file.write(rootNode.commitEdits(edits));
+  }));
+}
+"#
+        "js-astgrep/workflows/yaml.ts" => r#"import { parse, type Edit } from "codemod/ast-grep";
+import type Yaml from "codemod/ast-grep/langs/yaml";
+import { forEachFile, step } from "codemod/workflow";
+
+// The files the transform runs on.
+const files = {
+  include: ["**/*.{yaml,yml}"],
+  exclude: ["**/node_modules/**", "**/dist/**", "**/build/**"],
+};
+
+export default async function main() {
+  await step("Update the compose file", forEachFile(files, (file) => {
+    const sgRoot = parse<Yaml>(file, { language: "yaml" });
+    const rootNode = sgRoot.root();
+
+    // The version field
+    const versionNodes = rootNode.findAll({
+      rule: {
+        kind: "block_mapping_pair",
+        has: {
+          kind: "flow_node",
+          has: {
+            kind: "plain_scalar",
+            regex: "^version$",
+          },
+        },
+      },
+    });
+    if (versionNodes.length === 0) return;
+
+    // Update the version to 3.8
+    const edits = versionNodes
+      .map((node) => node.field("value")?.replace("'3.8'"))
+      .filter(Boolean) as Edit[];
+
+    // Comment out the deprecated 'links' sections
+    const linkNodes = rootNode.findAll({
+      rule: {
+        kind: "block_mapping_pair",
+        has: {
+          field: "key",
+          kind: "plain_scalar",
+          regex: "^links$",
+        },
+      },
+    });
+
+    for (const node of linkNodes) {
+      const commentedLinks = node
+        .text()
+        .split("\n")
+        .map((line) => `# ${line} # deprecated: use networks instead`)
+        .join("\n");
+      edits.push(node.replace(commentedLinks));
+    }
+
+    // Services that had links get a networks section
+    const servicesWithLinks = rootNode.findAll({
+      rule: {
+        kind: "block_mapping_pair",
+        inside: {
+          kind: "block_mapping_pair",
+          has: {
+            field: "key",
+            kind: "plain_scalar",
+            regex: "^services$",
+          },
+        },
+        has: {
+          kind: "block_mapping_pair",
+          has: {
+            field: "key",
+            kind: "plain_scalar",
+            regex: "^links$",
+          },
+        },
+      },
+    });
+
+    for (const serviceNode of servicesWithLinks) {
+      const serviceContent = serviceNode.text();
+      if (!serviceContent.includes("networks:")) {
+        edits.push(serviceNode.replace(serviceContent + "\n    networks:\n      - default"));
+      }
+    }
+
+    if (edits.length === 0) return;
+    file.write(rootNode.commitEdits(edits));
+  }));
+}
+"#
+        "shell/scripts/cleanup.sh" => r#"#!/bin/bash
+echo "Cleaning up..."
+# Add your cleanup logic here "#
+        "shell/scripts/setup.sh" => r#"#!/bin/bash
+echo "Setting up transformation environment..."
+# Add your setup logic here "#
+        "shell/scripts/transform.sh" => r#"#!/bin/bash
+echo "Applying transformations..."
+# Add your transformation logic here
+# Example: find . -name "*.js" -exec sed -i 's/var /const /g' {} \; "#
+        "skill/README.md" => r#"# {name}
+
+{description}
+
+## Installation
+
+```bash
+# Run this package and accept the skill-install prompt
+npx codemod {name}
+```
+
+## Usage
+
+This package is skill-oriented: its `workflow.yaml` has an `install-skill` step.
+After installation, reload your harness session so the new skill is discoverable.
+
+## Development
+
+```bash
+# Install skill wiring
+{test_command}
+
+# Publish to registry
+codemod login
+codemod publish
+```
+
+## License
+
+{license}
+"#
+        "skill/SKILL.md" => r#"---
+name: "{name}"
+description: "{description}"
+allowed-tools:
+  - Bash(codemod *)
+---
+
+# {name}
+
+codemod-compatibility: skill-package-v1
+codemod-skill-version: 0.1.0
+
+Use `references/index.md` as the primary instruction index for this package.
+
+## Execution Contract
+
+1. Load package-specific guidance from `references/index.md`.
+2. Apply the package strategy to the current repository context using Codemod CLI commands.
+3. Report what changed, what was skipped, and any manual follow-ups.
+"#
+        "skill/codemod.yaml" => r#"schema_version: "1.0"
+
+name: "{name}"
+version: "0.1.0"
+description: "{description}"
+author: "{author}"
+license: "{license}"
+{repository}
+
+targets:
+  languages: ["{language}"]
+
+keywords: ["transformation", "migration", "skill"]
+
+registry:
+  access: "{access}"
+  visibility: "{visibility}"
+
+workflow: "workflow.yaml"
+
+capabilities: []
+"#
+        "skill/references/index.md" => r#"# {name} References
+
+- [Usage](./usage.md)
+"#
+        "skill/references/usage.md" => r#"# Usage
+
+This package includes authored skill behavior (`agents/skill/<skill-name>/SKILL.md`) and package references.
+
+Suggested flow:
+
+1. Inspect repository context and migration constraints.
+2. Use package-recommended Codemod CLI commands for discovery, dry-run, and apply.
+3. Report changed files, unresolved cases, and recommended follow-up checks.
+"#
+        "skill/workflow.yaml" => r#"# yaml-language-server: $schema=https://raw.githubusercontent.com/codemod/codemod/refs/heads/main/schemas/workflow.json
+
+version: "1"
+
+nodes:
+  - id: install-package-skill
+    name: Install Package Skill
+    type: automatic
+    steps:
+      - id: install-package-skill
+        name: Install package skill
+        install-skill:
+          package: "{name}"
+          path: "{skill_path}"
+"#
+        _ => return .None
+    })
+}

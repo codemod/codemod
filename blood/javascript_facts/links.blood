@@ -1,0 +1,127 @@
+/// Where values go: from each expression to what is around it.
+namespace javascript_facts
+
+fn Builder.link_to_parent(mut b: Builder, at: u64, value: u32) {
+    let parent = b.script.tree.nodes[at].parent ?? return
+    let span = b.span(at)
+    match b.kind(parent) {
+        .VariableDeclarator => if b.script.tree.init(parent) is .Some(init) && b.span(init) == span { b.bind_pattern(parent + 1, value, .Assign) }
+        .AssignmentPattern => if b.is_last(at, parent) { b.bind_pattern(parent + 1, value, .Assign) }
+        .AssignmentExpression => if b.is_last(at, parent) { b.link_assigned(parent, value) }
+        .CallExpression | .NewExpression => if b.span(parent + 1) != span { b.flow_on(value, parent, .Argument) }
+        .TaggedTemplateExpression => if b.is_last(at, parent) { b.flow_on(value, parent, .Argument) }
+        .StaticMemberExpression | .PrivateFieldExpression => if b.span(parent + 1) == span { b.flow_on(value, parent, .Property) }
+        .ComputedMemberExpression => if b.span(parent + 1) == span { b.link_object(parent, value) }
+        .SpreadElement | .ParenthesizedExpression | .ChainExpression | .LogicalExpression | .JSXExpressionContainer | .JSXSpreadAttribute => b.flow_on(value, parent, .Alias)
+        .TSAsExpression | .TSSatisfiesExpression | .TSNonNullExpression | .TSTypeAssertion => b.flow_on(value, parent, .Alias)
+        .ConditionalExpression => if b.span(parent + 1) != span { b.flow_on(value, parent, .Alias) }
+        .SequenceExpression => if b.is_last(at, parent) { b.flow_on(value, parent, .Alias) }
+        .BinaryExpression | .UnaryExpression | .TemplateLiteral | .AwaitExpression => b.flow_on(value, parent, .Derive)
+        // What a generator yields comes out through its result.
+        .YieldExpression => {
+            b.flow_on(value, parent, .Derive)
+            b.link_return(parent, value)
+        }
+        .ArrayExpression => b.link_element(parent, at, value)
+        .ObjectProperty => if b.span(b.script.tree.after(parent + 1)) == span { b.flow_on(value, parent, .Alias) }
+        .ObjectExpression => b.link_property(parent, at, value)
+        .ReturnStatement => b.link_return(at, value)
+        .ExpressionStatement => b.link_arrow_result(parent, value)
+        .JSXAttribute => b.flow_on(value, parent, .JsxAttribute)
+        // A field stores the value it starts with.
+        .PropertyDefinition => if b.script.tree.field_value(parent) is .Some(start) && b.span(start) == span {
+            let field = b.class_field(parent)
+            b.edge(value, field, .Store)
+        }
+        .JSXOpeningElement => if b.kind(at) is .JSXAttribute | .JSXSpreadAttribute { b.flow_on(value, b.parent(parent), .JsxAttribute) }
+        .JSXElement | .JSXFragment => b.flow_on(value, parent, .JsxChild)
+        .ForOfStatement => if b.span(b.script.tree.after(parent + 1)) == span { b.link_loop(parent, value) }
+        .Class => {
+            let class_node = b.node(parent)
+            b.facts.class_extends.insert(class_node, value)
+        }
+        // Nothing gets out of conditions and the like.
+        _ => ()
+    }
+}
+
+priv fn Builder.is_last(b: Builder, at: u64, parent: u64) -> bool { b.script.tree.after(at) == b.script.tree.after(parent) }
+
+priv fn Builder.flow_on(mut b: Builder, value: u32, to: u64, via: language_core.FlowEdgeKind) {
+    let to = b.node(to)
+    b.edge(value, to, via)
+}
+
+priv fn Builder.link_assigned(mut b: Builder, assignment: u64, value: u32) {
+    b.flow_on(value, assignment, .Alias)
+    b.bind_target(assignment + 1, value, .Assign)
+    if b.text(b.name_at(assignment)) == "=" && b.commonjs_export(assignment + 1) is .Some(name) { b.facts.commonjs_exports.push((name, value)) }
+}
+
+/// What an assignment exports: `module.exports` as a whole, or the name of
+/// `exports.name` and `module.exports.name`.
+priv fn Builder.commonjs_export(b: Builder, target: u64) -> Option<Option<flow.Name>> {
+    if !(b.kind(target) is .StaticMemberExpression) { return .None }
+    let name = b.member_name(target)
+    if b.is_module_exports(target) { return .Some(.None) }
+    if b.is_global(target + 1, "exports") || b.is_module_exports(b.inner(target + 1)) { .Some(.Some(name)) } else { .None }
+}
+
+priv fn Builder.is_module_exports(b: Builder, member: u64) -> bool {
+    b.kind(member) is .StaticMemberExpression && b.text(b.member_name(member)) == "exports" && b.is_global(member + 1, "module")
+}
+
+/// `object["name"]` is a property, `object[1]` and `object[i]` an element.
+priv fn Builder.link_object(mut b: Builder, member: u64, value: u32) {
+    let is_property = b.computed_key(member) is .Some(name) && flow.position_in(b.text(name)).is_none()
+    b.flow_on(value, member, if is_property { .Property } else { .Element })
+}
+
+/// Elements have known positions up to the first spread.
+priv fn Builder.link_element(mut b: Builder, array: u64, at: u64, value: u32) {
+    let whole = b.node(array)
+    b.edge(value, whole, .Capture)
+    let position = b.element_position(array, at) ?? return
+    let known = b.lists.array_elements.ensure_default(whole)
+    b.lists.array_elements.with_value_mut(known, { mut elements =>
+        while elements.len() <= position { elements.push(.None) }
+        elements[position] = .Some(value)
+    })
+}
+
+priv fn Builder.element_position(b: Builder, array: u64, element: u64) -> Option<u64> {
+    let position: u64 = 0
+    let at = array + 1
+    while at < element {
+        if b.kind(at) is .SpreadElement { return .None }
+        at = b.script.tree.after(at)
+        position += 1
+    }
+    if b.kind(at) is .SpreadElement { .None } else { .Some(position) }
+}
+
+priv fn Builder.link_property(mut b: Builder, object: u64, at: u64, value: u32) {
+    let whole = b.node(object)
+    b.edge(value, whole, .Capture)
+    if b.kind(at) is .ObjectProperty && b.static_name(at + 1) is .Some(name) {
+        let node = b.node(b.script.tree.after(at + 1))
+        b.lists.object_members.push_entry(whole, flow.Named { name, at: node })
+    } else { let _ = b.facts.open_objects.insert(whole) }
+}
+
+/// `(x) => x + 1` returns its body.
+priv fn Builder.link_arrow_result(mut b: Builder, statement: u64, value: u32) {
+    let body = b.parent(statement)
+    let arrow = b.parent(body)
+    if b.kind(body) is .FunctionBody && b.kind(arrow) is .ArrowFunctionExpression && b.script.tree.nodes[arrow].is_expression() { b.link_return(statement, value) }
+}
+
+/// The elements that a loop goes over get to its names.
+priv fn Builder.link_loop(mut b: Builder, loop_at: u64, value: u32) {
+    if b.iterated_object(b.script.tree.after(loop_at + 1)) is .Some(object) {
+        let object = b.node(object)
+        b.facts.iterated_object_values.insert(value, object)
+    }
+    if !(b.kind(loop_at + 1) is .VariableDeclaration) { return b.bind_target(loop_at + 1, value, .Element) }
+    for declarator in b.script.tree.children(loop_at + 1) { b.bind_pattern(declarator + 1, value, .Element) }
+}

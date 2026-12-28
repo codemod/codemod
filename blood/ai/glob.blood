@@ -1,0 +1,132 @@
+/// The tool that finds files by name.
+namespace ai
+
+/// More would flood the conversation.
+priv const MAX_RESULTS: u64 = 1000
+
+priv struct Search {
+    base: str
+    pattern: str
+    case_sensitive: bool
+    hidden: bool
+    files_only: bool
+    dirs_only: bool
+    max_depth: Option<i64>
+    ignored: Vec<IgnoreRule>
+    found: Vec<str> = []
+}
+
+fn find_files(call: std.json.Value) -> str needs { std.sys.Fs } fails { ToolFailure } {
+    let pattern = text_param(call, "pattern")?
+    let base = text_or_none(call, "base_path") ?? "."
+    let files_only = bool_or(call, "files_only", false)
+    let dirs_only = bool_or(call, "dirs_only", false)
+    if files_only && dirs_only { return refusal("Cannot specify both files_only and dirs_only as true") }
+    if !exists(base) { return refusal("Base path does not exist: $base") }
+    if !std.path.is_abs(base) {
+        let here = std.sys.Fs.resolve(".") ?? fail failure("Cannot get current directory")
+        base = std.path.join(here, base)
+    }
+    let depth: Option<i64> = if call.get_view("max_depth") is .Some(value) { value.as_i64() } else { .None }
+    if depth is .Some(n) && (n < 0 || n > 0xFFFFFFFF) { depth = .None }
+    let search = Search {
+        base: base.clone()
+        pattern: pattern.clone()
+        case_sensitive: bool_or(call, "case_sensitive", std.os.target() != .Windows)
+        hidden: bool_or(call, "include_hidden", false)
+        files_only
+        dirs_only
+        max_depth: depth
+        ignored: if bool_or(call, "respect_gitignore", true) { ignore_rules(base) } else { [] }
+    }
+    search.visit(base, "", 0)
+    let found = search.found
+    if found.is_empty() { return "No files found matching pattern '$pattern' in $base" }
+    found.sort_by({ a, b => std.text.split(a, "/").cmp(std.text.split(b, "/")) })
+    let full = found.len() >= MAX_RESULTS
+    let note = if full { " (truncated to first 1000 results)" } else { "" }
+    let advice = if full { "\n\n⚠️  Results truncated. Use more specific patterns to reduce matches." } else { "" }
+    "Found ${found.len()} files matching pattern '$pattern'$note:\n\n${std.text.join(found, "\n")}$advice"
+}
+
+/// The rules of the `.gitignore` in `base` and in every folder above it. All
+/// are read as if they stood in `base`.
+priv fn ignore_rules(base: str) -> Vec<IgnoreRule> needs { std.sys.Fs } {
+    let rules: Vec<IgnoreRule> = []
+    let folder = base.clone()
+    loop {
+        let text = std.sys.Fs.read_text(std.path.join(folder, ".gitignore")) ?? ""
+        for line in text_lines(text) { if ignore_rule(line) is .Some(rule) { rules.push(rule) } }
+        let above = std.path.parent(folder) ?? break
+        if above == folder { break }
+        folder = above
+    }
+    rules
+}
+
+/// Look at an entry and, unless it is a link, at what is in it. `name` is its
+/// path from the base, which is the only link that is followed.
+priv fn Search.visit(mut s: Search, path: str, name: str, depth: i64) needs { std.sys.Fs } {
+    if s.found.len() >= MAX_RESULTS { return }
+    let kind = kind_of(path)
+    if s.wants(name, kind) { s.found.push(path.clone()) }
+    if kind != .Some(std.sys.FileKind.Dir) || depth >= (s.max_depth ?? 0xFFFFFFFF) || (depth > 0 && is_link(path)) { return }
+    for entry in std.sys.Fs.list(path) ?? [] {
+        s.visit(std.path.join(path, entry.name), if name.is_empty() { entry.name.clone() } else { "$name/${entry.name}" }, depth + 1)
+    }
+}
+
+priv fn is_link(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.lstat(path)?.kind == .Symlink } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn Search.wants(s: Search, name: str, kind: Option<std.sys.FileKind>) -> bool {
+    let is_dir = kind == .Some(std.sys.FileKind.Dir)
+    if s.files_only && kind != .Some(std.sys.FileKind.File) { return false }
+    if s.dirs_only && !is_dir { return false }
+    let last = if last_text(name, "/") is .Some(at) { name[at + 1..].clone() } else { name.clone() }
+    if !s.hidden && last.starts_with(".") { return false }
+    if is_ignored(s.ignored, name, is_dir) { return false }
+    if s.case_sensitive { name_matches(s.pattern, name) } else { name_matches(std.text.lower(s.pattern), std.text.lower(name)) }
+}
+
+/// Whether the pattern matches the whole path. This is looser than a shell:
+/// `*` and `?` match `/` too, and there are no classes or choices. What
+/// follows a `**` may begin anywhere.
+fn name_matches(pattern: str, name: str) -> bool {
+    let parts = std.text.split(pattern, "**")
+    if parts.len() != 2 { return wildcard_matches(pattern, name, 0) }
+    if !name.starts_with(parts[0]) { return false }
+    if parts[1].is_empty() { return true }
+    let rest = name[parts[0].len()..].clone()
+    if rest.len() < parts[1].len() { return false }
+    wildcard_matches(parts[1], rest, rest.len() - parts[1].len())
+}
+
+/// Whether `pattern`, with `*` for any characters and `?` for one, matches
+/// `text` from a character within its first `last_start` bytes to its end.
+priv fn wildcard_matches(pattern: str, text: str, last_start: u64) -> bool {
+    let at = Vec.filled(text.len() + 1, false)
+    for i in 0..last_start + 1 { at[i] = starts_character(text, i) }
+    for p in 0..pattern.len() {
+        let wanted = pattern.byte(p)
+        let to = Vec.filled(text.len() + 1, false)
+        let begun = false
+        for i in 0..text.len() + 1 {
+            if at[i] { begun = true }
+            if wanted == '*' {
+                to[i] = begun && starts_character(text, i)
+            } else if at[i] && i < text.len() {
+                if wanted == '?' {
+                    let next = i + 1
+                    while !starts_character(text, next) { next += 1 }
+                    to[next] = true
+                } else if text.byte(i) == wanted { to[i + 1] = true }
+            }
+        }
+        at = to
+    }
+    at[text.len()]
+}
+
+priv fn starts_character(text: str, at: u64) -> bool { at == text.len() || text.byte(at) & 0xC0 != 0x80 }

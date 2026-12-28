@@ -1,0 +1,107 @@
+/// What a run comes to, as its output is read.
+///
+/// A transcript is open until the agent makes its final report
+/// (`succeeded` or `failed`); the first one stands, and the runner reads no
+/// more output into it after that. Agents that make no final report leave it
+/// open, and the last text they wrote is the answer.
+namespace agents
+
+/// The agent's final report.
+pub enum Report {
+    Succeeded { answer: Option<str> }
+    Failed { message: str }
+}
+
+pub struct Transcript {
+    pub session_id: Option<str> = .None
+    pub model_name: Option<str> = .None
+    pub usage: Usage = Usage {}
+    priv usage_is_total: bool = false
+    /// The last text the agent wrote, and whether more text continues it.
+    priv last_text: str = ""
+    priv text_open: bool = false
+    /// The first error the agent reported while it worked.
+    priv first_error: Option<str> = .None
+    priv end: Option<Report> = .None
+}
+
+/// What a finished transcript says: the answer, and the failure if any.
+pub struct Conclusion {
+    pub result: Option<str>
+    pub failure: Option<str>
+}
+
+pub fn Transcript.new() -> Transcript { Transcript {} }
+
+pub fn Transcript.session(mut t: Transcript, id: str) {
+    if t.session_id.is_none() { t.session_id = .Some(id.clone()) }
+}
+
+pub fn Transcript.model(mut t: Transcript, name: str) {
+    if t.model_name.is_none() { t.model_name = .Some(name.clone()) }
+}
+
+/// Usage for one turn; turns add up.
+pub fn Transcript.turn_usage(mut t: Transcript, usage: Usage) {
+    if !t.usage_is_total { t.usage.add(usage) }
+}
+
+/// Usage for the whole run; replaces what turns added up to.
+pub fn Transcript.total_usage(mut t: Transcript, usage: Usage) {
+    t.usage = usage
+    t.usage_is_total = true
+}
+
+/// The agent reported an error while it worked. Agents carry on after some
+/// errors, so this fails the run only when no final report says it succeeded.
+pub fn Transcript.error(mut t: Transcript, message: str) {
+    if t.first_error.is_none() { t.first_error = .Some(message.clone()) }
+}
+
+/// The agent's final report says it succeeded, with this answer when it gives
+/// one. Errors reported before it did not stop the agent.
+pub fn Transcript.succeeded(mut t: Transcript, answer: Option<str>) {
+    if t.end.is_some() { return }
+    let kept: Option<str> = .None
+    if answer is .Some(text) && !text.trim().is_empty() { kept = .Some(text.clone()) }
+    t.end = .Some(Report.Succeeded(kept))
+}
+
+/// The agent's final report says it failed.
+pub fn Transcript.failed(mut t: Transcript, message: str) {
+    if t.end.is_none() { t.end = .Some(Report.Failed(message.clone())) }
+}
+
+/// Whether the agent has made its final report.
+pub fn Transcript.ended(t: Transcript) -> bool { t.end.is_some() }
+
+/// Note an event of the run: the last text the agent writes is its answer
+/// when it reports none, and a tool call or result ends a text.
+pub fn Transcript.observe(mut t: Transcript, event: AgentEvent) {
+    match event {
+        .Text { text, delta } => {
+            if delta && t.text_open { t.last_text.push(text) } else { t.last_text = text.clone() }
+            t.text_open = true
+        }
+        .ToolCall { .. } => t.text_open = false
+        .ToolResult { .. } => t.text_open = false
+        _ => {}
+    }
+}
+
+/// The answer, and the failure the agent reported: its final one, or with no
+/// final report an error on the way. The first error reported is the message.
+pub fn Transcript.conclude(t: Transcript) -> Conclusion {
+    let answer: Option<str> = .None
+    let failure: Option<str> = .None
+    match t.end {
+        .Some(Report.Succeeded(given)) => answer = given.clone()
+        .Some(Report.Failed(message)) => failure = .Some(t.first_error.clone() ?? message.clone())
+        .None => failure = t.first_error.clone()
+    }
+    if answer.is_none() {
+        let text = t.last_text.trim()
+        if !text.is_empty() { answer = .Some(text) }
+    }
+    Conclusion { result: answer, failure }
+}

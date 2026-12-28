@@ -1,0 +1,130 @@
+/// `codemod run --v1 <pkg>`: run a 1.x package with codemod 1.x. Opt-in and
+/// deprecated; to be removed in a future release.
+///
+/// By default 1.x packages run on this version, through the compatibility
+/// modules. Only when the user asks, with `--v1` or `CODEMOD_V1=on` (for CI),
+/// is the package handed to a pinned codemod 1.x binary instead.
+///
+/// A package can run with codemod 1.x when both hold:
+///
+/// 1. the workflow that `codemod run` would run is a `.yaml` or `.yml` file.
+///    codemod 1.x only ever ran `workflow.yaml`. The manifest's
+///    `schema_version` is `1.0` in both versions, so it says nothing;
+/// 2. no script in the package imports a module with the 2.0-only spelling
+///    `codemod/<name>`: 1.x knows only `codemod:<name>`.
+///
+/// With `--v1`, a package that isn't 1.x, or a run that also asks for
+/// `--control`, is an error. With only `CODEMOD_V1=on` (set for a whole CI
+/// job), a package that isn't 1.x just runs on this version.
+namespace v1_cli
+
+@derive(Copy, Eq)
+pub enum Engine {
+    /// Run on this version.
+    V2
+    /// Run with codemod 1.x.
+    V1
+}
+
+/// What the run asked for that decides the engine, besides the package.
+pub struct Asked {
+    /// `--v1`.
+    pub flag: bool = false
+    pub control: bool = false
+    /// The value of `CODEMOD_V1`.
+    pub env: Option<str> = .None
+}
+
+priv fn Asked.env_on(asked: Asked) -> bool {
+    match std.text.ascii_lower_str(layout.trimmed(asked.env ?? "")) { "on" | "1" | "true" | "yes" => true, _ => false }
+}
+
+/// Which engine runs a package: never codemod 1.x unless `--v1` or
+/// `CODEMOD_V1=on` asked for it.
+pub fn choose(package_dir: str, workflow_file: str, asked: Asked) -> Engine needs { std.sys.Fs } fails { console.Failure } {
+    if !asked.flag && !asked.env_on() { return .V2 }
+    let by = if asked.flag { "--v1" } else { "CODEMOD_V1=on" }
+    let no_control = console.failure("${by} can't be combined with --control: codemod 1.x has no control channel")
+    if asked.flag && asked.control { fail no_control }
+    if why_not_v1(package_dir, workflow_file) is .Some(why) {
+        // CI may set CODEMOD_V1=on for every run; packages written for this
+        // version just run on it.
+        if !asked.flag { return .V2 }
+        fail console.failure("--v1 only runs packages written for codemod 1.x: ${why}")
+    }
+    if asked.control { fail no_control }
+    .V1
+}
+
+/// Why a package isn't a 1.x package.
+priv fn why_not_v1(package_dir: str, workflow_file: str) -> Option<str> needs { std.sys.Fs } {
+    let extension = std.text.ascii_lower_str(layout.extension(workflow_file) ?? "")
+    if extension != "yaml" && extension != "yml" {
+        return .Some("its workflow is ${layout.file_name(workflow_file) ?? ""}, and codemod 1.x only runs workflow.yaml")
+    }
+    let .Some(file) = first_v2_import(package_dir) else { return .None }
+    .Some("${layout.below(file, package_dir) ?? file} imports a `codemod/<name>` module, which codemod 1.x doesn't have")
+}
+
+/// How many scripts are looked at.
+priv const MAX_SCRIPTS: u64 = 2000
+
+/// The first script in the package that imports a `codemod/<name>` module.
+priv fn first_v2_import(package_dir: str) -> Option<str> needs { std.sys.Fs } {
+    let waiting: Vec<str> = [package_dir.clone()]
+    let seen: u64 = 0
+    while (try waiting.pop()).ok() is .Some(dir) {
+        let .Some(entries) = (try std.sys.Fs.list(dir)).ok() else { continue }
+        for entry in entries {
+            let path = layout.join(dir, entry.name)
+            if entry.kind == .Dir {
+                if !is_skipped(entry.name) { waiting.push(path) }
+                continue
+            }
+            if !is_script(path) { continue }
+            seen += 1
+            if seen > MAX_SCRIPTS { return .None }
+            if (try std.sys.Fs.read_text(path)).ok() is .Some(text) { if imports_v2_module(text) { return .Some(path) } }
+        }
+    }
+    .None
+}
+
+priv fn is_skipped(folder: str) -> bool { folder.starts_with(".") || folder == "node_modules" || folder == "dist" || folder == "target" }
+
+priv fn is_script(path: str) -> bool {
+    match layout.extension(path) ?? "" { "js" | "mjs" | "cjs" | "ts" | "mts" | "cts" | "jsx" | "tsx" => true, _ => false }
+}
+
+/// Whether source text imports a module spelled `codemod/<name>`.
+priv fn imports_v2_module(text: str) -> bool {
+    for quoted in ["\"codemod/", "'codemod/", "`codemod/"] {
+        let from: u64 = 0
+        while (try text[from..].find(quoted)).ok() is .Some(at) {
+            let before = text[..end_without_space(text, from + at)]
+            for word in ["from", "import", "import(", "require("] { if before.ends_with(word) { return true } }
+            from += at + quoted.len()
+        }
+    }
+    false
+}
+
+/// Where the text before `end` ends without its white space, Unicode's too.
+priv fn end_without_space(text: str, end: u64) -> u64 {
+    let to = end
+    while to > 0 {
+        let start = text.floor_char_boundary(to - 1)
+        for c in text[start..to].chars() { if !std.text.is_whitespace(c) { return to } }
+        to = start
+    }
+    0
+}
+
+/// Why codemod 1.x may not run a package now. It runs a package's shell steps
+/// without asking; this version runs a registry package's steps unattended
+/// only with `--approve`, so handing one over with nobody to ask needs it too.
+/// A local package is the person's own.
+pub fn unattended_refusal(local: bool, interactive: bool, approved: bool) -> Option<str> {
+    if local || interactive || approved { return .None }
+    .Some("codemod ${VERSION} would run this registry package's steps without asking, and nobody can be asked here: pass --approve to let it, as this version would need")
+}

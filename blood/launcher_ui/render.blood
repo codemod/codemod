@@ -1,0 +1,340 @@
+/// Drawing the setup and run screens.
+namespace launcher_ui
+
+priv const SPINNER: [str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+
+priv const DIM: screen.Style = screen.Style { fg: .Gray }
+priv const BOLD: screen.Style = screen.Style { bold: true }
+
+priv fn colored(color: screen.Color) -> screen.Style { screen.Style { fg: color } }
+
+priv fn line(move spans: Vec<screen.Span>) -> screen.Line { screen.Line { spans } }
+
+priv fn raw(text: str) -> screen.Line { screen.text_line(text, screen.Style {}) }
+
+/// The keys that do something, in the last row.
+priv fn footer(mut frame: screen.Frame, area: screen.Rect, keys: Vec<(str, str)>) {
+    let spans: Vec<screen.Span> = []
+    for (key, what) in keys {
+        if !spans.is_empty() { spans.push(screen.styled(" · ", DIM)) }
+        spans.push(screen.styled(key, BOLD))
+        spans.push(screen.plain(" "))
+        spans.push(screen.styled(what, DIM))
+    }
+    frame.lines(area, [line(move spans)])
+}
+
+// Setup
+
+pub fn Setup.draw(state: Setup, mut frame: screen.Frame) {
+    let foot: u64 = if frame.height > 3 { 1 } else { 0 }
+    let body = screen.Rect { width: frame.width, height: frame.height - foot }
+    let lines: Vec<screen.Line> = [line([screen.styled("Workflow  ", DIM), screen.plain(state.workflow)]), raw("")]
+    lines.push(state.row(.Target, "Target", screen.plain(state.target), ""))
+    let dry_run_hint = if state.dry_run_locked { "required for this codemod" }
+        else if state.dry_run { "preview the changes; apply them afterwards" }
+        else { "changes are written" }
+    lines.push(state.row(.DryRun, "Dry run", if state.dry_run { screen.styled("[x]", colored(.Green)) } else { screen.plain("[ ]") }, dry_run_hint))
+    if !state.params.is_empty() { lines.push(screen.text_line("  Params", DIM)) }
+    for i in 0..state.params.len() {
+        let param = state.params[i].clone()
+        let hint = std.text.join([(text ?? "").clone() for text in [param.type_text, param.description] if text.is_some()], " · ")
+        lines.push(state.row(.Param(i), "  ${param.name}", if param.value.is_empty() { screen.styled("—", DIM) } else { screen.plain(param.value) }, hint))
+    }
+    let agent = state.agents[state.agent].clone()
+    let installed = if !agent.installed { "not installed" }
+        else if state.agents.len() == 1 { "no coding agent found on PATH" }
+        else { "${state.agents.len() - 1} installed" }
+    lines.push(state.choice_row(.Agent, "Coding agent", agent.label, installed))
+    let models = if state.fetching_models { "fetching models…" } else { counted(state.models.len(), "model") }
+    lines.push(state.choice_row(.Model, "Decision model", state.decision_model().id(), models))
+    lines.push(raw(""))
+    let start = if state.focused() == .Start { screen.Style { fg: .Black, bg: .Green, bold: true } } else { colored(.Green) }
+    lines.push(line([screen.plain("  "), screen.styled(if state.dry_run { " Start dry run " } else { " Start run " }, start)]))
+    if state.error is .Some(error) {
+        lines.push(raw(""))
+        lines.push(screen.text_line("  ${error}", colored(.Red)))
+    }
+    frame.border(body, screen.Style {}, line([screen.styled(" codemod ", BOLD), screen.styled("· ${state.title} ", DIM)]))
+    frame.lines(body.inside(), lines)
+    let keys: Vec<(str, str)> = if state.editing.is_some() { [("enter", "save"), ("esc", "cancel"), ("backspace", "delete")] } else {
+        [("↑↓", "move"), ("←→/space", "change"), ("enter", "edit/start"), ("s", "start"), ("q", "quit")]
+    }
+    footer(mut frame, screen.Rect { y: body.height, width: frame.width, height: foot }, keys)
+}
+
+/// `one`, or `n ones`.
+priv fn counted(n: u64, one: str) -> str { if n == 1 { "1 ${one}" } else { "${n} ${one}s" } }
+
+priv fn Setup.row(state: Setup, field: Field, label: str, value: screen.Span, hint: str) -> screen.Line { state.row_of(field, label, [value.clone()], hint) }
+
+priv fn Setup.choice_row(state: Setup, field: Field, label: str, value: str, hint: str) -> screen.Line {
+    state.row_of(field, label, [screen.styled("‹ ", DIM), screen.styled(value, colored(.Cyan)), screen.styled(" ›", DIM)], hint)
+}
+
+priv fn Setup.row_of(state: Setup, field: Field, label: str, value: Vec<screen.Span>, hint: str) -> screen.Line {
+    let focused = field == state.focused()
+    let name = label.clone()
+    for _ in std.text.char_count(label)..16 { name.push(" ") }
+    let spans: Vec<screen.Span> = [screen.styled(if focused { "› " } else { "  " }, colored(.Cyan)), screen.styled(name, if focused { BOLD } else { screen.Style {} })]
+    if focused {
+        if state.editing is .Some(text) {
+            spans.push(screen.styled("${text}▏", colored(.Yellow)))
+            return line(move spans)
+        }
+    }
+    for span in value { spans.push(span.clone()) }
+    if !hint.is_empty() { spans.push(screen.styled("  ${hint}", DIM)) }
+    line(move spans)
+}
+
+// Run
+
+/// A step's mark, and its color.
+fn StepState.mark(s: StepState) -> (str, screen.Color) {
+    match s {
+        .Running => ("…", .Cyan)
+        .Replayed => ("↺", .Gray)
+        .Skipped => ("↷", .Gray)
+        .Succeeded => ("✓", .Green)
+        .Partial => ("◐", .Yellow)
+        .Failed => ("✗", .Red)
+        .Canceled => ("■", .Yellow)
+        .AwaitingApproval => ("‖", .Yellow)
+        .Waiting => ("…", .Yellow)
+    }
+}
+
+priv fn RunView.badge(v: RunView) -> (str, screen.Color) {
+    match v.phase {
+        .Starting => ("starting", .Gray)
+        .Running if v.stopping => ("stopping", .Yellow)
+        .Running if v.asked.is_some() => ("needs you", .Yellow)
+        .Running => ("running", .Cyan)
+        .Finished { status, .. } => match status {
+            .Succeeded => ("done", .Green)
+            .Failed => ("failed", .Red)
+            .Canceled => ("canceled", .Yellow)
+            .Paused => ("paused", .Yellow)
+            .Rejected => ("rejected", .Red)
+            .AwaitingApproval => ("waiting for approval", .Yellow)
+            .Running => ("running", .Cyan)
+        }
+    }
+}
+
+pub fn RunView.draw(v: RunView, mut frame: screen.Frame) {
+    let places = run_places(frame.width, frame.height, std.text.char_count(v.badge().0) + 2)
+    let header: Vec<screen.Span> = [screen.styled("codemod ", BOLD), screen.styled("· ${v.title} ", DIM)]
+    // The full id is printed when the screen closes.
+    if v.run_id is .Some(id) { header.push(screen.styled("· run ${first_chars(id, 8)} ", DIM)) }
+    if v.dry_run { header.push(screen.styled("· dry run ", colored(.Yellow))) }
+    if v.agent is .Some(agent) { header.push(screen.styled("· agent ${agent} ", DIM)) }
+    if v.model is .Some(model) { header.push(screen.styled("· model ${model} ", DIM)) }
+    frame.lines(places.head, [line(move header)])
+    let (text, color) = v.badge()
+    frame.lines(places.badge, [line([screen.styled(" ${text} ", screen.Style { fg: .Black, bg: color, bold: true })])])
+    v.draw_steps(mut frame, places.steps)
+    v.draw_pane(mut frame, places.pane)
+    footer(mut frame, places.foot, v.keys())
+    v.draw_modal(mut frame)
+}
+
+priv fn RunView.keys(v: RunView) -> Vec<(str, str)> {
+    if v.confirming_stop { return [("y", "stop"), ("n", "keep running")] }
+    if v.asked is .Some(asked) {
+        return match asked.question {
+            .Approval(.InterruptedStep { .. }) => [("y", "rerun"), ("n", "skip"), ("esc", "later")]
+            .Approval(.Manual { .. }) => [("y", "approve"), ("n", "reject"), ("l", "later")]
+            .Approval(_) => [("y", "approve"), ("n", "reject")]
+            _ => [("↑↓", "move"), ("enter", "choose"), ("esc", "built-in")]
+        }
+    }
+    let keys: Vec<(str, str)> = [("↑↓", "step"), ("tab", "logs/diff"), ("pgup/pgdn", "scroll")]
+    if v.is_finished() && v.can_apply { keys.push(("a", "apply for real")) }
+    keys.push(("q", if v.is_finished() { "quit" } else { "stop" }))
+    keys
+}
+
+/// The first `count` characters.
+priv fn first_chars(text: str, count: u64) -> str {
+    let taken: u64 = 0
+    for (at, _) in text.char_indices() {
+        if taken == count { return text[..at].clone() }
+        taken += 1
+    }
+    text.clone()
+}
+
+fn less(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+
+priv fn RunView.draw_steps(v: RunView, mut frame: screen.Frame, area: screen.Rect) {
+    let summary = counted(v.steps.len(), "step")
+    if !v.diffs.is_empty() { summary.push(" · ${counted(v.diffs.len(), "file")}") }
+    let failed: u64 = 0
+    for step in v.steps { if step.state == .Failed || step.state == .Partial { failed += 1 } }
+    if failed > 0 { summary.push(" · ${counted(failed, "step")} failed") }
+    let lines: Vec<screen.Line> = [screen.Line { spans: [screen.styled("▣ ", colored(.Blue)), screen.styled("Whole run ", BOLD), screen.styled(summary, DIM)], style: chosen(v.selected == 0) }]
+    let selected_line: u64 = 0
+    for i in 0..v.steps.len() {
+        if v.selected == i + 1 { selected_line = lines.len() }
+        lines.push(v.steps[i].line(v.tick, less(area.width, 2), chosen(v.selected == i + 1)))
+        if v.steps[i].error is .Some(error) && (v.steps[i].state == .Failed || v.steps[i].state == .Partial) {
+            lines.push(screen.text_line("    ${error}", colored(.Red)))
+        }
+    }
+    frame.border(area, screen.Style {}, raw(" Steps "))
+    // Keep the selection in view.
+    frame.lines(area.inside(), lines[less(selected_line + 1, area.inside().height)..].to_vec())
+}
+
+priv fn chosen(selected: bool) -> screen.Style { screen.Style { reversed: selected } }
+
+priv fn StepView.line(step: StepView, tick: u64, width: u64, style: screen.Style) -> screen.Line {
+    let (mark, color) = step.state.mark()
+    if step.state == .Running { mark = SPINNER[tick % 10].clone() }
+    let detail = step.detail()
+    let room = less(width, 2 + std.text.char_count(detail))
+    let label = if std.text.char_count(step.label) > room { "${first_chars(step.label, less(room, 1))}…" } else { step.label.clone() }
+    screen.Line { spans: [screen.styled(mark, colored(color)), screen.plain(" "), screen.plain(label), screen.styled(detail, DIM)], style }
+}
+
+/// How far a step is, or what it did.
+priv fn StepView.detail(step: StepView) -> str {
+    if step.state == .Running {
+        if step.total > 0 { return " ${bar(step.processed, step.total, 8)} ${step.processed}/${step.total}" }
+        if step.retry is .Some((attempt, attempts)) { return " retry ${attempt + 1}/${attempts}" }
+        return ""
+    }
+    let out = if step.total > 0 { " ${counted(step.total, "file")}" } else { "" }
+    if step.duration_ms is .Some(ms) { out.push(" ${std.text.fmt_f64_fixed_ties_even(ms.to_f64() / 1000.0, 1)}s") }
+    out
+}
+
+priv fn bar(processed: u64, total: u64, width: u64) -> str {
+    let filled = std.num.min(processed * width / total, width)
+    let out = ""
+    for i in 0..width { out.push(if i < filled { "█" } else { "░" }) }
+    out
+}
+
+priv fn RunView.draw_pane(v: RunView, mut frame: screen.Frame, area: screen.Rect) {
+    let scope = if v.selected_step() is .Some(step) { step.label.clone() } else { "whole run" }
+    frame.border(area, screen.Style {}, line([tab("Logs", v.pane == .Logs), screen.styled("│", DIM), tab("Diff", v.pane == .Diff), screen.styled("· ${scope} ", DIM)]))
+    let height = area.inside().height
+    let shown = if v.pane == .Logs { v.log_lines(height) } else { window(v.diff_lines(), v.scroll, height) }
+    frame.lines(area.inside(), shown)
+}
+
+priv fn tab(name: str, on: bool) -> screen.Span { screen.styled(" ${name} ", if on { screen.Style { fg: .Cyan, bold: true } } else { DIM }) }
+
+/// `height` lines from `start`, or the last ones.
+priv fn window(lines: Vec<screen.Line>, start: u64, height: u64) -> Vec<screen.Line> {
+    let from = std.num.min(start, less(lines.len(), height))
+    lines[from..std.num.min(from + height, lines.len())].to_vec()
+}
+
+/// The end of the log, `scroll` lines up from it.
+priv fn RunView.log_lines(v: RunView, height: u64) -> Vec<screen.Line> {
+    let errors: Vec<screen.Line> = []
+    let error: Option<str> = if v.selected_step() is .Some(step) { step.error.clone() }
+        else if v.phase is .Finished { error, .. } { error.clone() }
+        else { .None }
+    if error is .Some(text) { errors.push(screen.text_line(text, colored(.Red))) }
+    // Only the lines that show: a log can be long, and this is drawn often.
+    let count = if v.selected_step() is .Some(step) { step.logs.len() } else { v.output.len() }
+    let total = count + errors.len()
+    if total == 0 { return window([screen.text_line("No output yet.", DIM)], 0, height) }
+    let out: Vec<screen.Line> = []
+    let start = less(less(total, height), v.scroll)
+    for i in start..std.num.min(start + height, total) {
+        if i >= count { out.push(errors[i - count].clone()) } else {
+            out.push(raw(if v.selected_step() is .Some(step) { step.logs[i].clone() } else { v.output[i].clone() }))
+        }
+    }
+    out
+}
+
+priv fn RunView.diff_lines(v: RunView) -> Vec<screen.Line> {
+    let diffs = v.shown_diffs()
+    if diffs.is_empty() {
+        return [screen.text_line(if v.dry_run && v.selected != 0 { "A dry run shows its changes for the whole run, when it ends." }
+            else if v.dry_run && !v.is_finished() { "The changes show here when the dry run ends." }
+            else { "No changes." }, DIM)]
+    }
+    let out: Vec<screen.Line> = []
+    for i in diffs {
+        let diff = v.diffs[i].clone()
+        out.push(line([screen.styled(diff.path, BOLD), screen.styled(" +${diff.additions}", colored(.Green)), screen.styled(" -${diff.deletions}", colored(.Red))]))
+        for l in layout.lines_of(diff.diff) {
+            if l.starts_with("---") || l.starts_with("+++") { continue }
+            let color: screen.Color = if l.starts_with("+") { .Green } else if l.starts_with("-") { .Red } else if l.starts_with("@@") { .Cyan } else { .Unset }
+            out.push(screen.text_line(l, colored(color)))
+        }
+        out.push(raw(""))
+    }
+    out
+}
+
+// Questions
+
+priv fn RunView.draw_modal(v: RunView, mut frame: screen.Frame) {
+    if v.confirming_stop {
+        let keys = line([screen.styled("y", BOLD), screen.plain(" stop   "), screen.styled("n", BOLD), screen.plain(" keep running")])
+        modal(mut frame, " Stop the run? ", [raw("The run stops and can be resumed later."), raw(""), keys], .Yellow)
+        return
+    }
+    let .Some(asked) = v.asked else { return }
+    let (title, message) = match asked.question {
+        .Approval(approval) => {
+            approval_modal(mut frame, approval)
+            return
+        }
+        .Agent(_) => (" Coding agent ", "A step needs a coding agent. Which one should run it?")
+        .Choice(question, _) => (" Choose ", question.clone())
+    }
+    let lines: Vec<screen.Line> = [raw(message), raw("")]
+    let rows = asked.rows()
+    for i in 0..rows.len() {
+        lines.push(if i == asked.selected { screen.text_line("› ${rows[i]}", screen.Style { fg: .Cyan, bold: true }) } else { raw("  ${rows[i]}") })
+    }
+    modal(mut frame, title, lines, .Cyan)
+}
+
+priv fn approval_modal(mut frame: screen.Frame, approval: workflow.Approval) {
+    let (title, text) = match approval {
+        .Manual { message } => (" Approval needed ", message.clone())
+        .ShellCommand { command } => (" Run a shell command? ", "$$ ${command}")
+        .Capabilities { modules } => (" Grant capabilities? ", "The transform asks to use ${std.text.join(modules, ", ")}.")
+        .PullRequest { title, branch } => (" Open a pull request? ", "Push '${branch}' and open \"${title}\".")
+        .InterruptedStep { .. } => (" Interrupted step ", approval.prompt())
+        .Agent { .. } => (" Run a coding agent? ", approval.prompt())
+        .HttpRequest { .. } => (" Send an HTTP request? ", approval.prompt())
+        .UncommittedChanges { path, not_a_repository } => {
+            let why = if not_a_repository { "which is not tracked by Git" } else { "which has uncommitted changes" }
+            (" Write over uncommitted changes? ", "The next step changes files in ${path}, ${why}.")
+        }
+    }
+    let (yes, no) = if approval is .InterruptedStep { .. } { (" rerun   ", " skip") } else { (" approve   ", " reject") }
+    let keys: Vec<screen.Span> = [screen.styled("y", BOLD), screen.plain(yes), screen.styled("n", BOLD), screen.plain(no)]
+    if approval is .Manual { .. } {
+        keys.push(screen.plain("   "))
+        keys.push(screen.styled("l", BOLD))
+        keys.push(screen.plain(" later (pause; resume with --approve)"))
+    }
+    modal(mut frame, title, [raw(text), raw(""), line(move keys)], .Yellow)
+}
+
+/// A box in the middle of the screen, over what is there.
+priv fn modal(mut frame: screen.Frame, title: str, lines: Vec<screen.Line>, color: screen.Color) {
+    let width = std.num.min(less(frame.width, 4), 72)
+    let room = std.num.max(less(width, 2), 1)
+    let height: u64 = 2
+    // Lines that break between words can need a row more than this.
+    for l in lines { height += std.num.max((l.width() + room - 1) / room, 1) }
+    height = std.num.min(height, frame.height)
+    let area = screen.Rect { x: (frame.width - width) / 2, y: (frame.height - height) / 2, width, height }
+    frame.clear(area)
+    frame.border(area, colored(color), screen.Line { spans: [screen.styled(title, screen.Style { fg: color, bold: true })] })
+    frame.wrapped(area.inside(), lines)
+}

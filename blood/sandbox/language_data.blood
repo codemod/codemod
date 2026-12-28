@@ -1,0 +1,43 @@
+namespace sandbox
+
+/// The tables of a language for `root.builder` (`builders`) and
+/// `codemod/ast-edit` (`grammar`), as JSON.
+fn grammar_data(kind: str, language: str) -> Option<str> needs { engines.Assets } {
+    let name = std.text.lower(language)
+    if kind == "builders" { return engines.Assets.find(.Builders, name) }
+    engines.Assets.find(.Grammar, match name {
+        "sh" => "bash"
+        "c++" => "cpp"
+        "c_sharp" | "c#" | "cs" => "csharp"
+        "ex" => "elixir"
+        "golang" => "go"
+        "hs" => "haskell"
+        "terraform" => "hcl"
+        "js" | "jsx" => "javascript"
+        "kt" => "kotlin"
+        "py" => "python"
+        "rb" => "ruby"
+        "rs" => "rust"
+        "sol" => "solidity"
+        "ts" => "typescript"
+        "yml" => "yaml"
+        _ => name
+    })
+}
+
+/// Why `generate` of `codemod/llm` fails for a request: at the latest because
+/// the CLI has no model for it.
+fn asked_model(json: str) -> str {
+    let request = std.json.Value.parse(json) ?? std.json.Value.Null
+    let .Object { keys, .. } = request else { return "Invalid LLM request: expected an object" }
+    for i in 0..keys.len() {
+        let key = keys[i].clone()
+        if !listed(["prompt", "systemPrompt", "outputSchema", "maxTokens"], key) {
+            return "Invalid LLM request: unknown field `${key}`, expected one of `prompt`, `systemPrompt`, `outputSchema`, `maxTokens`"
+        }
+    }
+    let prompt: Option<str> = if request.get_view("prompt") is .Some(given) { given.as_str() } else { .None }
+    let .Some(text) = prompt else { return "Invalid LLM request: missing field `prompt`" }
+    if std.text.trim(text).is_empty() { return "LLM request prompt must not be empty" }
+    "Engine LLM client is not configured"
+}

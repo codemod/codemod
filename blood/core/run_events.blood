@@ -1,0 +1,54 @@
+/// What is told about a run while it goes on and after it.
+namespace core
+
+/// Files a run has looked at, by how it went.
+@derive(Copy)
+pub struct FileCounts {
+    pub modified: u64 = 0
+    pub unmodified: u64 = 0
+    pub with_errors: u64 = 0
+}
+
+/// A registry codemod that runs as a step of another one.
+pub struct NestedRun {
+    pub codemod_name: str
+    pub package_version: str
+    pub execution_id: str
+    /// The codemods it was started through, itself last.
+    pub dependency_path: Vec<str>
+}
+
+pub enum NestedOutcome {
+    Succeeded
+    Failed { error_message: str, failed_step_kind: Option<str>, failed_step_position: Option<u64> }
+}
+
+/// Is told about nested codemods, for telemetry.
+pub shareable service NestedRuns {
+    fn started(run: NestedRun);
+    fn completed(run: NestedRun, outcome: NestedOutcome, duration_ms: u64);
+}
+
+/// Tells nobody.
+pub layer NestedRuns.Untold: NestedRuns {
+    fn started(_run: NestedRun) {}
+    fn completed(_run: NestedRun, _outcome: NestedOutcome, _duration_ms: u64) {}
+}
+
+/// One request to a language model.
+pub struct LlmUsageRecord {
+    pub provider: str
+    pub model: str
+    pub succeeded: bool
+    pub usage: Option<TokenUsage> = .None
+}
+
+/// How many tokens a request took, as far as the provider says.
+pub struct TokenUsage {
+    pub uncached_input: Option<u64> = .None
+    pub cache_read_input: Option<u64> = .None
+    pub cache_write_input: Option<u64> = .None
+    pub output: Option<u64> = .None
+    pub reasoning: Option<u64> = .None
+    pub total: Option<u64> = .None
+}

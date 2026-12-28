@@ -1,0 +1,173 @@
+/// Keeps `codemod/protocol`, the TypeScript declarations, in step with what
+/// the CLI prints and reads: `npm/type-tests/protocol-samples.ts` has one of
+/// every event, a `hello` and every command, which the npm package's type
+/// tests check against the declarations.
+/// `UPDATE_PROTOCOL_SAMPLES=1 blood test run_control` rewrites the file.
+namespace run_control
+
+const SAMPLES: str = "crates/cli/npm/type-tests/protocol-samples.ts"
+const DECLARATIONS: str = "crates/cli/npm/types/modules/protocol.d.ts"
+
+fn every_event() -> Vec<workflow.Event> {
+    let settings = state.RunSettings { capabilities: ["fs"], managed_git: false, agent: .Some("claude-code"), host: .Some("quickjs") }
+    let nested = workflow.StepAt { position: 0, step: "2/0", parent: .Some("2") }
+    let shown = "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-var a = 1;\n+let a = 1;\n"
+    let uncommitted: workflow.Approval = .UncommittedChanges { path: "/work/app", not_a_repository: false }
+    let result = std.json.object()
+    result.push("written", wire.list_value(["src/a.ts"]))
+    let params = std.json.object()
+    params.push("level", std.json.Value.from_u64(2))
+    [
+        .RunStarted {
+            run_id: "8c7000b1", workflow: "/work/codemod/workflow.ts", resumed: false, target: "/work/app", params: params.finish(), dry_run: false, settings
+        }
+        .Experimental { api: "http()" }
+        .Deprecated { api: "files.create", instead: "commitChanges([createFile(path, text)])" }
+        .Compat { package: "@org/legacy-codemod" }
+        .StepStarted { at: workflow.StepAt.top(0), label: "Replace", kind: .Some("forEachFile") }
+        .StepReplayed { at: workflow.StepAt.top(1), label: "Find", kind: .None }
+        .StepProgress { at: workflow.StepAt.top(0), processed: 1, total: 2 }
+        .StepLog { at: nested, line: "src/a.ts" }
+        .RunLog { line: "from the body", step: .None }
+        .StepAgent { at: workflow.StepAt.top(3), agent: "codex", activity: .Text { text: "Done.", delta: false } }
+        .StepRetrying { at: workflow.StepAt.top(0), label: "Replace", attempt: 1, attempts: 3, error: "boom" }
+        .StepDiff { at: workflow.StepAt.top(0), change: workflow.FileDiff { path: "src/a.ts", diff: shown, additions: 1, deletions: 1 } }
+        .StepDiff {
+            at: workflow.StepAt.top(0)
+            change: workflow.FileDiff {
+                path: "big.json", diff: "", additions: 9000, deletions: 0, omitted: .Some(workflow.Omitted { bytes: 300_000, limit: workflow.STEP_DIFF_LIMIT })
+            }
+        }
+        .StepFinished {
+            at: workflow.StepAt.top(0), label: "Replace", kind: .Some("forEachFile"), status: .Partial, error: .Some("1 of 2 files failed"), duration_ms: 12
+        }
+        .Question { id: "approval:1", kind: .Approval, step: .Some("1"), message: "Ship it?", approval: .Some(.Manual { message: "Ship it?" }), choices: .None }
+        .Question {
+            id: "uncommitted-changes"
+            kind: .Approval
+            step: .None
+            message: "You have uncommitted changes in /work/app. Do you want to proceed anyway?"
+            approval: .Some(uncommitted)
+            choices: .None
+        }
+        .Question {
+            id: "agent:3"
+            kind: .Agent
+            step: .Some("3")
+            message: "Which coding agent should run this step?"
+            approval: .None
+            choices: .Some([workflow.AgentChoice { name: "codex", label: "Codex", available: true }])
+        }
+        .QuestionClosed { id: "approval:1", answer: wire.text_value("approved"), by: .Answer }
+        .QuestionClosed { id: "agent:3", answer: .Null, by: .Eof }
+        .ControlError { message: "no question 'approval:9' is open", line: r#"{"command":"approve","question_id":"approval:9"}"# }
+        .RunDiff { change: workflow.FileDiff { path: "src/a.ts", diff: "@@ -1 +1 @@\n-var a = 1;\n+let a = 1;\n", additions: 1, deletions: 1 } }
+        .RunFinished {
+            run_id: "8c7000b1"
+            status: .Rejected
+            error: .Some("rejected: Ship it?")
+            awaiting: .None
+            question: .None
+            failed_files: 1
+            partial_steps: [workflow.PartialStep { position: 0, label: "Replace", failed_files: 1, files: 2 }]
+            output: workflow.Bounded {}
+            steps: [workflow.StepResult { position: 0, label: "Replace", status: .Partial, result: workflow.Bounded { value: result.finish() } }]
+        }
+    ]
+}
+
+/// The name of an event. A new kind of event does not compile until it is
+/// named here: then give it a sample above, and a declaration.
+fn event_name(event: workflow.Event) -> str {
+    match event {
+        .Experimental { .. } => "experimental", .Deprecated { .. } => "deprecated", .Compat { .. } => "compat"
+        .RunStarted { .. } => "run_started", .RunLog { .. } => "run_log", .RunDiff { .. } => "run_diff", .RunFinished { .. } => "run_finished"
+        .StepStarted { .. } => "step_started", .StepReplayed { .. } => "step_replayed", .StepProgress { .. } => "step_progress", .StepLog { .. } => "step_log"
+        .StepAgent { .. } => "step_agent", .StepRetrying { .. } => "step_retrying", .StepFinished { .. } => "step_finished", .StepDiff { .. } => "step_diff"
+        .Question { .. } => "question", .QuestionClosed { .. } => "question_closed", .ControlError { .. } => "control_error"
+    }
+}
+
+const EVERY_COMMAND: [str; 7] = [
+    r#"{"command":"approve","question_id":"approval:1"}"#
+    r#"{"command":"reject","question_id":"approval:1"}"#
+    r#"{"command":"answer","question_id":"approval:1","value":"later"}"#
+    r#"{"command":"answer","question_id":"agent:3","value":"codex"}"#
+    r#"{"command":"answer","question_id":"agent:3","value":null}"#
+    r#"{"command":"stop","mode":"cancel"}"#
+    r#"{"command":"stop"}"#
+]
+
+/// The records as the CLI prints them, at one time.
+shareable service Printed { fn all() -> Vec<std.json.Value>; }
+
+layer Printer: run_events.Stamped, Printed {
+    let kept: Shared<Mutex<Vec<std.json.Value>>> = Shared.new_mutex([])
+
+    fn emit(_event: workflow.Event, record: std.json.Value) {
+        let same = std.json.object()
+        if record is .Object { keys, .. } {
+            for i in 0..keys.len() {
+                same.push(keys[i], if keys[i] == "ts" { wire.text_value("2026-01-01T00:00:00+00:00") } else { record.get(keys[i]) ?? .Null })
+            }
+        }
+        kept.with_mutex({ mut all => all.push(same.finish()) })
+    }
+    fn all() -> Vec<std.json.Value> { kept.with_mutex({ mut all => all.clone() }) }
+}
+
+fn list_text(values: Vec<std.json.Value>) -> str {
+    let Vec { items } = values.clone()
+    wire.pretty(.List(items))
+}
+
+test "the samples of the protocol are what the CLI prints and reads" {
+    provide { std.sys.Host, state.RunStore.At(.Memory) } { provide { Printer } {
+        provide { run_events.Recorder(.None) } { for event in every_event() { workflow.Events.emit(event) } }
+        let events = Printed.all()
+        let every = every_event()
+        assert events.len() == every.len()
+        for i in 0..every.len() { assert (events[i].get("event") ?? .Null).as_str() == .Some(event_name(every[i])) }
+
+        let commands: Vec<std.json.Value> = []
+        for line in EVERY_COMMAND {
+            let _ = Command.read(line)?
+            commands.push(std.json.Value.parse(line)?)
+        }
+        for name in COMMANDS { assert EVERY_COMMAND.any({ line => line.contains("\"command\":\"${name}\"") }) }
+
+        let hello = Hello {
+            run_id: "8c7000b1"
+            mode: .Run
+            workflow: "/work/codemod/workflow.ts"
+            target: "/work/app"
+            settings: HelloSettings { capabilities: ["fs"], decision_model: .Some("systemone/jev-latest"), approvals: Approvals { ids: ["approval:1"] } }
+        }
+        let greeting = std.text.replace(wire.pretty(hello.to_json()), "\"cli\": \"${workflow.VERSION}\"", "\"cli\": \"2.0.0\"")
+        let expected = std.text.join([
+            "// Generated from the Rust types by `cargo test -p codemod protocol_samples`"
+            "// (UPDATE_PROTOCOL_SAMPLES=1 rewrites it); do not edit. `tsc -p type-tests`"
+            "// checks it against `codemod/protocol`."
+            ""
+            "import type { Command, Event, Hello } from \"codemod/protocol\";"
+            ""
+            "export const hello: Hello = ${greeting};"
+            ""
+            "export const events: Event[] = ${list_text(events)};"
+            ""
+            "export const commands: Command[] = ${list_text(commands)};"
+            ""
+        ], "\n")
+        let path = layout.find_above(std.sys.Fs.resolve(".")?, SAMPLES) ?? SAMPLES
+        if std.sys.Env.var("UPDATE_PROTOCOL_SAMPLES").is_some() { layout.write_text(path, expected)? }
+        assert std.text.replace(layout.read_text(path)?, "\r\n", "\n") == expected
+    } }
+}
+
+test "the protocol declares every status of a run" {
+    provide { std.sys.Host } {
+        let declared = layout.read_text(layout.find_above(std.sys.Fs.resolve(".")?, DECLARATIONS) ?? DECLARATIONS)?
+        let every: Vec<state.RunStatus> = [.Running, .AwaitingApproval, .Paused, .Succeeded, .Failed, .Canceled, .Rejected]
+        for status in every { assert declared.contains("\"${status.as_str()}\"") }
+    }
+}

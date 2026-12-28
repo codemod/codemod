@@ -1,0 +1,109 @@
+/// Ported from the tests of the Rust crate's `cmd_script.rs`.
+namespace runners
+
+/// Put tools to find in a directory.
+priv fn add_tools(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for file in ["faketool.cmd", "oldtool.bat", "realtool.exe"] { std.sys.Fs.write("${dir}/${file}", [])? }
+}
+
+priv fn add(dir: str, file: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${dir}/sub")?
+    std.sys.Fs.write("${dir}/sub/${file}", [])?
+}
+
+/// What becomes of a step's lines when it runs in `dir`.
+priv fn script(dir: str, command: str) -> str needs { std.sys.Fs } {
+    let text = build_script(command, [dir.clone()], [".com", ".exe", ".bat", ".cmd"])
+    text.replace("@echo off\r\nchcp 65001 >nul\r\n", "").replace("\r\n", "\n").trim_end()
+}
+
+test "a script starts by switching to UTF-8" {
+    provide { std.sys.Host } {
+        assert build_script("echo x", ["."], [".exe"]) == "@echo off\r\nchcp 65001 >nul\r\necho x\r\n"
+    }
+}
+
+test "batch files are called" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("tools", { dir =>
+            add_tools(dir)?
+            assert script(dir, "faketool install\noldtool\n  @faketool x\n(faketool y)\nfaketool.cmd z") ==
+                "call faketool install\ncall oldtool\n  @call faketool x\n(call faketool y)\ncall faketool.cmd z"
+            assert script(dir, "faketool a && faketool b || realtool c & faketool d | faketool e") ==
+                "call faketool a && call faketool b || realtool c & call faketool d | faketool e"
+        })?
+    }
+}
+
+test "everything else stays as written" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("tools", { dir =>
+            add_tools(dir)?
+            for line in [
+                "realtool x"
+                "echo faketool"
+                "call faketool"
+                "echo \"a & faketool\""
+                "echo a ^& faketool"
+                "realtool x 2>&1"
+                "(echo err)1>&2"
+                "%TOOL% x"
+                "if exist x faketool"
+            ] { assert script(dir, line) == line }
+            assert script(dir, "goto done\nfaketool\n:done\n:: comment\necho end") == "goto done\ncall faketool\n:done\n:: comment\necho end"
+        })?
+    }
+}
+
+test "lines that end in a caret go on" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("tools", { dir =>
+            add_tools(dir)?
+            assert script(dir, "echo a ^\nfaketool\nfaketool") == "echo a ^\nfaketool\ncall faketool"
+            assert script(dir, "echo setup ^\n&& faketool install") == "echo setup ^\n&& call faketool install"
+            assert script(dir, "echo a ^^\nfaketool\necho \"b ^\"\nfaketool") == "echo a ^^\ncall faketool\necho \"b ^\"\ncall faketool"
+        })?
+    }
+}
+
+test "commands that are not found are called" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("tools", { dir =>
+            // `subtool.cmd` is only found from `sub`, and `newtool` only on the
+            // changed PATH, so neither is there when the script is written.
+            add_tools(dir)?
+            add(dir, "subtool.cmd")?
+            assert script(dir, "cd sub && subtool install && echo after\nset PATH=C:\\new;%PATH%\nnewtool") ==
+                "cd sub && call subtool install && echo after\nset PATH=C:\\new;%PATH%\ncall newtool"
+        })?
+    }
+}
+
+test "the current directory is followed" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("tools", { dir =>
+            // From `sub`, the name is `sub\realtool.cmd`.
+            add_tools(dir)?
+            add(dir, "realtool.cmd")?
+            assert script(dir, "cd sub && realtool && echo after\nrealtool\ncd ..\nrealtool\npushd \"sub\"\nrealtool") ==
+                "cd sub && call realtool && echo after\ncall realtool\ncd ..\nrealtool\npushd \"sub\"\ncall realtool"
+        })?
+    }
+}
+
+test "after a change that is not followed, every command is called" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("tools", { dir =>
+            add_tools(dir)?
+            add(dir, "other.cmd")?
+            // `cd ..` after `||` runs only if `cd sub` fails, and `cd missing`
+            // fails, so the directory is unknown after either line.
+            for change in ["cd sub || cd ..", "cd sub && cd ..", "cd missing"] {
+                assert script(dir, "${change}\nrealtool && echo after") == "${change}\ncall realtool && echo after"
+            }
+            for change in ["popd", "cd %DIR%", "set PATH=C:\\new;%PATH%", "path C:\\new"] {
+                assert script(dir, "realtool\n${change}\nrealtool\necho done") == "realtool\n${change}\ncall realtool\necho done"
+            }
+        })?
+    }
+}

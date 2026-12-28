@@ -1,0 +1,232 @@
+/// Running an agent: start it, feed it the prompt, read its output as
+/// events, and stop it when asked or when it takes too long.
+namespace agents
+
+/// One run of an agent.
+pub struct Run {
+    pub agent: Agent
+    pub executable: str
+    pub task: Task
+    /// Stop the agent after this many nanoseconds.
+    pub timeout_ns: Option<u64> = .None
+}
+
+/// What a run came to. For a run that did not finish (see
+/// `RunError.partial`) this is what the agent had reported until then, and
+/// `result` is the last text it wrote.
+pub struct Outcome {
+    pub agent: str
+    /// The agent's final answer.
+    pub result: Option<str>
+    pub session_id: Option<str>
+    pub model: Option<str>
+    pub usage: Usage
+    pub duration_ns: u64
+}
+
+/// Why a run did not finish. `agent` is the agent's label.
+pub enum RunError {
+    /// Refused before anything was started.
+    ReadOnlyUnsupported { agent: str }
+    /// Refused before anything was started.
+    PromptTooLarge { agent: str, size: u64 }
+    Start { agent: str, reason: str }
+    Failed { agent: str, message: str, partial: Outcome }
+    Canceled { agent: str, partial: Outcome }
+    TimedOut { agent: str, after_ns: u64, partial: Outcome }
+}
+
+/// The error in words.
+pub fn RunError.message(e: RunError) -> str {
+    match e {
+        .ReadOnlyUnsupported { agent } => "${agent} cannot be kept read-only, so it does not run read-only tasks"
+        .PromptTooLarge { agent, size } => "the prompt is too large for ${agent}, which takes it on its command line: ${size / 1024} KiB, and at most ${MAX_ARGUMENT / 1024} KiB fit"
+        .Start { agent, reason } => "cannot start ${agent}: ${reason}"
+        .Failed { agent, message, .. } => "${agent} failed: ${message}"
+        .Canceled { agent, .. } => "${agent} was stopped"
+        .TimedOut { agent, after_ns, .. } => "${agent} did not finish within ${after_ns / SECOND}s"
+    }
+}
+
+/// What the agent had reported before the run ended: its session, the usage
+/// so far and the last text it wrote. `None` when it never ran.
+pub fn RunError.partial(e: RunError) -> Option<Outcome> {
+    match e {
+        .Failed { partial, .. } => .Some(partial.clone())
+        .Canceled { partial, .. } => .Some(partial.clone())
+        .TimedOut { partial, .. } => .Some(partial.clone())
+        _ => .None
+    }
+}
+
+/// How reading a run's output ended.
+@derive(Copy)
+priv enum Ended {
+    /// The agent exited, with its output read to the end or `DRAIN` over.
+    Exited { status: std.sys.Exit }
+    Canceled
+    TimedOut { after_ns: u64 }
+    /// The agent's process could not be waited for.
+    Lost
+}
+
+/// How long output is still read after the agent exited: something it
+/// started can hold its pipes open.
+priv const DRAIN: u64 = 2 * SECOND
+priv const STDERR_TAIL: u64 = 20
+/// The largest command-line argument a run passes. Linux refuses one of
+/// 128 KiB, and others limit the whole command line.
+priv const MAX_ARGUMENT: u64 = 100 * 1024
+
+/// Run the agent to the end. Every event goes to `on_event` as it happens;
+/// `canceled` is asked about ten times a second whether to stop the agent.
+pub fn Run.run(r: Run, canceled: () -> bool, on_event: (move AgentEvent) -> ()) -> Outcome needs { Help, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.ProcSys } fails { RunError } {
+    let label = r.agent.label.clone()
+    if r.task.autonomy == Autonomy.ReadOnly && r.agent.read_only == ReadOnly.Unsupported {
+        fail RunError.ReadOnlyUnsupported { agent: label }
+    }
+    let begun = std.sys.Clock.now()
+    let launch = r.agent.launch(r.task, r.executable)
+    let largest: u64 = 0
+    for arg in launch.args { if arg.len() > largest { largest = arg.len() } }
+    if largest > MAX_ARGUMENT { fail RunError.PromptTooLarge { agent: label, size: largest } }
+
+    let command = std.sys.command(r.executable)
+    command.args = launch.args.clone()
+    command.cwd = r.task.cwd.clone()
+    command.env = .Some(environment(r.agent, launch))
+    let group = try { Group.spawn(command, launch.stdin.is_some())? } catch {
+        std.sys.IoError { kind, .. } => fail RunError.Start { agent: label, reason: io_reason(kind) }
+    }
+
+    let input = ""
+    if launch.stdin is .Some(prompt) { input = "${prompt}\n" }
+    let sent: u64 = 0
+    let feeding = launch.stdin.is_some()
+    let parser = launch.parser.clone()
+    let t = Transcript.new()
+    let out = Pipe.new(.Stdout)
+    let err = Pipe.new(.Stderr)
+    let stderr_tail: Vec<str> = []
+    let exited: Option<std.sys.Exit> = .None
+    let exited_at: u64 = 0
+    let ended = loop {
+        if canceled() { break Ended.Canceled }
+        let now = std.sys.Clock.now()
+        if r.timeout_ns is .Some(after) && now - begun >= after { break Ended.TimedOut { after_ns: after } }
+        if exited.is_none() {
+            let waited = try { group.child.try_wait()? } catch { std.sys.IoError { .. } => break Ended.Lost }
+            if waited is .Some(status) {
+                exited = .Some(status)
+                exited_at = now
+            }
+        }
+        if exited is .Some(status) && ((!out.open && !err.open) || now - exited_at >= DRAIN) { break Ended.Exited { status } }
+        if feeding {
+            // As much as the pipe takes: a full pipe must not block reading.
+            let done = try {
+                sent += group.child.write_some(std.bytes.of_str(input)[sent..input.len()])?
+                sent == input.len()
+            } catch {
+                std.sys.IoError { kind, .. } => !(kind is .WouldBlock)
+            }
+            if done {
+                group.child.close_stdin()
+                feeding = false
+            }
+        }
+        if out.open {
+            out.fill(mut group.child, if feeding { 5 * MS } else { POLL })
+            err.fill(mut group.child, 0)
+        } else if err.open {
+            err.fill(mut group.child, POLL)
+        } else {
+            std.sys.Clock.sleep(std.time.millis(20))
+        }
+        for line in out.lines() {
+            // What follows the agent's final report is not part of the run.
+            if !t.ended() {
+                for event in parser.parse(line, mut t) {
+                    t.observe(event)
+                    on_event(event.clone())
+                }
+            }
+        }
+        for line in err.lines() {
+            if !line.trim().is_empty() {
+                stderr_tail.push(line.clone())
+                on_event(AgentEvent.Output { stream: .Stderr, line: line.clone() })
+            }
+        }
+    }
+
+    // EOF does not imply that the agent or its descendants have exited.
+    Group.stop(move group)
+    if ended is .Exited { .. } {
+        for event in parser.finish(mut t) {
+            t.observe(event)
+            on_event(event.clone())
+        }
+    }
+
+    let end = t.conclude()
+    let outcome = Outcome {
+        agent: r.agent.id.clone()
+        result: end.result.clone()
+        session_id: t.session_id.clone()
+        model: t.model_name.clone()
+        usage: t.usage
+        duration_ns: std.sys.Clock.now() - begun
+    }
+    match ended {
+        .Canceled => fail RunError.Canceled { agent: label, partial: outcome }
+        .TimedOut { after_ns } => fail RunError.TimedOut { agent: label, after_ns, partial: outcome }
+        .Lost => fail RunError.Failed { agent: label, message: "its process could not be waited for", partial: outcome }
+        .Exited { status } => {
+            if end.failure is .Some(message) { fail RunError.Failed { agent: label, message: message.clone(), partial: outcome } }
+            if status is .Code(0) { return outcome }
+            let message = exit_text(status)
+            let tail = last_lines(stderr_tail)
+            if !tail.is_empty() { message.push(": ${tail}") }
+            fail RunError.Failed { agent: label, message, partial: outcome }
+        }
+    }
+}
+
+priv fn last_lines(lines: Vec<str>) -> str {
+    let kept: Vec<str> = []
+    let from = if lines.len() > STDERR_TAIL { lines.len() - STDERR_TAIL } else { 0 }
+    for i in from..lines.len() { kept.push(lines[i].clone()) }
+    std.text.join(kept, "\n").trim()
+}
+
+/// This program's environment for the agent: without the variables that mark
+/// a session of the agent, so it starts one of its own, not one inside ours.
+priv fn environment(agent: Agent, launch: Launch) -> Vec<str> needs { std.sys.Env } {
+    let entries: Vec<str> = []
+    for (key, value) in std.sys.Env.vars() {
+        let replaced = key == "NO_COLOR" || has(agent.env_markers, key)
+        for (given, _) in launch.env { if given == key { replaced = true } }
+        if !replaced { entries.push("${key}=${value}") }
+    }
+    entries.push("NO_COLOR=1")
+    for (key, value) in launch.env { entries.push("${key}=${value}") }
+    entries
+}
+
+priv fn exit_text(status: std.sys.Exit) -> str {
+    match status {
+        .Code { code } => "exited with code ${code}"
+        .Signal { number } => "was stopped (signal: ${number})"
+        .Unknown => "was stopped"
+    }
+}
+
+priv fn io_reason(kind: std.sys.IoKind) -> str {
+    match kind {
+        .NotFound => "no such file or directory"
+        .Denied => "permission denied"
+        .Other { code } => "os error ${code}"
+        _ => "the process could not be created"
+    }
+}

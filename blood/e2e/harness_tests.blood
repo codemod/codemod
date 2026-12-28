@@ -1,0 +1,32 @@
+/// `codemod workflow harness`, which runs one test of a workflow for
+/// `codemod/testing`.
+namespace e2e
+
+test "the harness runs one test from a specification on standard input" {
+    provide { Machine } {
+        let p = place_with(r#"
+import { forEachFile, step } from "codemod/workflow";
+import replace from "./scripts/replace.ts";
+export default async function main() {
+  const found = await step("Find", forEachFile("**/*.ts", (file) => file.path));
+  await step("Replace var", forEachFile("**/*.ts", replace));
+  await step("Never", forEachFile("**/*.ts", () => { throw new Error("never"); }));
+  return found;
+}
+"#)?
+        defer p.close()
+        let paths = "\"workflow\":\"${p.path("package")}\",\"target\":\"${p.path("target")}\""
+        let ran = p.order(Order {
+            args: ["workflow", "harness"]
+            input: "{${paths},\"until\":\"Replace var\",\"given\":{\"Find\":{\"given\":true}}}"
+        })?
+        ran.expect_exit(0)
+        let result = ran.json()
+        assert said(result, "status") == "stopped"
+        assert said(result, "stoppedAt") == "Replace var"
+        assert at(result, "steps").len() == 2
+        assert json(result, "steps.0.given") == "true"
+        assert json(result, "steps.0.result") == r#"{"given":true}"#
+        assert p.read("target/src/a.ts") == "let a = 1;\n"
+    }
+}

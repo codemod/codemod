@@ -1,0 +1,16 @@
+/// The semantic analysis of every language that has one: provide `Languages`,
+/// and `Confined` inside of it.
+namespace semantics
+
+pub struct Scope {
+    pub target: str
+    /// The directory whose files lookups see, without links; none for only the
+    /// file that is asked about.
+    pub workspace: Option<str>
+    /// Whether TypeScript's checker says types.
+    pub types: bool = false
+    /// Files to know before anything is asked.
+    pub known: Vec<str> = []
+    /// Texts of files in place of the disk's.
+    pub texts: Vec<(str, str)> = []
+}

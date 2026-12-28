@@ -1,0 +1,141 @@
+/// What declared types say of a value: the class it is an instance of, or
+/// the members that a type gives it.
+namespace flow
+
+/// A type declaration: its place in the `type_declarations` of its file.
+@derive(Copy, Eq)
+struct TypeId { file: File, index: u32 }
+
+@derive(Copy, Eq)
+struct MemberId { of: TypeId, index: u32 }
+
+priv const MAX_ALIAS_DEPTH: u32 = 8
+
+fn Program.type_at(p: Program, id: TypeId) -> view TypeDeclaration from { p } { p.at(id.file).type_declaration(id.index) }
+
+/// Origins of the values of a declared type: a class's instances, or the
+/// type itself. `this` is what the type `this` means.
+fn declared_origins(mut p: Program, file: File, declared: DeclaredType, this: Option<Origin>, mut out: Vec<Origin>) needs { Files, Host } {
+    for name in declared.parts {
+        if name is .This {
+            if this is .Some(this) { out.push(this.clone()) }
+            continue
+        }
+        for id in named_types(mut p, file, name, 0) {
+            out.push(if p.type_at(id).class_node is .Some(node) { .Instance(NodeId { file: id.file, node }) } else { .Type(id) })
+        }
+    }
+}
+
+/// The declarations a type name stands for, through imports and aliases.
+priv fn named_types(mut p: Program, file: File, name: TypeName, depth: u32) -> Vec<TypeId> needs { Files, Host } {
+    let found: Option<TypeId> = match name {
+        .This => .None
+        .Local(index) => .Some(TypeId { file, index })
+        .Import(binding) => imported_type(mut p, NodeId { file, node: binding })
+    }
+    let .Some(id) = found else { return [] }
+    let parts: Vec<TypeName> = match p.type_at(id).alias {
+        .Not => return [id]
+        .Unknown => []
+        .Of(declared) => declared.parts.clone()
+    }
+    let named: Vec<TypeId> = []
+    if depth < MAX_ALIAS_DEPTH {
+        for part in parts { named.append_move(named_types(mut p, id.file, part, depth + 1)) }
+    }
+    named
+}
+
+priv fn imported_type(mut p: Program, binding: NodeId) -> Option<TypeId> needs { Files, Host } {
+    let .Some(Imported { module, name, is_namespace }) = p.at(binding.file).imports.lookup(binding.node) else { return .None }
+    if is_namespace { return .None }
+    let .Some(Place { file, range }) = p.resolve_type_import(binding.file, module, name) else { return .None }
+    if !p.open(file) { return .None }
+    let declarations = p.at(file).type_declarations.view_of()
+    for index in 0..declarations.len {
+        if declarations[index].name_range == .Some(range) { return .Some(TypeId { file, index: index.to_u32() }) }
+    }
+    .None
+}
+
+/// What a call returns by declaration: the return type of its callee, or of
+/// the signatures of its callee's type. Nothing when they do not say or
+/// disagree.
+fn declared_results(mut p: Program, call: CallId, mut out: Vec<Origin>) needs { Files, Host } {
+    let is_new = p.call(call).is_new
+    for callee in callee_origins(mut p, call) {
+        match callee {
+            .Node(id) => {
+                if is_new || !(p.kind(id) is .Function) { continue }
+                let .Some(declared) = p.at(id.file).return_types.lookup(id.node) else { continue }
+                declared_origins(mut p, id.file, declared, .None, mut out)
+            }
+            .Type(id) => {
+                let declaration = p.type_at(id)
+                let .Some(declared) = agreed(if is_new { declaration.constructs } else { declaration.calls }) else { continue }
+                declared_origins(mut p, id.file, declared, .None, mut out)
+            }
+            .Signature { member, this } => {
+                if is_new { continue }
+                let .Some(declared) = p.type_at(member.of).members[member.index].declared.clone() else { continue }
+                declared_origins(mut p, member.of.file, declared, .Some(this.clone()), mut out)
+            }
+            _ => ()
+        }
+    }
+}
+
+/// The return type every signature agrees on. Overloads that return
+/// different types, called without picking one, are not known.
+priv fn agreed(signatures: Vec<Signature>) -> Option<DeclaredType> {
+    if signatures.is_empty() || signatures.any({ other => other.result != signatures[0].result }) { return .None }
+    signatures[0].result.clone()
+}
+
+/// A member of a value of a declared type, else of the types it extends.
+fn type_member(mut p: Program, this: Origin, id: TypeId, property: Name, depth: u32, mut out: Vec<Origin>) needs { Files, Host } {
+    if member_of_type(mut p, this, id, property, mut out) || depth >= MAX_CLASS_DEPTH { return }
+    for parent in extended_types(mut p, id) {
+        if p.type_at(parent).class_node is .Some(node) {
+            class_signature(mut p, this, NodeId { file: parent.file, node }, property, depth + 1, mut out)
+        } else {
+            type_member(mut p, this, parent, property, depth + 1, mut out)
+        }
+    }
+}
+
+/// A class member with no body to run (a `declare class` or `.d.ts` method,
+/// a field with only a type), else the nearest up its `extends` chain. Used
+/// when no method or field value was found.
+fn class_signature(mut p: Program, this: Origin, class_id: NodeId, property: Name, depth: u32, mut out: Vec<Origin>) needs { Files, Host } {
+    if p.at(class_id.file).class_types.lookup(class_id.node) is .Some(index) {
+        if member_of_type(mut p, this, TypeId { file: class_id.file, index }, property, mut out) { return }
+    }
+    if depth >= MAX_CLASS_DEPTH { return }
+    for parent in parent_classes(mut p, class_id) { class_signature(mut p, this, parent, property, depth + 1, mut out) }
+}
+
+/// A member that a type itself declares: a method gives its signature, a
+/// property the values of its type. Whether there is one.
+priv fn member_of_type(mut p: Program, this: Origin, id: TypeId, property: Name, mut out: Vec<Origin>) -> bool needs { Files, Host } {
+    let found = false
+    for index in 0..p.type_at(id).members.len() {
+        let member = p.type_at(id).members[index]
+        if member.name != property || member.is_static { continue }
+        found = true
+        if member.kind is .Method {
+            out.push(.Signature { member: MemberId { of: id, index: index.to_u32() }, this: this.clone() })
+        } else if member.declared.clone() is .Some(declared) {
+            declared_origins(mut p, id.file, declared, .Some(this.clone()), mut out)
+        }
+    }
+    found
+}
+
+/// The types an interface extends.
+fn extended_types(mut p: Program, id: TypeId) -> Vec<TypeId> needs { Files, Host } {
+    let found: Vec<TypeId> = []
+    for name in p.type_at(id).extends.clone() { found.append_move(named_types(mut p, id.file, name, 0)) }
+    found
+}

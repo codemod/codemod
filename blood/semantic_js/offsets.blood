@@ -1,0 +1,104 @@
+/// Places in a text: the checker counts UTF-16 units and starts a node at the
+/// white space and comments before it.
+namespace semantic_js
+
+fn utf16_of(text: str, byte: u32) -> u32 {
+    let end = std.num.min(byte.to_u64(), text.len())
+    if std.text.is_ascii(text) { return end.to_u32() }
+    units_in(std.bytes.of_str(text).view_of()[..end])
+}
+
+/// The bytes of a character that takes two units start with 0xf0 or more.
+priv fn units_in(bytes: [u8]) -> u32 {
+    let units: u32 = 0
+    for byte in bytes { if byte & 0xc0 != 0x80 { units += if byte >= 0xf0 { 2 } else { 1 } } }
+    units
+}
+
+fn byte_of(text: str, unit: u32) -> u32 {
+    if std.text.is_ascii(text) { return std.num.min(unit.to_u64(), text.len()).to_u32() }
+    let bytes = std.bytes.of_str(text).view_of()
+    let units: u32 = 0
+    for at in 0..bytes.len() {
+        if bytes[at] & 0xc0 == 0x80 { continue }
+        if units >= unit { return at.to_u32() }
+        units += if bytes[at] >= 0xf0 { 2 } else { 1 }
+    }
+    text.len().to_u32()
+}
+
+/// The first byte from `from` on that is neither white space nor in a comment.
+fn skip_trivia(text: str, from: u32) -> u32 {
+    let at = from.to_u64()
+    while at < text.len() {
+        let byte = text.byte(at)
+        if byte == ' ' || (byte >= 9 && byte <= 13) {
+            at += 1
+        } else if starts_at(text, at, "//") {
+            while at < text.len() && text.byte(at) != '\n' { at += 1 }
+        } else if starts_at(text, at, "/*") {
+            at += 2
+            while at < text.len() && !starts_at(text, at, "*/") { at += 1 }
+            at += 2
+        } else if starts_at(text, at, "\u{feff}") { at += 3 } else { break }
+    }
+    std.num.min(at, text.len()).to_u32()
+}
+
+fn starts_at(text: str, at: u64, part: str) -> bool {
+    if at + part.len() > text.len() { return false }
+    for i in 0..part.len() { if text.byte(at + i) != part.byte(i) { return false } }
+    true
+}
+
+/// Where the name of `object.property` starts when the object ends at
+/// `end`. None when the text there is something else.
+fn property_start(text: str, end: u32, property: str) -> Option<u32> {
+    let at = skip_trivia(text, end)
+    while starts_at(text, at.to_u64(), "!") { at = skip_trivia(text, at + 1) }
+    if starts_at(text, at.to_u64(), "?.") { at += 2 } else if starts_at(text, at.to_u64(), ".") { at += 1 } else { return .None }
+    let start = skip_trivia(text, at)
+    if starts_at(text, start.to_u64(), property) || starts_at(text, start.to_u64(), "#${property}") { .Some(start) } else { .None }
+}
+
+/// The property that is read right after an expression that ends at `end`:
+/// `.name`, `?.name` or `["name"]`.
+fn member_after(text: str, end: u32) -> Option<(str, language_core.ByteRange)> {
+    let at = skip_space(text, end.to_u64())
+    let is_dotted = false
+    if starts_at(text, at, "?.") {
+        at = skip_space(text, at + 2)
+        is_dotted = !starts_at(text, at, "[")
+    } else if starts_at(text, at, ".") {
+        at = skip_space(text, at + 1)
+        is_dotted = true
+    }
+    if at >= text.len() { return .None }
+    let stop = at
+    if is_dotted {
+        while stop < text.len() && is_name_byte(text.byte(stop)) { stop += 1 }
+        if stop == at { return .None }
+    } else {
+        if text.byte(at) != '[' { return .None }
+        at = skip_space(text, at + 1)
+        if at >= text.len() { return .None }
+        let quote = text.byte(at)
+        if quote != '"' && quote != '\'' && quote != '`' { return .None }
+        at += 1
+        stop = at
+        while stop < text.len() && text.byte(stop) != quote { stop += 1 }
+        if stop == text.len() { return .None }
+    }
+    .Some((text[at..stop].clone(), language_core.ByteRange { start: at.to_u32(), end: stop.to_u32() }))
+}
+
+priv fn skip_space(text: str, from: u64) -> u64 {
+    let at = from
+    while at < text.len() && is_space(text.byte(at)) { at += 1 }
+    at
+}
+
+/// ASCII white space without the vertical tab.
+priv fn is_space(byte: u8) -> bool { byte == ' ' || byte == '\t' || byte == '\n' || byte == '\r' || byte == 12 }
+
+fn is_name_byte(byte: u8) -> bool { std.text.is_ascii_alnum(byte) || byte == '_' || byte == '$' || byte >= 0x80 }

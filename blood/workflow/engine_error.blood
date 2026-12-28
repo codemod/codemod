@@ -1,0 +1,90 @@
+/// Why a run cannot start, or go on.
+namespace workflow
+
+/// The codemod version, recorded on each run: its step keys depend on it.
+pub const VERSION: str = "2.2.0"
+
+pub enum EngineError {
+    Read { path: str, reason: str }
+    Build(workflow_build.BuildError)
+    Compat(str)
+    Store(state.StoreError)
+    NotFound(str)
+    AlreadyFinished(str)
+    Ended { run: str, status: state.RunStatus }
+    Exists(str)
+    Busy(str)
+    TargetBusy(state.TargetHolder)
+    EventName(str)
+    /// `made_by` is the version that made the run's steps, unknown for runs
+    /// from before versions were recorded; `stale` has the labels of the
+    /// finished steps that would run again.
+    OtherVersion { run: str, made_by: Option<str>, stale: Vec<str> }
+    /// The hosts that started it, and that would resume it.
+    OtherHost { run: str, started: str, resuming: str }
+    InterruptedStep { position: u64, label: str }
+    ConflictingStepChoice(u64)
+    InvalidStepChoice(u64)
+    /// Secret parameters the run was started with, which are not stored, and
+    /// other sources (`env.NAME`) of values that its recorded steps need.
+    MissingSecrets { run: str, params: Vec<str>, sources: Vec<str> }
+    NotSecretParams { run: str, names: Vec<str> }
+    /// A record of the run cannot be read back with certainty: nothing is
+    /// guessed, filled in or run again.
+    UnverifiableRecord { run: str, detail: str }
+    /// The workflow marks a parameter `@secret` where it cannot be told which:
+    /// the run would store it as given, so it does not start.
+    UndetectedSecret(str)
+}
+
+pub fn EngineError.message(e: EngineError) -> str {
+    match e {
+        .Read { path, reason } => "cannot read ${path}: ${reason}"
+        .Build(why) => why.text()
+        .Compat(why) | .UndetectedSecret(why) => why.clone()
+        .Store(why) => why.message()
+        .NotFound(run) => "run '${run}' not found"
+        .AlreadyFinished(run) => "run '${run}' already finished; start a new run instead"
+        .Ended { run, status } => "run '${run}' was ${status.as_str()}: it is over. Resume it anyway with --force"
+        .Exists(run) => "a run with id '${run}' already exists"
+        .Busy(run) => "run '${run}' is being executed by another process; wait for it, or stop it with `codemod workflow cancel --id ${run}`"
+        .TargetBusy(holder) => {
+            let run = holder.run_id
+            "another run (${run}) is already running on ${holder.target}: wait for it, follow it with `codemod workflow attach --id ${run}`, or stop it with `codemod workflow cancel --id ${run}`"
+        }
+        .EventName(name) => "'${name}' cannot name an event: use 1 to 100 letters, digits, '.', '_' or '-'"
+        .OtherVersion { run, made_by, stale } => other_version(run, made_by, stale)
+        .OtherHost { run, started, resuming } => {
+            let here = if resuming == QUICKJS_HOST { "the codemod CLI" } else { "runWorkflow" }
+            "run '${run}' was started ${if started == QUICKJS_HOST { "by the codemod CLI" } else { "with runWorkflow in Node.js" }}, and can only be resumed there: ${here} records steps differently"
+        }
+        .InterruptedStep { position, label } => "step ${position} (${label}) may already have run before the interruption. Check its effects, then resume with --rerun-step ${position} or --skip-step ${position}"
+        .ConflictingStepChoice(position) => "step ${position} cannot be both rerun and skipped"
+        .InvalidStepChoice(position) => "step ${position} is not an interrupted side-effect step in this run"
+        .MissingSecrets { run, params, sources } => missing_secrets(run, params, sources)
+        .NotSecretParams { run, names } =>
+            "run '${run}' keeps the parameters it was started with (${std.text.join(["'${name}'" for name in names], ", ")}): a resume can only give parameters marked secret again, which a run does not store"
+        .UnverifiableRecord { run, detail } => "run '${run}' cannot be resumed safely: ${detail}. Nothing was changed; start a new run"
+    }
+}
+
+/// Why a run that handled secrets cannot be resumed as it is.
+priv fn missing_secrets(run: str, params: Vec<str>, sources: Vec<str>) -> str {
+    let needs_: Vec<str> = []
+    if !params.is_empty() {
+        needs_.push("its secret parameters are not stored: pass them again (${std.text.join(["--param ${name}=..." for name in params], " ")})")
+    }
+    let vars = [source["env.".len()..].clone() for source in sources if source.starts_with("env.")]
+    if !vars.is_empty() { needs_.push("its recorded steps used the value of ${std.text.join(vars, ", ")}, which is not set now: set it again") }
+    let others = [source.clone() for source in sources if !source.starts_with("env.")]
+    if !others.is_empty() { needs_.push("its recorded steps used ${std.text.join(others, ", ")}, which it was not given: pass it again with --param") }
+    "run '${run}' cannot be resumed yet: ${std.text.join(needs_, "; ")}. Then: codemod workflow resume --id ${run}"
+}
+
+/// Why a run that another codemod version made is not resumed.
+priv fn other_version(run: str, made_by: Option<str>, stale: Vec<str>) -> str {
+    let one = stale.len() == 1
+    let made = if made_by is .Some(version) { "codemod ${version}" } else { "an earlier codemod (2.0.0-alpha.9 or before)" }
+    let same = if made_by is .Some(version) { "Resume it with that version (npx codemod@${version} workflow resume --id ${run}), or pass" } else { "Pass" }
+    "run '${run}' was made by ${made}, and codemod ${VERSION} builds the workflow's functions differently: ${stale.len()} finished ${if one { "step" } else { "steps" }} (${std.text.join(stale, ", ")}) would run again. ${same} --force to run ${if one { "it" } else { "them" }} again"
+}

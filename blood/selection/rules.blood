@@ -1,0 +1,151 @@
+/// Lists of globs as `.gitignore` has them, and as `include` and `exclude`
+/// make them.
+namespace selection
+
+priv struct Rule {
+    glob: Glob
+    /// Written with `!`.
+    negated: bool
+    /// Written with a `/` at the end.
+    only_dirs: bool
+}
+
+/// The rules of one ignore file: the last that matches decides.
+pub struct Rules { list: Vec<Rule> = [] }
+
+@derive(Copy, Eq)
+pub enum Verdict {
+    /// No rule matches.
+    None
+    Ignored
+    /// A rule asks for it, whatever later lists say.
+    Kept
+}
+
+/// What a selector's globs are when one cannot be read, in the words people see.
+pub struct Invalid { pub message: str }
+
+priv fn is_space(c: u32) -> bool {
+    (c >= 9 && c <= 13) || c == ' ' || c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A)
+        || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000
+}
+
+/// `line` without the white space at its end, unless a `\` keeps it.
+priv fn trimmed(line: str) -> str {
+    if line.ends_with("\\ ") { return line.clone() }
+    let at: u64 = 0
+    let end: u64 = 0
+    for c in line.chars() {
+        at += std.text.from_scalar(c).len()
+        if !is_space(c) { end = at }
+    }
+    line[0..end].clone()
+}
+
+/// Add the rule of a line; there is none in a comment or a blank line.
+priv fn Rules.add(mut rules: Rules, line: str) fails { Invalid } {
+    if line.starts_with("#") { return }
+    let written = trimmed(line)
+    if written.is_empty() { return }
+    let rest: view str = written
+    let negated = false
+    let anchored = false
+    if rest.starts_with("\\!") || rest.starts_with("\\#") {
+        rest = written[1..]
+    } else {
+        negated = rest.starts_with("!")
+        if negated { rest = written[1..] }
+        anchored = rest.starts_with("/")
+        if anchored { rest = rest[1..] }
+    }
+    let only_dirs = rest.ends_with("/")
+    if only_dirs {
+        rest = rest[..rest.len() - 1]
+        if rest.ends_with("\\") { rest = rest[..rest.len() - 1] }
+    }
+    // Without a `/`, it is a name to look for in every directory.
+    let glob = if anchored || rest.contains("/") || rest == "**" { rest.to_owned() } else { "**/${rest}" }
+    // What is inside a directory, but not the directory.
+    if glob.ends_with("/**") { glob.push("/*") }
+    let parsed = try { Glob.parse(glob)? } catch {
+        BadGlob { message } => fail Invalid { message: "error parsing glob '${written}': ${message}" },
+    }
+    rules.list.push(Rule { glob: move parsed, negated, only_dirs })
+}
+
+/// The rules of an ignore file. Lines that are no valid glob count for
+/// nothing, and reading stops at one that is not UTF-8.
+pub fn Rules.of(file: [u8]) -> Rules {
+    let rules = Rules {}
+    let start: u64 = 0
+    while start < file.len() {
+        let end = start
+        while end < file.len() && file[end] != '\n' { end += 1 }
+        let stop = if end < file.len() && end > start && file[end - 1] == '\r' { end - 1 } else { end }
+        let .Ok(line) = (try std.bytes.to_str(file[start..stop])) else { break }
+        rules.add(line) ?? ()
+        start = end + 1
+    }
+    rules
+}
+
+/// What the last rule that matches says of a path below the ignore file.
+pub fn Rules.verdict(rules: Rules, path: str, is_dir: bool) -> Verdict {
+    let i = rules.list.len()
+    while i > 0 {
+        i -= 1
+        if (is_dir || !rules.list[i].only_dirs) && rules.list[i].glob.matches(path) {
+            return if rules.list[i].negated { .Kept } else { .Ignored }
+        }
+    }
+    .None
+}
+
+/// The files that `include` globs pick and `exclude` globs leave out.
+pub struct Picker {
+    rules: Rules
+    /// Whether there are globs at all.
+    pub any: bool
+    /// Whether only what a glob asks for is picked.
+    listed: bool = false
+    /// Whether there are globs that ask for files.
+    asked: bool = false
+}
+
+pub fn Picker.new(include: [str], exclude: [str]) -> Picker fails { Invalid } {
+    let rules = Rules {}
+    for glob in include {
+        try { rules.add(glob)? } catch {
+            Invalid { message } => fail Invalid { message: "Invalid include glob '${glob}': ${message}" },
+        }
+    }
+    for glob in exclude {
+        let pattern = if glob.starts_with("!") { glob.clone() } else { "!${glob}" }
+        try { rules.add(pattern)? } catch {
+            Invalid { message } => fail Invalid { message: "Invalid exclude glob '${pattern}': ${message}" },
+        }
+    }
+    let listed = false
+    for rule in rules.list { if !rule.negated { listed = true } }
+    Picker { rules: move rules, any: include.len() + exclude.len() > 0, listed, asked: !include.is_empty() }
+}
+
+/// What the globs say of a path. They come before every ignore file, and a
+/// file none of the `include` globs asks for is left out.
+pub fn Picker.verdict(p: Picker, path: str, is_dir: bool) -> Verdict {
+    match p.rules.verdict(path, is_dir) {
+        // In an ignore file `!` keeps; here it leaves out.
+        .Kept => .Ignored
+        .Ignored => .Kept
+        .None => if p.listed && !is_dir { .Ignored } else { .None }
+    }
+}
+
+/// Whether the globs pick a file that no walk can find, as it is not on disk
+/// yet: nothing in a directory they leave out.
+pub fn Picker.picks(p: Picker, path: str) -> bool {
+    for (at, c) in path.char_indices() {
+        if c == '/' && p.verdict(path[0..at].clone(), true) is .Ignored { return false }
+    }
+    match p.verdict(path, false) { .Kept => true, .Ignored => false, .None => !p.asked }
+}

@@ -1,0 +1,244 @@
+/// Public repositories, from the Grep server's unauthenticated API.
+///
+/// The index holds each repository's files in the languages it knows, as text:
+/// binary files, very large files and files in other languages are not in the
+/// mirror.
+namespace grep_proxy
+
+pub const PUBLIC_URL_ENV: str = "CODEMOD_GREP_URL"
+priv const DEFAULT_URL: str = "https://grep.codemod.com"
+/// The version of the `codemod` CLI, which the user agent names.
+pub const VERSION: str = "2.2.0"
+
+// The server's limits for one request.
+priv const PUBLIC_SCOPE_LIMIT: u64 = 100
+priv const CATALOG_PAGE: u64 = 20
+priv const READ_BATCH: u64 = 100
+/// Every request only reads, so one that stalls or meets an unavailable server
+/// is sent again.
+priv const ATTEMPTS: u64 = 4
+/// Longer than the server's search budget, so that only a stalled search times
+/// out.
+priv const SEARCH_TIMEOUT: u64 = 15_000_000_000
+/// Listings and reads take well under a second, so a stalled one is abandoned
+/// sooner.
+priv const READ_TIMEOUT: u64 = 5_000_000_000
+
+/// Who is asking, sent with every request so that the server can count proxy
+/// use. None of it names a person: `id` is a random identifier that only the
+/// proxy uses.
+pub struct Caller {
+    pub id: Option<str> = .None
+    /// The program or agent tool whose call is being served, such as `rg` or
+    /// `builtin:Read`.
+    pub tool: Option<str> = .None
+    /// The coding agent that made the call, such as `claude-code`.
+    pub agent: Option<str> = .None
+}
+
+priv fn Caller.headers(caller: Caller) -> Vec<(str, str)> {
+    let headers: Vec<(str, str)> = [("user-agent", "codemod-proxy/${VERSION}")]
+    for (name, value) in [("x-codemod-client-id", caller.id.clone()), ("x-codemod-tool", caller.tool.clone()), ("x-codemod-agent", caller.agent.clone())] {
+        let kept = header_value(value.clone() ?? "")
+        if !kept.is_empty() { headers.push((name.clone(), kept)) }
+    }
+    headers
+}
+
+/// Program names are the user's own words: keep a short, plain token and drop
+/// the rest.
+priv fn header_value(value: str) -> str {
+    let out = ""
+    for c in value.chars() { if out.len() < 40 && ((c != '_' && is_name_char(c)) || has_char("._+-:", c)) { out.push_scalar(c) } }
+    out
+}
+
+pub struct GrepkonPublic {
+    priv base: str
+    priv headers: Vec<(str, str)>
+    /// Asks the server to end each search page after this many milliseconds
+    /// with what was found so far, so that a slow search shows its first files
+    /// sooner. The search goes on from the page's cursor.
+    pub page_budget_ms: Option<u64> = .None
+}
+
+/// The server `CODEMOD_GREP_URL` names, or grep.codemod.com.
+pub fn GrepkonPublic.from_env(caller: Caller) -> GrepkonPublic needs { std.sys.Env } {
+    let base = std.sys.Env.var_non_empty(PUBLIC_URL_ENV) ?? DEFAULT_URL
+    while base.ends_with("/") { base = base[..base.len() - 1].clone() }
+    GrepkonPublic { base, headers: caller.headers() }
+}
+
+pub layer Backend.Public(move index: GrepkonPublic): Backend needs { web.Web, std.sys.Clock } {
+    fn host() -> str { "github.com" }
+
+    fn repository(slug: str) -> Option<Repository> fails { Error } {
+        let reply = index.post("ls", json_object([("repository", json_text(slug)), ("limit", json_number(1))]))?
+        if reply.status == 404 && error_code(reply) == "repository_not_indexed" { return .None }
+        if reply.status != 200 { fail index.failure("ls", reply) }
+        let .Some(commit) = json_str(reply.body, "commit") else { fail Error { message: "the listing names no commit" } }
+        .Some(Repository { slug: slug.clone(), commit: commit.clone(), handle: json_field(reply.body, "repository") })
+    }
+
+    fn repositories(owner: Option<str>) -> Named fails { Error } {
+        let query = "limit=${CATALOG_PAGE}"
+        if owner is .Some(name) {
+            query.push("&query=")
+            std.enc.push_percent(mut query, "${name}/", .Form)
+        }
+        let reply = index.send("repositories", web.Request { url: "${index.base}/api/v1/repositories?${query}", headers: index.headers.clone(), timeout_ns: READ_TIMEOUT })?
+        if reply.status != 200 { fail index.failure("repositories", reply) }
+        let listed = json_items(reply.body, "repositories")
+        let slugs: Vec<str> = []
+        for repository in listed {
+            let .Some(holder) = json_str(repository, "owner") else { continue }
+            let .Some(name) = json_str(repository, "name") else { continue }
+            if owner is .Some(asked) {
+                // The catalog matches owners by substring.
+                if holder.eq_ignore_ascii_case(asked) { slugs.push("${asked}/${name}") }
+            } else {
+                slugs.push("${holder}/${name}")
+            }
+        }
+        // Without an owner the catalog names its highest-ranked repositories,
+        // and the public index holds far more than one page.
+        Named { slugs, more: owner.is_none() || listed.len() == CATALOG_PAGE }
+    }
+
+    fn scope_limit() -> u64 { PUBLIC_SCOPE_LIMIT }
+
+    fn search(scope: Option<Vec<str>>, query: Query, directory: str, after: Option<std.json.Value>) -> Option<SearchPage> fails { Error } {
+        let slugs = scope.clone() ?? []
+        // The server reads an empty scope as every repository.
+        if scope.is_some() && slugs.is_empty() { return .Some(SearchPage { files: [], after: .None }) }
+        let text = ""
+        let kind = "regex"
+        let language = "all"
+        match query {
+            .Regex(pattern) => text = pattern.clone()
+            .Rule { rule, languages } => {
+                text = rule.encode()
+                kind = "rule"
+                if languages is .Some(names) && names.len() == 1 { language = names[0].clone() }
+            }
+        }
+        let fields: Vec<(str, std.json.Value)> = [
+            ("query", json_text(text)),
+            ("mode", json_text("expression")),
+            ("expression", json_object([("kind", json_text(kind)), ("value", json_text(text))])),
+            ("language", json_text(language)),
+            ("repositories", json_texts(slugs)),
+            ("cursor", after.clone() ?? .Null),
+        ]
+        if !directory.is_empty() { fields.push(("path", json_object([("kind", json_text("prefix")), ("value", json_text("${directory}/"))]))) }
+        if index.page_budget_ms is .Some(budget) { fields.push(("budget_ms", json_number(budget))) }
+        let reply = index.post("files", json_object(fields))?
+        // The server refuses queries it cannot compile, such as a regex with a
+        // backreference.
+        if reply.status == 400 && listed(["invalid_search_query", "invalid_language", "invalid_query"], error_code(reply)) { return .None }
+        if reply.status != 200 { fail index.failure("files", reply) }
+        let files: Vec<MatchedFile> = []
+        for file in json_items(reply.body, "files") {
+            let .Some(name) = json_str(file, "repository") else { continue }
+            let .Some(commit) = json_str(file, "commit") else { continue }
+            let .Some(path) = json_str(file, "path") else { continue }
+            // The directory is the one the scope named, whatever its case.
+            let at = slugs.find_index({ slug => slug.eq_ignore_ascii_case(name) })
+            let slug = if at is .Some(i) { slugs[i].clone() } else { name.clone() }
+            files.push(MatchedFile {
+                repository: Repository { slug, commit: commit.clone(), handle: json_text(name) }
+                path: path.clone()
+                source: json_str(file, "source")
+            })
+        }
+        .Some(SearchPage { files, after: json_present(reply.body, "next_cursor") })
+    }
+
+    fn list(repository: Repository, directory: str, recursive: bool, after: Option<str>) -> ListPage fails { Error } {
+        let reply = index.post("ls", json_object([
+            ("repository", repository.handle.clone()),
+            ("path", json_text(directory)),
+            ("recursive", json_bool(recursive)),
+            ("after", json_text_or_null(after)),
+            ("limit", json_number(LIST_PAGE)),
+        ]))?
+        if reply.status == 404 && error_code(reply) == "path_not_found" { return ListPage { entries: [], after: .None } }
+        if reply.status != 200 { fail index.failure("ls", reply) }
+        ListPage { entries: listed_entries(reply.body), after: json_str(reply.body, "after") }
+    }
+
+    fn read(repository: Repository, paths: Vec<str>) -> Vec<(str, Vec<u8>)> fails { Error } {
+        let files: Vec<(str, Vec<u8>)> = []
+        let wanted = paths.clone()
+        while !wanted.is_empty() {
+            let size = smaller(wanted.len(), READ_BATCH)
+            let batch = wanted.slice(0, size)
+            wanted = wanted.slice(size, wanted.len())
+            let reply = index.post("source", json_object([("repository", repository.handle.clone()), ("paths", json_texts(batch))]))?
+            if reply.status != 200 { fail index.failure("source", reply) }
+            let returned = json_items(reply.body, "files")
+            let before = files.len()
+            for file in returned {
+                let .Some(path) = json_str(file, "path") else { continue }
+                // A large response leaves later files without their text.
+                if json_str(file, "source") is .Some(source) { files.push((path.clone(), std.bytes.of_str(source))) } else { wanted.push(path.clone()) }
+            }
+            if files.len() == before && !returned.is_empty() { fail Error { message: "${index.base} returned no file contents" } }
+        }
+        files
+    }
+}
+
+priv fn GrepkonPublic.failure(index: GrepkonPublic, route: str, reply: Reply) -> Error {
+    let message = json_str(json_field(reply.body, "error"), "message") ?? "no message"
+    Error { message: "${index.base} ${route} returned HTTP ${reply.status}: ${message}" }
+}
+
+priv fn GrepkonPublic.post(index: GrepkonPublic, route: str, body: std.json.Value) -> Reply needs { web.Web, std.sys.Clock } fails { Error } {
+    let headers = index.headers.clone()
+    headers.push(("content-type", "application/json"))
+    index.send(route, web.Request {
+        method: "POST"
+        url: "${index.base}/api/v1/${route}"
+        headers
+        body: std.bytes.of_str(body.encode())
+        timeout_ns: if route == "files" { SEARCH_TIMEOUT } else { READ_TIMEOUT }
+    })?
+}
+
+priv fn GrepkonPublic.send(index: GrepkonPublic, route: str, request: web.Request) -> Reply needs { web.Web, std.sys.Clock } fails { Error } {
+    let response = index.answer(request)?
+    // An error reply may have no JSON body; a successful one must, or it was
+    // cut short.
+    let parsed = (try std.json.Value.parse_bytes(response.body)).ok()
+    if parsed.is_none() && response.status < 400 { fail Error { message: "${index.base} sent a broken ${route} reply: error decoding response body" } }
+    let reply = Reply { status: response.status, body: parsed.clone() ?? .Null }
+    if reply.status == 429 {
+        fail Error { message: "${index.base} is rate limiting this address; retry in ${response.header("retry-after") ?? "a few"} seconds" }
+    }
+    // A server from before these routes answers without the API's error
+    // envelope.
+    if (reply.status == 404 || reply.status == 405) && error_code(reply).is_empty() { fail Error { message: "${index.base} does not serve file contents (${route})" } }
+    reply
+}
+
+/// The server's response, after as many attempts as it takes.
+priv fn GrepkonPublic.answer(index: GrepkonPublic, request: web.Request) -> web.Response needs { web.Web, std.sys.Clock } fails { Error } {
+    let attempt: u64 = 1
+    loop {
+        let unreachable = ""
+        let answered: Option<web.Response> = try { .Some(web.Web.send(request)?) } catch {
+            web.Unreachable { reason, .. } => {
+                unreachable = reason.clone()
+                .None
+            }
+        }
+        if answered is .Some(response) {
+            if attempt == ATTEMPTS || response.status < 502 || response.status > 504 { return response.clone() }
+        } else if attempt == ATTEMPTS {
+            fail Error { message: "cannot reach ${index.base}: ${unreachable}" }
+        }
+        std.sys.Clock.sleep(std.time.millis(250 * attempt.to_i64()))
+        attempt += 1
+    }
+}

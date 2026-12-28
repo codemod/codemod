@@ -1,0 +1,62 @@
+/// Flow through struct fields whose declaration the language knows: a read
+/// of `s.field`, and the places that store the same field.
+namespace flow
+
+struct FieldSites { reads: Map<FieldKey, Vec<NodeId>> = Map.new(), stores: Map<FieldKey, Vec<NodeId>> = Map.new() }
+
+priv fn FieldSites.add(mut sites: FieldSites, facts: Facts, file: File) {
+    for node in facts.field_accesses.keys() {
+        for access in facts.field_accesses.of(node) {
+            if access.store { sites.stores.push_entry(access.key, NodeId { file, node }) } else { sites.reads.push_entry(access.key, NodeId { file, node }) }
+        }
+    }
+}
+
+priv fn FieldSites.build(mut p: Program) -> FieldSites needs { Files, Host } {
+    let files: Set<File> = Set.new()
+    for path in Host.workspace_files() { files.insert(p.known_file(path)) }
+    let sites = FieldSites {}
+    for file in files.items_view().to_vec() { if p.open(file) { sites.add(p.at(file), file) } }
+    sites
+}
+
+/// The fields that a node reads, or that its value is stored in.
+priv fn field_keys(facts: Facts, node: u32, backward: bool) -> Vec<FieldKey> {
+    let nodes = [node for _ in 0..1u64]
+    // Forward also starts at the value that is written into `s.field`.
+    if !backward { for edge in facts.out_edges.of(node) { if edge.kind is .Assign | .Store { nodes.push(edge.node) } } }
+    let keys: Vec<FieldKey> = []
+    for node in nodes {
+        for access in facts.field_accesses.of(node) { if access.store != backward && !keys.contains(access.key) { keys.push(access.key) } }
+    }
+    keys
+}
+
+/// Backward, the places that store the fields a node reads. Forward, those
+/// that read the fields it is stored in.
+fn field_sites(mut p: Program, id: NodeId, backward: bool) -> Vec<NodeId> needs { Files, Host } {
+    let keys = field_keys(p.at(id.file), id.node, backward)
+    if keys.is_empty() { return [] }
+    let table = if p.rules.fields && !p.rules.single_file {
+        let walk = std.mem.replace(mut p.walk, Walk {})
+        let slot = p.common.tables.fields.share()
+        let made = table_of(move slot, { => FieldSites.build(mut p) })
+        p.catch_up()
+        p.walk = walk
+        made
+    } else {
+        let own = FieldSites {}
+        own.add(p.at(id.file), id.file)
+        Shared.new(own)
+    }
+    let found: Vec<NodeId> = []
+    for key in keys {
+        found.append_move(Shared.with(table, { sites => if backward { sites.stores.lookup(key) ?? [] } else { sites.reads.lookup(key) ?? [] } }))
+    }
+    Shared.release(move table)
+    found.sort_by({ a, b => p.compare_nodes(a, b) })
+    found.dedup()
+    let sites: Vec<NodeId> = []
+    for site in found { if site != id && p.open(site.file) { sites.push(site) } }
+    sites
+}

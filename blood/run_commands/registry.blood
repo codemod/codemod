@@ -1,0 +1,31 @@
+namespace run_commands
+
+/// The registry that commands get packages from: `chosen`, else the one in the
+/// person's configuration.
+pub fn open_registry(chosen: Option<str>) -> core.Registry needs { std.sys.Env, std.sys.Fs } fails { console.Failure } {
+    let store = auth.open_store() catch { why => fail from_auth(why) }
+    let config = store.config() catch { why => fail from_auth(why) }
+    // On macOS `codemod cache` looks elsewhere: in Application Support.
+    let .Some(data) = layout.data_dir(.None) else { fail console.failure("Could not find home directory") }
+    core.Registry.new(chosen ?? config.default_registry, layout.join(data, PACKAGES), workflow.VERSION)
+}
+
+/// Where downloaded packages are, below the data of all programs.
+const PACKAGES: str = "codemod/cache/packages"
+
+priv fn from_auth(why: auth.Error) -> console.Failure { console.Failure { message: why.message.clone(), causes: why.causes.clone() } }
+
+/// The accounts that `codemod login` saved in `store`. One that cannot be read
+/// counts as not logged in.
+pub layer SignedIn(store: Option<auth.Store>): core.Credentials needs { std.sys.Fs } {
+    fn token(registry: str) -> Option<str> {
+        let .Some(open) = store else { return .None }
+        if ((try open.account(registry)).ok() ?? .None) is .Some(account) { .Some(account.tokens.access_token.clone()) } else { .None }
+    }
+}
+
+/// Where the registry has a page about what ran.
+fn page_of(registry: str, package: Option<core.ResolvedPackage>) -> str {
+    let .Some(core.ResolvedPackage { origin: .Some(origin), .. }) = package else { return core.registry_link(registry, .None, .None) }
+    core.registry_link(if layout.trimmed(origin.registry).is_empty() { registry } else { origin.registry }, .Some(origin.path.clone()), origin.access)
+}

@@ -1,0 +1,13 @@
+namespace edits
+
+test "whole-file changes are plain records" {
+    assert create_file(wire.text_value("a.ts"), wire.text_value(""))?.encode() == "{\"op\":\"create\",\"path\":\"a.ts\",\"text\":\"\"}"
+    assert move_file(wire.text_value("a"), wire.text_value("b"))?.encode() == "{\"op\":\"move\",\"from\":\"a\",\"to\":\"b\"}"
+    assert delete_file(wire.text_value("a"))?.encode() == "{\"op\":\"delete\",\"path\":\"a\"}"
+}
+
+test "their paths and text have to be texts" {
+    assert (try delete_file(wire.text_value(""))) is .Err(thrown) && thrown.type_error && thrown.message == "deleteFile(path) expects a non-empty path relative to the target"
+    assert (try move_file(wire.text_value("a"), .Null)) is .Err(thrown) && thrown.message == "moveFile(from, to) expects a non-empty path relative to the target"
+    assert (try create_file(wire.text_value("a"), .Null)) is .Err(thrown) && thrown.message == "createFile(path, text) expects text"
+}

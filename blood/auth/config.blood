@@ -1,0 +1,141 @@
+/// `config.json` in the CLI's configuration directory: the registries, and
+/// whether the user agreed to send feedback. Other parts keep keys of their
+/// own in the same file, so what this does not know stays as it is.
+namespace auth
+
+pub const REGISTRY_ENV: str = "CODEMOD_REGISTRY_URL"
+priv const DEFAULT_REGISTRY: str = "https://app.codemod.com"
+priv const CLIENT_ID: str = "LaqxmrfBSiCAGzVywTqUxGgqgKVdzaLg"
+
+/// How to sign in at a registry.
+pub struct Registry {
+    pub auth_url: str
+    pub token_url: str
+    pub client_id: str
+    pub scopes: Vec<str>
+}
+
+pub struct Feedback {
+    pub enabled: bool = false
+    pub consented_at: Option<str> = .None
+}
+
+pub struct Config {
+    pub default_registry: str
+    /// By address, in the file's order.
+    pub registries: Vec<(str, Registry)> = []
+    pub feedback: Feedback = Feedback {}
+    /// Every other key of the file.
+    priv other: Vec<(str, std.json.Value)> = []
+}
+
+/// The registry that is used when none is named or saved.
+pub fn preset_registry() -> str needs { std.sys.Env } { std.sys.Env.var(REGISTRY_ENV) ?? DEFAULT_REGISTRY }
+
+/// The configuration of who has not saved one.
+pub fn preset(registry: str) -> Config {
+    let settings = Registry {
+        auth_url: "${registry}/api/auth/oauth2/authorize"
+        token_url: "${registry}/api/auth/oauth2/token"
+        client_id: CLIENT_ID
+        scopes: ["read", "write", "publish", "email", "profile"]
+    }
+    Config { default_registry: registry.clone(), registries: [(registry.clone(), settings)] }
+}
+
+/// How to sign in at `url`, if it is one of the registries.
+pub fn Config.registry(c: Config, url: str) -> Registry fails { Error } {
+    for (address, settings) in c.registries { if address == url { return settings.clone() } }
+    fail plain("Unknown registry: ${url}")
+}
+
+/// Fill in what a file without registry settings does not say.
+fn Config.complete(mut c: Config, registry: str) {
+    if !layout.trimmed(c.default_registry).is_empty() { return }
+    let defaults = preset(registry)
+    c.default_registry = defaults.default_registry.clone()
+    c.registries.retain { known => known.0 != registry }
+    c.registries.append_cloned(defaults.registries)
+}
+
+pub fn Config.to_json(c: Config) -> std.json.Value {
+    let registries = std.json.object()
+    for (address, settings) in c.registries {
+        let one = std.json.object()
+        one.push("auth_url", wire.text_value(settings.auth_url))
+        one.push("token_url", wire.text_value(settings.token_url))
+        one.push("client_id", wire.text_value(settings.client_id))
+        one.push("scopes", wire.list_value(settings.scopes))
+        registries.push(address, one.finish())
+    }
+    let feedback = std.json.object()
+    feedback.push("enabled", std.json.Value.Bool(c.feedback.enabled))
+    feedback.push("consented_at", wire.opt_value(c.feedback.consented_at))
+    let out = std.json.object()
+    out.push("default_registry", wire.text_value(c.default_registry))
+    out.push("registries", registries.finish())
+    out.push("anonymous_feedback", feedback.finish())
+    for (key, value) in c.other { out.push(key, value) }
+    out.finish()
+}
+
+priv fn parse_config(text: str) -> Config fails { wire.BadJson } {
+    let bytes = std.bytes.of_str(text)
+    let c = wire.parse<Config>(bytes.clone(), { mut r => read_config(mut r, layout.trimmed(text).starts_with("["))? })?
+    let all = wire.parse<std.json.Value>(bytes, { mut r => r.value()? })?
+    if all is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if key != "default_registry" && key != "registries" && key != "anonymous_feedback" { c.other.push((key.clone(), values.get(i).clone())) }
+        }
+    }
+    c
+}
+
+priv fn read_config(mut r: wire.Reader, in_list: bool) -> Config fails { wire.BadJson } {
+    let c = Config { default_registry: "" }
+    // Other values may be a list of their fields. This one may not.
+    if in_list { fail r.fault("invalid type: sequence, expected struct Config") }
+    r.fields("Config", [wire.optional("default_registry"), wire.optional("registries"), wire.optional("anonymous_feedback")], { mut r, field =>
+        match field {
+            0 => c.default_registry = r.text()?
+            1 => c.registries = read_registries(mut r)?
+            _ => c.feedback = read_feedback(mut r)?
+        }
+    })?
+    c
+}
+
+priv fn read_feedback(mut r: wire.Reader) -> Feedback fails { wire.BadJson } {
+    let f = Feedback {}
+    r.fields("AnonymousFeedbackConfig", [wire.required("enabled"), wire.optional("consented_at")], { mut r, field =>
+        if field == 0 { f.enabled = r.boolean()? } else { f.consented_at = r.opt_text()? }
+    })?
+    f
+}
+
+/// The registries, by address. What is wrong with one is placed from its own
+/// start, not the file's.
+priv fn read_registries(mut r: wire.Reader) -> Vec<(str, Registry)> fails { wire.BadJson } {
+    let all = r.value()?
+    let .Object { keys, values } = all else { fail r.fault("invalid type, expected a map") }
+    let out: Vec<(str, Registry)> = []
+    for i in 0..keys.len() {
+        let settings = wire.parse<Registry>(std.bytes.of_str(wire.compact(values.get(i))), { mut r => read_registry(mut r)? })?
+        out.push((keys.get(i).clone(), settings))
+    }
+    out
+}
+
+priv fn read_registry(mut r: wire.Reader) -> Registry fails { wire.BadJson } {
+    let s = Registry { auth_url: "", token_url: "", client_id: "", scopes: [] }
+    r.fields("RegistryAuthConfig", [wire.required("auth_url"), wire.required("token_url"), wire.required("client_id"), wire.required("scopes")], { mut r, field =>
+        match field {
+            0 => s.auth_url = r.text()?
+            1 => s.token_url = r.text()?
+            2 => s.client_id = r.text()?
+            _ => s.scopes = r.texts()?
+        }
+    })?
+    s
+}

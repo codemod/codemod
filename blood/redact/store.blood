@@ -1,0 +1,17 @@
+namespace redact
+
+/// The store around another one that records runs, steps and events with
+/// known secrets replaced. What is read is as stored.
+///
+/// A run holds its secrets in a `Shared<Mutex<Secrets>>`: this layer and the
+/// run's tasks replace them, and a task that meets another secret adds it.
+/// What happens under the lock happens as a whole, so a record is written
+/// with all lines of a value known, or none.
+pub layer Secrets.Store(move secrets: Shared<Mutex<Secrets>>): state.RunStore needs { state.RunStore } {
+    fn put_run(run: state.RunRecord) fails { state.StoreError } { state.RunStore.put_run(secrets.with_mutex({ mut s => s.run(run) }))? }
+
+    fn put_step(run_id: str, step: state.StepRecord) fails { state.StoreError } { state.RunStore.put_step(run_id, secrets.with_mutex({ mut s => s.step(step) }))? }
+
+    fn append_journal(run_id: str, line: str) fails { state.StoreError } { state.RunStore.append_journal(run_id, secrets.with_mutex({ mut s => s.json_text(line) }))? }
+    ..
+}

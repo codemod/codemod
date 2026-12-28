@@ -1,0 +1,121 @@
+/// Everything around a command: updates, telemetry, and how the process ends.
+namespace codemod
+
+/// What the MCP server and the same tools as commands need.
+bundle AgentTools = { managed_updates.Signatures, mcp.Client, mcp.Feedback, agent_docs.Docs, workflow_build.Builder, engines.Syntax, sandbox.Library }
+
+/// What the commands need.
+bundle World = {
+    AgentTools,
+    run_commands.World, deps.Registry, behavior.Workflows, compat.Scripts,
+    strictness.Trees, commands.Exec, commands.Questions, commands.PackageNames, commands.Yaml, engines.Bundler
+}
+
+/// All but what [[codemod.command]] provides itself.
+bundle Outside = {
+    AgentTools,
+    engines.BuildInfo, engines.Bundler,
+    running.Outside, console.Prompts, auth.Browser, std.sys.Net, behavior.Workflows, compat.Scripts,
+    strictness.Trees, commands.Exec, commands.Questions, commands.PackageNames, commands.Yaml
+}
+
+/// Do what the command line says, and return the process's exit code.
+fn command(typed: args.Typed) -> u8 needs { Outside } {
+    let exit = try { begin(typed)? } catch { why => {
+        console.put_error("${diagnostics.render(why)}\n")
+        1
+    } }
+    exit.to_u8()
+}
+
+priv fn begin(typed: args.Typed) -> i32 needs { Outside } fails { console.Failure } {
+    let first = if typed.commands.is_empty() { "" } else { typed.commands[0].clone() }
+    let analytics = std.sys.Env.var("DISABLE_ANALYTICS") ?? ""
+    let opted_out = command_line.opts_out(typed) || analytics == "true" || analytics == "1"
+    if first == "telemetry" { return telemetry_command(typed, opted_out)? }
+    let version = this_version()
+    // Before telemetry: updating sends nothing but the requests for the release.
+    if first == "self-update" { return update(typed, version)? }
+    // Agent hooks run `codemod proxy`, so it starts the daily check too, but
+    // never an update here: the tool behind it owns the terminal.
+    self_update.before_command(version, first != "proxy" && self_update.attended(), { line => console.warn(line) })
+    // That tool owns the exit code as well, so nothing else may print or wait.
+    if first == "proxy" { return proxy(typed, opted_out)? }
+    if first != "mcp" && !typed.commands.contains("harness") { commands.show_notice(std.os.args(), opted_out) }
+    with_telemetry(typed, opted_out)?
+}
+
+fn this_version() -> semver.Version { semver.Version.parse(workflow.VERSION) ?? semver.Version.new(0, 0, 0) }
+
+fn failure_of(why: auth.Error) -> console.Failure { console.Failure { message: why.message.clone(), causes: why.causes.clone() } }
+
+/// How long to wait for what is sent about the person after the command.
+priv const GRACE_MS: i64 = 1000
+
+priv fn with_telemetry(typed: args.Typed, opted_out: bool) -> i32 needs { Outside } fails { console.Failure } {
+    if opted_out { return silently(typed, (try auth.open_store()).ok())? }
+    let store = auth.open_store() catch { why => fail failure_of(why) }
+    if store.telemetry_disabled() catch { why => fail failure_of(why) } { return silently(typed, .Some(store))? }
+    let config = store.config() catch { why => fail failure_of(why) }
+    let account = store.account(config.default_registry) catch { why => fail failure_of(why) }
+    let sender = sender_for(store, account)
+    let environment = std.sys.Env.snapshot()
+    let told: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
+    provide { run_telemetry.Outbox.Open(sender, environment), run_commands.SignedIn(.Some(store.clone())) } {
+        let done: Option<Result<i32, console.Failure>> = .None
+        scope {
+            let person = fork { tell_person(store, sender, account, told) }
+            done = .Some(provide { run_commands.Installer } { try dispatch(typed, sender) })
+            wait_for(told)
+            (move person).cancel()
+        }
+        let .Some(done) = done else { fail console.failure("the command did not run") }
+        done?
+    }
+}
+
+priv fn tell_person(store: auth.Store, sender: telemetry.Sender, account: Option<auth.Account>, told: std.sync.Atomic<bool>)
+    needs { web.Web, std.sys.Clock, std.sys.Random, std.sys.Fs, std.Log } {
+    if account is .Some(known) && sender.posthog.is_some() { auth.sync_person(store, sender, known.user) }
+    told.store(true, .SeqCst)
+}
+
+priv fn wait_for(told: std.sync.Atomic<bool>) needs { std.sys.Clock } {
+    let waited: i64 = 0
+    while !told.load(.SeqCst) && waited < GRACE_MS {
+        std.sys.Clock.sleep(std.time.millis(10))
+        waited += 10
+    }
+}
+
+/// Without telemetry; what this command starts sends none either.
+priv fn silently(typed: args.Typed, store: Option<auth.Store>) -> i32 needs { Outside } fails { console.Failure } {
+    let off = std.sys.Env.snapshot().set("DISABLE_ANALYTICS", "true") catch { _ => fail console.failure("cannot turn telemetry off") }
+    provide { std.sys.Env.Fixed(off) } { sending_nothing(typed, store)? }
+}
+
+priv fn sending_nothing(typed: args.Typed, store: Option<auth.Store>) -> i32 needs { Outside } fails { console.Failure } {
+    provide { run_telemetry.Outbox.Closed, run_commands.SignedIn(store) } {
+        provide { run_commands.Installer } { dispatch(typed, telemetry.Sender { origin: telemetry.Origin { distinct_id: "", role: "CLI", version: workflow.VERSION } })? }
+    }
+}
+
+/// PostHog gets the events, and Scarf as well as it can.
+priv fn sender_for(store: auth.Store, account: Option<auth.Account>) -> telemetry.Sender needs { engines.BuildInfo, std.sys.Env, std.sys.Fs, std.sys.Random, std.Log } {
+    let who = if account is .Some(known) { known.user.id.clone() } else {
+        store.telemetry_id() catch { why => {
+            std.Log.debug("Failed to persist anonymous telemetry id: ${why.message}")
+            (try auth.random_uuid()).ok() ?? "unknown"
+        } }
+    }
+    let keys = engines.BuildInfo.telemetry_keys()
+    let posthog = try telemetry.PostHog.new(telemetry.POSTHOG_URL, keys.posthog)
+    if posthog is .Err(why) { std.Log.debug("Failed to initialize PostHog telemetry: ${why.message()}") }
+    let scarf = try telemetry.Scarf.new(keys.scarf)
+    if scarf is .Err(why) { std.Log.debug("Failed to initialize Scarf telemetry: ${why.message()}") }
+    telemetry.Sender {
+        origin: telemetry.Origin { distinct_id: who, role: "CLI", version: workflow.VERSION }
+        posthog: posthog.ok()
+        scarf: scarf.ok()
+    }
+}

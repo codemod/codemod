@@ -1,0 +1,263 @@
+namespace package_check
+
+priv const PLAIN_WORKFLOW: str = "version: \"1\"\nnodes: []\n"
+priv const TRANSFORM: str = "export default function() { return null; }\n"
+
+/// A directory with these files; a path that ends in `/` is a directory.
+priv fn lay_out(dir: str, files: Vec<(str, str)>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for (path, text) in files {
+        let full = layout.join(dir, path)
+        std.sys.Fs.make_dir_all(if path.ends_with("/") { full } else { layout.directory_of(full) ?? "" })?
+        if !path.ends_with("/") { std.sys.write_text(full, text)? }
+    }
+}
+
+/// The files of a complete package with a transform.
+priv fn jssg_package() -> Vec<(str, str)> {
+    [
+        ("codemod.yaml", "workflow: workflow.yaml\n"), ("workflow.yaml", PLAIN_WORKFLOW), ("package.json", "{\"scripts\":{}}\n"), ("README.md", "# Example\n")
+        ("scripts/codemod.ts", TRANSFORM), ("tests/basic/input.ts", "console.log('x');\n"), ("tests/basic/expected.ts", "console.log('x');\n")
+    ]
+}
+
+/// The report about a package with these files. A later file stands for an
+/// earlier one of the same path.
+priv fn report_on(files: Vec<(str, str)>, run_test: bool) -> Report needs { workflow_build.Builder, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.ProcSys } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.with_prefix("package-check")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    lay_out(dir.path(), files)?
+    check(Request { path: .Some(dir.path().clone()), run_test, timeout_seconds: 5 })?
+}
+
+priv fn with_file(files: Vec<(str, str)>, path: str, text: str) -> Vec<(str, str)> {
+    let out = files.clone()
+    out.push((path.clone(), text.clone()))
+    out
+}
+
+priv fn Report.has(r: Report, code: str) -> bool { r.issues.any({ issue => issue.code == code }) }
+
+test "what codemod init wrote as an example is found" {
+    provide { std.sys.Host, std.sys.ProcSys, workflow_build.Builder.Live } {
+        let report = report_on([
+            ("codemod.yaml", "workflow: workflow.yaml\n"), ("workflow.yaml", PLAIN_WORKFLOW), ("package.json", "{\"scripts\":{}}\n"), ("README.md", STARTER_README[0])
+            ("scripts/codemod.ts", STARTER_TRANSFORM), ("tests/fixtures/input.js", "var oldVariable = \"should be const\";")
+            ("tests/fixtures/expected.js", "const oldVariable = \"should be const\";")
+        ], false)?
+        assert report.has_starter_transform && report.has_starter_readme && report.cases.has_starter && !report.is_ready()
+    }
+}
+
+test "a complete package is ready" {
+    provide { std.sys.Host, std.sys.ProcSys, workflow_build.Builder.Live } {
+        let report = report_on(jssg_package(), false)?
+        assert report.is_ready() && report.workflow_valid && report.cases.total == 1
+        assert report.test_run.is_none() && report.check_types_run.is_none()
+    }
+}
+
+test "a package with its workflow, rules and scripts in src is recognized" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("package-check", { dir =>
+            lay_out(dir, [
+                ("src/rules/", ""), ("src/scripts/transform.sh", ""), ("agents/skill/p/", ""), ("package.json", "{}\n")
+                ("src/workflow.ts", "export default async function main() {}\n")
+            ])?
+            // Found without codemod.yaml naming it.
+            let workflow = find_workflow(dir, read_manifest("${dir}/codemod.yaml")).path()
+            assert workflow == "${dir}/src/workflow.ts"
+            let files = files_of(dir, workflow)
+            assert kind_of(dir, workflow, files) == .Hybrid
+            // Without rules, the workflow holds the transform, though there
+            // is a skill too.
+            std.sys.Fs.remove_tree("${dir}/src/rules")?
+            std.sys.Fs.remove_tree("${dir}/src/scripts")?
+            assert kind_of(dir, workflow, files) == .Jssg
+        })?
+    }
+}
+
+test "a workflow.ts holds the transform" {
+    provide { std.sys.Host, std.sys.ProcSys, workflow_build.Builder.Live } {
+        let source = "import { forEachFile, step } from \"codemod/workflow\";\nexport default async function main() {\n  await step(forEachFile(\"**/*.ts\", (file) => {\n    // ${STARTER_TRANSFORM}\n  }));\n}\n"
+        for named in ["workflow.ts", "./workflow.ts"] {
+            let report = report_on([
+                ("tests/fixtures/", ""), ("codemod.yaml", "workflow: ${named}\n"), ("workflow.ts", source.clone()), ("package.json", "{\"scripts\":{}}\n"), ("README.md", "# Example\n")
+            ], false)?
+            assert !report.has("missing_transform_script") && report.has_starter_transform
+            assert report.issues.any({ issue => issue.code == "starter_transform_present" && issue.message.starts_with("workflow.ts ") })
+        }
+    }
+}
+
+test "the workflow that the manifest names is checked" {
+    provide { std.sys.Host, std.sys.ProcSys, workflow_build.Builder.Live } {
+        let report = report_on([
+            ("codemod.yaml", "workflow: config/custom-workflow.yaml\n"), ("config/custom-workflow.yaml", PLAIN_WORKFLOW), ("package.json", "{\"scripts\":{}}\n")
+            ("README.md", "# Example\n"), ("scripts/codemod.ts", TRANSFORM), ("tests/basic/input.ts", "x"), ("tests/basic/expected.ts", "x")
+        ], false)?
+        assert report.files.workflow && report.workflow_valid && !report.has("missing_workflow_yaml")
+        let outside = report_on([
+            ("rules/config.yml", "id: sample\n"), ("tests/input/", ""), ("tests/expected/", ""), ("codemod.yaml", "workflow: ../outside/workflow.yaml\n")
+            ("workflow.yaml", PLAIN_WORKFLOW), ("README.md", "# YAML package\n")
+        ], false)?
+        assert outside.has("workflow_path_invalid") && outside.workflow_valid
+    }
+}
+
+test "the default entry of workflows is the package's workflow" {
+    provide { std.sys.MemFs } {
+        for (manifest, wanted) in [
+            ("workflows: [{path: a.yaml}, {path: b.yaml, default: true}]", "b.yaml"), ("workflows: [{path: a.yaml}, {path: b.yaml}]", "a.yaml")
+            ("workflow: c.yaml\nworkflows: [{path: a.yaml}]", "c.yaml"), ("workflow: ''\nworkflows: [{path: a.yaml}]", "workflow.yaml"), ("workflows: []", "workflow.yaml")
+            ("workflow: 3", "workflow.yaml"), ("- a", "workflow.yaml"), ("workflow: !x d.yaml", "d.yaml")
+        ] {
+            assert find_workflow("/p", .Read(yaml_value.read(manifest)?)).path() == "/p/${wanted}"
+        }
+    }
+}
+
+test "packages without a transform are not asked for one" {
+    let shell: Vec<(str, str)> = [
+        ("codemod.yaml", "workflow: workflow.yaml\n"), ("workflow.yaml", PLAIN_WORKFLOW), ("README.md", "# Shell package\n"), ("scripts/setup.sh", "#!/usr/bin/env bash\n")
+        ("scripts/transform.sh", "#!/usr/bin/env bash\n"), ("scripts/cleanup.sh", "#!/usr/bin/env bash\n")
+    ]
+    let rules: Vec<(str, str)> = [
+        ("codemod.yaml", "workflow: workflow.yaml\n"), ("workflow.yaml", PLAIN_WORKFLOW), ("README.md", "# YAML package\n"), ("rules/config.yml", "id: sample\n")
+        ("tests/input/", ""), ("tests/expected/", "")
+    ]
+    let skill: Vec<(str, str)> = [
+        ("codemod.yaml", "workflow: workflow.yaml\n"), ("workflow.yaml", PLAIN_WORKFLOW), ("README.md", "# Skill package\n"), ("agents/skill/SKILL.md", "# Skill\n")
+    ]
+    let package_json = "{ \"name\": \"p\", \"scripts\": { \"helper\": \"node helper.js\" } }"
+    provide { std.sys.Host, std.sys.ProcSys, workflow_build.Builder.Live } {
+        for files in [shell, with_file(shell, "package.json", package_json), rules, with_file(rules, "package.json", package_json), with_file(skill, "package.json", package_json)] {
+            let report = report_on(files, false)?
+            assert !report.has("missing_package_json") && !report.has("missing_transform_script") && !report.has("missing_tests_dir")
+        }
+    }
+}
+
+test "a package with rules and a transform needs both kinds of files" {
+    let files: Vec<(str, str)> = [
+        ("codemod.yaml", "workflow: workflow.yaml\n"), ("workflow.yaml", PLAIN_WORKFLOW), ("package.json", "{\"scripts\":{}}\n"), ("README.md", "# Hybrid package\n")
+        ("scripts/transform.sh", "#!/usr/bin/env bash\n"), ("rules/config.yml", "id: sample\n")
+    ]
+    provide { std.sys.Host, std.sys.ProcSys, workflow_build.Builder.Live } {
+        let whole = report_on(with_file(files, "scripts/codemod.ts", "export default {}\n"), false)?
+        assert !whole.has("missing_transform_script") && whole.has("missing_tests_dir")
+        let incomplete = report_on(files, false)?
+        assert incomplete.has("missing_transform_script") && incomplete.has("missing_tests_dir")
+    }
+}
+
+test "a rewrite of raw source is flagged, a change to a node is not" {
+    assert risky_lines("const nextBodyText = bodyText.replace(/foo/g, \"bar\");") == [1]
+    assert risky_lines("const nextNode = callee.replace(\"amazing.log\");").is_empty()
+    assert risky_lines("a\nnew RegExp(sourceText)\r\nx.split(',')\ncode.SPLIT(',')") == [2, 4]
+}
+
+test "package managers are found where commands stand" {
+    assert managers_called("echo $$npm_package_name && yarn test; FOO=bar pnpm lint") == [.Yarn, .Pnpm]
+    assert managers_called("corepack pnpm test && cross-env NODE_ENV=test yarn lint") == [.Pnpm, .Yarn]
+    assert managers_called("(NPX a|bunx b)&npm") == [.Npm, .Bun, .Npm]
+}
+
+test "scripts that call another package manager are told" {
+    for (command, manager, drifts) in [
+        ("npx codemod@latest jssg test ./scripts/codemod.ts", Manager.Yarn, true), ("yarn dlx codemod@latest jssg test ./scripts/codemod.ts", Manager.Yarn, false)
+        ("pnpm dlx codemod@latest jssg test ./scripts/codemod.ts", Manager.Pnpm, false), ("echo $$npm_package_name && yarn test", Manager.Yarn, false)
+        ("corepack pnpm dlx codemod@latest jssg test ./scripts/codemod.ts", Manager.Yarn, true)
+    ] {
+        let found = PackageJson { scripts: [("test", command.clone())] }.scripts_of_others(manager)
+        assert if drifts { found == ["test"] } else { found.is_empty() }
+    }
+}
+
+test "the declared package manager runs the script" {
+    provide { std.sys.Host, std.sys.ProcSys, workflow_build.Builder.Live } {
+        let report = report_on(with_file(jssg_package(), "package.json", "{ \"packageManager\": \"yarn@4.0.0\", \"scripts\": { \"test\": \"echo ok\" } }"), true)?
+        assert report.test_run is .Some(run) && run.command == "yarn test"
+    }
+}
+
+/// Whether npm can be started here.
+priv fn has_npm() -> bool needs { std.sys.Process } {
+    let command = std.sys.command("npm")
+    command.args = ["--version"]
+    match (try std.sys.Process.run_status(command)) { .Ok(out) => out.status is .Code(0), .Err(_) => false }
+}
+
+test "a script that takes too long is stopped with all it started" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        if !has_npm() { return }
+        std.r#test.with_temp_dir("package-check", { dir =>
+            lay_out(dir, [("package.json", "{ \"name\": \"timeout-test\", \"scripts\": { \"test\": \"sleep 5\" } }")])?
+            let start = std.sys.Clock.now()
+            let run = run_script(dir, .Npm, "test", 0)
+            assert run.timed_out && !run.success && run.exit_code.is_none() && run.stderr.contains("Timed out after 0s")
+            assert std.sys.Clock.now() - start < 3_000_000_000
+
+            lay_out(dir, [("package.json", "{ \"name\": \"tree\", \"scripts\": { \"test\": \"sh -c 'sleep 30 & child=$$!; echo $$child > child.pid; wait $$child'\" } }")])?
+            assert run_script(dir, .Npm, "test", 2).timed_out
+            let pid = std.num.parse_i64(layout.trimmed(layout.read_text("${dir}/child.pid")?))?
+            std.sys.Clock.sleep(std.time.millis(100))
+            assert std.sys.ProcSys.kill(pid.to_i32(), 0) != 0
+        })?
+    }
+}
+
+test "a script's exit and the ends of its output are told" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        if !has_npm() { return }
+        std.r#test.with_temp_dir("package-check", { dir =>
+            lay_out(dir, [("package.json", "{ \"scripts\": { \"test\": \"echo out; echo err >&2; exit 3\" } }")])?
+            let run = run_script(dir, .Npm, "test", 60)
+            assert run.command == "npm run test" && !run.success && run.exit_code == .Some(3) && !run.timed_out
+            assert run.stdout.ends_with("out\n") && run.stderr.contains("err\n")
+        })?
+    }
+    let long = std.text.repeat("é", 2001)
+    assert end_of(long) == "…${long[2..]}"
+    long = long[2..].clone()
+    assert end_of(long) == long
+}
+
+test "what cannot be read is reported" {
+    provide { std.sys.Host, std.sys.ProcSys, workflow_build.Builder.Live } {
+        assert report_on(with_file(jssg_package(), "codemod.yaml", "workflow: [\n"), false)?.has("codemod_yaml_invalid")
+        let report = report_on(with_file(jssg_package(), "package.json", "{ invalid json }\n"), false)?
+        assert report.has("invalid_package_json") && !report.is_ready()
+    }
+}
+
+test "names that the registry refuses are reported" {
+    let dotted = "temporalio-sdk-1.24-to-1.25"
+    for (name, good) in [
+        ("temporal-ts-sdk-1-24-to-1-25", true), ("@org/my-codemod", true), ("@org.name/my-codemod", true), (dotted.clone(), false), ("@org/my.codemod", false), ("", false)
+    ] {
+        assert bad_name(.Read(yaml_value.read("name: '${name}'")?)).is_none() == good
+    }
+    let package_json = "{ \"name\": \"my.local.npm.name\", \"scripts\": { \"test\": \"echo ok\" } }"
+    provide { std.sys.Host, std.sys.ProcSys, workflow_build.Builder.Live } {
+        let refused = report_on(with_file(with_file(jssg_package(), "codemod.yaml", "name: ${dotted}\nworkflow: workflow.yaml\n"), "package.json", package_json), false)?
+        assert refused.has("invalid_package_name") && !refused.is_ready()
+        // The name in package.json is npm's business.
+        let good = report_on(with_file(with_file(jssg_package(), "codemod.yaml", "name: temporal-ts-sdk-1-24-to-1-25\nworkflow: workflow.yaml\n"), "package.json", package_json), false)?
+        assert !good.has("invalid_package_name")
+    }
+}
+
+test "input and expected right in tests are a test case" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/tests/input")?
+        std.sys.Fs.make_dir_all("/p/tests/expected")?
+        assert cases_in("/p/tests").total == 1
+        for path in ["positive-edge/input.ts", "positive-edge/expected.ts", "a/b/No-Op/input.ts", "a/b/No-Op/expected.js", "a/b/c/deep/input.ts", "a/b/c/deep/expected.ts", "half/input.ts"] {
+            std.sys.Fs.make_dir_all(layout.directory_of("/p/tests/${path}") ?? "")?
+            std.sys.Fs.write("/p/tests/${path}", std.bytes.of_str(""))?
+        }
+        let cases = cases_in("/p/tests")
+        assert cases.total == 3 && cases.positive == 1 && cases.edge == 1 && cases.negative == 1
+    }
+}

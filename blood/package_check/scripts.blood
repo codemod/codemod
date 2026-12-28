@@ -1,0 +1,196 @@
+/// A package's `package.json`, and running its scripts.
+namespace package_check
+
+@derive(Copy, Eq)
+enum Manager { Npm, Yarn, Pnpm, Bun }
+
+fn Manager.program(m: Manager) -> str { match m { .Npm => "npm", .Yarn => "yarn", .Pnpm => "pnpm", .Bun => "bun" } }
+
+/// The manager whose command this is.
+priv fn owner(command: str) -> Option<Manager> {
+    match command { "npm" | "npx" => .Some(.Npm), "yarn" => .Some(.Yarn), "pnpm" => .Some(.Pnpm), "bun" | "bunx" => .Some(.Bun), _ => .None }
+}
+
+/// The manager whose lock file the package has.
+fn manager_in(root: str) -> Manager needs { std.sys.Fs } {
+    let files: [(str, Manager); 4] = [("pnpm-lock.yaml", .Pnpm), ("yarn.lock", .Yarn), ("bun.lockb", .Bun), ("bun.lock", .Bun)]
+    for (file, manager) in files { if layout.exists(layout.join(root, file)) { return manager } }
+    .Npm
+}
+
+struct PackageJson {
+    /// By name.
+    scripts: Vec<(str, str)> = []
+    /// What `packageManager` says; npm when that is none we know.
+    manager: Option<Manager> = .None
+    /// It is not JSON.
+    broken: bool = false
+}
+
+fn PackageJson.script(p: PackageJson, name: str) -> Option<str> {
+    for (key, command) in p.scripts { if key == name { return .Some(command.clone()) } }
+    .None
+}
+
+fn read_package_json(path: str) -> PackageJson needs { std.sys.Fs } {
+    let .Some(text) = text_at(path) else { return PackageJson {} }
+    let .Some(value) = (try wire.parse(std.bytes.of_str(text), { mut r => r.value()? })).ok() else { return PackageJson { broken: true } }
+    let out = PackageJson {}
+    if value.get_view("scripts") is .Some(.Object { keys, values }) {
+        let commands: Map<str, str> = Map.new()
+        for i in 0..keys.len() { if values[i].as_str() is .Some(text) { commands.insert(keys[i].clone(), text) } }
+        let names: Vec<str> = [name.clone() for name in commands.keys_view()]
+        names.sort()
+        out.scripts = [(name.clone(), commands.lookup(name) ?? "") for name in names]
+    }
+    if value.get_view("packageManager") is .Some(named) && named.as_str() is .Some(text) {
+        let name = layout.trimmed(text.split("@")[0])
+        if !name.is_empty() { out.manager = .Some(match name { "yarn" => .Yarn, "pnpm" => .Pnpm, "bun" => .Bun, _ => .Npm }) }
+    }
+    out
+}
+
+/// The scripts that call another package manager than `manager`.
+fn PackageJson.scripts_of_others(p: PackageJson, manager: Manager) -> Vec<str> {
+    [name.clone() for (name, command) in p.scripts if managers_called(command).any({ called => called != manager })]
+}
+
+/// The package managers that a shell command calls: words like `npm` count
+/// only where a command stands.
+fn managers_called(command: str) -> Vec<Manager> {
+    let out: Vec<Manager> = []
+    for part in split_at(command, ";|&()") {
+        for word in split_at(part, " \t\n\r\u{c}") {
+            // Variables that are set for the command.
+            if word.is_empty() || (word.contains("=") && !word.starts_with("=")) { continue }
+            let name = std.text.ascii_lower_str(word)
+            if name == "corepack" || name == "cross-env" || name == "cross-env-shell" || name == "env" { continue }
+            if owner(name) is .Some(manager) { out.push(manager) }
+            break
+        }
+    }
+    out
+}
+
+/// The parts of `text` between any of the ASCII characters in `marks`.
+priv fn split_at(text: str, marks: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for at in 0..text.len() {
+        let is_mark = false
+        for i in 0..marks.len() { if marks.byte(i) == text.byte(at) { is_mark = true } }
+        if is_mark {
+            out.push(text[from..at].clone())
+            from = at + 1
+        }
+    }
+    out.push(text[from..].clone())
+    out
+}
+
+/// How a script of the package went.
+pub struct ScriptRun {
+    pub command: str
+    pub success: bool = false
+    /// None when a signal ended it, or it did not start.
+    pub exit_code: Option<i32> = .None
+    pub timed_out: bool = false
+    /// The last characters of each stream.
+    pub stdout: str = ""
+    pub stderr: str = ""
+}
+
+priv const KEPT: u64 = 2000
+priv const SIGKILL: i32 = 9
+priv const POLL: u64 = 20_000_000
+
+fn run_script(root: str, manager: Manager, script: str, timeout_seconds: u64) -> ScriptRun needs { std.sys.Clock, std.sys.Process, std.sys.ProcSys } {
+    let args: Vec<str> = if manager == .Yarn { [script.clone()] } else { ["run", script.clone()] }
+    let out = ScriptRun { command: "${manager.program()} ${std.text.join(args, " ")}" }
+    let command = std.sys.command(manager.program())
+    command.args = args
+    command.cwd = root.clone()
+    // In a group of its own, so that what it starts can be stopped with it.
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Inherit
+    let child = std.sys.spawn_io(command, options) catch {
+        std.sys.IoError { kind, .. } => {
+            out.stderr = wire.io_text(kind)
+            return out
+        }
+    }
+    let group = child.pid().to_i32()
+    let limit = std.num.min(timeout_seconds, 1_000_000_000) * 1_000_000_000
+    let deadline = std.sys.Clock.now() + limit
+    let stdout = Stream { is_stdout: true }
+    let stderr = Stream { is_stdout: false }
+    let exited = false
+    // Something it started can keep its output open after it has exited; that
+    // is waited for without a limit.
+    while !exited || stdout.open || stderr.open {
+        let got = stdout.read(mut child, 0) + stderr.read(mut child, 0)
+        if !exited {
+            let status = try child.try_wait()
+            match status {
+                .Ok(.Some(.Code(code))) => {
+                    exited = true
+                    if !out.timed_out { out.exit_code = .Some(code.to_i32()) }
+                }
+                .Ok(.Some(_)) => exited = true
+                .Ok(.None) => {
+                    if !out.timed_out && (std.sys.Clock.now() >= deadline || std.tasks.scope_cancelled()) {
+                        out.timed_out = true
+                        if group > 1 { let _ = std.sys.ProcSys.kill(0 - group, SIGKILL) }
+                    }
+                }
+                .Err(_) => exited = true
+            }
+        }
+        if got == 0 {
+            if stdout.open { stdout.read(mut child, POLL) } else if stderr.open { stderr.read(mut child, POLL) } else if !exited { std.sys.Clock.sleep(std.time.millis(5)) }
+        }
+    }
+    let _ = child.close_exit() ?? std.sys.Exit.Unknown
+    out.success = out.exit_code == .Some(0)
+    out.stdout = end_of(stdout.text())
+    out.stderr = end_of(stderr.text())
+    if out.timed_out && out.stderr.is_empty() { out.stderr = "Timed out after ${timeout_seconds}s" }
+    out
+}
+
+/// One of a child's streams.
+priv struct Stream {
+    is_stdout: bool
+    open: bool = true
+    held: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+/// Take in what arrives within `wait` nanoseconds; how much that was.
+priv fn Stream.read(mut s: Stream, mut child: std.sys.IoChild, wait: u64) -> u64 {
+    if !s.open { return 0 }
+    try {
+        let got = if s.is_stdout { child.read_stdout_within(mut s.held, wait)? } else { child.read_stderr_within(mut s.held, wait)? }
+        if got == 0 { s.open = false }
+        got
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .TimedOut | .WouldBlock) { s.open = false }
+            0
+        }
+    }
+}
+
+priv fn Stream.text(s: Stream) -> str { std.text.from_utf8_lossy(s.held.view_of()) }
+
+/// The last `KEPT` characters, after an ellipsis when there were more.
+fn end_of(text: str) -> str {
+    let from = text.len()
+    let count: u64 = 0
+    while from > 0 {
+        if count == KEPT { return "…${text[from..]}" }
+        from -= 1
+        while !text.is_char_boundary(from) { from -= 1 }
+        count += 1
+    }
+    text.clone()
+}

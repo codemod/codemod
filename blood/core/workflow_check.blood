@@ -1,0 +1,143 @@
+/// Reading a workflow.yaml, and what must hold before it can run.
+namespace core
+
+pub fn parse_workflow_file(path: str) -> models.Workflow needs { std.sys.Fs } fails { models.Error } {
+    let text = read_text(path) catch { Unreadable { why, .. } => fail models.Error.Io(why) }
+    parse_workflow_text(path, text)?
+}
+
+/// The workflow in `text`, YAML or JSON; `path` names it in errors.
+pub fn parse_workflow_text(path: str, text: str) -> models.Workflow fails { models.Error } {
+    models.parse_yaml(text) catch {
+        yaml => models.parse_json_workflow(text) catch {
+            json => fail models.Error.WorkflowParse(models.ParseFailure { path: path.clone(), yaml: yaml.clone(), json: json.clone() })
+        }
+    }
+}
+
+priv fn invalid(move why: str) -> models.Error { models.Error.WorkflowValidation(why) }
+
+/// Check a workflow of the package in directory `package`.
+pub fn validate_workflow(workflow: models.Workflow, package: str) needs { std.sys.Fs } fails { models.Error } {
+    validate_workflow_with(workflow, package, { path => paths.is_there(path) })?
+}
+
+/// The same, with `exists` to tell whether a file the workflow names exists.
+pub fn validate_workflow_with(workflow: models.Workflow, package: str, exists: str -> bool) fails { models.Error } {
+    let nodes: Set<str> = Set.new()
+    for node in workflow.nodes { if !nodes.insert(node.id.clone()) { fail invalid("Duplicate node ID: ${node.id}") } }
+    let templates: Set<str> = Set.new()
+    for template in workflow.templates {
+        if !templates.insert(template.id.clone()) { fail invalid("Duplicate template ID: ${template.id}") }
+    }
+    for node in workflow.nodes {
+        for id in node.depends_on { if !nodes.contains(id) { fail invalid("Node ${node.id} depends on non-existent node: ${id}") } }
+    }
+    check_cycles(workflow.nodes)?
+
+    for node in workflow.nodes {
+        for step in node.steps {
+            match step.action {
+                .UseTemplate(used) => {
+                    if !templates.contains(used.template) {
+                        fail invalid("Step ${step.name} in node ${node.id} uses non-existent template: ${used.template}")
+                    }
+                }
+                .JsAstGrep(js) => {
+                    check_js_ast_grep(js, "js-ast-grep")?
+                    if js.semantic_analysis is .Some(analysis) {
+                        if analysis.workspace && analysis.root is .Some(root) { let _ = checked_path(root, "js-ast-grep.semantic_analysis.root")? }
+                    }
+                    let path = paths.join(package, layout.trimmed(js.js_file))
+                    if !exists(path) { fail invalid("JS file referenced in workflow not found: ${path}") }
+                }
+                .AstGrep(rules) => {
+                    let file = checked_path(rules.config_file, "ast-grep.config_file")?
+                    check_files(rules.include, rules.exclude, rules.base_path, "ast-grep")?
+                    let path = paths.join(package, file)
+                    if !exists(path) { fail invalid("AST file referenced in workflow not found: ${path}") }
+                }
+                .Shard(shard) => check_shard(shard, "Step '${step.name}' in node '${node.id}'", package, exists)?
+                .InstallSkill(skill) => check_install_skill(skill, "Step ${step.name} in node ${node.id}")?
+                .RunScript(_) | .Codemod(_) | .Ai(_) => {}
+            }
+        }
+    }
+
+    for node in workflow.nodes {
+        if node.matrix is .Some(matrix) && matrix.values.is_none() && matrix.from_state.is_none() {
+            fail invalid("Matrix strategy for node ${node.id} requires either 'values' or 'from_state'")
+        }
+    }
+}
+
+priv fn check_files(include: Option<Vec<str>>, exclude: Option<Vec<str>>, base_path: Option<str>, field: str) fails { models.Error } {
+    check_globs(include, "${field}.include")?
+    check_globs(exclude, "${field}.exclude")?
+    if base_path is .Some(base) { let _ = checked_path(base, "${field}.base_path")? }
+}
+
+priv fn check_js_ast_grep(js: models.JsAstGrep, field: str) fails { models.Error } {
+    let _ = checked_path(js.js_file, "${field}.js_file")?
+    check_files(js.include, js.exclude, js.base_path, field)?
+}
+
+priv fn check_shard(shard: models.Shard, place: str, package: str, exists: str -> bool) fails { models.Error } {
+    if shard.file_pattern.is_none() && shard.js_ast_grep.is_none() {
+        fail invalid("${place}: shard step requires either 'file_pattern' or 'js-ast-grep'")
+    }
+    if shard.js_ast_grep is .Some(js) {
+        check_js_ast_grep(js, "shard.js-ast-grep")?
+        let path = paths.join(package, layout.trimmed(js.js_file))
+        if !exists(path) { fail invalid("JS file referenced in shard js-ast-grep not found: ${path}") }
+    }
+    match shard.method {
+        .Builtin(_) => {
+            if layout.trimmed(shard.target ?? "").is_empty() { fail invalid("${place}: built-in shard method requires a non-empty 'target' field") }
+        }
+        .Function(function) => {
+            let path = paths.join(package, checked_path(function, "shard.method.function")?)
+            if !exists(path) { fail invalid("Shard function referenced in workflow not found: ${path}") }
+        }
+    }
+    if layout.trimmed(shard.output_state).is_empty() { fail invalid("${place}: shard step requires non-empty 'output_state' field") }
+    if shard.target is .Some(target) { let _ = checked_path(target, "shard.target")? }
+    if shard.file_pattern is .Some(pattern) { check_glob(pattern, "shard.file_pattern")? }
+}
+
+priv fn check_install_skill(skill: models.InstallSkill, place: str) fails { models.Error } {
+    if layout.trimmed(skill.package).is_empty() { fail invalid("${place} has invalid install-skill package value") }
+    let .Some(given) = skill.path else { return }
+    let path = layout.trimmed(given)
+    if path.is_empty() { fail invalid("${place} has invalid install-skill path value") }
+    if path.starts_with("/") { fail invalid("${place} has invalid install-skill path value: absolute paths are not allowed") }
+    if leads_out(path) { fail invalid("${place} has invalid install-skill path value: parent-directory traversal is not allowed") }
+}
+
+/// Fails when nodes wait for each other.
+priv fn check_cycles(nodes: Vec<models.Node>) fails { models.Error } {
+    let places: Map<str, u64> = Map.new()
+    for i in 0..nodes.len() { places.insert(nodes[i].id.clone(), i) }
+    let search = CycleSearch { places, done: Vec.filled(nodes.len(), false), open: Vec.filled(nodes.len(), false) }
+    for i in 0..nodes.len() { if !search.done[i] { search.visit(nodes, i)? } }
+}
+
+priv struct CycleSearch {
+    places: Map<str, u64>
+    done: Vec<bool>
+    /// The nodes on the way to the one that is looked at.
+    open: Vec<bool>
+}
+
+priv fn CycleSearch.visit(mut s: CycleSearch, nodes: Vec<models.Node>, at: u64) fails { models.Error } {
+    s.open[at] = true
+    let id = nodes[at].id.clone()
+    for needed in nodes[at].depends_on {
+        let .Some(next) = s.places.lookup(needed) else { continue }
+        if next == at { fail models.Error.CyclicDependency("${id} → ${id}") }
+        if s.open[next] { fail models.Error.CyclicDependency("${id} → ${id} → ${needed}") }
+        if !s.done[next] { s.visit(nodes, next)? }
+    }
+    s.done[at] = true
+    s.open[at] = false
+}

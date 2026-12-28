@@ -1,0 +1,110 @@
+/// One look at all files for entry points.
+namespace semantic_python
+
+struct EntrySearch {
+    /// The workspace's own files that parse.
+    own: Vec<u32> = []
+    files: Vec<SearchedFile> = []
+    by_path: Map<str, u32> = Map.new()
+    /// The module that a name means, by the directory of the file that has it.
+    modules: Map<(str, str), Option<u32>> = Map.new()
+    receivers: Map<Val, Receiver> = Map.new()
+    found: Map<(u32, u32), Vec<language_core.EntryPoint>> = Map.new()
+}
+
+struct SearchedFile {
+    path: str
+    known: Summarized
+    /// Whether this search looked at the file, so `known` is about the text
+    /// that it has now.
+    is_read: bool = false
+}
+
+/// A function or class: the file and its index in the file's summary.
+@derive(Copy, Eq, Hash)
+struct Def { file: u32, at: u32 }
+
+/// A value with a name: its file, its scope and the name.
+@derive(Eq, Hash)
+struct NamedValue { file: u32, scope: u32, name: str }
+
+/// What an expression stands for.
+@derive(Eq, Hash)
+enum Val {
+    /// Something from outside of the workspace by its full name:
+    /// `fastapi.APIRouter`.
+    External(str)
+    Module(u32)
+    Def(Def)
+    /// A name that is bound to something else than a name.
+    Bound(NamedValue)
+    Unknown
+}
+
+fn find_entry_points(tree: Tree, mut summaries: Map<str, Summarized>, mut manifests: Map<str, str>) -> Map<(str, u32), Vec<language_core.EntryPoint>> needs { std.sys.Fs, engines.Python } {
+    let search = EntrySearch {}
+    let known = std.mem.replace(mut summaries, Map.new())
+    for (path, summary) in move known.into_entries() {
+        let file = search.file(path)
+        search.files[file].known = summary
+    }
+    for path in tree.files() {
+        let file = search.file(path)
+        if search.read(tree, file) { search.own.push(file) }
+    }
+    let table = frameworks()
+    search.find_receivers(tree, table)
+    search.mark_decorated(tree, table)
+    search.mark_registered(tree, table)
+    search.mark_dependencies(tree)
+    search.mark_main_calls(tree)
+    search.mark_overrides(tree)
+    search.mark_django(tree)
+    if tree.root is .Some(root) { search.mark_packaged(tree, root, mut manifests) }
+
+    let EntrySearch { files, found, .. } = search
+    let index: Map<(str, u32), Vec<language_core.EntryPoint>> = Map.new()
+    for ((file, start), points) in move found.into_entries() {
+        points.sort()
+        points.dedup()
+        index.insert((files[file].path.clone(), start), points)
+    }
+    for SearchedFile { path, known, .. } in move files { summaries.insert(path, known) }
+    index
+}
+
+fn EntrySearch.file(mut search: EntrySearch, path: str) -> u32 {
+    if search.by_path.lookup(path) is .Some(file) { return file }
+    let file = search.files.len().to_u32()
+    search.by_path.insert(path.clone(), file)
+    search.files.push(SearchedFile { path: path.clone(), known: Summarized {} })
+    file
+}
+
+/// Have the summary of a file. False when it cannot be read or parsed.
+fn EntrySearch.read(mut search: EntrySearch, tree: Tree, file: u32) -> bool needs { std.sys.Fs, engines.Python } {
+    if search.files[file].is_read { return search.files[file].known.parses }
+    search.files[file].is_read = true
+    let path = search.path(file)
+    let .Some(Text { text, revision }) = tree.text_for_flow(path) else {
+        search.files[file].known = Summarized {}
+        return false
+    }
+    if search.files[file].known.revision != revision {
+        let code = python_facts.read(text)
+        if code.broken is .Some(why) { tree.texts.note_failure(path, revision, why) }
+        search.files[file].known = if python_facts.summary_of(code) is .Some(summary) { Summarized { revision, parses: true, summary } } else { Summarized { revision } }
+    }
+    search.files[file].known.parses
+}
+
+fn EntrySearch.at(search: EntrySearch, file: u32) -> view python_facts.Summary from { search } { search.files[file].known.summary }
+
+fn EntrySearch.def(search: EntrySearch, def: Def) -> view python_facts.Definition from { search } { search.at(def.file).def(def.at) }
+
+fn EntrySearch.path(search: EntrySearch, file: u32) -> str { search.files[file].path.clone() }
+
+fn EntrySearch.emit(mut search: EntrySearch, def: Def, kind: str, label: str) {
+    let start = search.def(def).name_start
+    search.found.push_entry((def.file, start), language_core.EntryPoint { kind: kind.clone(), label: label.clone() })
+}

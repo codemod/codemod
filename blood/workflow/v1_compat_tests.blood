@@ -1,0 +1,311 @@
+/// Codemod 1.x compatibility: 1.x packages (a workflow.yaml) run unchanged,
+/// with the 1.x transform APIs that 2.0 removed (`codemod:metrics`, the state
+/// functions of `codemod:workflow`); TypeScript workflows still don't get
+/// them.
+namespace workflow
+
+priv const COUNT: str = r#"
+import { useMetricAtom } from "codemod:metrics";
+
+const kinds = useMetricAtom("kinds");
+
+export default function transform(root: any) {
+  const text = root.root().text();
+  kinds.increment({ kind: text.includes("OLD") ? "old" : "other", dropped: undefined });
+  kinds.increment();
+  if (!text.includes("OLD")) return null;
+  return text.replace("OLD", "NEW");
+}
+"#
+
+test "codemod metrics counts add up into the run output" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/a.ts", "const a = 'OLD';\n")?
+            h.write("src/b.ts", "const b = 'OLD';\n")?
+            h.write("src/c.ts", "const c = 'keep';\n")?
+            h.bundle_file("scripts/codemod.ts", COUNT)?
+            let report = h.run_yaml(r#"
+version: "1"
+nodes:
+  - id: apply
+    name: Apply
+    steps:
+      - name: Count
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+          include: ["src/**/*.ts"]
+"#, .Null)?
+            let out = output(report)?
+            assert h.read("src/a.ts")? == "const a = 'NEW';\n"
+            let kinds = [wire.compact(kind) for kind in deps.json.items(at(out, "metrics.kinds"))]
+            kinds.sort()
+            assert kinds == [r#"{"cardinality":{"kind":"old"},"count":2}"#, r#"{"cardinality":{"kind":"other"},"count":1}"#, r#"{"cardinality":{},"count":3}"#]
+            // The step's result carries them too (`workflow status --format json`).
+            assert report.result(0, "v1.metrics.kinds") is .List { .. }
+        })?
+    }
+}
+
+test "get entries sees what every file of the step counted" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            for name in ["a", "b", "c", "d"] {
+                h.write("src/${name}.ts", "x\n")?
+            }
+            h.write("src/zz.ts", "last\n")?
+            h.bundle_file("scripts/codemod.ts", r#"
+import { useMetricAtom } from "codemod:metrics";
+const seen = useMetricAtom("seen");
+export default function transform(root: any) {
+  seen.increment({ file: root.filename().split("/").pop() });
+  return null;
+}
+"#)?
+            h.bundle_file("scripts/report.ts", r#"
+import { useMetricAtom } from "codemod:metrics";
+export default function transform(root: any) {
+  const total = useMetricAtom("seen").getEntries().length;
+  return `// files seen earlier in this step: ${total}\n`;
+}
+"#)?
+            let report = h.run_yaml(r#"
+version: "1"
+nodes:
+  - id: apply
+    name: Apply
+    steps:
+      - name: See
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+          include: ["src/**/*.ts"]
+      - name: Report
+        js-ast-grep:
+          js_file: scripts/report.ts
+          include: ["src/zz.ts"]
+"#, .Null)?
+            let out = output(report)?
+            assert deps.json.items(at(out, "metrics.seen")).len() == 5
+            // Each step counts on its own, as each run of a 1.x transform did.
+            assert h.read("src/zz.ts")? == "// files seen earlier in this step: 0\n"
+        })?
+    }
+}
+
+/// 1.x state: files of one step share it (with `acquireLock`), later steps
+/// and shell steps read it.
+test "transforms share state with the step later steps and shell steps" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            for index in 0..12 {
+                h.write("src/f${two_digits(index)}.ts", "const f = ${index};\n")?
+            }
+            h.write("summary.txt", "TODO\n")?
+            h.bundle_file("scripts/collect.ts", r#"
+import { acquireLock, getState, setState } from "codemod:workflow";
+export default function transform(root: any) {
+  const release = acquireLock("files");
+  try {
+    const files = getState<string[]>("files") ?? [];
+    files.push(root.filename().split("/").pop());
+    setState("files", files);
+  } finally {
+    release();
+  }
+  setState("scratch", 1, false);
+  return null;
+}
+"#)?
+            h.bundle_file("scripts/summary.ts", r#"
+import { getState, unsetState } from "codemod:workflow";
+export default function transform(root: any) {
+  const files = getState<string[]>("files") ?? [];
+  unsetState("files");
+  if (getState("files") !== undefined) throw new Error("unset did not take");
+  return `files: ${files.length}, scratch: ${getState("scratch")}\n`;
+}
+"#)?
+            let report = h.run_yaml(r#"
+version: "1"
+nodes:
+  - id: collect
+    name: Collect
+    steps:
+      - name: Collect
+        js-ast-grep:
+          js_file: scripts/collect.ts
+          include: ["src/**/*.ts"]
+      - name: Shell sees it
+        run: echo "$CODEMOD_STATE_FILES"
+  - id: summary
+    name: Summary
+    depends_on: [collect]
+    steps:
+      - name: Summary
+        js-ast-grep:
+          js_file: scripts/summary.ts
+          include: ["summary.txt"]
+      - name: Gone
+        run: echo "files=[$CODEMOD_STATE_FILES]"
+"#, .Null)?
+            assert h.read("summary.txt")? == "files: 12, scratch: undefined\n"
+            assert deps.json.items(report.result(0, "v1.state.set.files")).len() == 12
+            let shell = found(report.result(1, "stdout").as_str())?
+            assert shell.contains("f00.ts") && shell.contains("f11.ts")
+            let gone = found(report.result(3, "stdout").as_str())?
+            assert gone.contains("files=[]")
+        })?
+    }
+}
+
+test "a removed step output function says so" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "x\n")?
+            h.bundle_file("scripts/codemod.ts", r#"
+import { getState, setStepOutput } from "codemod:workflow";
+export default function transform() {
+  getState("x");
+  setStepOutput("x", "1");
+  return null;
+}
+"#)?
+            let error = error_of(h.start_yaml(r#"
+version: "1"
+nodes:
+  - id: apply
+    name: Apply
+    steps:
+      - name: Apply
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+          include: ["a.ts"]
+"#, .Null)?)
+            assert error.contains("setStepOutput was removed")
+        })?
+    }
+}
+
+/// TypeScript workflows keep 2.0's rules: the 1.x modules are not there.
+test "typescript workflows do not get the 1x modules" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "x\n")?
+            h.bundle_file("scripts/codemod.ts", COUNT)?
+            let report = h.start(r#"
+import { forEachFile, step } from "codemod/workflow";
+import { jssgFile } from "codemod-internal:jssg-compat";
+import * as count from "./scripts/codemod.ts";
+
+export default async function main() {
+  await step("Count", forEachFile({ include: "a.ts" }, (file) => jssgFile(count, file)));
+}
+"#, .Null)?
+            let error = error_of(report)
+            assert error.contains("codemod:metrics")
+            assert error.contains("was removed")
+        })?
+        in_harness({ h =>
+            h.write("a.ts", "x\n")?
+            h.bundle_file("scripts/state.ts", "import { getState } from \"codemod:workflow\";\nexport default function f() { return getState(\"x\") ?? null; }\n")?
+            let report = h.start(r#"
+import { forEachFile, step } from "codemod/workflow";
+import read from "./scripts/state.ts";
+
+export default async function main() {
+  await step("Read", forEachFile({ include: "a.ts" }, () => read()));
+}
+"#, .Null)?
+            let error = error_of(report)
+            assert error.contains("getState")
+        })?
+    }
+}
+
+test "container runtimes are refused" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            for (kind, at) in [("docker", "node"), ("podman", "template")] {
+                let source = if at == "node" {
+                    "version: \"1\"\nnodes:\n  - id: boxed\n    name: Boxed\n    runtime:\n      type: ${kind}\n      image: alpine\n    steps:\n      - name: Where\n        run: uname -s\n"
+                } else {
+                    "version: \"1\"\ntemplates:\n  - id: boxed\n    name: Boxed\n    runtime:\n      type: ${kind}\n      image: alpine\n    steps:\n      - name: Where\n        run: uname -s\nnodes:\n  - id: use\n    name: Use\n    steps:\n      - name: Use\n        use:\n          template: boxed\n"
+                }
+                let error = h.load_error("workflow.yaml", source)?
+                assert error.contains("${at} 'boxed' runs its steps in a ${kind} container")
+                assert error.contains("codemod 1.x")
+            }
+        })?
+    }
+}
+
+/// 1.x gave transforms an `fs` over the target without the capability.
+/// They keep reading and creating target files through the compatibility shim.
+test "transforms read and create target files with legacy fs" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/a.ts", "OLD\n")?
+            h.write("names.json", "{\"OLD\":\"NEW\"}")?
+            h.bundle_file("scripts/read.ts", r#"
+import fs from "fs";
+import { readFile } from "node:fs/promises";
+export default async function transform(root: any, options: any) {
+  const names = JSON.parse(fs.readFileSync(options.targetDir + "/names.json", "utf8"));
+  const again = JSON.parse(await readFile("names.json", "utf8"));
+  if (again.OLD !== names.OLD) throw new Error("relative read differs");
+  try { fs.existsSync("../outside"); throw new Error("escaped the target"); }
+  catch (error) { if (!error.message.includes("inside the target")) throw error; }
+  return root.root().text().replace("OLD", names.OLD);
+}
+"#)?
+            h.bundle_file("scripts/write.ts", r#"
+import fs from "fs";
+import { mkdir } from "node:fs/promises";
+export default async function transform() {
+  fs.mkdirSync("empty");
+  if (fs.existsSync("empty")) throw new Error("mkdir changed the target");
+  await new Promise((resolve, reject) => fs.mkdir("with/callback", (error) => error ? reject(error) : resolve()));
+  await mkdir("with/promises", { recursive: true });
+  await fs.promises.mkdir("with/default");
+  try { await mkdir("../outside"); throw new Error("escaped the target"); }
+  catch (error) { if (!error.message.includes("inside the target")) throw error; }
+  fs.writeFileSync("with/promises/other.txt", "x");
+  return null;
+}
+"#)?
+            let _ = h.run_yaml(r#"
+version: "1"
+nodes:
+  - id: apply
+    name: Apply
+    steps:
+      - name: Read
+        js-ast-grep:
+          js_file: scripts/read.ts
+          include: ["src/**/*.ts"]
+      - name: Write
+        js-ast-grep:
+          js_file: scripts/write.ts
+          include: ["src/**/*.ts"]
+"#, .Null)?
+            assert h.read("src/a.ts")? == "NEW\n"
+            assert h.read("with/promises/other.txt")? == "x"
+        })?
+        // TypeScript workflows do not get the compatibility shim.
+        in_harness({ h =>
+            h.write("a.ts", "x\n")?
+            h.bundle_file("scripts/read.ts", "import fs from \"fs\";\nexport default function f() { return fs.existsSync(\"a.ts\"); }\n")?
+            let report = h.start(r#"
+import { forEachFile, step } from "codemod/workflow";
+import read from "./scripts/read.ts";
+
+export default async function main() {
+  const result = await step("Read", forEachFile({ include: "a.ts" }, () => read()));
+  return result.outputs;
+}
+"#, .Null)?
+            assert error_of(report).contains("codemod/files")
+        })?
+    }
+}
+

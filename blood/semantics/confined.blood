@@ -1,0 +1,155 @@
+/// Analysis kept to the target, for the steps of a workflow: `jssg run` and
+/// `jssg test` look further. A question about a file outside of it is
+/// refused before anything reads the file, and what a provider finds in one is
+/// left out. Links are followed first, so one that leads out counts as outside.
+namespace semantics
+
+/// The target, as it was given and as the disk has it.
+pub struct Inside { typed: str, real: str }
+
+pub fn Inside.of(target: str) -> Inside needs { std.sys.Fs } {
+    Inside { typed: (try std.sys.Fs.resolve(target)).ok() ?? target.clone(), real: (try layout.canonical(target)).ok() ?? target.clone() }
+}
+
+fn Inside.has(i: Inside, path: str) -> bool needs { std.sys.Fs } {
+    let found = followed(path) ?? return false
+    if layout.below(found, i.typed).is_some() || layout.below(found, i.real).is_some() { return true }
+    // The path may be spelled in another case than the disk's.
+    let real = (try layout.canonical(path)).ok() ?? return false
+    layout.below(real, i.real).is_some()
+}
+
+/// `path` with its links followed. One that is not there yet, a file that a
+/// dry run made, goes by the nearest directory that is. None when the rest
+/// climbs.
+priv fn followed(path: str) -> Option<str> needs { std.sys.Fs } {
+    let below: Vec<str> = []
+    let there = path.clone()
+    while !layout.exists(there) {
+        let name = layout.file_name(there) ?? return .None
+        if name == ".." || name == "." { return .None }
+        below.push(name)
+        there = match (layout.directory_of(there) ?? return .None) { "" => ".", directory => directory.clone() }
+    }
+    let real = (try std.sys.Fs.resolve(there)).ok() ?? return .None
+    for i in 0..below.len() { real = layout.join(real, below[below.len() - 1 - i]) }
+    .Some(real)
+}
+
+/// A scope with only what is inside of the target.
+pub fn Scope.within(scope: Scope, inside: Inside) -> Scope needs { std.sys.Fs } {
+    let kept = scope.clone()
+    kept.known.retain({ file => inside.has(file) })
+    kept.texts = [(path.clone(), text.clone()) for (path, text) in scope.texts if inside.has(path)]
+    kept
+}
+
+fn outside(path: str) -> language_core.SemanticError { .FileRead { path: path.clone(), message: "semantic analysis reads only files inside the target" } }
+
+pub layer Confined(inside: Inside): language_core.SemanticProvider needs { language_core.SemanticProvider, std.sys.Fs } {
+    fn get_definition(file_path: str, range: language_core.ByteRange, options: language_core.DefinitionOptions) -> Option<language_core.DefinitionResult> fails { language_core.SemanticError } {
+        if !inside.has(file_path) { fail outside(file_path) }
+        let found = language_core.SemanticProvider.get_definition(file_path, range, options)?
+        if found is .Some(one) && inside.has(one.location.file_path) { found } else { .None }
+    }
+
+    fn find_references(file_path: str, range: language_core.ByteRange) -> language_core.ReferencesResult fails { language_core.SemanticError } {
+        if !inside.has(file_path) { fail outside(file_path) }
+        let found = language_core.SemanticProvider.find_references(file_path, range)?
+        found.files.retain({ file => inside.has(file.file_path) && file.locations.all({ one => one.file_path == file.file_path || inside.has(one.file_path) }) })
+        found
+    }
+
+    fn get_type(file_path: str, range: language_core.ByteRange) -> Option<str> fails { language_core.SemanticError } {
+        if !inside.has(file_path) { fail outside(file_path) }
+        language_core.SemanticProvider.get_type(file_path, range)?
+    }
+
+    fn get_data_flow(file_path: str, range: language_core.ByteRange, options: language_core.FlowOptions) -> language_core.FlowResult fails { language_core.SemanticError } {
+        if !inside.has(file_path) { fail outside(file_path) }
+        let found = language_core.SemanticProvider.get_data_flow(file_path, range, options)?
+        found.files.retain({ file => inside.has(file.file_path) })
+        found
+    }
+
+    fn get_call_graph(file_path: str, range: language_core.ByteRange, options: language_core.CallGraphOptions) -> language_core.CallGraphResult fails { language_core.SemanticError } {
+        if !inside.has(file_path) { fail outside(file_path) }
+        let found = language_core.SemanticProvider.get_call_graph(file_path, range, options)?
+        found.files = [language_core.CallGraphFile {
+            file_path: file.file_path.clone()
+            content: file.content.clone()
+            entries: [entry.clone() for entry in file.entries if if entry.call_site is .Some(site) { inside.has(site.file_path) } else { true }]
+        } for file in found.files if inside.has(file.file_path)]
+        found.unparsed.retain({ file => inside.has(file.file_path) })
+        found
+    }
+
+    fn prepare(files: Vec<str>) { language_core.SemanticProvider.prepare([file.clone() for file in files if inside.has(file)]) }
+
+    fn get_mutations(file_path: str, range: language_core.ByteRange, options: language_core.MutationOptions) -> language_core.MutationsResult fails { language_core.SemanticError } {
+        if !inside.has(file_path) { fail outside(file_path) }
+        language_core.SemanticProvider.get_mutations(file_path, range, options)?
+    }
+
+    fn resolve_module(from_file: str, specifier: str) -> Option<str> fails { language_core.SemanticError } {
+        if !inside.has(from_file) { fail outside(from_file) }
+        let found = language_core.SemanticProvider.resolve_module(from_file, specifier)?
+        if found is .Some(path) && inside.has(path) { found } else { .None }
+    }
+
+    fn resolve_export(module_path: str, export_name: str) -> Option<language_core.DefinitionResult> fails { language_core.SemanticError } {
+        if !inside.has(module_path) { fail outside(module_path) }
+        let found = language_core.SemanticProvider.resolve_export(module_path, export_name)?
+        if found is .Some(one) && inside.has(one.location.file_path) { found } else { .None }
+    }
+
+    fn specifier_for(from_file: str, target: str, options: language_core.SpecifierOptions) -> Option<str> fails { language_core.SemanticError } {
+        if !inside.has(from_file) { fail outside(from_file) }
+        if !inside.has(target) { fail outside(target) }
+        language_core.SemanticProvider.specifier_for(from_file, target, options)?
+    }
+
+    fn importers(target: str) -> language_core.ImportersResult fails { language_core.SemanticError } {
+        if !inside.has(target) { fail outside(target) }
+        let found = language_core.SemanticProvider.importers(target)?
+        found.files.retain({ file => inside.has(file.file_path) })
+        found.unparsed.retain({ file => inside.has(file.file_path) })
+        found
+    }
+
+    fn imports(file: str) -> Vec<language_core.Import> fails { language_core.SemanticError } {
+        if !inside.has(file) { fail outside(file) }
+        [one.clone() for one in language_core.SemanticProvider.imports(file)? if inside.has(one.target)]
+    }
+
+    fn public_specifiers(file: str) -> Vec<str> fails { language_core.SemanticError } {
+        if !inside.has(file) { fail outside(file) }
+        language_core.SemanticProvider.public_specifiers(file)?
+    }
+
+    fn set_entry_point_rules(rules: Vec<language_core.EntryPointRule>) { language_core.SemanticProvider.set_entry_point_rules(rules) }
+
+    fn entry_point_rules() -> Vec<language_core.EntryPointRule> { language_core.SemanticProvider.entry_point_rules() }
+
+    fn get_entry_points(file_path: str, range: language_core.ByteRange) -> Vec<language_core.EntryPoint> fails { language_core.SemanticError } {
+        if !inside.has(file_path) { fail outside(file_path) }
+        language_core.SemanticProvider.get_entry_points(file_path, range)?
+    }
+
+    fn list_entry_points(language: str) -> Vec<language_core.FunctionEntryPoints> fails { language_core.SemanticError } {
+        [one.clone() for one in language_core.SemanticProvider.list_entry_points(language)? if inside.has(one.file_path)]
+    }
+
+    fn notify_file_processed(file_path: str, content: str) fails { language_core.SemanticError } {
+        if inside.has(file_path) { language_core.SemanticProvider.notify_file_processed(file_path, content)? }
+    }
+
+    fn snapshot_content(file_path: str) -> Option<str> { if inside.has(file_path) { language_core.SemanticProvider.snapshot_content(file_path) } else { .None } }
+
+    /// No file: the checker's own text, the same for every target.
+    fn library_text(path: str) -> Option<str> { language_core.SemanticProvider.library_text(path) }
+
+    fn supports_language(language: str) -> bool { language_core.SemanticProvider.supports_language(language) }
+
+    fn mode() -> language_core.ProviderMode { language_core.SemanticProvider.mode() }
+}

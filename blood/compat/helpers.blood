@@ -1,0 +1,180 @@
+/// TypeScript that translated workflows carry: the helpers their code calls.
+namespace compat
+
+/// Marks where a translated step's `$STATE_OUTPUTS` lines start in its
+/// stdout; `APPLY_STATE_OUTPUTS` looks for it.
+priv const STATE_MARKER: str = "::codemod-state-outputs::"
+
+/// Runs what depends on several nodes.
+priv const AFTER: str = r#"
+function after(dependencies: Promise<unknown>[], run: () => Promise<unknown>) {
+  return Promise.all(dependencies).then(run);
+}
+"#
+
+priv const STATE_ENV: str = r#"
+/** State as `CODEMOD_STATE_<KEY>` variables, JSON-encoded as before. */
+function stateEnv(state: State): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(state).map(([key, value]) => [`CODEMOD_STATE_${key.toUpperCase()}`, JSON.stringify(value)]),
+  );
+}
+"#
+
+/// Reads the lines `with_state_outputs` printed into `state`, as the YAML engine
+/// did: `key=value` sets, `key@=value` appends, a value is JSON or else a
+/// string, and `key=null` removes the key.
+priv const APPLY_STATE_OUTPUTS: str = r#"
+/** Copies what a step wrote to `$STATE_OUTPUTS` into `state`. */
+function applyStateOutputs(state: State, result: { stdout?: string }): void {
+  const stdout = result.stdout ?? "";
+  const start = stdout.lastIndexOf("\n::codemod-state-outputs::\n");
+  if (start < 0) {
+    // The wrapper always prints the marker; stdout keeps only its last 1 MiB.
+    if (result.stdout === undefined) return;
+    throw new Error("the step wrote more than 1 MiB to $STATE_OUTPUTS, so its state lines were cut");
+  }
+  for (const line of stdout.slice(start + "\n::codemod-state-outputs::\n".length).split("\n")) {
+    if (!line.trim()) continue;
+    const equals = line.indexOf("=");
+    const append = equals > 0 && line[equals - 1] === "@";
+    const key = line.slice(0, append ? equals - 1 : Math.max(equals, 0));
+    if (!key || key.trim() !== key) {
+      console.warn(`skipped a $STATE_OUTPUTS line that is not key=value: ${line}`);
+      continue;
+    }
+    const text = line.slice(equals + 1);
+    let value: unknown;
+    try {
+      value = JSON.parse(text);
+    } catch {
+      value = text;
+    }
+    if (append) {
+      const list = state[key] ?? [];
+      state[key] = [...(Array.isArray(list) ? list : [list]), value];
+    } else if (value === null) {
+      delete state[key];
+    } else {
+      state[key] = value;
+    }
+  }
+}
+"#
+
+/// For a `${{ }}` in text (not a list field: see `string_list`): arrays and
+/// objects print as compact JSON in their own key order, null as nothing, and a
+/// value that is not set fails, as in workflow.yaml.
+priv const AS_TEXT: str = r#"
+/** A `${{ }}` value in a string, as workflow.yaml printed it: arrays and objects as JSON, null as nothing. */
+function asText(value: unknown, expression: string): string {
+  if (value === undefined) throw new Error(`\${{ ${expression} }} is not set`);
+  if (value === null) return "";
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+"#
+
+priv const OPTIONAL_COUNT: str = r#"
+/** An optional count from a `${{ }}`: empty (a null value) leaves it unset. */
+function optionalCount(text: string): number | undefined {
+  return text.trim() === "" ? undefined : Number(text);
+}
+"#
+
+priv const MATRIX_ENV: str = r#"
+/** Matrix values as environment variables, JSON-encoded as before. */
+function matrixEnv(matrix: Matrix): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(matrix ?? {}).map(([key, value]) => [key, JSON.stringify(value)]),
+  );
+}
+"#
+
+/// For a workflow whose transforms use the 1.x state or metrics. A jssg step's
+/// result carries what its transforms set and counted (`v1`): `v1Apply` copies
+/// the state into the workflow's and adds up the counts, which the run returns
+/// (`v1Report`). The body only reads recorded step results, so it replays as it
+/// ran.
+priv const V1_HELPERS: str = r#"
+/** Codemod 1.x compatibility: the counts the transforms made with `codemod:metrics`, by metric and cardinality. */
+const v1Metrics: Record<string, Record<string, { cardinality: Record<string, string>; count: number }>> = {};
+
+/** Codemod 1.x compatibility: copy what a jssg step's transforms set into `state`, and add up what they counted. */
+function v1Apply<T>(result: T, state?: Record<string, any>): T {
+  const v1 = (result as { v1?: any } | null | undefined)?.v1;
+  if (v1?.state && state) {
+    Object.assign(state, v1.state.set ?? {});
+    for (const key of v1.state.unset ?? []) delete state[key];
+  }
+  for (const [name, entries] of Object.entries(v1?.metrics ?? {}) as [string, any[]][]) {
+    const metric = (v1Metrics[name] ??= {});
+    for (const { cardinality, count } of entries) {
+      const key = JSON.stringify(cardinality);
+      metric[key] = { cardinality, count: (metric[key]?.count ?? 0) + count };
+    }
+  }
+  return result;
+}
+
+/** Codemod 1.x compatibility: the run's output, the metrics its transforms counted. */
+function v1Report() {
+  const names = Object.keys(v1Metrics).sort();
+  if (names.length === 0) return undefined;
+  return { metrics: Object.fromEntries(names.map((name) => [name, Object.values(v1Metrics[name])])) };
+}
+"#
+
+/// 1.x's `codemod:metrics`: `useMetricAtom(name).increment(cardinality?,
+/// amount?)` and `getEntries()`. Counts are kept until the wrapper takes them
+/// after each file, so `getEntries()` sees the current file's.
+priv const METRICS_MODULE: str = r#"// Added by codemod: codemod 1.x's `codemod:metrics`, which 2.0 removed. The
+// counts a transform records are returned as the file's data.
+const counts = new Map();
+
+export class MetricAtom {
+  constructor(name) {
+    this.name = name;
+  }
+
+  increment(cardinality, amount) {
+    const pairs = {};
+    if (cardinality !== null && typeof cardinality === "object") {
+      for (const key of Object.keys(cardinality).sort()) {
+        const value = cardinality[key];
+        if (value !== undefined && value !== null) pairs[key] = String(value);
+      }
+    }
+    const by = typeof amount === "number" ? Math.trunc(amount) : 1;
+    let metric = counts.get(this.name);
+    if (metric === undefined) {
+      metric = new Map();
+      counts.set(this.name, metric);
+    }
+    const key = JSON.stringify(pairs);
+    const entry = metric.get(key);
+    if (entry === undefined) metric.set(key, { cardinality: pairs, count: by });
+    else entry.count += by;
+  }
+
+  getEntries() {
+    const metric = counts.get(this.name);
+    if (metric === undefined) return [];
+    return [...metric.values()].map((entry) => ({ cardinality: { ...entry.cardinality }, count: entry.count }));
+  }
+}
+
+export function useMetricAtom(name) {
+  return new MetricAtom(name);
+}
+
+/** The counts recorded since the last call, by metric name, or null. */
+export function takeMetrics() {
+  if (counts.size === 0) return null;
+  const out = {};
+  for (const [name, metric] of counts) out[name] = [...metric.values()];
+  counts.clear();
+  return out;
+}
+
+export default { useMetricAtom, MetricAtom };
+"#

@@ -1,0 +1,27 @@
+namespace workflow_cases
+
+/// Why nothing may be written to `path`.
+priv fn refusal(target: str, path: str) -> str needs { std.sys.Fs } { match (try check_inside(target, "${target}/${path}")) { .Ok(_) => "", .Err(why) => why.message.clone() } }
+
+test "a rename through a linked directory is outside of the target" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("cases", { dir =>
+            let root = std.sys.Fs.resolve(dir)?
+            let target = "${root}/target"
+            std.sys.Fs.make_dir_all("${root}/elsewhere")?
+            std.sys.Fs.make_dir_all("${target}/lib")?
+            layout.write_text("${target}/file", "x")?
+            std.sys.Fs.symlink("${root}/elsewhere", "${target}/out")?
+            assert refusal(target, "lib/new.ts") == "" && refusal(target, "a/b/new.ts") == ""
+            assert refusal(target, "out/new.ts") == "the path is outside the target"
+            assert refusal(target, "out/deeper/new.ts") == "the path is outside the target"
+            assert refusal(target, "file/new.ts").contains("is a file")
+        })?
+    }
+}
+
+test "a case is read from its JSON" {
+    let spec = Spec.read(r#"{"workflow":"w.ts","target":"t","params":{"a":1},"approve":true,"later":[]}"#)?
+    assert spec.params.encode() == r#"{"a":1}"# && spec.approve
+    assert (try Spec.read("[1")) is .Err(_)
+}

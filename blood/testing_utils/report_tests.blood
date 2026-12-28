@@ -1,0 +1,108 @@
+/// What a run prints.
+namespace testing_utils
+
+priv const RED: str = "\x1b[31m"
+priv const GREEN: str = "\x1b[32m"
+priv const PLAIN: str = "\x1b[0m"
+
+priv fn results() -> Vec<Assertion> { [Assertion { name: "one", error: .Some("say \"no\"\n") }, Assertion { name: "té" }, Assertion { name: "longer" }] }
+
+priv fn report(kind: ReporterType, color: bool, results: Vec<Assertion>) -> str {
+    let r = Reporter { kind, color }
+    r.results(results)
+    let failed = if results.any({ one => one.error.is_some() }) { 1u64 } else { 0u64 }
+    r.summary(results.len() - failed, failed, 1_234_567_890)
+    r.text
+}
+
+test "the console report lists each test and why it failed" {
+    assert report(.Console, false, results()) == """
+
+    running 3 tests
+    test one    ... FAILED
+    test té     ... ok
+    test longer ... ok
+
+    failures:
+
+    ---- one ----
+    say "no"
+
+
+
+    failures:
+        one
+
+    test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.23s
+
+
+    """
+    assert report(.Console, true, [Assertion { name: "a" }]) == "\nrunning 1 test\ntest a ... ${GREEN}ok${PLAIN}\n\ntest result: ${GREEN}ok${PLAIN}. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.23s\n\n"
+}
+
+test "the terse report has a letter for each test" {
+    assert report(.Terse, false, results()).starts_with("\nrunning 3 tests\nF..\nfailures:\n\n---- one ----\n")
+    assert report(.Terse, true, results()).starts_with("\nrunning 3 tests\n${RED}F${PLAIN}${GREEN}.${PLAIN}${GREEN}.${PLAIN}\nfailures:\n")
+    assert report(.Terse, false, [Assertion { name: "a" }]) == "\nrunning 1 test\n.\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.23s\n\n"
+}
+
+test "the JSON report has an object on each line" {
+    let expected = r#"{ "type": "suite", "event": "started", "test_count": 2 }
+{ "type": "test", "event": "started", "name": "one" }
+{ "type": "test", "name": "one", "event": "failed", "stdout": "Error: \"say \"no\"\n\"\n" }
+{ "type": "test", "event": "started", "name": "a\\b" }
+{ "type": "test", "name": "a\\b", "event": "ok" }
+{ "type": "suite", "event": "failed", "passed": 1, "failed": 1, "ignored": 0, "measured": 0, "filtered_out": 0, "exec_time": 1.2345678900000001 }
+"#
+    // An escaped quote inside the message has one backslash, as those around it.
+    assert report(.Json, true, [results()[0].clone(), Assertion { name: "a\\b" }]) == expected
+    assert escaped("\x08\x0c\r\t\x01\x1b/é") == r"\b\f\r\t\u0001\u001b/é"
+}
+
+test "without color, escape sequences are cut out" {
+    for (given, kept) in [
+        ("a\x1b[1;31mb\x1b[0mc", "abc"),
+        ("a\x1b]0;title\x07b", "ab"),
+        ("a\x1b(Bb", "ab"),
+        ("a\x01\x08\x7fb\n\tc", "ab\n\tc"),
+        ("\x1b[3\nab", "\nab"),
+        ("\x1bPq é \x1b[mz", "z"),
+        ("漢\x1b", "漢"),
+    ] {
+        let p = Plain {}
+        assert p.of(given) == kept
+    }
+    // A sequence may end in the next text.
+    let p = Plain {}
+    assert p.of("a\x1b[1") == "a"
+    assert p.of("\n") == "\n"
+    assert p.of("23mb") == "b"
+    assert p.of("cd") == "cd"
+}
+
+test "the environment decides about color" {
+    let cases: [(bool, [(str, str)], bool)] = [
+        (true, [("TERM", "xterm")], true),
+        (false, [("TERM", "xterm")], false),
+        (true, [], false),
+        (true, [("TERM", "dumb")], false),
+        (true, [("TERM", "dumb"), ("CI", "")], true),
+        (true, [("CLICOLOR", "1")], true),
+        (true, [("TERM", "xterm"), ("CLICOLOR", "0")], false),
+        (false, [("CLICOLOR_FORCE", "1"), ("CLICOLOR", "0")], true),
+        (false, [("CLICOLOR_FORCE", "")], false),
+        (true, [("TERM", "xterm"), ("NO_COLOR", "1"), ("CLICOLOR_FORCE", "1")], false),
+        (true, [("TERM", "xterm"), ("NO_COLOR", "")], true),
+    ]
+    for (is_terminal, set, colored) in cases {
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.from(set)?) } { assert wants_color(is_terminal) == colored }
+    }
+}
+
+test "reporters are named in any case" {
+    assert reporter_named("console")? == .Console
+    assert reporter_named("JSON")? == .Json
+    assert reporter_named("Terse")? == .Terse
+    let refused = (try reporter_named("xml")).err().map({ move why => why.message.clone() })
+    assert refused == .Some("Invalid reporter type: xml. Valid options: console, json, terse")
+}

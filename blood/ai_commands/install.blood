@@ -1,0 +1,282 @@
+/// Installing Codemod's skills, and updating them.
+namespace ai_commands
+
+/// `codemod ai` and `codemod ai update`.
+pub struct Install {
+    /// Update what is installed, or install when nothing is.
+    pub update: bool = false
+    pub harness: harness.Harness = .Auto
+    pub no_interactive: bool = false
+    pub scope: harness.ScopeFlags = harness.ScopeFlags {}
+    pub force: bool = false
+    pub policy: harness.UpdatePolicy = .AutoSafe
+    pub source: str = managed_updates.DEFAULT_SOURCE
+    /// Whether the manifest of updates has to be signed; None leaves it to
+    /// the policy.
+    pub signed: Option<bool> = .None
+    pub format: harness.OutputFormat = .Logs
+}
+
+/// The exit code. Whatever goes wrong is printed.
+pub fn Install.run(o: Install, sender: telemetry.Sender) -> u8
+    needs { console.Prompts, managed_updates.Signatures, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, web.Web } {
+    let done = o.carry_out() catch { why => return say_error(why, o.format) }
+    let .Some(report) = done else {
+        console.warn("Kept your existing skill files.")
+        return 0
+    }
+    report.say(o.format)
+    send_logged(sender, o.event(report))
+    0
+}
+
+/// Where to install, once everything is asked.
+struct Target {
+    agent: harness.Resolved
+    scope: harness.Scope
+    force: bool
+    interactive: bool
+    runtime: harness.Runtime
+}
+
+fn Install.target(o: Install) -> Target needs { console.Prompts, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { harness.HarnessError } {
+    let interactive = console.is_interactive(o.no_interactive) && std.sys.Stdio.is_tty(1)
+    let runtime = harness.runtime(auth.VERSION, .None, .None)?
+    let asked = o.harness
+    if interactive && asked is .Auto {
+        let guess = harness.resolve_harness(.Auto, runtime)
+        asked = ask_harness(if guess.warnings.is_empty() { .Some(guess.harness) } else { .None })?
+    }
+    let scope = if interactive && !o.has_scope() { ask_scope(asked)? } else { o.scope.scope()? }
+    Target { agent: harness.resolve_harness(asked, runtime), scope, force: o.force, interactive, runtime }
+}
+
+priv fn Install.has_scope(o: Install) -> bool { o.scope.project || o.scope.user }
+
+/// None when the user keeps the files that are there.
+fn Install.carry_out(o: Install) -> Option<Report>
+    needs { console.Prompts, managed_updates.Signatures, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, web.Web }
+    fails { harness.HarnessError } {
+    let target = o.target()?
+    let agent = target.agent.harness
+    if target.interactive && !target.force && !o.update && harness.install_requires_force(agent, target.scope, target.runtime)? {
+        if !may_overwrite()? { return .None }
+        target.force = true
+    }
+    let updates = managed_updates.look_up(managed_updates.Wanted { policy: o.policy, source: o.source.clone(), signed: o.signed }) catch {
+        managed_updates.Problem { why } => fail harness.HarnessError.InstallFailed("failed to resolve update policy: ${why}")
+    }
+    let log = Log { warnings: target.agent.warnings.clone() }
+    log.warnings.append_cloned(updates.warnings)
+    if scope_warning(agent, target.scope) is .Some(warning) { log.warnings.push(warning) }
+
+    let before = if o.update { FilesBefore {} } else { installed_before(agent, target.scope, target.runtime) }
+    let placed = Placed {}
+    let found: Option<harness.InstallState> = if o.update { o.find_state(mut target, mut log)? } else { .None }
+    if found is .Some(state) { placed.components = state.components.clone() } else { placed = target.install(o.policy, before, mut log)? }
+
+    let decisions = updates.decide(agent, placed.components)
+    let applied = updates.apply(decisions, placed.components, mut log.warnings)
+    if o.update { log.notes.push("Executed managed update reconciliation for existing components.") }
+    let saved = match (try harness.save_install_state(agent, target.scope, placed.components, target.runtime)) {
+        .Ok(state) => Option<harness.SavedState>.Some(state)
+        .Err(why) => {
+            log.warnings.push("Installed skills, but failed to persist managed install state: ${why.message()}")
+            Option<harness.SavedState>.None
+        }
+    }
+    if updates.note(saved, applied) is .Some(note) { log.notes.push(note) }
+    // An update that changed nothing leaves nothing to do.
+    let changed = if applied is .Some(result) { result.count(.Applied) > 0 } else { false }
+    .Some(Report {
+        agent
+        detected_by: target.agent.detected_by.clone()
+        scope: target.scope
+        interactive: target.interactive
+        force: target.force
+        installed: [installed_skill(skill, before) for skill in placed.skills]
+        saved, updates, decisions, applied
+        notes: log.notes.clone()
+        warnings: log.warnings.clone()
+        next_steps: if !o.update || changed { harness.next_steps(agent, target.scope) } else { [] }
+    })
+}
+
+/// What the scope leaves out.
+priv fn scope_warning(agent: harness.Harness, scope: harness.Scope) -> Option<str> {
+    if !(agent is .Goose && scope is .Project) { return .None }
+    .Some("Goose /codemod is only documented via user config (`~/.config/goose/config.yaml`); project scope installed skills only. Re-run with `--user` to enable the slash command.")
+}
+
+/// What to tell the user.
+struct Log {
+    notes: Vec<str> = []
+    warnings: Vec<str> = []
+}
+
+/// The record of what is installed. When no scope was asked for, that of the
+/// other scope will do, and becomes the target's.
+priv fn Install.find_state(o: Install, mut target: Target, mut log: Log) -> Option<harness.InstallState> needs { std.sys.Env, std.sys.Fs } fails { harness.HarnessError } {
+    let agent = target.agent.harness
+    let state = harness.read_install_state(agent, target.scope, target.runtime)?
+    if state.is_none() && !o.has_scope() {
+        let other: harness.Scope = if target.scope is .Project { .User } else { .Project }
+        state = harness.read_install_state(agent, other, target.runtime)?
+        if state.is_some() {
+            log.notes.push("No managed state found for `${target.scope.as_str()}` scope; using existing `${other.as_str()}` scope state.")
+            target.scope = other
+        }
+    }
+    log.notes.push(if state is .Some(found) { "Loaded managed state from: ${console.shown_path(found.path)}" } else { "No managed install state found; running install fallback before update." })
+    state
+}
+
+/// What an installation put in place.
+struct Placed {
+    skills: Vec<harness.InstalledSkill> = []
+    components: Vec<harness.Component> = []
+}
+
+/// Installs the skills. That something around them fails is a warning.
+fn Target.install(t: Target, policy: harness.UpdatePolicy, before: FilesBefore, mut log: Log) -> Placed needs { std.sys.Env, std.sys.Fs } fails { harness.HarnessError } {
+    let agent = t.agent.harness
+    let skills = harness.install_skills(agent, t.scope, t.force, t.runtime)?
+    for check in harness.verify_skills(agent, t.runtime)? {
+        if check.problem is .Some(problem) { fail harness.HarnessError.InvalidSkillPackage("installed skill `${check.skill}` failed validation: ${problem}") }
+    }
+
+    let commands: Vec<str> = []
+    match (try harness.install_commands(agent, t.scope, t.force, t.runtime)) {
+        .Ok(files) => {
+            commands = files
+            let change = before.change_of_all(commands)
+            if !commands.is_empty() && change != .Unchanged {
+                log.notes.push("${if change is .Installed { "Installed" } else { "Updated" }} codemod creation command in: ${shown_paths(commands)}")
+            }
+        }
+        .Err(why) => log.warnings.push("Installed skills, but failed to install codemod creation command: ${why.message()}")
+    }
+    match (try harness.install_discovery_guides(agent, t.scope, !commands.is_empty(), t.runtime)) {
+        .Ok(files) => if !files.is_empty() { log.notes.push("Updated discovery hints in: ${shown_paths(files)}") }
+        .Err(why) => log.warnings.push("Installed skills, but failed to update harness discovery hints: ${why.message()}")
+    }
+    let guides: Vec<str> = []
+    match (try harness.discovery_guides(agent, t.scope, t.runtime)) {
+        .Ok(files) => guides = files
+        .Err(why) => log.warnings.push("Installed skills, but failed to resolve harness discovery hint paths for managed-state tracking: ${why.message()}")
+    }
+    let checks = log.record_update_check(try harness.install_update_check(agent, t.scope, policy, t.runtime))
+    let components = components_of(skills, commands, guides, checks)
+    Placed { skills, components }
+}
+
+/// Passes on what there is to say about the periodic check for updates, such
+/// as why there is none; the files it is in.
+fn Log.record_update_check(mut log: Log, result: Result<harness.UpdateCheck, harness.HarnessError>) -> Vec<str> {
+    match result {
+        .Ok(check) => {
+            log.notes.append_cloned(check.notes)
+            check.tracked_paths.clone()
+        }
+        .Err(why) => {
+            log.warnings.push("Installed skills, but failed to upsert periodic update triggers: ${why.message()}")
+            []
+        }
+    }
+}
+
+priv fn shown_paths(paths: Vec<str>) -> str needs { std.sys.Env, std.sys.Fs } { std.text.join([console.shown_path(path) for path in paths], ", ") }
+
+/// All that was installed, for the record.
+priv fn components_of(skills: Vec<harness.InstalledSkill>, commands: Vec<str>, guides: Vec<str>, checks: Vec<str>) -> Vec<harness.Component> {
+    let all: Vec<harness.Component> = []
+    for skill in skills {
+        let kind: harness.ComponentKind = if skill.name == MCP { .McpConfig } else { .Skill }
+        all.push(harness.Component { id: skill.name.clone(), kind, path: skill.path.clone(), version: skill.version.clone() })
+    }
+    for path in commands { all.push(harness.Component { id: "command:${stem_of(path)}", kind: .Command, path: path.clone(), version: .Some(auth.VERSION) }) }
+    for path in guides { all.push(harness.Component { id: "discovery-guide:${name_of(path)}", kind: .DiscoveryGuide, path: path.clone(), version: .None }) }
+    for path in checks { all.push(harness.Component { id: "periodic-trigger:${name_of(path)}", kind: .DiscoveryGuide, path: path.clone(), version: .None }) }
+    all
+}
+
+/// The MCP server, as a component.
+priv const MCP: str = "codemod-mcp"
+
+priv fn name_of(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+/// The name without its extension.
+priv fn stem_of(path: str) -> str {
+    let parts = name_of(path).split(".")
+    if parts.len() == 1 || (parts.len() == 2 && parts[0].is_empty()) { return name_of(path) }
+    std.text.join([parts[i].clone() for i in 0..parts.len() - 1], ".")
+}
+
+@derive(Copy, Eq)
+enum FileChange { Installed, Updated, Unchanged }
+
+fn FileChange.as_str(change: FileChange) -> str {
+    match change {
+        .Installed => "installed"
+        .Updated => "updated"
+        .Unchanged => "unchanged"
+    }
+}
+
+/// What the files of an earlier installation said, so that doing it again can
+/// tell what changed.
+struct FilesBefore { files: Map<str, Vec<u8>> = Map.new() }
+
+priv fn installed_before(agent: harness.Harness, scope: harness.Scope, runtime: harness.Runtime) -> FilesBefore needs { std.sys.Fs } {
+    if (try harness.read_install_state(agent, scope, runtime)) is .Ok(.Some(state)) { files_before([item.path.clone() for item in state.components]) } else { FilesBefore {} }
+}
+
+priv fn files_before(paths: Vec<str>) -> FilesBefore needs { std.sys.Fs } {
+    let before = FilesBefore {}
+    for path in paths { if (try std.sys.Fs.read(path)) is .Ok(bytes) { before.files.insert(path.clone(), bytes) } }
+    before
+}
+
+fn FilesBefore.change(b: FilesBefore, path: str) -> FileChange needs { std.sys.Fs } {
+    let .Some(bytes) = b.files.lookup(path) else { return .Installed }
+    if (try std.sys.Fs.read(path)) is .Ok(now) { if now == bytes { return .Unchanged } }
+    .Updated
+}
+
+fn FilesBefore.change_of_all(b: FilesBefore, paths: Vec<str>) -> FileChange needs { std.sys.Fs } {
+    let all: FileChange = .Unchanged
+    for path in paths {
+        let change = b.change(path)
+        if change is .Installed { return .Installed }
+        if change is .Updated { all = .Updated }
+    }
+    all
+}
+
+/// For statistics.
+fn Install.event(o: Install, report: Report) -> telemetry.Event needs { std.sys.Env } {
+    let applied = report.applied ?? managed_updates.Applied {}
+    event_of(if o.update { "aiMcsUpdated" } else { "aiMcsInstalled" }, [
+        ("commandName", if o.update { "codemod.ai.update" } else { "codemod.ai.install" })
+        ("requestedHarness", o.harness.as_str())
+        ("resolvedHarness", report.agent.as_str())
+        ("scope", report.scope.as_str())
+        ("interactive", "${report.interactive}")
+        ("force", "${report.force}")
+        ("updatePolicy", o.policy.as_str())
+        ("requireSignedManifest", if o.signed is .Some(signed) { "${signed}" } else { "default" })
+        ("updateSourceKind", report.updates.source.kind())
+        ("remoteManifestAvailable", "${report.updates.manifest.is_some()}")
+        ("fallbackApplied", "${!(o.policy is .Manual)}")
+        ("installedCount", "${report.installed.len()}")
+        ("mcsInstalled", "${report.installed.any({ skill => skill.name == "codemod" })}")
+        ("mcpInstalled", "${report.installed.any({ skill => skill.name == MCP })}")
+        ("autoSafeAttempted", "${applied.attempted}")
+        ("autoSafeApplied", "${applied.count(.Applied)}")
+        ("autoSafeFailed", "${applied.failed()}")
+        ("warningsCount", "${report.warnings.len()}")
+    ])
+}

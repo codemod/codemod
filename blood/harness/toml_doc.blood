@@ -1,0 +1,331 @@
+/// TOML files, changed the way `toml_edit` does: comments, order and spelling
+/// stay, except for what is set.
+///
+/// `toml`'s own editor keeps every other byte; `toml_edit` also ends each line
+/// with a plain newline, puts dotted keys of one table together and lays out
+/// new values its own way.
+namespace harness
+
+/// Root keys and values first, then one section per header.
+priv struct TomlDoc {
+    sections: Vec<TomlSection>
+    /// Comments and blank lines at the end.
+    tail: str
+}
+
+priv struct TomlSection {
+    path: Vec<str>
+    is_array: bool
+    /// What is above the header, then the header's line.
+    head: str
+    entries: Vec<TomlEntry>
+}
+
+priv struct TomlEntry {
+    keys: Vec<TomlKey>
+    /// What is above, and before the key on its line.
+    lead: str
+    /// The value, with the space before it and what follows it on its line.
+    value: str
+}
+
+/// One part of a dotted key, with the space around it.
+priv struct TomlKey {
+    name: str
+    text: str
+}
+
+/// The document `source` holds. The failure is laid out like `toml_edit`'s.
+priv fn read_toml(source: str) -> TomlDoc fails { toml.Error } {
+    let text = source.strip_prefix("\u{feff}") ?? source.clone()
+    let cst = toml.parse_cst_bytes_with(text, .V1_0)?
+    toml.check_with(text, .V1_0)?
+    let doc = TomlDoc { sections: [], tail: "" }
+    let at: u64 = 0
+    for part in cst.sections {
+        let section = TomlSection { path: part.header_keys.map { key => key.name.clone() }, is_array: part.kind == .ArrayTable, head: "", entries: [] }
+        if part.kind != .Root {
+            let end = line_end(text, part.header_indent_span.end)
+            section.head = without_returns(text, at, end, [])
+            at = next_line(text, end)
+        }
+        for item in part.items {
+            let toml.Item.Entry(entry) = item else { continue }
+            let from = entry.key_span.start
+            let equals = entry.key_span.end
+            while text.byte(equals) != '=' { equals += 1 }
+            let end = line_end(text, entry.value_span.end)
+            let scalars: Vec<toml.Span> = []
+            find_scalars(entry.value, mut scalars)
+            section.entries.push(TomlEntry {
+                keys: read_keys(text, entry.keys, from, equals),
+                lead: without_returns(text, at, from, []),
+                value: without_returns(text, equals + 1, end, scalars),
+            })
+            at = next_line(text, end)
+        }
+        doc.sections.push(section)
+    }
+    doc.tail = without_returns(text, at, text.len(), [])
+    doc
+}
+
+priv fn line_end(text: str, from: u64) -> u64 {
+    let end = from
+    while end < text.len() && text.byte(end) != '\n' { end += 1 }
+    end
+}
+
+priv fn next_line(text: str, end: u64) -> u64 { if end < text.len() { end + 1 } else { end } }
+
+priv fn read_keys(text: str, segments: Vec<toml.KeySegment>, from: u64, to: u64) -> Vec<TomlKey> {
+    let out: Vec<TomlKey> = []
+    let at = from
+    for i in 0..segments.len() {
+        let end = to
+        if i + 1 < segments.len() {
+            end = segments[i].span.end
+            while text.byte(end) != '.' { end += 1 }
+        }
+        out.push(TomlKey { name: segments[i].name.clone(), text: text[at..end].clone() })
+        at = end + 1
+    }
+    out
+}
+
+/// Strings keep their carriage returns; the space around values does not.
+priv fn without_returns(text: str, from: u64, to: u64, scalars: Vec<toml.Span>) -> str {
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    for i in from..to {
+        while at < scalars.len() && scalars[at].end <= i { at += 1 }
+        if text.byte(i) != '\r' || (at < scalars.len() && i >= scalars[at].start) { out.push(text.byte(i)) }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn find_scalars(value: toml.CstValue, mut out: Vec<toml.Span>) {
+    match value {
+        .Scalar(span) => out.push(span),
+        .Array(array) => { for item in array.items { find_scalars(item.value, mut out) } },
+        .InlineTable(table) => { for entry in table.entries { find_scalars(entry.value, mut out) } },
+    }
+}
+
+/// What `toml_edit` says about a file that is not TOML, with the reason in
+/// our parser's words.
+priv fn toml_trouble(text: str, error: toml.Error) -> str {
+    let lines = text.split("\n")
+    let line = if error.line <= lines.len() { lines[error.line - 1] } else { "" }
+    let gutter = " ".repeat("${error.line}".len() + 1)
+    "TOML parse error at line ${error.line}, column ${error.col}\n${gutter}|\n${error.line} | ${line}\n${gutter}|${" ".repeat(error.col)}^\n${error.msg}\n"
+}
+
+priv fn toml_text(doc: TomlDoc) -> str {
+    let out = ""
+    for i in 0..doc.sections.len() {
+        if i > 0 { out.push("${doc.sections[i].head}\n") }
+        for entry in grouped(doc.sections[i].entries, 0) {
+            out.push(entry.lead)
+            for k in 0..entry.keys.len() { out.push("${if k > 0 { "." } else { "" }}${entry.keys[k].text}") }
+            out.push("=${entry.value}\n")
+        }
+    }
+    out.push(doc.tail)
+    out
+}
+
+/// The entries with the dotted keys of one table together, all spelled like
+/// the first.
+priv fn grouped(entries: Vec<TomlEntry>, depth: u64) -> Vec<TomlEntry> {
+    let names: Vec<str> = []
+    for entry in entries {
+        let name = entry.keys[depth].name
+        if !names.contains(name) { names.push(name.clone()) }
+    }
+    if names.len() == entries.len() { return entries.clone() }
+    let out: Vec<TomlEntry> = []
+    for name in names {
+        let group = entries.filter { entry => entry.keys[depth].name == name }
+        let first = group[0].keys[depth].clone()
+        for entry in mut group { entry.keys[depth] = first.clone() }
+        out.append_move(if group.len() > 1 { grouped(group, depth + 1) } else { group })
+    }
+    out
+}
+
+/// Where the entry with this full path is: its section and its place there.
+priv fn find_entry(doc: TomlDoc, path: Vec<str>) -> Option<(u64, u64)> {
+    for s in 0..doc.sections.len() {
+        for e in 0..doc.sections[s].entries.len() {
+            let full = doc.sections[s].path.clone()
+            for key in doc.sections[s].entries[e].keys { full.push(key.name.clone()) }
+            if full == path { return .Some((s, e)) }
+        }
+    }
+    .None
+}
+
+/// Sets a key at the root: in its place, or after the root's other keys.
+priv fn set_root_key(mut doc: TomlDoc, name: str, value: str) {
+    if find_entry(doc, [name.clone()]) is .Some((s, e)) {
+        doc.sections[s].entries[e].value = " ${value}"
+    } else {
+        doc.sections[0].entries.push(new_entry(name, value))
+    }
+}
+
+priv fn remove_root_key(mut doc: TomlDoc, name: str) {
+    if find_entry(doc, [name.clone()]) is .Some((s, e)) { let _ = doc.sections[s].entries.try_remove(e) }
+}
+
+priv fn new_entry(name: str, value: str) -> TomlEntry {
+    TomlEntry { keys: [TomlKey { name: name.clone(), text: "${name} " }], lead: "", value: " ${value}" }
+}
+
+/// Sets `command` and `args` in the table `[mcp_servers.codemod]`, which
+/// becomes an inline table in `[mcp_servers]` when it is missing. Nothing is
+/// done, and the answer is false, when that one is inline itself.
+priv fn set_launcher(mut doc: TomlDoc, command: str, args: str) -> bool {
+    let (outer, inner) = ("mcp_servers", "codemod")
+    if find_entry(doc, [outer.clone()]).is_some() { return false }
+    if find_entry(doc, [outer.clone(), inner.clone()]) is .Some((s, e)) {
+        let value = with_inline_member(doc.sections[s].entries[e].value, "command", command)
+        doc.sections[s].entries[e].value = with_inline_member(value, "args", args)
+        return true
+    }
+    if find_entry(doc, [outer.clone(), inner.clone(), "command"]) is .Some((s, e)) {
+        doc.sections[s].entries[e].value = " ${command}"
+        if find_entry(doc, [outer.clone(), inner.clone(), "args"]) is .Some((s, e)) { doc.sections[s].entries[e].value = " ${args}" }
+        return true
+    }
+    let entry = new_entry(inner, "{ command = ${command}, args = ${args} }")
+    for section in doc.sections[0].entries {
+        if section.keys[0].name == outer {
+            entry.keys = [section.keys[0].clone(), entry.keys[0].clone()]
+            doc.sections[0].entries.push(entry)
+            return true
+        }
+    }
+    for i in 1..doc.sections.len() {
+        if doc.sections[i].path.len() == 1 && doc.sections[i].path[0] == outer {
+            doc.sections[i].entries.push(entry)
+            return true
+        }
+    }
+    let at = place_for_table(doc, outer) + 1
+    let is_first = at == 1 && doc.sections[0].entries.is_empty()
+    let section = TomlSection { path: [outer.clone()], is_array: false, head: if is_first { "[${outer}]" } else { "\n[${outer}]" }, entries: [entry] }
+    doc.sections.insert(at, section) ?? {}
+    true
+}
+
+/// The value with one member of its inline table set.
+priv fn with_inline_member(value: str, name: str, new: str) -> str {
+    let text = "x =${value}"
+    let .Some(cst) = (try toml.parse_cst_bytes_with(text, .V1_0)).ok() else { return value.clone() }
+    let toml.Item.Entry(entry) = cst.sections[0].items[0] else { return value.clone() }
+    let toml.CstValue.InlineTable(table) = entry.value else { return value.clone() }
+    for i in 0..table.entries.len() {
+        let member = table.entries[i]
+        if member.keys.len() == 1 && member.keys[0].name == name {
+            let from = member.key_span.end
+            while text.byte(from) != '=' { from += 1 }
+            let to = member.value_span.end
+            while text.byte(to) != ',' && text.byte(to) != '}' { to += 1 }
+            return "${text[3..from]}= ${new}${if i + 1 == table.entries.len() { " " } else { "" }}${text[to..]}"
+        }
+    }
+    value.clone()
+}
+
+/// `toml_edit` keeps tables as a tree and prints a new one after the table
+/// that comes before it there, which is not always the last one in the file.
+/// This is that table's section, 0 for the root.
+priv fn place_for_table(doc: TomlDoc, name: str) -> u64 {
+    let tree = TableTree { nodes: [TableNode { name: "", section: .Some(0), children: [] }] }
+    for i in 0..doc.sections.len() {
+        let section = doc.sections[i]
+        let at: u64 = 0
+        for p in 0..section.path.len() {
+            let is_last = p + 1 == section.path.len()
+            at = tree.child(at, section.path[p], is_last && !section.is_array)
+            if is_last && section.is_array { at = tree.child(at, "[${i}]", false) } else if !is_last { at = tree.last_item(at) }
+        }
+        tree.nodes[at].section = .Some(i)
+        for entry in section.entries {
+            let table = at
+            for k in 1..entry.keys.len() { table = tree.child(table, entry.keys[k - 1].name, false) }
+        }
+    }
+    let before: u64 = 0
+    let left: Vec<u64> = [0]
+    while left.try_pop() is .Some(at) {
+        let node = tree.nodes[at]
+        if node.section is .Some(section) { before = section } else if node.name == name && tree.nodes[0].children.contains(at) { break }
+        for k in 0..node.children.len() { left.push(node.children[node.children.len() - 1 - k]) }
+    }
+    before
+}
+
+priv struct TableTree { nodes: Vec<TableNode> }
+
+/// A table; an array of tables has a child for each of its items.
+priv struct TableNode {
+    name: str
+    section: Option<u64>
+    children: Vec<u64>
+}
+
+/// The child with that name, added at the end when it is missing. A header
+/// moves the table it opens to the end.
+priv fn TableTree.child(mut tree: TableTree, parent: u64, name: str, moves: bool) -> u64 {
+    let children = tree.nodes[parent].children.clone()
+    if children.find_index({ child => tree.nodes[child].name == name }) is .Some(i) {
+        if moves {
+            tree.nodes[parent].children = children.filter { child => child != children[i] }
+            tree.nodes[parent].children.push(children[i])
+        }
+        return children[i]
+    }
+    tree.nodes.push(TableNode { name: name.clone(), section: .None, children: [] })
+    tree.nodes[parent].children.push(tree.nodes.len() - 1)
+    tree.nodes.len() - 1
+}
+
+/// Headers below an array of tables are about its last item.
+priv fn TableTree.last_item(tree: TableTree, at: u64) -> u64 {
+    let children = tree.nodes[at].children
+    if children.is_empty() { return at }
+    let last = children[children.len() - 1]
+    if tree.nodes[last].name.starts_with("[") && tree.nodes[at].section.is_none() { last } else { at }
+}
+
+/// A string the way `toml_edit` writes a new one: the plainest quotes that
+/// need no escapes.
+priv fn toml_string(value: str) -> str {
+    let (singles, doubles) = (longest_run(value, '\''), longest_run(value, '"'))
+    let (control, newline) = (false, false)
+    for i in 0..value.len() {
+        let byte = value.byte(i)
+        if byte == '\n' { newline = true } else if (byte < ' ' && byte != '\t') || byte == 127 { control = true }
+    }
+    let escape = value.contains("\\")
+    if !control && !escape && doubles == 0 && !newline { return "\"${value.replace("\t", "\\t")}\"" }
+    if !control && singles == 0 && !newline { return "'${value}'" }
+    let start = if newline { "\n" } else { "" }
+    if !control && !escape && doubles <= 2 { return "\"\"\"${start}${value.replace("\t", "\\t")}\"\"\"" }
+    if !control && singles <= 2 { return "'''${start}${value}'''" }
+    toml.format_toml_string(value)
+}
+
+priv fn longest_run(text: str, byte: u8) -> u64 {
+    let (longest, run) = (0u64, 0u64)
+    for i in 0..text.len() {
+        run = if text.byte(i) == byte { run + 1 } else { 0 }
+        if run > longest { longest = run }
+    }
+    longest
+}
+
+priv fn toml_strings(values: Vec<str>) -> str { "[${std.text.join(values.map { value => toml_string(value) }, ", ")}]" }

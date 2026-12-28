@@ -1,0 +1,209 @@
+/// The providers: how each wants a request written, and how it answers.
+/// Requests and answers follow the formats the crate has always produced
+/// through rig-core 0.31, down to the order of the fields.
+namespace ai
+
+@derive(Copy)
+pub enum Provider {
+    /// The Responses API, of OpenAI and of servers that imitate it.
+    OpenAi
+    Anthropic
+    Gemini
+    /// Chat completions of an Azure deployment.
+    Azure
+}
+
+/// Where requests go, and with which key.
+pub struct Client {
+    provider: Provider
+    endpoint: str
+    api_key: str
+}
+
+/// A tool as the model is told about it.
+pub struct ToolSpec {
+    pub name: str
+    pub description: str
+    /// Its parameters, as a JSON schema.
+    pub parameters: std.json.Value
+}
+
+/// A piece of earlier context found by searching.
+struct ContextDocument {
+    id: str
+    text: str
+}
+
+struct CompletionRequest {
+    model: str
+    preamble: Option<str> = .None
+    /// The conversation, whose last message is the one to answer.
+    history: Vec<Message>
+    documents: Vec<ContextDocument> = []
+    tools: Vec<ToolSpec> = []
+    max_tokens: Option<u64> = .None
+    output_schema: Option<std.json.Value> = .None
+}
+
+struct Completion {
+    content: Vec<AssistantContent>
+    /// What the provider calls its message.
+    message_id: Option<str> = .None
+    model: str = ""
+    total_tokens: u64 = 0
+    usage: Option<TokenUsage> = .None
+}
+
+pub enum CompletionError {
+    Http(str)
+    Json(str)
+    Request(str)
+    Response(str)
+    Provider(str)
+}
+
+pub fn CompletionError.message(e: CompletionError) -> str {
+    match e {
+        .Http(text) => "HttpError: $text"
+        .Json(text) => "JsonError: $text"
+        .Request(text) => "RequestError: $text"
+        .Response(text) => "ResponseError: $text"
+        .Provider(text) => "ProviderError: $text"
+    }
+}
+
+priv const EMPTY_ANSWER: str = "Response contained no message or tool call (empty)"
+priv const AZURE_API_VERSION: str = "2024-10-21"
+priv const JSON_TYPE: (str, str) = ("content-type", "application/json")
+
+/// Ask the model for its next message.
+fn Client.complete(client: Client, request: CompletionRequest) -> Completion needs { web.Web } fails { CompletionError } {
+    let body = match client.provider {
+        .OpenAi => openai_body(request)?
+        .Anthropic => anthropic_body(request)?
+        .Gemini => gemini_body(request)?
+        .Azure => azure_body(request)?
+    }
+    let path = match client.provider {
+        .OpenAi => "/responses"
+        .Anthropic => "/v1/messages"
+        .Gemini => "/v1beta/models/${request.model}:generateContent"
+        .Azure => "chat/completions"
+    }
+    let answer = client.post(client.url(request.model, path), body)?
+    try {
+        let reply = parse_reply(answer.view_of())?
+        match client.provider {
+            .OpenAi => openai_completion(reply)?
+            .Anthropic => anthropic_completion(reply)?
+            .Gemini => gemini_completion(reply)?
+            .Azure => azure_completion(reply)?
+        }
+    } catch {
+        JsonError { message } => fail CompletionError.Json(message)
+        _ => ?
+    }
+}
+
+fn Client.url(client: Client, model: str, path: str) -> str {
+    match client.provider {
+        .OpenAi => "${client.endpoint}$path"
+        .Anthropic => "${client.endpoint}$path"
+        .Gemini => "${client.endpoint}$path?key=${client.api_key}"
+        .Azure => "${client.endpoint}/openai/deployments/${without_leading_slashes(model)}/$path?api-version=$AZURE_API_VERSION"
+    }
+}
+
+priv fn without_leading_slashes(text: str) -> str {
+    let from: u64 = 0
+    while from < text.len() && text.byte(from) == '/' { from += 1 }
+    text[from..].clone()
+}
+
+priv fn Client.headers(client: Client) -> Vec<(str, str)> {
+    match client.provider {
+        .OpenAi => [("authorization", "Bearer ${client.api_key}"), JSON_TYPE]
+        .Anthropic => [("x-api-key", client.api_key.clone()), ("anthropic-version", "2023-06-01"), JSON_TYPE]
+        .Gemini => [JSON_TYPE]
+        .Azure => [("api-key", client.api_key.clone()), JSON_TYPE]
+    }
+}
+
+/// POST `body`; the answer's bytes when the status is in the 200s.
+fn Client.post(client: Client, url: str, body: std.json.Value) -> Vec<u8> needs { web.Web } fails { CompletionError } {
+    let request = web.Request { method: "POST", url: url.clone(), headers: client.headers(), body: std.bytes.of_str(to_json(body)) }
+    let response = try { web.Web.send(request)? } catch {
+        web.Unreachable { .. } => fail CompletionError.Http("Http client error: error sending request for url ($url)")
+    }
+    if response.ok() { return response.body.clone() }
+    fail CompletionError.Http("Invalid status code ${web.status_text(response.status)} with message: ${response.text()}")
+}
+
+/// `{"type": kind, key: text}`, the shape most content parts have.
+priv fn typed_text(kind: str, key: str, text: str) -> std.json.Value {
+    json_object([("type", json_text(kind)), (key.clone(), json_text(text))])
+}
+
+priv fn conversion(message: str) -> CompletionError { CompletionError.Request("Message conversion error: $message") }
+
+/// Documents go before the conversation as `<file>` blocks.
+priv fn ContextDocument.block(d: ContextDocument) -> str { "<file id: ${d.id}>\n${d.text}\n</file>\n" }
+
+priv fn all_messages(request: CompletionRequest) -> Vec<Message> {
+    let out: Vec<Message> = []
+    if !request.documents.is_empty() { out.push(Message.User { content: [UserContent.Document(d.block()) for d in request.documents] }) }
+    for message in request.history { out.push(message.clone()) }
+    out
+}
+
+/// An output schema has to close its objects and require every property. The
+/// providers differ in what else they refuse.
+priv fn sanitize_schema(schema: std.json.Value, provider: Provider) -> std.json.Value {
+    if !schema.is_object() { return schema.clone() }
+    let openai = provider is .OpenAi
+    let fields: Map<str, std.json.Value> = Map.new()
+    for (key, value) in fields_of(schema) { fields.insert(key.clone(), value.clone()) }
+    // OpenAI allows nothing next to a `$ref`.
+    if openai && fields.get_view("$$ref") is .Some(target) { return json_object([("$$ref", target.to_owned())]) }
+
+    let kind = text_at(schema, "type") ?? ""
+    if (kind == "object" || fields.contains("properties")) && !fields.contains("additionalProperties") {
+        fields.insert("additionalProperties", json_bool(false))
+    }
+    if fields.get_view("properties") is .Some(properties) && properties.is_object() {
+        let names: Vec<std.json.Value> = []
+        for (name, _) in fields_of(properties) { names.push(json_text(name)) }
+        fields.insert("required", json_list(move names))
+    }
+    if !openai && (kind == "integer" || kind == "number") {
+        for key in ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"] { let _ = remove_field(mut fields, key) }
+    }
+    for key in ["$$defs", "properties"] {
+        if fields.get_view(key) is .Some(group) && group.is_object() {
+            let done: Vec<(str, std.json.Value)> = []
+            for (name, inner) in fields_of(group) { done.push((name.clone(), sanitize_schema(inner, provider))) }
+            fields.insert(key.clone(), json_object(move done))
+        }
+    }
+    if fields.get_view("items") is .Some(inner) { fields.insert("items", sanitize_schema(inner, provider)) }
+    // Nor does OpenAI know `oneOf`.
+    if openai && remove_field(mut fields, "oneOf") is .Some(one_of) {
+        if fields.get_view("anyOf") is .Some(any_of) && any_of.is_array() {
+            let both = items_of(any_of)
+            for variant in items_of(one_of) { both.push(variant.clone()) }
+            fields.insert("anyOf", json_list(move both))
+        } else {
+            fields.insert("anyOf", one_of)
+        }
+    }
+    for key in ["anyOf", "oneOf", "allOf"] {
+        if fields.get_view(key) is .Some(variants) && variants.is_array() {
+            fields.insert(key.clone(), json_list([sanitize_schema(v, provider) for v in items_of(variants)]))
+        }
+    }
+    json_object(fields.into_entries())
+}
+
+/// Remove a field; as in serde_json's ordered map, the last field takes the
+/// place of the one removed.
+priv fn remove_field(mut fields: Map<str, std.json.Value>, key: str) -> Option<std.json.Value> { fields.remove(key) }

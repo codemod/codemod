@@ -1,0 +1,4 @@
+.blood/
+engines/lib/
+playground/lib/
+playground_npm/sandbox.wasm

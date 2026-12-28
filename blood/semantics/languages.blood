@@ -1,0 +1,239 @@
+/// The analysis of each language, chosen by the file that a question is about.
+namespace semantics
+
+/// The languages that are analyzed together: a `.ts` file imports `.js` ones.
+@derive(Copy, Eq)
+enum Family { JavaScript, Python, Rust }
+
+fn family_of(language: str) -> Option<Family> {
+    match std.text.lower(language) {
+        "javascript" | "typescript" | "js" | "ts" | "jsx" | "tsx" | "mjs" | "cjs" => .Some(.JavaScript)
+        "python" | "py" => .Some(.Python)
+        "rust" | "rs" => .Some(.Rust)
+        _ => .None
+    }
+}
+
+/// The family of a file, by its extension.
+fn family_at(path: str) -> Option<Family> {
+    match std.text.lower(layout.extension(path) ?? "") {
+        "js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts" | "tsx" => .Some(.JavaScript)
+        "py" | "pyi" => .Some(.Python)
+        "rs" => .Some(.Rust)
+        _ => .None
+    }
+}
+
+fn unhandled(operation: str, path: str) -> language_core.SemanticError {
+    .Unsupported { operation: operation.clone(), reason: "no semantic provider handles ${path} (JavaScript, TypeScript and Python are supported)" }
+}
+
+/// The provider of each family. They read nothing before the first question
+/// about their language.
+pub layer Languages(scope: Scope): language_core.SemanticProvider needs { engines.JavaScript, engines.Python, engines.Rust, engines.Assets, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let all: Providers = providers(scope)
+    defer Providers.release(move all)
+
+    fn get_definition(file_path: str, range: language_core.ByteRange, options: language_core.DefinitionOptions) -> Option<language_core.DefinitionResult> fails { language_core.SemanticError } {
+        match (family_at(file_path) ?? return .None) {
+            .JavaScript => all.javascript.get_definition(file_path, range, options)?
+            .Python => all.python.get_definition(file_path, range, options)?
+            .Rust => all.rust.get_definition(file_path, range, options)?
+        }
+    }
+
+    fn find_references(file_path: str, range: language_core.ByteRange) -> language_core.ReferencesResult fails { language_core.SemanticError } {
+        match (family_at(file_path) ?? return language_core.ReferencesResult {}) {
+            .JavaScript => all.javascript.find_references(file_path, range)?
+            .Python => all.python.find_references(file_path, range)?
+            .Rust => all.rust.find_references(file_path, range)?
+        }
+    }
+
+    fn get_type(file_path: str, range: language_core.ByteRange) -> Option<str> fails { language_core.SemanticError } {
+        match (family_at(file_path) ?? return .None) {
+            .JavaScript => all.javascript.get_type(file_path, range)?
+            .Python => all.python.get_type(file_path, range)?
+            .Rust => all.rust.get_type(file_path, range)?
+        }
+    }
+
+    fn get_data_flow(file_path: str, range: language_core.ByteRange, options: language_core.FlowOptions) -> language_core.FlowResult fails { language_core.SemanticError } {
+        match (family_at(file_path) ?? return language_core.FlowResult {}) {
+            .JavaScript => all.javascript.get_data_flow(file_path, range, options)?
+            .Python => all.python.get_data_flow(file_path, range, options)?
+            .Rust => all.rust.get_data_flow(file_path, range, options)?
+        }
+    }
+
+    fn get_call_graph(file_path: str, range: language_core.ByteRange, options: language_core.CallGraphOptions) -> language_core.CallGraphResult fails { language_core.SemanticError } {
+        match (family_at(file_path) ?? return language_core.CallGraphResult {}) {
+            .JavaScript => all.javascript.get_call_graph(file_path, range, options)?
+            .Python => all.python.get_call_graph(file_path, range, options)?
+            .Rust => all.rust.get_call_graph(file_path, range, options)?
+        }
+    }
+
+    fn get_mutations(file_path: str, range: language_core.ByteRange, options: language_core.MutationOptions) -> language_core.MutationsResult fails { language_core.SemanticError } {
+        match (family_at(file_path) ?? return language_core.MutationsResult {}) {
+            .JavaScript => all.javascript.get_mutations(file_path, range, options)?
+            .Python => all.python.get_mutations(file_path, range, options)?
+            .Rust => all.rust.get_mutations(file_path, range, options)?
+        }
+    }
+
+    fn prepare(files: Vec<str>) {
+        // The others have nothing to get ready.
+        let some = [file.clone() for file in files if family_at(file) == .Some(.JavaScript)]
+        if !some.is_empty() { all.javascript.prepare(some) }
+    }
+
+    fn resolve_module(from_file: str, specifier: str) -> Option<str> fails { language_core.SemanticError } {
+        match (family_at(from_file) ?? fail unhandled("resolveModule", from_file)) {
+            .JavaScript => all.javascript.resolve_module(from_file, specifier)?
+            .Python => all.python.resolve_module(from_file, specifier)?
+            .Rust => all.rust.resolve_module(from_file, specifier)?
+        }
+    }
+
+    fn resolve_export(module_path: str, export_name: str) -> Option<language_core.DefinitionResult> fails { language_core.SemanticError } {
+        match (family_at(module_path) ?? fail unhandled("resolveExport", module_path)) {
+            .JavaScript => all.javascript.resolve_export(module_path, export_name)?
+            .Python => all.python.resolve_export(module_path, export_name)?
+            .Rust => fail language_core.no_modules("resolveExport")
+        }
+    }
+
+    fn specifier_for(from_file: str, target: str, options: language_core.SpecifierOptions) -> Option<str> fails { language_core.SemanticError } {
+        match (family_at(from_file) ?? fail unhandled("specifierFor", from_file)) {
+            .JavaScript => all.javascript.specifier_for(from_file, target, options)?
+            .Python => all.python.specifier_for(from_file, target, options)?
+            .Rust => all.rust.specifier_for(from_file, target, options)?
+        }
+    }
+
+    fn importers(target: str) -> language_core.ImportersResult fails { language_core.SemanticError } {
+        // Of a module in no analyzed language, a CSS or JSON one, only
+        // JavaScript can be the importer.
+        match (family_at(target) ?? .JavaScript) {
+            .JavaScript => all.javascript.importers(target)?
+            .Python => all.python.importers(target)?
+            .Rust => all.rust.importers(target)?
+        }
+    }
+
+    fn imports(file: str) -> Vec<language_core.Import> fails { language_core.SemanticError } {
+        // The others import no module of the workspace, so a crawl goes on.
+        match (family_at(file) ?? return []) {
+            .JavaScript => all.javascript.imports(file)?
+            .Python => all.python.imports(file)?
+            .Rust => fail language_core.no_modules("imports")
+        }
+    }
+
+    fn public_specifiers(file: str) -> Vec<str> fails { language_core.SemanticError } {
+        match (family_at(file) ?? fail unhandled("publicSpecifiers", file)) {
+            .JavaScript => all.javascript.public_specifiers(file)?
+            .Python => all.python.public_specifiers(file)?
+            .Rust => fail language_core.no_modules("publicSpecifiers")
+        }
+    }
+
+    fn set_entry_point_rules(rules: Vec<language_core.EntryPointRule>) {
+        all.javascript.set_entry_point_rules(rules)
+        all.python.set_entry_point_rules(rules)
+        all.rust.set_entry_point_rules(rules)
+        all.rules.with_mutex({ mut kept => kept = rules.clone() })
+    }
+
+    fn entry_point_rules() -> Vec<language_core.EntryPointRule> { all.rules.with_mutex({ kept => kept.clone() }) }
+
+    fn get_entry_points(file_path: str, range: language_core.ByteRange) -> Vec<language_core.EntryPoint> fails { language_core.SemanticError } {
+        match (family_at(file_path) ?? fail unhandled("entryPoints", file_path)) {
+            .JavaScript => all.javascript.get_entry_points(file_path, range)?
+            .Python => all.python.get_entry_points(file_path, range)?
+            .Rust => all.rust.get_entry_points(file_path, range)?
+        }
+    }
+
+    fn list_entry_points(language: str) -> Vec<language_core.FunctionEntryPoints> fails { language_core.SemanticError } {
+        match (family_of(language) ?? fail language_core.SemanticError.Unsupported { operation: "entryPoints", reason: "${language} has no semantic analysis" }) {
+            .JavaScript => all.javascript.list_entry_points(language)?
+            .Python => all.python.list_entry_points(language)?
+            .Rust => all.rust.list_entry_points(language)?
+        }
+    }
+
+    fn notify_file_processed(file_path: str, content: str) fails { language_core.SemanticError } {
+        match (family_at(file_path) ?? return) {
+            .JavaScript => all.javascript.notify_file_processed(file_path, content)?
+            .Python => all.python.notify_file_processed(file_path, content)?
+            .Rust => all.rust.notify_file_processed(file_path, content)
+        }
+    }
+
+    fn snapshot_content(file_path: str) -> Option<str> {
+        match (family_at(file_path) ?? return .None) {
+            .JavaScript => all.javascript.snapshot_content(file_path)
+            .Python => all.python.snapshot_content(file_path)
+            .Rust => all.rust.snapshot_content(file_path)
+        }
+    }
+
+    fn library_text(path: str) -> Option<str> { if family_at(path) == .Some(.JavaScript) { all.javascript.library_text(path) } else { .None } }
+
+    fn supports_language(language: str) -> bool { family_of(language).is_some() }
+
+    fn mode() -> language_core.ProviderMode { if scope.workspace.is_some() { .WorkspaceScope } else { .FileScope } }
+}
+
+struct Providers {
+    javascript: semantic_js.Provider
+    python: semantic_python.Provider
+    rust: semantic_rust.Provider
+    /// The rules for entry points that were last set.
+    rules: Shared<Mutex<Vec<language_core.EntryPointRule>>>
+}
+
+priv fn providers(scope: Scope) -> Providers needs { engines.JavaScript, engines.Python, engines.Assets, std.sys.Fs, std.sys.Clock } {
+    Providers { javascript: javascript_of(scope), python: python_of(scope), rust: rust_of(scope), rules: Shared.new_mutex([]) }
+}
+
+priv fn Providers.release(move all: Providers) needs { engines.JavaScript, engines.Python, engines.Rust } {
+    let Providers { javascript, python, rust, rules } = move all
+    semantic_js.Provider.release(move javascript)
+    semantic_python.Provider.release(move python)
+    semantic_rust.Provider.release(move rust)
+    Shared.release_mutex(move rules)
+}
+
+/// The environment is for the main task only. This provider needs a few
+/// variables of it.
+priv fn javascript_of(scope: Scope) -> semantic_js.Provider needs { engines.JavaScript, engines.Assets, std.sys.Fs, std.sys.Clock } {
+    let set: Vec<(str, str)> = []
+    for name in ["HOME", "USERPROFILE", "XDG_CONFIG_HOME", "CODEMOD_TS_API", "CODEMOD_FLOW_CACHE_MB"] {
+        if engines.Assets.variable(name) is .Some(value) { set.push((name.clone(), value)) }
+    }
+    let some = (try std.sys.EnvMap.from(set.view_of())).ok() ?? std.sys.EnvMap.empty()
+    provide { std.sys.Env.Fixed(some) } {
+        semantic_js.Provider.new(semantic_js.Scope {
+            workspace: scope.workspace.clone(), types: scope.types, known: scope.known_to(.JavaScript), texts: scope.texts_of(.JavaScript)
+        })
+    }
+}
+
+priv fn python_of(scope: Scope) -> semantic_python.Provider needs { engines.Python, std.sys.Fs, std.sys.Clock } {
+    semantic_python.Provider.new(semantic_python.Scope {
+        workspace: scope.workspace.clone(), types: scope.types, known: scope.known_to(.Python), texts: scope.texts_of(.Python)
+    })
+}
+
+priv fn rust_of(scope: Scope) -> semantic_rust.Provider needs { std.sys.Fs } {
+    semantic_rust.Provider.new(semantic_rust.Scope {
+        workspace: scope.workspace.clone(), known: scope.known_to(.Rust), texts: scope.texts_of(.Rust)
+    })
+}
+
+priv fn Scope.known_to(scope: Scope, family: Family) -> Vec<str> { [file.clone() for file in scope.known if family_at(file) == .Some(family)] }
+
+priv fn Scope.texts_of(scope: Scope, family: Family) -> Vec<(str, str)> { [(path.clone(), text.clone()) for (path, text) in scope.texts if family_at(path) == .Some(family)] }

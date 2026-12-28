@@ -1,0 +1,108 @@
+namespace js
+
+layer Live = { std.sys.Host, engines.C, engines.Isolates.Live }
+
+/// Run a module's `run()` whose imports are all of `codemod-internal:engine`,
+/// and collect what it says with `host("say", ..)`.
+fn run(source: str) -> (Vec<Value>, Option<str>) needs { engines.Isolates, std.sys.Clock } {
+    let heard: Vec<Value> = []
+    let .Some(isolate) = Isolate.open(engines.Opening { main: "main" }) else { return (heard, .Some("not opened")) }
+    let later: Vec<Value> = []
+    let end = loop {
+        match isolate.next() {
+            .Over(why) => break why,
+            .Idle => {
+                if later.len() > 0 {
+                    isolate.answer(Value.List([later[0].clone()]))
+                    later.clear()
+                } else {
+                    let _ = engines.Isolates.wait(isolate.id, std.time.seconds(1))
+                }
+            },
+            .Call { name, args } => {
+                let first = if args.len() > 0 { args[0].clone() } else { Value.Undefined }
+                match name {
+                    "module.resolve" => {
+                        isolate.answer(if args[2].is_there() { args[2].clone() } else { args[1].clone() })
+                    },
+                    "module.load" => {
+                        let loaded = fields()
+                        if first.as_text() == .Some("main") {
+                            loaded.push("source", text(source))
+                            loaded.push("typescript", Value.Bool(true))
+                            loaded.push("file", text("/w/main.ts"))
+                        }
+                        isolate.answer(loaded.done())
+                    },
+                    "say" => heard.push(first),
+                    "later" => later.push(first),
+                    "echo" => isolate.answer(first),
+                    "tree" => {
+                        let .Ok(root) = (try engines.Isolates.parse(isolate.id, "typescript", "f(1)", .Some("/w/a.ts"), .Some("a.ts"))) else { continue }
+                        isolate.answer(Value.Root(root))
+                    },
+                    "text" => {
+                        if first is .Root(root) {
+                            if engines.Isolates.tree(isolate.id, root) is .Some(tree) { isolate.answer(text("${tree.language} ${tree.text}")) }
+                        }
+                    },
+                    "fail" => isolate.throw(Throw { class: "TypeError", message: "no ${name}", fields: Fields { keys: ["code"], values: [text("E1")] } }),
+                    _ => {},
+                }
+            },
+        }
+    }
+    isolate.close()
+    (heard, end)
+}
+
+fn said(source: str) -> str needs { engines.Isolates, std.sys.Clock } {
+    let (heard, end) = run(source)
+    let words = [value.to_json().encode() for value in heard]
+    if end is .Some(why) { words.push("over: ${why}") }
+    std.text.join(words, " ")
+}
+
+priv const HEAD: str = "import { host, parse, SgNode } from 'codemod-internal:engine'; export function wake(value: unknown) { settle?.(value); } let settle: ((v: unknown) => void) | undefined;\n"
+
+test "values go both ways" {
+    provide { Live } {
+        let got = said("${HEAD} export function run() { host('say', host('echo', { a: [1, -2.5, null, true], 'é': 'ü', u: undefined, f() {} })); }")
+        assert got == "{\"a\":[1,-2.5,null,true],\"é\":\"ü\"}"
+    }
+}
+
+test "errors of the program can be caught" {
+    provide { Live } {
+        let got = said("${HEAD} export function run() { try { host('fail') } catch (e: any) { host('say', [e instanceof TypeError, e.message, e.code]) } }")
+        assert got == "[true,\"no fail\",\"E1\"]"
+    }
+}
+
+test "what is answered later wakes the code" {
+    provide { Live } {
+        let got = said("${HEAD} export async function run() { host('later', 7); const v = await new Promise(r => { settle = r }); host('say', v); await new Promise(r => setTimeout(r, 5)); host('say', 'timer') }")
+        assert got == "[7] \"timer\""
+    }
+}
+
+test "trees of the program are its trees" {
+    provide { Live } {
+        let got = said("${HEAD} export function run() { const root = host('tree'); const n = root.root().find('f($$A)'); host('say', [n.getMatch('A').text(), root.relativeFilename(), host('text', root), host('echo', n).equals(n)]) }")
+        assert got == "[\"1\",\"a.ts\",\"TypeScript f(1)\",true]"
+    }
+}
+
+test "why code does not load is said with its file" {
+    provide { Live } {
+        let got = said("export function run() { let a = ; }")
+        std.r#test.assert_msg(got.contains("/w/main.ts"), got)
+    }
+}
+
+test "an uncaught error ends it" {
+    provide { Live } {
+        let got = said("${HEAD} export function run() { throw new Error('bad') }")
+        std.r#test.assert_msg(got.starts_with("over: Error: bad"), got)
+    }
+}

@@ -1,0 +1,342 @@
+/// Format-preserving edits to manifests: package.json (and other JSON
+/// objects) and the YAML catalogs of pnpm-workspace.yaml and .yarnrc.yml.
+///
+/// Only the value, key or line that changes is touched: indentation, key
+/// order, quotes and the trailing newline stay as they are. Pure functions
+/// over text.
+namespace deps.edit
+
+/// A byte order mark, which some editors write at the start of a file.
+pub const BOM: str = "\u{feff}"
+
+/// `text` without a leading byte order mark.
+pub fn without_bom(text: str) -> str {
+    if text.starts_with(BOM) { text[BOM.len()..].clone() } else { text.clone() }
+}
+
+/// An edited text, and the value that was there before.
+pub struct Edited {
+    pub text: str
+    pub old: Option<str> = .None
+}
+
+/// A member of a JSON object, by byte offsets into the text.
+priv struct Member {
+    key: str
+    /// The key, quotes included.
+    key_start: u64
+    value_start: u64
+    value_end: u64
+}
+
+/// A JSON object: its braces and members.
+priv struct Object {
+    open: u64
+    close: u64
+    members: Vec<Member>
+}
+
+priv fn skip_space(text: str, from: u64) -> u64 {
+    text.skip_bytes(from, { b => b == ' ' || b == '\t' || b == '\n' || b == '\r' })
+}
+
+priv fn byte_at(text: str, at: u64, byte: u8) -> bool { at < text.len() && text.byte(at) == byte }
+
+/// The end of the string starting at `at` (a quote), after its closing quote.
+priv fn string_end(text: str, at: u64) -> u64 fails { deps.Failed } {
+    let i = at + 1
+    while i < text.len() {
+        match text.byte(i) {
+            '\\' => { i += 2 },
+            '"' => return i + 1,
+            _ => { i += 1 },
+        }
+    }
+    fail deps.Failed { message: "unterminated string" }
+}
+
+/// The end of the value starting at `at`.
+priv fn value_end(text: str, at: u64) -> u64 fails { deps.Failed } {
+    if at >= text.len() { fail deps.Failed { message: "unexpected end of JSON" } }
+    let first = text.byte(at)
+    if first == '"' { return string_end(text, at)? }
+    if first == '{' || first == '[' {
+        let depth: u64 = 0
+        let i = at
+        while i < text.len() {
+            let b = text.byte(i)
+            if b == '"' { i = string_end(text, i)?; continue }
+            if b == '{' || b == '[' { depth += 1 }
+            i += 1
+            if b == '}' || b == ']' {
+                depth -= 1
+                if depth == 0 { return i }
+            }
+        }
+        fail deps.Failed { message: "unterminated object or array" }
+    }
+    let end = text.skip_bytes(at, { b =>
+        b != ',' && b != '}' && b != ']' && b != ' ' && b != '\t' && b != '\n' && b != '\r'
+    })
+    if end == at { fail deps.Failed { message: "expected a value at byte ${at}" } }
+    end
+}
+
+priv fn scan_object(text: str, open: u64) -> Object fails { deps.Failed } {
+    if !byte_at(text, open, '{') { fail deps.Failed { message: "expected an object at byte ${open}" } }
+    let members: Vec<Member> = []
+    let i = skip_space(text, open + 1)
+    loop {
+        if i >= text.len() { fail deps.Failed { message: "unterminated object" } }
+        if byte_at(text, i, '}') { return Object { open, close: i, members: move members } }
+        if !byte_at(text, i, '"') {
+            // The byte as a character of its own, as Latin-1 reads it.
+            let found = std.text.from_scalar(text.byte(i).to_u32())
+            fail deps.Failed { message: "unexpected '${found}' at byte ${i}" }
+        }
+        let key_end = string_end(text, i)?
+        let quoted: str = slice(text, i, key_end)
+        let key: str = match (try std.json.Value.parse(quoted)) {
+            .Ok(value) => value.as_str() ?? "",
+            .Err(e) => fail deps.Failed { message: "bad key: ${e.format()}" },
+        }
+        let colon = skip_space(text, key_end)
+        if !byte_at(text, colon, ':') { fail deps.Failed { message: "expected ':' after \"${key}\"" } }
+        let value_start = skip_space(text, colon + 1)
+        let end = value_end(text, value_start)?
+        members.push(Member { key: move key, key_start: i, value_start, value_end: end })
+        i = skip_space(text, end)
+        if byte_at(text, i, ',') { i = skip_space(text, i + 1) }
+    }
+}
+
+/// `text[from..to]`, where an escape at the very end can put `to` past it.
+priv fn slice(text: str, from: u64, to: u64) -> str {
+    let end = if to > text.len() { text.len() } else { to }
+    text[from..end].clone()
+}
+
+/// The object at `path` (keys from the root object), if every key is there
+/// and holds an object.
+priv fn find_object(text: str, path: Vec<str>) -> Option<Object> fails { deps.Failed } {
+    // A byte order mark before the document is kept, not parsed.
+    let start = if text.starts_with(BOM) { BOM.len() } else { 0 }
+    let object = scan_object(text, skip_space(text, start))?
+    for key in path {
+        let .Some(index) = position(object, key) else { return .None }
+        let value = object.members[index].value_start
+        if !byte_at(text, value, '{') { return .None }
+        object = scan_object(text, value)?
+    }
+    .Some(move object)
+}
+
+/// The first member with this key.
+priv fn position(object: Object, key: str) -> Option<u64> {
+    let index: u64 = 0
+    for member in object.members {
+        if member.key == key { return .Some(index) }
+        index += 1
+    }
+    .None
+}
+
+/// The string a member holds; none for any other value.
+priv fn string_value(text: str, member: Member) -> Option<str> {
+    let value = (try std.json.Value.parse(text[member.value_start..member.value_end])).ok()?
+    value.as_str()
+}
+
+priv fn newline(text: str) -> str { if text.contains("\r\n") { "\r\n" } else { "\n" } }
+
+priv fn line_start(text: str, at: u64) -> u64 {
+    let i = at
+    while i > 0 && text.byte(i - 1) != '\n' { i -= 1 }
+    i
+}
+
+/// The spaces and tabs from `at` on.
+priv fn blanks(text: str, at: u64) -> str {
+    text[at..text.skip_bytes(at, { b => b == ' ' || b == '\t' })].clone()
+}
+
+/// The whitespace before `at` on its line, when nothing else is there.
+priv fn indent_before(text: str, at: u64) -> Option<str> {
+    let start = line_start(text, at)
+    if text.skip_bytes(start, { b => b == ' ' || b == '\t' }) < at { return .None }
+    .Some(text[start..at].clone())
+}
+
+/// One level of indentation, as the file uses it.
+priv fn indent_unit(text: str) -> str {
+    let at = text.find("\n") ?? text.len()
+    while at < text.len() {
+        let indent = blanks(text, at + 1)
+        if !indent.is_empty() { return indent }
+        at = text.find_from("\n", at + 1) ?? text.len()
+    }
+    "  "
+}
+
+priv fn quote(text: str) -> str { std.json.Value.Str { value: text.clone() }.encode() }
+
+priv fn is_sorted(members: Vec<Member>) -> bool {
+    for i in 1..members.len() { if members[i - 1].key.cmp(members[i].key) == .Greater { return false } }
+    true
+}
+
+/// Where a new key goes: sorted position when the keys are sorted, else last.
+priv fn insert_position(members: Vec<Member>, key: str) -> u64 {
+    if members.is_empty() || !is_sorted(members) { return members.len() }
+    let index: u64 = 0
+    for member in members {
+        if member.key.cmp(key) == .Greater { break }
+        index += 1
+    }
+    index
+}
+
+/// `text` with what is between `from` and `to` replaced.
+priv fn splice(text: str, from: u64, to: u64, with: str) -> str {
+    let before: view str = text[0..from]
+    let after: view str = text[to..]
+    "${before}${with}${after}"
+}
+
+/// Insert `"key": value_json` into `object` at `position`.
+priv fn insert_member(text: str, object: Object, position: u64, key: str, value_json: str) -> str {
+    let nl = newline(text)
+    let entry = "${quote(key)}: ${value_json}"
+    let count = object.members.len()
+    if count == 0 {
+        // The line's own indent, also when the object opens after a key.
+        let outer = blanks(text, line_start(text, object.open))
+        let inner = "${outer}${indent_unit(text)}"
+        return splice(text, object.open, object.close + 1, "{${nl}${inner}${entry}${nl}${outer}}")
+    }
+    let between: view str = text[object.open..object.close]
+    if !between.contains("\n") {
+        if position == count {
+            let end = object.members[count - 1].value_end
+            return splice(text, end, end, ", ${entry}")
+        }
+        let start = object.members[position].key_start
+        return splice(text, start, start, "${entry}, ")
+    }
+    let indent = indent_before(text, object.members[0].key_start) ?? "  "
+    if position == count {
+        let end = object.members[count - 1].value_end
+        return splice(text, end, end, ",${nl}${indent}${entry}")
+    }
+    let start = object.members[position].key_start
+    splice(text, start, start, "${entry},${nl}${indent}")
+}
+
+/// Remove member `index` of `object`, with its comma.
+priv fn remove_member(text: str, object: Object, index: u64) -> str {
+    let count = object.members.len()
+    if count == 1 { return splice(text, object.open + 1, object.close, "") }
+    if index + 1 < count {
+        // From this key to the next one: the next keeps this one's indent.
+        return splice(text, object.members[index].key_start, object.members[index + 1].key_start, "")
+    }
+    splice(text, object.members[index - 1].value_end, object.members[index].value_end, "")
+}
+
+/// Set `key` in the object at `path` to the string `value`. When the object
+/// is missing, it is created (one level) after `after`'s last present key,
+/// or at the end.
+pub fn json_set(text: str, path: Vec<str>, key: str, value: str, after: Vec<str>) -> Edited fails { deps.Failed } {
+    if find_object(text, path)? is .Some(object) {
+        if position(object, key) is .Some(index) {
+            let member: view Member = object.members[index]
+            return Edited {
+                text: splice(text, member.value_start, member.value_end, quote(value)),
+                old: string_value(text, member),
+            }
+        }
+        return Edited { text: insert_member(text, object, insert_position(object.members, key), key, quote(value)) }
+    }
+    if path.is_empty() { fail deps.Failed { message: "the document is not an object" } }
+    let parent_path = path.slice(0, path.len() - 1)
+    let .Some(parent) = find_object(text, parent_path)? else {
+        fail deps.Failed { message: "no object at ${std.text.join(parent_path, ".")}" }
+    }
+    let place: Option<u64> = .None
+    for section in after {
+        let .Some(index) = position(parent, section) else { continue }
+        if index + 1 > (place ?? 0) { place = .Some(index + 1) }
+    }
+    // The new object is written one line per member, as the file indents.
+    let unit = indent_unit(text)
+    let indent = if parent.members.is_empty() { unit.clone() } else {
+        indent_before(text, parent.members[0].key_start) ?? unit
+    }
+    let nl = newline(text)
+    let object_json = "{${nl}${indent}${unit}${quote(key)}: ${quote(value)}${nl}${indent}}"
+    Edited { text: insert_member(text, parent, place ?? parent.members.len(), path[path.len() - 1], object_json) }
+}
+
+/// Remove `key` from the object at `path`; the text is unchanged when the
+/// key is not there.
+pub fn json_remove(text: str, path: Vec<str>, key: str) -> Edited fails { deps.Failed } {
+    let .Some(object) = find_object(text, path)? else { return Edited { text: text.clone() } }
+    let .Some(index) = position(object, key) else { return Edited { text: text.clone() } }
+    Edited { text: remove_member(text, object, index), old: string_value(text, object.members[index]) }
+}
+
+/// Rename `from` to `to` in the object at `path`, setting its value to
+/// `value` when given. A sorted object stays sorted; otherwise the key keeps
+/// its place. When `to` is already a key there, `from` is removed and `to`
+/// keeps its place and value, or gets `value` when given: a key is never
+/// written twice.
+pub fn json_rename(text: str, path: Vec<str>, from: str, to: str, value: Option<str>) -> Edited fails { deps.Failed } {
+    let .Some(object) = find_object(text, path)? else { return Edited { text: text.clone() } }
+    let .Some(index) = position(object, from) else { return Edited { text: text.clone() } }
+    let member: Member = object.members[index].clone()
+    let old = string_value(text, member)
+    if from != to && position(object, to).is_some() {
+        let removed = remove_member(text, object, index)
+        if value is .Some(given) { removed = (json_set(removed, path, to, given, [])?).text.clone() }
+        return Edited { text: move removed, old: move old }
+    }
+    let new_value = if value is .Some(given) { quote(given) } else { text[member.value_start..member.value_end].clone() }
+    let others: Vec<Member> = []
+    for other in object.members { if other.key != from { others.push(other.clone()) } }
+    let sorted = object.members.len() > 1 && is_sorted(object.members)
+    if !sorted || insert_position(others, to) == index {
+        let key_end = string_end(text, member.key_start)?
+        let gap: view str = text[key_end..member.value_start]
+        return Edited {
+            text: splice(text, member.key_start, member.value_end, "${quote(to)}${gap}${new_value}"),
+            old: move old,
+        }
+    }
+    // Sorted, and the new name sorts elsewhere: remove, then insert sorted.
+    let removed = remove_member(text, object, index)
+    let .Some(rest) = find_object(removed, path)? else { fail deps.Failed { message: "the object went missing" } }
+    Edited {
+        text: insert_member(removed, rest, insert_position(rest.members, to), to, new_value),
+        old: move old,
+    }
+}
+
+/// The string members of the object at `path`, in order.
+pub fn json_entries(text: str, path: Vec<str>) -> Vec<(str, str)> fails { deps.Failed } {
+    let out: Vec<(str, str)> = []
+    for (key, value) in json_members(text, path)? {
+        if value.as_str() is .Some(string) { out.push((key.clone(), string.clone())) }
+    }
+    out
+}
+
+/// The members of the object at `path`, in order, with their values.
+pub fn json_members(text: str, path: Vec<str>) -> Vec<(str, std.json.Value)> fails { deps.Failed } {
+    let out: Vec<(str, std.json.Value)> = []
+    let .Some(object) = find_object(text, path)? else { return out }
+    for member in object.members {
+        let .Ok(value) = try std.json.Value.parse(text[member.value_start..member.value_end]) else { continue }
+        out.push((member.key.clone(), move value))
+    }
+    out
+}

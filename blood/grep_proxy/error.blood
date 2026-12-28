@@ -1,0 +1,37 @@
+/// Lets local tools (`grep`, `rg`, `ast-grep`, `cat`, `ls`, ...) work on
+/// repositories that are indexed by Codemod Grep and not cloned.
+///
+/// Before the real tool runs, `prepare` writes the files it needs below a
+/// mirror directory (`<mirror>/<owner>/<repository>/<path>`). For a search,
+/// the index picks the files that can match and the tool then matches them
+/// itself, so its output, flags and exit code are its own.
+namespace grep_proxy
+
+/// What went wrong, for the user: the outermost step first, then its causes,
+/// joined by `: `.
+pub struct Error { pub message: str }
+
+/// The reason a file or process operation failed, with the system's number
+/// for it.
+priv fn io_text(kind: std.sys.IoKind) -> str {
+    let code: i32 = match kind {
+        .NotFound => std.os.ENOENT
+        .Denied => std.os.EACCES
+        .Exists => std.os.EEXIST
+        .NotDir => std.os.ENOTDIR
+        .IsDir => std.os.EISDIR
+        .NotEmpty => std.os.ENOTEMPTY
+        .Invalid => std.os.EINVAL
+        .TimedOut => std.os.ETIMEDOUT
+        .BrokenPipe => std.os.EPIPE
+        .WouldBlock => std.os.EAGAIN
+        .UnexpectedEof => return kind.message()
+        .Other { code } => code
+    }
+    "${kind.message()} (os error ${code})"
+}
+
+priv fn io_error(kind: std.sys.IoKind) -> Error { Error { message: io_text(kind) } }
+
+/// `doing` failed because of `kind`.
+priv fn io_context(doing: str, kind: std.sys.IoKind) -> Error { Error { message: "${doing}: ${io_text(kind)}" } }

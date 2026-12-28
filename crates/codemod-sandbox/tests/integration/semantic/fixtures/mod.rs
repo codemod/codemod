@@ -102,8 +102,7 @@ pub enum ProviderScope {
     File,
     /// Workspace-scoped analysis (cross-file)
     Workspace,
-    /// Workspace scope with types from the TypeScript 7 checker
-    /// (`types: "ts7"`).
+    /// Workspace scope with types from the TypeScript 7 checker.
     WorkspaceWithTypes,
 }
 
@@ -123,12 +122,6 @@ pub fn create_js_provider(
             Arc::new(OxcSemanticProvider::workspace_scope(path.to_path_buf()).with_types(true))
         }
     }
-}
-
-/// Whether a TypeScript 7 checker is around for tests that need one:
-/// `CODEMOD_TS_API` names it (CI installs the pinned version).
-pub fn ts7_checker_available() -> bool {
-    std::env::var("CODEMOD_TS_API").is_ok_and(|value| !value.is_empty() && value != "off")
 }
 
 /// Create a semantic provider for Python
@@ -389,7 +382,7 @@ pub async fn run_transform(t: Transform<'_>) -> Result<(), String> {
 ///
 /// A spec: the codemod's named cases run on each target, and the test fails
 /// with every failed case. `scope` is `none`, `file`, `workspace` or `ts7`
-/// (workspace with the TypeScript 7 checker; skipped without one).
+/// (workspace with the TypeScript 7 checker).
 ///
 /// A transform: `expected` names the file the target must become, or
 /// `expected_dir` the files the workspace must hold afterwards.
@@ -411,13 +404,7 @@ macro_rules! jssg_test {
                 "none" => None,
                 "file" => Some(ProviderScope::File),
                 "workspace" => Some(ProviderScope::Workspace),
-                "ts7" => {
-                    if !super::fixtures::ts7_checker_available() {
-                        eprintln!("skipped: set CODEMOD_TS_API to a TypeScript 7.0 tsc");
-                        return;
-                    }
-                    Some(ProviderScope::WorkspaceWithTypes)
-                }
+                "ts7" => Some(ProviderScope::WorkspaceWithTypes),
                 other => panic!("unknown scope {other}"),
             };
             run_spec(Spec {

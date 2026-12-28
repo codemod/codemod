@@ -432,7 +432,7 @@ async fn handle_callback(
                             include_str!("html/post-login.html.txt"),
                             title = "Authentication Failed",
                             description =
-                                format!("Error: {error}<br>Description: {error_description}")
+                                format_args!("Error: {error}<br>Description: {error_description}")
                         );
 
                         return Ok(Response::builder()

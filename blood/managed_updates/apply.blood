@@ -1,0 +1,190 @@
+/// Getting the newer versions and writing them: all of them, or none when one
+/// cannot be written.
+namespace managed_updates
+
+@derive(Copy, Eq)
+pub enum Outcome { Applied, Skipped, Failed, RolledBack }
+
+pub fn Outcome.as_str(outcome: Outcome) -> str {
+    match outcome {
+        .Applied => "applied"
+        .Skipped => "skipped"
+        .Failed => "failed"
+        .RolledBack => "rolled_back"
+    }
+}
+
+/// What became of the update of a component.
+pub struct Change {
+    pub id: str
+    /// Empty when it is not known.
+    pub path: str
+    pub outcome: Outcome
+    pub reason: str
+}
+
+pub struct Applied {
+    pub attempted: u64 = 0
+    pub rolled_back: bool = false
+    /// Also why nothing was tried, when nothing was.
+    pub rollback_reason: Option<str> = .None
+    pub changes: Vec<Change> = []
+}
+
+pub fn Applied.count(a: Applied, outcome: Outcome) -> u64 {
+    let count: u64 = 0
+    for change in a.changes { if change.outcome == outcome { count += 1 } }
+    count
+}
+
+/// Those rolled back failed too.
+pub fn Applied.failed(a: Applied) -> u64 { a.count(.Failed) + a.count(.RolledBack) }
+
+/// The new files of a component.
+priv struct Update {
+    id: str
+    /// What output calls the place of it.
+    path: str
+    writes: Vec<Write>
+}
+
+/// Updates what `decisions` say is out of date, where the policy is to do so
+/// and there is a manifest. Adds to `warnings`.
+pub fn Updates.apply(updates: Updates, decisions: Vec<Decision>, installed: Vec<harness.Component>, mut warnings: Vec<str>) -> Option<Applied>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, web.Web } {
+    if !(updates.policy is .AutoSafe) { return .None }
+    let .Some(found) = updates.manifest else { return .None }
+    let wanted = [decision.clone() for decision in decisions if decision.verdict is .UpdateAvailable]
+    if wanted.is_empty() { return .Some(Applied {}) }
+    let lock = match (try lock_for_update()) {
+        .Ok(lock) => lock
+        .Err(Problem { why }) => {
+            warnings.push("Auto-safe update apply skipped: ${why}.")
+            let reason: str = "lock_acquire_failed"
+            let changes = [Change { id: decision.id.clone(), path: "", outcome: .Skipped, reason: reason.clone() } for decision in wanted]
+            return .Some(Applied { attempted: wanted.len(), rollback_reason: .Some(reason), changes })
+        }
+    }
+    warnings.append_cloned(lock.warnings)
+    let changes: Vec<Change> = []
+    let ready: Vec<Update> = []
+    for decision in wanted {
+        let .Some(at) = installed.find_index({ item => item.id == decision.id }) else {
+            changes.push(Change { id: decision.id.clone(), path: "", outcome: .Skipped, reason: "component_missing_locally" })
+            continue
+        }
+        let .Some(newest) = found.manifest.components.find_index({ item => item.id == decision.id }) else { continue }
+        match (try updates.source.prepare(found.manifest.components[newest], installed[at])) {
+            .Ok(update) => ready.push(update)
+            .Err(Problem { why }) => changes.push(Change { id: decision.id.clone(), path: installed[at].path.clone(), outcome: .Failed, reason: why })
+        }
+    }
+    let written = write_all(ready)
+    changes.append_cloned(written.changes)
+    let result = Applied { attempted: wanted.len(), rolled_back: written.rolled_back, rollback_reason: written.rollback_reason, changes }
+    if result.rollback_reason is .Some(reason) { warnings.push("Auto-safe apply rolled back changes (${reason}).") }
+    if result.failed() > 0 { warnings.push("Auto-safe apply encountered ${result.failed()} failed component update(s).") }
+    lock.release() catch { Problem { why } => warnings.push("Auto-safe update lock release failed (${why}); stale lock may require cleanup.") }
+    .Some(result)
+}
+
+priv fn lock_for_update() -> Lock needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } { take_lock(lock_path()?, patience())? }
+
+/// Gets the new version of an installed component.
+priv fn Source.prepare(s: Source, newest: Published, item: harness.Component) -> Update needs { std.sys.Env, std.sys.Fs, web.Web } fails { Problem } {
+    let bytes = s.download(newest) catch { Problem { why } => fail Problem { why: "remote_fetch_failed(${why})" } }
+    staged(newest, item, bytes) catch { Problem { why } => fail Problem { why: "staging_failed(${why})" } }
+}
+
+priv fn Source.download(s: Source, newest: Published) -> Vec<u8> needs { std.sys.Env, std.sys.Fs, web.Web } fails { Problem } {
+    let address = layout.trimmed(newest.source_url)
+    let url = std.url.parse(address) catch { _ => fail Problem { why: "invalid source_url: ${url_fault(address)}" } }
+    let response = s.get(url.href()) catch { web.Unreachable { reason, .. } => fail Problem { why: "request failed: ${reason}" } }
+    if !response.ok() { fail Problem { why: "HTTP ${web.status_text(response.status)}: ${response.text()}" } }
+    let actual = sha256_text(response.body)
+    let expected = layout.trimmed(newest.checksum_sha256)
+    if std.text.ascii_lower_str(expected) != actual { fail Problem { why: "checksum_mismatch(expected=${expected},actual=${actual})" } }
+    response.body
+}
+
+/// Which files the new version has, and where they go.
+priv fn staged(newest: Published, item: harness.Component, move bytes: Vec<u8>) -> Update fails { Problem } {
+    let archive = is_archive(newest.source_url)
+    if !(item.kind is .Skill) {
+        if archive { fail Problem { why: "archive_payload_not_supported_for_file_component" } }
+        return Update { id: item.id.clone(), path: item.path.clone(), writes: [Write { path: item.path.clone(), bytes }] }
+    }
+    let folder = skill_folder(item.path)
+    let writes: Vec<Write> = if archive { unpack_skill(folder, bytes, newest.source_url)? } else { [Write { path: item.path.clone(), bytes }] }
+    Update { id: item.id.clone(), path: folder, writes }
+}
+
+/// The directory of a skill that is recorded with its file.
+priv fn skill_folder(path: str) -> str {
+    let name = std.text.ascii_lower_str(path)
+    if name == "skill.md" || name.ends_with("/skill.md") { paths.directory_of(path) ?? path.clone() } else { path.clone() }
+}
+
+/// What a file had in it.
+priv struct Backup {
+    id: str
+    path: str
+    /// None when there was no file.
+    bytes: Option<Vec<u8>>
+}
+
+/// Writes the files of every update. When one cannot be written, all get back
+/// what they had.
+priv fn write_all(updates: Vec<Update>) -> Applied needs { std.sys.Fs } {
+    let result = Applied { attempted: updates.len() }
+    let backups: Vec<Backup> = []
+    for update in updates {
+        if (try write_update(update, mut backups)) is .Err(Problem { why }) {
+            result.changes.push(Change { id: update.id.clone(), path: update.path.clone(), outcome: .Failed, reason: why.clone() })
+            result.roll_back(backups, why)
+            return result
+        }
+        result.changes.push(Change { id: update.id.clone(), path: update.path.clone(), outcome: .Applied, reason: "applied_remote_component_update" })
+    }
+    result
+}
+
+priv fn write_update(update: Update, mut backups: Vec<Backup>) needs { std.sys.Fs } fails { Problem } {
+    for file in update.writes {
+        let before = try { Option<Vec<u8>>.Some(std.sys.Fs.read(file.path)?) } catch {
+            std.sys.IoError { kind: .NotFound, .. } => Option<Vec<u8>>.None
+            std.sys.IoError { kind, .. } => fail Problem { why: "failed_to_read_existing_file(${wire.io_text(kind)})" }
+        }
+        write_file(file.path, file.bytes) catch { std.sys.IoError { kind, .. } => fail Problem { why: "failed_to_write_component(${wire.io_text(kind)})" } }
+        backups.push(Backup { id: update.id.clone(), path: file.path.clone(), bytes: before })
+    }
+}
+
+priv fn write_file(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if paths.directory_of(path) is .Some(folder) { if !folder.is_empty() { make_folders(folder)? } }
+    paths.write(path, bytes)?
+}
+
+priv fn Applied.roll_back(mut a: Applied, backups: Vec<Backup>, reason: str) needs { std.sys.Fs } {
+    a.rolled_back = true
+    a.rollback_reason = .Some(reason.clone())
+    for i in 0..backups.len() {
+        let backup = backups[backups.len() - 1 - i].clone()
+        if (try backup.restore()) is .Err(std.sys.IoError { kind, .. }) {
+            if a.changes.find_index({ change => change.id == backup.id && change.outcome is .Applied }) is .Some(at) {
+                a.changes[at].outcome = .Failed
+                a.changes[at].reason = "rollback_failed_after_failure(${reason}): ${wire.io_text(kind)}"
+            }
+        }
+    }
+    for i in 0..a.changes.len() {
+        if a.changes[i].outcome is .Applied {
+            a.changes[i].outcome = .RolledBack
+            a.changes[i].reason = "rolled_back_after_failure(${reason})"
+        }
+    }
+}
+
+priv fn Backup.restore(b: Backup) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if b.bytes is .Some(bytes) { write_file(b.path, bytes)? } else { remove_if_there(b.path)? }
+}

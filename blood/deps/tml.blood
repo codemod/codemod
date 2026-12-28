@@ -1,0 +1,34 @@
+/// Reading TOML manifests and lockfiles.
+namespace deps.tml
+
+pub fn document(text: str) -> toml.Value fails { deps.Failed } {
+    try { toml.parse(text)? } catch {
+        toml.Error { line, col, msg, .. } => fail deps.Failed { message: "TOML parse error at line ${line}, column ${col}\n${msg}" },
+    }
+}
+
+/// The value at these keys, each in the table before it.
+pub fn at(value: toml.Value, keys: Vec<str>) -> Option<toml.Value> {
+    let found: toml.Value = value.clone()
+    for key in keys { found = found.get(key)? }
+    .Some(move found)
+}
+
+pub fn str_of(value: toml.Value) -> Option<str> { if value is .Str { v } { .Some(v.clone()) } else { .None } }
+
+/// A table's entries sorted by key, so that two tables that say the same
+/// give the same graph. Nothing for any other value.
+pub fn table(value: Option<toml.Value>) -> Vec<(str, toml.Value)> {
+    let out: Vec<(str, toml.Value)> = []
+    if value is .Some(found) {
+        if found is .Table { entries } { for entry in entries { out.push((entry.key.clone(), entry.value.clone())) } }
+    }
+    out.sort_by { a, b => a.0.cmp(b.0) }
+    out
+}
+
+/// An array's items; nothing for any other value.
+pub fn array(value: Option<toml.Value>) -> Vec<toml.Value> {
+    if value is .Some(found) { if found is .Array { items } { return items.clone() } }
+    []
+}

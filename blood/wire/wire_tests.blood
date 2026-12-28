@@ -1,0 +1,46 @@
+/// The expected texts are what serde_json 1.0.145 and chrono 0.4.42 gave for
+/// the same input.
+namespace wire
+
+priv fn value_of(text: str) -> str {
+    match (try parse(std.bytes.of_str(text), { mut r => r.value()? })) {
+        .Ok(value) => compact(value)
+        .Err(e) => e.message
+    }
+}
+
+priv fn time_of(text: str) -> str {
+    match (try parse_time(text)) {
+        .Ok(time) => time_text(time)
+        .Err(e) => e.message
+    }
+}
+
+test "values are read with numbers in one form" {
+    assert value_of(r#"{"b":1.50,"a":[1E2,-0,100000000000000000000,1e300]}"#) == r#"{"b":1.5,"a":[100.0,-0.0,1e20,1e300]}"#
+    assert value_of(r#"{"a":1,"b":2,"a":3}"#) == r#"{"a":3,"b":2}"#
+    assert value_of("01") == "invalid number at line 1 column 2"
+    assert value_of("[1,]") == "trailing comma at line 1 column 4"
+    assert value_of("1 2") == "trailing characters at line 1 column 3"
+    assert value_of(r#""\ud800""#) == "unexpected end of hex escape at line 1 column 8"
+}
+
+test "nesting is limited where a value is kept, and not where it is passed over" {
+    let deep = "${std.text.repeat("[", 200)}${std.text.repeat("]", 200)}"
+    assert value_of(deep) == "recursion limit exceeded at line 1 column 128"
+    let kept = ""
+    parse(std.bytes.of_str("{\"new\":${deep},\"old\":\"a\"}"), { mut r =>
+        r.fields("Record", [required("old")], { mut r, _field => kept = r.text()? })?
+    })?
+    assert kept == "a"
+}
+
+test "times are read in the relaxed form older records may have" {
+    assert time_of("2023-01-01T02:00:00+02:00") == "2023-01-01T00:00:00Z"
+    assert time_of("2023-1-2 3:4:5.1234567891 utc") == "2023-01-02T03:04:05.123456789Z"
+    assert time_of("2023-02-30T00:00:00Z") == "input is out of range"
+    assert time_of("2023-01-01") == "premature end of input"
+    assert time_of("yesterday") == "input contains invalid characters"
+    assert time_of("2023-01-01T00:00:00Zz") == "trailing input"
+}
+

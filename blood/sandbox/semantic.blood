@@ -1,0 +1,563 @@
+/// What `js/semantic.ts` asks: the step's semantic analysis, with nodes for
+/// ranges. Answers describe files as they were when the step started, so a
+/// root with another text gets none.
+///
+/// Messages name what is asked after the node methods that lookups once were;
+/// `js/lookup.ts` puts the lookup's name in.
+namespace sandbox
+
+fn Sandbox.semantic_call(mut s: Sandbox, name: str, args: Args) -> js.Value needs { Machine } fails { js.Throw } {
+    match name {
+        "semantic.is_on" => js.Value.Bool(s.setting.semantic)
+        "semantic.compat" => js.Value.Bool(s.setting.compat)
+        "semantic.own_file" => js.Value.Bool(s.setting.compat && !s.setting.workspace)
+        "semantic.path" => js.text(layout.join(s.setting.target, args.text(0)))
+        "semantic.check" => {
+            let _ = s.asked_about(args.node(0), args.text(1)) catch { bad => fail if args.flag(2) { type_error(bad.message) } else { bad.clone() } }
+            js.Value.Undefined
+        }
+        "semantic.calls" => s.calls(args)?
+        "semantic.calls_anything" => js.Value.Bool(s.call_graph(args.node(0), true, .None)?.files.any({ file => !file.entries.is_empty() }))
+        "semantic.flow" => s.flow(args)?
+        "semantic.definition" => s.definition(args)?
+        "semantic.references" => s.references(args)?
+        "semantic.modules" => s.modules(args.node(0), args.text(1))?
+        "semantic.type" => s.type_of(args.node(0))?
+        "semantic.prepare" => {
+            let files: Vec<str> = []
+            if args.at(0) is .List(roots) {
+                for root in roots { if root is .Root(root) && s.place(root).path is .Some(file) && !files.contains(file) { files.push(file.clone()) } }
+            }
+            if s.setting.semantic && !files.is_empty() { language_core.SemanticProvider.prepare(files) }
+            js.Value.Undefined
+        }
+        "semantic.mutations" => s.mutations(args)?
+        "semantic.entry_points" => s.entry_points(args.text(0), args.maybe(1))?
+        "semantic.resolve_module" => js.maybe(language_core.SemanticProvider.resolve_module(args.text(0), args.text(1)) catch { bad => fail error("resolveModule(): ${bad.message()}") })
+        "semantic.specifier_for" => {
+            let prefer: Option<language_core.SpecifierStyle> = match args.text(2) { "alias" => .Some(.Alias), "relative" => .Some(.Relative), _ => .None }
+            let options = language_core.SpecifierOptions { prefer, like: args.maybe(3) }
+            js.maybe(language_core.SemanticProvider.specifier_for(args.text(0), args.text(1), options) catch { bad => fail error("specifierFor(): ${bad.message()}") })
+        }
+        "semantic.resolve_export" => s.resolved_export(args.root(0), args.text(1), args.text(2))?
+        "semantic.public_specifiers" => {
+            let file = s.module_file(args.root(0), "publicSpecifiers")?
+            js.Value.List([js.text(one) for one in language_core.SemanticProvider.public_specifiers(file) catch { bad => fail error(bad.message()) }])
+        }
+        "semantic.directory" => s.directory(args.text(0))
+        "semantic.sources" => js.Value.List([js.text(path) for path in s.sources(args.text(0))])
+        "semantic.inside" => js.Value.Bool(is_inside(args.text(0), s.setting.target))
+        "semantic.open" => s.open_file(args.text(0))
+        "semantic.at" => js.Value.Node(js.Node { root: args.root(0), start: args.number(1).to_u32(), end: args.number(2).to_u32(), kind: args.text(3) })
+        _ => fail error("internal error: nothing answers ${name}")
+    }
+}
+
+fn Args.node(a: Args, i: u64) -> js.Node { if a.at(i) is .Node(node) { node.clone() } else { js.Node { root: 0, start: 0, end: 0, kind: "" } } }
+
+fn type_error(why: str) -> js.Throw { js.Throw { class: "TypeError", message: why.clone() } }
+
+/// What the sandbox knows of the analysis, besides the analysis.
+struct Known {
+    names: layout.RealNames = layout.RealNames.new()
+    places: Map<u32, Place> = Map.new()
+    /// Trees of answers, by path, which later answers use again.
+    trees: Map<str, Kept> = Map.new()
+    bytes: u64 = 0
+    hops: Map<str, language_core.FlowResult> = Map.new()
+    weight: u64 = 0
+}
+
+/// Which file a root is of.
+struct Place {
+    language: str
+    path: Option<str>
+    /// Without links.
+    canonical: str
+    relative: Option<str>
+    /// Its text is the one that answers are about, and stays that.
+    pinned: bool = false
+}
+
+struct Kept { root: u32, text: str }
+
+/// How many bytes of trees are kept for later answers.
+priv const MOST_BYTES: u64 = 33_554_432
+
+/// How many steps of flow are kept.
+priv const MOST_STEPS: u64 = 64_000
+
+priv const MOST_PLACES: u64 = 4096
+
+fn Sandbox.place(mut s: Sandbox, root: u32) -> Place needs { engines.Isolates, std.sys.Fs } {
+    if s.known.places.lookup(root) is .Some(place) { return place }
+    let tree = engines.Isolates.tree(s.isolate.id, root) ?? engines.Tree { language: "", path: .None, relative: .None, text: "" }
+    s.remember(root, tree)
+}
+
+priv fn Sandbox.remember(mut s: Sandbox, root: u32, tree: engines.Tree) -> Place needs { std.sys.Fs } {
+    let canonical = if tree.path is .Some(path) { (try s.known.names.canonical(path)).ok() ?? path.clone() } else { "" }
+    let place = Place { language: tree.language.clone(), path: tree.path.clone(), canonical, relative: tree.relative.clone() }
+    if s.known.places.len() >= MOST_PLACES { s.known.places.clear() }
+    let _ = s.known.places.insert(root, place.clone())
+    place
+}
+
+/// The file that a question about a node is about, or why there is no answer.
+/// An empty one would read as "no callers", which a codemod may act on.
+priv fn Sandbox.asked_about(mut s: Sandbox, node: js.Node, method: str) -> Place needs { Machine } fails { js.Throw } {
+    let place = s.place(node.root)
+    if !(place.language is "JavaScript" | "TypeScript" | "Tsx" | "Python" | "Rust") {
+        fail error("${method}() supports JavaScript, TypeScript, Python and Rust only, and this file is parsed as ${place.language}.")
+    }
+    if place.path.is_none() {
+        fail error("${method}() needs the file this node is in, and its root has no path: it was parsed from a string. Query a root the step parsed from a file (in forEachFile, `parse(file)`).")
+    }
+    if !s.setting.semantic {
+        fail error("${method}() needs semantic analysis, and it is off for this code. Pass `--semantic-workspace <dir>` to `codemod jssg run` (workflows always have it).")
+    }
+    s.unchanged(node.root, place, method)?
+}
+
+/// Refuse a root whose text the step made: ranges of answers would silently
+/// point at other code in it.
+priv fn Sandbox.unchanged(mut s: Sandbox, root: u32, place: Place, method: str) -> Place needs { Machine } fails { js.Throw } {
+    if place.pinned { return place.clone() }
+    let path = place.path.clone() ?? return place.clone()
+    let snapshot = language_core.SemanticProvider.snapshot_content(path) ?? return place.clone()
+    let tree = engines.Isolates.tree(s.isolate.id, root) ?? return place.clone()
+    if tree.text != snapshot {
+        fail error("${method}(): ${place.relative ?? path} changed in this step; semantic answers describe the file as it was when the step started. Query it in the next step.")
+    }
+    let pinned = place.clone()
+    // An analysis of single files takes new texts as they come.
+    pinned.pinned = language_core.SemanticProvider.mode() == .WorkspaceScope
+    let _ = s.known.places.insert(root, pinned.clone())
+    pinned
+}
+
+priv fn range_of(node: js.Node) -> language_core.ByteRange { language_core.ByteRange { start: node.start, end: node.end } }
+
+priv fn node_at(root: u32, range: language_core.ByteRange) -> js.Value { js.Value.Node(js.Node { root, start: range.start, end: range.end, kind: js.INNERMOST }) }
+
+/// A question that does not apply to a node names the node's kind.
+priv fn refused_for(node: js.Node, method: str, failed: str, why: language_core.SemanticError) -> js.Throw {
+    match why {
+        .NotApplicable { reason } => type_error("${method}() on `${node.kind}`: ${reason}.")
+        _ => error("${failed}: ${why.message()}")
+    }
+}
+
+/// The tree of a file that an answer is about: that of the node it was asked
+/// for, or one that is kept for later answers.
+priv fn Sandbox.tree_for(mut s: Sandbox, asked: u32, path: str, text: str) -> Option<u32> needs { engines.Isolates, std.sys.Fs } {
+    let own = s.place(asked)
+    if own.path == .Some(path.clone()) || (own.path.is_some() && own.canonical == path) { return .Some(asked) }
+    if s.known.trees.get_view(path) is .Some(kept) {
+        if kept.text == text && !s.renamed.contains(kept.root) { return .Some(kept.root) }
+    }
+    let root = s.tree_of(path, text) ?? return .None
+    if s.known.bytes + text.len() > MOST_BYTES {
+        engines.Isolates.let_go(s.isolate.id)
+        s.known.trees.clear()
+        s.known.bytes = 0
+    }
+    engines.Isolates.keep(s.isolate.id, root)
+    s.known.bytes += text.len()
+    let _ = s.known.trees.insert(path.clone(), Kept { root, text: text.clone() })
+    .Some(root)
+}
+
+/// A new tree of a file, whose language is that of its extension.
+priv fn Sandbox.tree_of(mut s: Sandbox, path: str, text: str) -> Option<u32> needs { engines.Isolates, std.sys.Fs } {
+    let relative = from_target(s.root, path)
+    let language = match layout.extension(path) ?? "" {
+        "tsx" => "tsx", "js" | "mjs" | "cjs" => "javascript", "jsx" => "jsx", "py" | "pyi" => "python", "rs" => "rust", _ => "typescript"
+    }
+    (try engines.Isolates.parse(s.isolate.id, language, text, .Some(path.clone()), relative)).ok()
+}
+
+priv fn Sandbox.open_file(mut s: Sandbox, path: str) -> js.Value needs { engines.Isolates, staging.Staging, std.sys.Fs } {
+    let text = (try staging.Staging.text_at_step_start(path)).ok() ?? return js.Value.Null
+    js.Value.Root(s.tree_of(path, text) ?? return js.Value.Null)
+}
+
+/// The call that `get(node, { from })` names, by then checked.
+priv fn Sandbox.site(mut s: Sandbox, args: Args, i: u64) -> Option<language_core.CallSite> needs { engines.Isolates, std.sys.Fs } {
+    let .Node(node) = args.at(i) else { return .None }
+    .Some(language_core.CallSite { file_path: s.place(node.root).path ?? return .None, range: range_of(node) })
+}
+
+priv fn Sandbox.call_graph(mut s: Sandbox, node: js.Node, callees: bool, from: Option<language_core.CallSite>) -> language_core.CallGraphResult needs { Machine } fails { js.Throw } {
+    let method = if callees { "callees" } else { "callers" }
+    let file = s.asked_about(node, method)?.path ?? ""
+    let options = language_core.CallGraphOptions { direction: if callees { .Callees } else { .Callers }, from: from.clone() }
+    language_core.SemanticProvider.get_call_graph(file, range_of(node), options) catch { bad => fail refused_for(node, method, "Failed to walk the call graph", bad) }
+}
+
+/// `[node, site, via]` of each function that calls the one at a node, or that
+/// it calls. A call that is not resolved has none.
+priv fn Sandbox.calls(mut s: Sandbox, args: Args) -> js.Value needs { Machine } fails { js.Throw } {
+    let (node, callees) = (args.node(0), args.flag(1))
+    let from = s.site(args, 2)
+    let graph = s.call_graph(node, callees, from)?
+    let found: Vec<(u32, js.Value)> = []
+    for file in graph.files {
+        let root = s.tree_for(node.root, file.file_path, file.content) ?? continue
+        for entry in file.entries {
+            let site = s.site_of(node.root, graph, entry) ?? fail unreadable(callees, entry)
+            if callees && !entry.resolved { continue }
+            found.push((entry.depth, js.Value.List([node_at(root, entry.range), site, js.text(entry.via.as_str())])))
+        }
+    }
+    in_order(move found)
+}
+
+/// The call graph always says where the call is; only a file that cannot be
+/// read can lose it.
+priv fn unreadable(callees: bool, entry: language_core.CallGraphEntry) -> js.Throw {
+    let path = if entry.call_site is .Some(site) { site.file_path.clone() } else { "" }
+    error("${if callees { "callees" } else { "callers" }}(): could not read ${path} to find the call for `${entry.name ?? "?"}`")
+}
+
+/// Call sites can be in files that have no entry of their own.
+priv fn Sandbox.site_of(mut s: Sandbox, asked: u32, graph: language_core.CallGraphResult, entry: language_core.CallGraphEntry) -> Option<js.Value> needs { engines.Isolates, std.sys.Fs } {
+    let .Some(site) = entry.call_site else { return .None }
+    for file in graph.files {
+        if file.file_path == site.file_path { return .Some(node_at(s.tree_for(asked, site.file_path, file.content) ?? return .None, site.range)) }
+    }
+    let text = (try layout.read_text(site.file_path)).ok() ?? return .None
+    .Some(node_at(s.tree_for(asked, site.file_path, text) ?? return .None, site.range))
+}
+
+/// Answers by how far they are, and otherwise as they came.
+priv fn in_order(move found: Vec<(u32, js.Value)>) -> js.Value {
+    found.sort_by_key({ one => one.0 })
+    js.Value.List([value.clone() for (_, value) in found])
+}
+
+/// `[node, kind, via, name, index, boundary, stop, crossing]` of each place a
+/// value goes to next, or comes from.
+priv fn Sandbox.flow(mut s: Sandbox, args: Args) -> js.Value needs { Machine } fails { js.Throw } {
+    let (node, backward, call_steps) = (args.node(0), args.flag(1), args.flag(2))
+    let from = s.site(args, 4)
+    let options = language_core.FlowOptions {
+        direction: if backward { .Backward } else { .Forward }
+        one_hop: true
+        across_calls: !call_steps
+        call_steps
+        skip_caller_steps: call_steps && args.flag(3)
+        from
+    }
+    let flow = s.hop(node, options)?
+    let found: Vec<(u32, js.Value)> = []
+    for file in flow.files {
+        if file.steps.is_empty() { continue }
+        let root = s.tree_for(node.root, file.file_path, file.content) ?? continue
+        for step in file.steps {
+            found.push((step.depth, js.Value.List([
+                node_at(root, step.range), js.text(step.kind.as_str()), js.text(step.via.as_str()), js.maybe(step.name)
+                if step.index is .Some(index) { js.number(index.to_u64()) } else { js.Value.Null }
+                js.Value.Bool(step.boundary), js.Value.Bool(step.stop)
+                match step.crossing { .Some(.Into) => js.text("into"), .Some(.Out) => js.text("out"), .None => js.Value.Null }
+            ])))
+        }
+    }
+    in_order(move found)
+}
+
+/// One step of flow, which a crawl may ask for again.
+priv fn Sandbox.hop(mut s: Sandbox, node: js.Node, options: language_core.FlowOptions) -> language_core.FlowResult needs { Machine } fails { js.Throw } {
+    let method = if options.direction == .Backward { "flowsFrom" } else { "flowsTo" }
+    let place = s.asked_about(node, method)?
+    let file = place.path ?? ""
+    // Only of a text that stays: another root of the file may have changed.
+    let keeps = place.pinned && options.from.is_none()
+    let key = "${node.start}-${node.end} ${method} ${options.call_steps} ${options.skip_caller_steps} ${file}"
+    if keeps && s.known.hops.lookup(key) is .Some(flow) { return flow }
+    let flow = language_core.SemanticProvider.get_data_flow(file, range_of(node), options) catch { bad => match bad {
+        // One that the analysis does not track, as in a type, has no flow.
+        .NotApplicable { .. } if is_expression(node.kind) => return language_core.FlowResult {}
+        _ => fail refused_for(node, method, "Failed to follow data flow", bad)
+    } }
+    if keeps {
+        let weight: u64 = 1
+        for one in flow.files { weight += 1 + one.steps.len() }
+        if weight <= MOST_STEPS / 16 {
+            if s.known.weight + weight > MOST_STEPS {
+                s.known.hops.clear()
+                s.known.weight = 0
+            }
+            s.known.weight += weight
+            let _ = s.known.hops.insert(key, flow.clone())
+        }
+    }
+    flow
+}
+
+/// Whether a kind of node is an expression in JavaScript or Python.
+priv fn is_expression(kind: str) -> bool {
+    kind.ends_with("_expression") || match kind {
+        "identifier" | "property_identifier" | "shorthand_property_identifier" | "this" | "super" | "string" | "template_string" | "number" | "true" | "false" | "null" | "undefined" | "regex" | "array" | "object" => true
+        "call" | "attribute" | "subscript" | "integer" | "float" | "none" | "list" | "dictionary" | "tuple" | "set" | "concatenated_string" | "lambda" => true
+        _ => false
+    }
+}
+
+/// The definition of the name at a node; with `follow`, through the bindings
+/// of imports to the declaration.
+priv fn Sandbox.definition(mut s: Sandbox, args: Args) -> js.Value needs { Machine } fails { js.Throw } {
+    let (node, external, follow, checked) = (args.node(0), args.flag(1), args.flag(2), args.flag(3))
+    let from = s.site(args, 4)
+    let place = s.place(node.root)
+    let file = place.path.clone() ?? return js.Value.Null
+    if !s.setting.semantic { return js.Value.Null }
+    if checked { let _ = s.unchanged(node.root, place, "definition")? }
+    let options = language_core.DefinitionOptions { resolve_external: external, from }
+    let found = defined(file, range_of(node), options)?
+    if follow {
+        for _ in 0..8 {
+            let .Some(at) = found.clone() else { return js.Value.Null }
+            if at.kind != .Local || at.location.kind != .Import { break }
+            // An import of something that its module does not export has no
+            // definition.
+            let next = defined(at.location.file_path, at.location.range, options)? ?? return js.Value.Null
+            if next.location == at.location { break }
+            found = .Some(next)
+        }
+    }
+    s.defined_at(node.root, found ?? return js.Value.Null)?
+}
+
+priv fn defined(file: str, range: language_core.ByteRange, options: language_core.DefinitionOptions) -> Option<language_core.DefinitionResult> needs { language_core.SemanticProvider } fails { js.Throw } {
+    language_core.SemanticProvider.get_definition(file, range, options) catch { bad => fail error("Failed to get definition: ${bad.message()}") }
+}
+
+/// `[node, name, kind, exported name, whether it is in the asked file]`.
+priv fn Sandbox.defined_at(mut s: Sandbox, asked: u32, found: language_core.DefinitionResult) -> js.Value needs { engines.Isolates, staging.Staging, std.sys.Fs } fails { js.Throw } {
+    let own = s.place(asked).path == .Some(found.location.file_path.clone())
+    let at: Vec<language_core.ByteRange> = [found.location.range]
+    let (root, ranges) = if own { (asked, at) } else { s.tree_as_it_is(found.location.file_path, found.content, at) ?? return js.Value.Null }
+    js.Value.List([covering(root, ranges[0]), js.text(found.location.name), js.text(found.kind.as_str()), js.maybe(found.export_name), js.Value.Bool(own)])
+}
+
+priv fn covering(root: u32, range: language_core.ByteRange) -> js.Value { js.Value.Node(js.Node { root, start: range.start, end: range.end, kind: js.COVERING }) }
+
+/// A tree of another file that the code may edit and write, with ranges of
+/// `snapshot`, the text that answers describe, in it. Written back, that text
+/// would undo what the run already changed in the file, so the tree is of the
+/// file's text now, unless the ranges are in what changed.
+priv fn Sandbox.tree_as_it_is(mut s: Sandbox, path: str, snapshot: str, ranges: Vec<language_core.ByteRange>) -> Option<(u32, Vec<language_core.ByteRange>)> needs { engines.Isolates, staging.Staging, std.sys.Fs } {
+    if (try staging.Staging.read(s.me, path)) is .Ok(now) {
+        if now == snapshot { return .Some((s.tree_of(path, snapshot) ?? return .None, ranges.clone())) }
+        if moved(snapshot, now, ranges) is .Some(there) { return .Some((s.tree_of(path, now) ?? return .None, there)) }
+    }
+    .Some((s.tree_of(path, snapshot) ?? return .None, ranges.clone()))
+}
+
+/// Ranges of `old` in `new`: the same before what changed, shifted after it,
+/// and none when one is in it.
+fn moved(old: str, new: str, ranges: Vec<language_core.ByteRange>) -> Option<Vec<language_core.ByteRange>> {
+    let shorter = std.num.min(old.len(), new.len())
+    let before: u64 = 0
+    while before < shorter && old.byte(before) == new.byte(before) { before += 1 }
+    let after: u64 = 0
+    while after < shorter - before && old.byte(old.len() - 1 - after) == new.byte(new.len() - 1 - after) { after += 1 }
+    let (old_end, new_end) = ((old.len() - after).to_u32(), (new.len() - after).to_u32())
+    let out: Vec<language_core.ByteRange> = []
+    for range in ranges {
+        if range.end.to_u64() <= before { out.push(range) } else if range.start >= old_end {
+            out.push(language_core.ByteRange { start: range.start - old_end + new_end, end: range.end - old_end + new_end })
+        } else { return .None }
+    }
+    .Some(out)
+}
+
+/// `[root, nodes]` of each file that uses the name at a node.
+priv fn Sandbox.references(mut s: Sandbox, args: Args) -> js.Value needs { Machine } fails { js.Throw } {
+    let (node, checked) = (args.node(0), args.flag(1))
+    let place = s.place(node.root)
+    let file = place.path.clone() ?? return js.Value.List([])
+    if !s.setting.semantic { return js.Value.List([]) }
+    if checked { let _ = s.unchanged(node.root, place, "references")? }
+    let found = language_core.SemanticProvider.find_references(file, range_of(node)) catch { bad => fail error("Failed to find references: ${bad.message()}") }
+    let files: Vec<js.Value> = []
+    for one in found.files {
+        let ranges = [at.range for at in one.locations]
+        let own = one.file_path == file
+        // 2.1 looked no further than the node's own file.
+        if !own && !checked && s.setting.compat && !s.setting.workspace { continue }
+        let (root, there) = if own { (node.root, ranges) } else { s.tree_as_it_is(one.file_path, one.content, ranges) ?? continue }
+        files.push(js.Value.List([js.Value.Root(root), js.Value.List([covering(root, range) for range in there])]))
+    }
+    js.Value.List(files)
+}
+
+/// `[root, where it is named, how, specifier]` of each module that a file
+/// imports, or that imports it.
+priv fn Sandbox.modules(mut s: Sandbox, node: js.Node, kind: str) -> js.Value needs { Machine } fails { js.Throw } {
+    let place = s.place(node.root)
+    if place.path.is_none() { fail error("${kind}.get(node): this root was parsed from a string, not a file.") }
+    if !s.setting.semantic { fail error("${kind}.get(node): there is no semantic analysis here.") }
+    let rows: Vec<js.Value> = []
+    if kind == "imports" {
+        for one in language_core.SemanticProvider.imports(place.canonical) catch { bad => fail error("${kind}.get(node): ${bad.message()}") } {
+            let other = s.module_tree(node.root, one.target) ?? continue
+            rows.push(js.Value.List([js.Value.Root(other), node_at(node.root, one.range), js.text(one.kind.as_str()), js.text(one.specifier)]))
+        }
+    } else {
+        let found = language_core.SemanticProvider.importers(place.canonical) catch { bad => fail error("${kind}.get(node): ${bad.message()}") }
+        for file in found.files {
+            let other = s.module_tree(node.root, file.file_path) ?? continue
+            for one in file.importers { rows.push(js.Value.List([js.Value.Root(other), node_at(other, one.range), js.text(one.kind.as_str()), js.text(one.specifier)])) }
+        }
+    }
+    js.Value.List(rows)
+}
+
+/// The tree of a module as the step started; none when it cannot be read.
+priv fn Sandbox.module_tree(mut s: Sandbox, asked: u32, path: str) -> Option<u32> needs { engines.Isolates, staging.Staging, std.sys.Fs } {
+    if s.place(asked).canonical == path { return .Some(asked) }
+    s.tree_for(asked, path, (try staging.Staging.text_at_step_start(path)).ok() ?? return .None)
+}
+
+priv fn Sandbox.type_of(mut s: Sandbox, node: js.Node) -> js.Value needs { Machine } fails { js.Throw } {
+    let place = s.place(node.root)
+    let file = place.path.clone() ?? return js.Value.Null
+    if !s.setting.semantic { return js.Value.Null }
+    let _ = s.unchanged(node.root, place, "typeInfo")?
+    js.maybe(language_core.SemanticProvider.get_type(file, range_of(node)) catch { bad => fail error("Failed to get type: ${bad.message()}") })
+}
+
+/// `[node, kind, confidence, name, deferred, whether through an alias]` of
+/// each change.
+priv fn Sandbox.mutations(mut s: Sandbox, args: Args) -> js.Value needs { Machine } fails { js.Throw } {
+    let node = args.node(0)
+    let file = s.asked_about(node, "mutations")?.path ?? ""
+    let after: Option<language_core.ByteRange> = if args.at(1) is .Node(limit) { .Some(range_of(limit)) } else { .None }
+    let found = language_core.SemanticProvider.get_mutations(file, range_of(node), language_core.MutationOptions { after }) catch { bad => fail refused_for(node, "mutations", "Failed to find mutations", bad) }
+    js.Value.List([js.Value.List([
+        node_at(node.root, one.range), js.text(one.kind.as_str()), js.text(one.confidence.as_str()), js.maybe(one.name), js.Value.Bool(one.deferred), js.Value.Bool(one.via_alias)
+    ]) for one in found.mutations])
+}
+
+/// `[function, reasons]` of each function that something outside calls.
+priv fn Sandbox.entry_points(mut s: Sandbox, family: str, json: Option<str>) -> js.Value needs { Machine } fails { js.Throw } {
+    if json is .Some(json) {
+        let bad = "entryPoints(lang, { rules }): "
+        let rules = language_core.read_entry_point_rules(json) catch { why => fail type_error("${bad}rules must be a list of { files?, exports?, decorators?, kind }: ${why.message}") }
+        for rule in rules {
+            if rule.exports.is_empty() && rule.decorators.is_empty() { fail type_error("${bad}the rule of kind '${rule.kind}' names no exports or decorators") }
+        }
+        // They belong to the step's analysis, which its callbacks share: two
+        // calls that disagree would answer for each other's rules.
+        let current = language_core.SemanticProvider.entry_point_rules()
+        if !current.is_empty() && current != rules {
+            fail error("entryPoints(lang, { rules }): this step already asked with other rules; pass the same rules in every call of a step")
+        }
+        language_core.SemanticProvider.set_entry_point_rules(rules)
+    }
+    let language = if family == "javascript" { "typescript" } else { family.clone() }
+    let found = language_core.SemanticProvider.list_entry_points(language) catch { bad => fail error("entryPoints(): ${bad.message()}") }
+    let roots: Map<str, Option<u32>> = Map.new()
+    let rows: Vec<js.Value> = []
+    for function in found {
+        let path = function.file_path.clone()
+        if !roots.contains(path) { let _ = roots.insert(path.clone(), s.analysed_tree(path)) }
+        let root = roots.lookup(path) ?? continue
+        let reasons: Vec<js.Value> = []
+        for reason in function.entry_points {
+            let one = js.fields()
+            one.push("kind", js.text(reason.kind))
+            one.push("label", js.text(reason.label))
+            reasons.push(one.done())
+        }
+        rows.push(js.Value.List([node_at(root ?? continue, function.range), js.Value.List(reasons)]))
+    }
+    js.Value.List(rows)
+}
+
+/// The tree of the text that the analysis found its ranges in.
+priv fn Sandbox.analysed_tree(mut s: Sandbox, path: str) -> Option<u32> needs { Machine } {
+    let text = language_core.SemanticProvider.snapshot_content(path) ?? (try staging.Staging.text_at_step_start(path)).ok() ?? return .None
+    s.tree_of(path, text)
+}
+
+/// The file of a root that modules are asked about.
+priv fn Sandbox.module_file(mut s: Sandbox, root: u32, method: str) -> str needs { engines.Isolates, std.sys.Fs } fails { js.Throw } {
+    let file = s.place(root).path ?? fail error("${method}() needs this root's file, and it was parsed from a string.")
+    if !s.setting.semantic {
+        fail error("${method}() needs semantic analysis in workspace scope, and it is off for this code. Pass `--semantic-workspace <dir>` to `codemod jssg run` (workflows always have it).")
+    }
+    file
+}
+
+priv fn Sandbox.resolved_export(mut s: Sandbox, root: u32, module: str, name: str) -> js.Value needs { Machine } fails { js.Throw } {
+    let file = s.module_file(root, "resolveExport")?
+    let path: Option<str> = if layout.is_absolute(module) { .Some(module.clone()) } else {
+        language_core.SemanticProvider.resolve_module(file, module) catch { bad => fail error(bad.message()) }
+    }
+    let found = language_core.SemanticProvider.resolve_export(path ?? return js.Value.Null, name) catch { bad => fail error(bad.message()) }
+    s.defined_at(root, found ?? return js.Value.Null)?
+}
+
+/// `{ path }` of a directory in the target, or `{ why }`.
+priv fn Sandbox.directory(s: Sandbox, name: str) -> js.Value needs { std.sys.Fs } {
+    let answer = js.fields()
+    match (try layout.canonical(layout.join(s.setting.target, name))) {
+        .Ok(path) => if layout.below(path, s.root).is_some() && layout.is_dir(path) { answer.push("path", js.text(path)) } else {
+            answer.push("why", js.text("'${name}' is not a directory inside the target; lookups answer only for the target"))
+        }
+        .Err(bad) => answer.push("why", js.text("'${name}' is not a directory in the target: ${wire.io_text(bad.kind)}"))
+    }
+    answer.done()
+}
+
+/// The source files of a language family as the step started, in order,
+/// without what git ignores and `node_modules`.
+priv fn Sandbox.sources(s: Sandbox, family: str) -> Vec<str> needs { staging.Staging, std.sys.Fs } {
+    let options = walk.Options.new([s.setting.target.clone()])
+    options.global_ignore = s.setting.global_ignore.clone()
+    options.excludes.push(walk.Glob.parse("node_modules"))
+    let found: Vec<str> = []
+    let entries = walk.Walk.new(options)
+    while entries.next() is .Some(entry) {
+        if entry.kind == .File && is_source(entry.name, family) { found.push(layout.join(s.setting.target, entry.rel)) }
+    }
+    // Those that earlier steps of a dry run created.
+    for path in staging.Staging.new_paths(s.me) {
+        let inside = layout.below(path, s.setting.target) ?? continue
+        if is_source(path, family) && !layout.parts_of(inside).contains("node_modules") && !found.contains(path) { found.push(path.clone()) }
+    }
+    found.sort()
+    found
+}
+
+priv fn is_source(name: str, family: str) -> bool {
+    let extension = layout.extension(name) ?? return false
+    match family {
+        "python" => extension == "py"
+        "rust" => extension == "rs"
+        _ => extension is "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs"
+    }
+}
+
+/// Whether a path is of a file in the target, links followed: it has no `..`,
+/// and what there is of it is in the target. A file that a dry run created is
+/// not there yet, but its directory is.
+fn is_inside(path: str, target: str) -> bool needs { std.sys.Fs } {
+    let full = if layout.is_absolute(path) { path.clone() } else { layout.join(target, path) }
+    if layout.parts_of(full).contains("..") { return false }
+    let root = (try layout.canonical(target)).ok() ?? return false
+    let there = full.clone()
+    let rest: Vec<str> = []
+    loop {
+        if (try layout.canonical(there)) is .Ok(real) {
+            rest.reverse()
+            for part in rest { real = layout.join(real, part) }
+            return layout.below(real, root).is_some()
+        }
+        rest.push(layout.file_name(there) ?? return false)
+        there = layout.directory_of(there) ?? return false
+    }
+}

@@ -1,0 +1,90 @@
+/// Steps that wait: `approval(message)`, `choose(...)`, `sleep(duration)` and
+/// `waitForEvent(name)`. The last two count from when they first began to
+/// wait, which is recorded, so a run that is resumed waits for what is left.
+namespace workflow
+
+/// How often a waiting step looks at the time, and for its event.
+priv const LOOK: u64 = 100
+
+fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+
+/// Look for something until `deadline` (milliseconds since 1970).
+priv fn wait_for<T>(deadline: Option<i64>, look: () -> Option<T> fails E) -> Option<T> needs { std.sys.Clock, Halt } fails { StepError, E } {
+    loop {
+        if stopped() { fail StepError.Canceled }
+        if look()? is .Some(found) { return .Some(found) }
+        let left = if deadline is .Some(at) { at - now_ms() } else { LOOK.to_i64() }
+        if left <= 0 { return .None }
+        std.sys.Clock.sleep(std.time.millis(if left < LOOK.to_i64() { left } else { LOOK.to_i64() }))
+    }
+}
+
+fn run_sleep(run: Run, step: Step, options: Options) -> Outcome needs { std.sys.Clock, Halt } fails { StepError } {
+    // A dry run shows what the workflow would change; it has nothing to wait
+    // for.
+    if !run.dry_run {
+        let end = (step.since ?? now_ms()) + (options.count("duration") ?? 0).to_i64()
+        let _ = wait_for(.Some(end), { => Option<bool>.None })?
+    }
+    Outcome {}
+}
+
+priv fn taken_event(root: str, name: str) -> Option<std.json.Value> needs { state.RunStore } fails { StepError } {
+    state.RunStore.take_event(root, name) catch { why => fail StepError.Failed("cannot read the run's events: ${why.message()}") }
+}
+
+fn run_wait_for_event(run: Run, step: Step, options: Options) -> Outcome needs { std.sys.Clock, state.RunStore, Halt } fails { StepError } {
+    let name = options.required("name")?
+    if run.dry_run { fail StepError.Failed("a dry run is not saved, so it cannot be sent the event '${name}' it waits for here") }
+    let timeout = options.count("timeout")
+    let deadline: Option<i64> = if timeout is .Some(ms) { .Some((step.since ?? now_ms()) + ms.to_i64()) } else { .None }
+    // Events are sent to the run a person started, also for the codemods
+    // nested in it.
+    let root = run.root()
+    let event = wait_for(deadline, { => taken_event(root, name)? })?
+    let .Some(data) = event else { fail StepError.Failed("no '${name}' event came within ${duration_text(timeout ?? 0)}") }
+    Outcome { result: data }
+}
+
+/// A duration as a person would say it.
+fn duration_text(ms: u64) -> str {
+    if ms >= 3_600_000 && ms % 3_600_000 == 0 { return "${ms / 3_600_000}h" }
+    if ms >= 60_000 && ms % 60_000 == 0 { return "${ms / 60_000}m" }
+    if ms >= 1_000 && ms % 1_000 == 0 { return "${ms / 1_000}s" }
+    "${ms}ms"
+}
+
+fn run_approval(run: Run, step: Step, options: Options) -> Outcome needs { Interaction, Secrets, Halt } fails { StepError } {
+    let message = options.required("message")?
+    match step.approve(run, .Manual { message: message.clone() }) {
+        .Approved => Outcome { result: record([("approved", std.json.Value.Bool(true))]) }
+        // The run ends as rejected, and steps running alongside stop; what
+        // earlier steps changed stays.
+        .Denied => {
+            Halt.reject(message)
+            fail StepError.Rejected(message)
+        }
+        .Deferred => fail StepError.AwaitingApproval(message)
+    }
+}
+
+/// Runs that nobody can answer take the default, else the first option.
+fn run_choose(run: Run, step: Step, options: Options) -> Outcome needs { Interaction, Events } fails { StepError } {
+    let message = options.required("message")?
+    let choices = options.texts("options")
+    if choices.is_empty() { fail StepError.Failed("choose: give at least one option") }
+    let default = options.text("default")
+    if default is .Some(named) && !choices.contains(named) { fail StepError.Failed("choose: the default '${named}' is not one of the options") }
+    let answer = Interaction.choose(Ask { id: "choice:${step.at.step}", step: .Some(step.at.step.clone()), trusted: run.trusted }, message, choices)
+    if answer is .Some(picked) && choices.contains(picked) { return Outcome { result: wire.text_value(picked) } }
+    let picked = default ?? choices[0].clone()
+    step.log("${message}: nobody answered, using '${picked}'")
+    Outcome { result: wire.text_value(picked) }
+}
+
+test "durations read in their largest whole unit" {
+    assert duration_text(7_200_000) == "2h"
+    assert duration_text(90_000) == "90s"
+    assert duration_text(600_000) == "10m"
+    assert duration_text(250) == "250ms"
+}

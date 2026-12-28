@@ -1,0 +1,273 @@
+/// The upgrade from before it ran as a workflow, behind `--legacy`: it writes
+/// directly, and a dry run prints the generated TypeScript.
+namespace upgrade
+
+/// One workflow file to convert.
+priv struct Conversion {
+    yaml: str
+    typescript: str
+    /// The path as written in codemod.yaml, relative to the package.
+    entry: Option<str> = .None
+    translated: compat.Translated = compat.Translated { source: "" }
+}
+
+priv fn conversion(yaml: str, entry: Option<str>) -> Conversion {
+    let stem = if layout.extension(yaml) is .Some(extension) { yaml[..yaml.len() - extension.len() - 1].clone() } else { yaml.clone() }
+    Conversion { yaml: yaml.clone(), typescript: "${stem}.ts", entry: entry.clone() }
+}
+
+/// A package and its workflow files to convert.
+priv struct Package {
+    directory: str
+    conversions: Vec<Conversion> = []
+}
+
+pub fn Upgrade.run_legacy(args: Upgrade) needs { compat.Scripts, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { console.Failure } {
+    let path = args.path ?? here()?
+    let package = plan(path)?
+    if !package.conversions.is_empty() {
+        let directory = package.directory.clone()
+        args.finish([package.translated()?], .None)?
+        if !args.dry_run {
+            console.say("\nCheck the result with: codemod workflow validate -w ${directory}")
+            say_types_hint(directory)
+        }
+        return
+    }
+
+    // Not a package with YAML to convert: look for packages below it.
+    // Translate and check every one before any is written.
+    let packages: Vec<Package> = []
+    if layout.is_dir(path) && !is_package(path) {
+        for directory in find_packages(path)? {
+            let package = plan(directory)?
+            if !package.conversions.is_empty() { packages.push(package.translated()?) }
+        }
+    }
+    if packages.is_empty() { return console.say("Nothing to upgrade: no workflow.yaml found in ${path}") }
+    args.finish(packages, .Some(path.clone()))?
+    if !args.dry_run {
+        let plural = if packages.len() == 1 { "" } else { "s" }
+        console.say("\nUpgraded ${packages.len()} package${plural}. Check each with: codemod workflow validate -w <package>")
+        say_types_hint(path)
+    }
+}
+
+/// The package that `path` is or is in, and the workflow files to convert.
+priv fn plan(path: str) -> Package needs { std.sys.Fs } fails { console.Failure } {
+    if layout.is_file(path) { return plan_file(path)? }
+    if !layout.is_dir(path) { fail console.failure("${path} does not exist") }
+    let package = Package { directory: path.clone() }
+    if manifest_entries(path)? is .Some(entries) {
+        for entry in entries {
+            let file = layout.join(path, entry)
+            if is_yaml(file) && layout.is_file(file) { package.conversions.push(conversion(file, .Some(entry.clone()))) }
+        }
+    } else if (try core.locate_workflow(path, .None)).ok() is .Some(file) {
+        // No codemod.yaml: the workflow a run would pick, if it is YAML.
+        if is_yaml(file) { package.conversions.push(conversion(file, .None)) }
+    }
+    package
+}
+
+/// One workflow of a package: its codemod.yaml entry, if it has one, moves
+/// with it.
+priv fn plan_file(path: str) -> Package needs { std.sys.Fs } fails { console.Failure } {
+    let real = layout.canonical(path) catch { why => fail broken(why) }
+    let folder = layout.directory_of(real) ?? "."
+    let .Some(directory) = package_above(folder) else {
+        return Package { directory: folder, conversions: [conversion(path, .None)] }
+    }
+    for entry in manifest_entries(directory)? ?? [] {
+        // Convert the file as the manifest names it, even through a link, so
+        // the rewritten entry names the new file.
+        let file = layout.join(directory, entry)
+        if (try layout.canonical(file)).ok() is .Some(other) && other == real {
+            return Package { directory, conversions: [conversion(file, .Some(entry.clone()))] }
+        }
+    }
+    Package { directory, conversions: [conversion(path, .None)] }
+}
+
+/// The workflow paths that a package's codemod.yaml lists, as written there;
+/// nothing without a codemod.yaml.
+priv fn manifest_entries(directory: str) -> Option<Vec<str>> needs { std.sys.Fs } fails { console.Failure } {
+    let .Some(text) = manifest_text(directory)? else { return .None }
+    let m = manifest.parse(text) catch { why => fail console.because("cannot parse ${layout.join(directory, manifest.FILE)}", why.text()) }
+    .Some([entry.path.clone() for entry in m.resolved_workflows()])
+}
+
+priv fn manifest_text(directory: str) -> Option<str> needs { std.sys.Fs } fails { console.Failure } {
+    let file = layout.join(directory, manifest.FILE)
+    if !layout.is_file(file) { return .None }
+    .Some(layout.read_text(file) catch { layout.Unreadable { why } => fail console.failure(why) })
+}
+
+priv fn is_yaml(path: str) -> bool { match layout.extension(path) ?? "" { "yaml" | "yml" | "json" => true, _ => false } }
+
+priv fn is_package(directory: str) -> bool needs { std.sys.Fs } {
+    for name in ["codemod.yaml", "workflow.ts", "src/workflow.ts", "workflow.yaml", "workflow.yml", "workflow.json", "butterflow.yaml", "butterflow.json"] {
+        if layout.is_file(layout.join(directory, name)) { return true }
+    }
+    false
+}
+
+/// Directories below `root` with a codemod.yaml, skipping dependencies, build
+/// output and hidden directories.
+priv fn find_packages(root: str) -> Vec<str> needs { std.sys.Fs } fails { console.Failure } {
+    let out: Vec<str> = []
+    search(root, false, mut out)?
+    out
+}
+
+priv fn search(folder: str, inner: bool, mut out: Vec<str>) needs { std.sys.Fs } fails { console.Failure } {
+    let entries = std.sys.Fs.list(folder) catch { why => fail console.failure("IO error for operation on ${folder}: ${wire.io_text(why.kind)}") }
+    entries.sort_by({ a, b => a.name.cmp(b.name) })
+    for entry in entries {
+        if entry.kind == .File && entry.name == manifest.FILE && inner { out.push(folder.clone()) }
+        if entry.kind == .Dir && !is_skipped(entry.name) { search(layout.join(folder, entry.name), true, mut out)? }
+    }
+}
+
+priv fn is_skipped(folder: str) -> bool { folder.starts_with(".") || folder == "node_modules" || folder == "target" || folder == "dist" }
+
+/// The package with its workflow files translated, but not written: one that
+/// cannot be converted must not leave the package half upgraded.
+priv fn Package.translated(move p: Package) -> Package needs { compat.Scripts, std.sys.Fs } fails { console.Failure } {
+    let root = layout.canonical(p.directory) catch { why => fail broken(why) }
+    require_inside(root, layout.join(p.directory, manifest.FILE))?
+    for conversion in p.conversions {
+        require_inside(root, conversion.yaml)?
+        require_inside(root, conversion.typescript)?
+    }
+    for i in 0..p.conversions.len() {
+        let done = provide { compat.PackageFiles.Disk } {
+            compat.upgrade_file(p.conversions[i].yaml) catch { compat.Refused { why } => fail console.failure(why) }
+        }
+        for file in done.files { require_inside(root, file.path)? }
+        p.conversions[i].translated = done
+    }
+    p
+}
+
+/// Looks at the nearest directory that exists as well as at the path itself.
+/// A link that leads nowhere is not an unused name.
+priv fn require_inside(root: str, path: str) needs { std.sys.Fs } fails { console.Failure } {
+    let at = layout.join(here()?, path)
+    if layout.parts_of(at).contains("..") { fail console.failure("upgrade path must not contain '..': ${path}") }
+    loop {
+        match (try std.sys.Fs.stat(at)) {
+            .Ok(_) => {
+                let real = layout.canonical(at) catch { why => fail broken(why) }
+                if layout.below(real, root).is_some() { return }
+                break
+            }
+            .Err(why) => { if why.kind != .NotFound { fail broken(why) } }
+        }
+        let .Some(above) = layout.directory_of(at) else { break }
+        at = above
+    }
+    fail console.failure("upgrade path leaves the package: ${path}")
+}
+
+/// A file that the upgrade will write.
+priv struct Planned {
+    path: str
+    text: str
+    /// The workflow file it comes from.
+    from: str
+    /// Must not exist yet (a new workflow.ts or support file).
+    new: bool
+    workflow: bool
+}
+
+/// Everything the upgrade will write, checked before anything is written or
+/// removed: no two inputs may produce one file (`build.yaml` and `build.yml`
+/// both becoming `build.ts`, or two different texts for one support file), and
+/// no new file may replace one that is already there. The only files
+/// overwritten are transforms rewritten in place; a support file already there
+/// with the same text is left as it is.
+priv fn check_outputs(packages: Vec<Package>) needs { std.sys.Fs } fails { console.Failure } {
+    let all: Vec<Planned> = []
+    for package in packages {
+        for c in package.conversions {
+            let files: Vec<Planned> = [Planned { path: c.typescript.clone(), text: c.translated.source.clone(), from: c.yaml.clone(), new: true, workflow: true }]
+            for file in c.translated.files {
+                files.push(Planned { path: file.path.clone(), text: file.text.clone(), from: c.yaml.clone(), new: file.added, workflow: false })
+            }
+            for file in files {
+                let key = layout.parts_of(file.path)
+                let twice = false
+                for other in all {
+                    if layout.parts_of(other.path) != key { continue }
+                    twice = true
+                    if file.workflow || other.workflow || other.text != file.text {
+                        fail console.failure("${other.from} and ${file.from} would both write ${file.path}; nothing was changed. Rename one of them (or upgrade them one at a time) first")
+                    }
+                }
+                if !twice { all.push(file.clone()) }
+            }
+        }
+    }
+    all.sort_by({ a, b => selection.path_order(a.path, b.path) })
+    for file in all {
+        if !file.new || is_absent(file.path) { continue }
+        let same = !file.workflow && (try std.sys.Fs.read(file.path)).ok() is .Some(there) && there == std.bytes.of_str(file.text)
+        if !same {
+            fail console.failure("${file.path} already exists (upgrading ${file.from} would replace it); nothing was changed. Remove it or move it before upgrading")
+        }
+    }
+}
+
+/// Print a dry run, or check what every package gets and then write it. With
+/// `base`, each package is headed by its path below it.
+priv fn Upgrade.finish(args: Upgrade, packages: Vec<Package>, base: Option<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { console.Failure } {
+    if !args.dry_run { check_outputs(packages)? }
+    for package in packages {
+        if base is .Some(root) { console.say(console.paint(layout.below(package.directory, root) ?? package.directory, console.Look { bold: true })) }
+        if args.dry_run { package.print() } else { args.write_package(package)? }
+    }
+}
+
+priv fn Package.shown(p: Package, path: str) -> str { layout.below(path, p.directory) ?? path }
+
+priv fn Package.print(p: Package) needs { std.sys.Env, std.sys.Stdio } {
+    let dim = console.Look { dim: true }
+    for c in p.conversions {
+        console.say("${console.paint("// ${c.typescript}", dim)}\n${c.translated.source}")
+        for file in c.translated.files { console.say(console.paint("// also writes ${p.shown(file.path)}", dim)) }
+        for warning in c.translated.warnings { console.warn("  ${look_mark()} ${warning}") }
+    }
+}
+
+/// Write one package's workflow files and point its codemod.yaml at them.
+priv fn Upgrade.write_package(args: Upgrade, p: Package) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { console.Failure } {
+    let text = manifest_text(p.directory)?
+    let updated = text.clone()
+    for c in p.conversions {
+        // What the transforms used that 2.0 removed, rewritten.
+        for file in c.translated.files {
+            let folder = layout.directory_of(file.path) ?? ""
+            if !folder.is_empty() { layout.make_dirs(folder) catch { why => fail cannot("write", folder, why) } }
+            write(file.path, file.text)?
+        }
+        write(c.typescript, c.translated.source)?
+        if updated is .Some(now) && c.entry is .Some(old) {
+            updated = .Some(compat.point_manifest_at(now, old, layout.file_name(c.typescript) ?? ""))
+        }
+    }
+    // The manifest points at the new files before the old ones go.
+    let changed = updated != text
+    if changed {
+        layout.write_text(layout.join(p.directory, manifest.FILE), updated ?? "") catch {
+            why => fail console.because("cannot update codemod.yaml", wire.io_text(why.kind))
+        }
+    }
+    for c in p.conversions {
+        if !args.keep_yaml { std.sys.Fs.remove(c.yaml) catch { why => fail cannot("remove", c.yaml, why) } }
+        console.say("${done_mark()} ${p.shown(c.yaml)} -> ${p.shown(c.typescript)}")
+        for note in c.translated.notes { console.say("  ${note_mark()} ${note}") }
+        for warning in c.translated.warnings { console.say("  ${look_mark()} ${warning}") }
+    }
+    if changed { console.say("${done_mark()} updated codemod.yaml") }
+}

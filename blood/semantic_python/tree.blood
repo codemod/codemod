@@ -1,0 +1,50 @@
+/// The files of an analysis, and what is remembered of them.
+namespace semantic_python
+
+struct Tree {
+    /// The workspace's directory. None in file scope.
+    root: Option<str>
+    /// The directory that messages name files from.
+    base: str
+    /// Whether ty infers types.
+    types: bool
+    texts: Texts
+    rules: Shared<Mutex<Vec<language_core.EntryPointRule>>>
+    pytest: Shared<Mutex<Option<Vec<str>>>>
+    /// The aliases of files by the hash of the text that has them.
+    aliases: Shared<Mutex<Map<str, (u64, Vec<python_facts.Alias>)>>>
+    /// Files as ty has them, once it was asked for a type in one.
+    typed: Shared<Mutex<Map<str, python_facts.Code>>>
+    importers: Shared<Mutex<ImportersSlot>>
+    entries: Shared<Mutex<EntryPoints>>
+}
+
+fn Tree.new(workspace: Option<str>, types: bool) -> Tree needs { std.sys.Fs } {
+    let texts = Texts.new()
+    let root: Option<str> = .None
+    if workspace is .Some(directory) { root = .Some(texts.canonical(directory)) }
+    let base = if root is .Some(root) { root.clone() } else { std.sys.Fs.resolve(".") ?? "." }
+    Tree {
+        base
+        types: types && root.is_some()
+        texts: move texts
+        rules: Shared.new_mutex([])
+        pytest: Shared.new_mutex(.None)
+        aliases: Shared.new_mutex(Map.new())
+        typed: Shared.new_mutex(Map.new())
+        importers: Shared.new_mutex(ImportersSlot {})
+        entries: Shared.new_mutex(EntryPoints {})
+        root
+    }
+}
+
+fn Tree.release(move tree: Tree) needs { engines.Python } {
+    let Tree { texts, rules, pytest, aliases, typed, importers, entries, .. } = move tree
+    Texts.release(move texts)
+    Shared.release_mutex(move rules)
+    Shared.release_mutex(move pytest)
+    Shared.release_mutex(move aliases)
+    Shared.release_mutex(move typed)
+    Shared.release_mutex(move entries)
+    Shared.release_mutex_with(move importers, { move slot => slot.release() })
+}

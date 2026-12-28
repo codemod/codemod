@@ -1,0 +1,125 @@
+/// What modules are called, from anywhere in a workspace.
+namespace semantic_python
+
+/// The directories that modules are named from: the workspace root, `src/`
+/// and the `site-packages` of its virtual environments.
+struct Roots { root: str, all: Vec<str>, site_packages: Vec<str> }
+
+/// None in file scope.
+fn Tree.roots(tree: Tree) -> Option<Roots> needs { std.sys.Fs } {
+    let root = tree.root?.clone()
+    let site_packages = [tree.texts.canonical(path) for path in site_packages_of(root)]
+    let all: Vec<str> = [root.clone()]
+    let src = layout.join(root, "src")
+    if layout.is_dir(src) { all.push(src) }
+    for path in site_packages { all.push(path.clone()) }
+    .Some(Roots { root, all, site_packages })
+}
+
+priv fn site_packages_of(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    for name in [".venv", "venv", "env"] {
+        let environment = layout.join(root, name)
+        let windows = layout.join(environment, "Lib/site-packages")
+        if layout.is_dir(windows) { found.push(windows) }
+        let library = layout.join(environment, "lib")
+        let versions: Vec<str> = [layout.join(library, "${entry.name}/site-packages") for entry in std.sys.Fs.list(library) ?? [] if entry.name.starts_with("python")]
+        versions.sort_by({ a, b => selection.path_order(a, b) })
+        for version in versions { if layout.is_dir(version) { found.push(version.clone()) } }
+    }
+    found
+}
+
+/// The file that `module` means in `from`, installed packages included.
+fn Roots.resolve(roots: Roots, tree: Tree, from: str, module: str) -> Option<str> needs { std.sys.Fs } {
+    if module.is_empty() || !is_module_name(module) { return .None }
+    let found = tree.module_path(from, module)
+    if found.is_some() || module.starts_with(".") { return found }
+    let parts = dotted_parts(module)
+    for directory in roots.site_packages { if module_file(directory, parts) is .Some(file) { return .Some(tree.texts.canonical(file)) } }
+    .None
+}
+
+/// The names that `file` has from the roots. Below a root that is inside
+/// another one, only that one counts.
+fn Roots.names(roots: Roots, file: str) -> Vec<str> {
+    let names: Vec<str> = []
+    for root in roots.all {
+        if roots.all.any({ inner => inner != root && is_inside(inner, root) && is_inside(file, inner) }) { continue }
+        if dotted_name(file, root) is .Some(name) { names.push(name) }
+    }
+    names
+}
+
+/// The module that a path stands for: a file, or the `__init__.py` of a
+/// directory.
+fn Tree.module_at(tree: Tree, path: str) -> Option<str> needs { std.sys.Fs } {
+    let file = tree.texts.canonical(path)
+    if !layout.is_dir(file) { return .Some(file) }
+    .Some(tree.texts.canonical(module_file(file, [])?))
+}
+
+/// The names that other code can import `file` by.
+fn Roots.public_names(roots: Roots, tree: Tree, path: str) -> Vec<str> needs { std.sys.Fs } {
+    let file = tree.module_at(path) ?? return []
+    let anywhere = layout.join(roots.root, "__probe__.py")
+    let names = [name.clone() for name in roots.names(file) if roots.resolve(tree, anywhere, name) == .Some(file.clone())]
+    names.sort()
+    names.dedup()
+    names
+}
+
+/// A name that `from_file` can import `target` by. Without a preference it is
+/// an absolute one if `from_file` has a name itself, else a relative one.
+fn Roots.name_for(roots: Roots, tree: Tree, from_file: str, target: str, options: language_core.SpecifierOptions) -> Option<str> needs { std.sys.Fs } {
+    let from = tree.texts.canonical(from_file)
+    let target = tree.module_at(target)?
+    let own_names = roots.names(from)
+    let absolute = roots.names(target)
+    // A script that is run imports from its own directory.
+    if own_names.is_empty() && dotted_name(target, layout.directory_of(from) ?? "/") is .Some(name) { absolute.push(name) }
+    let best: Option<Candidate> = .None
+    let wants_relative = if options.like is .Some(like) { like.starts_with(".") } else if options.prefer is .Some(style) { style == .Relative } else { own_names.is_empty() }
+    let candidates: Vec<(str, bool)> = [(name.clone(), false) for name in absolute]
+    if relative_name(from, target) is .Some(name) && can_climb(from, own_names, leading_dots(name)) { candidates.push((name, true)) }
+    for (name, relative) in candidates {
+        if roots.resolve(tree, from, name) != .Some(target.clone()) { continue }
+        let candidate = Candidate { other_style: relative != wants_relative, common: common_start(name, options.like ?? ""), name: name.clone() }
+        let better = if best is .Some(best) { candidate.is_better(best) } else { true }
+        if better { best = .Some(candidate) }
+    }
+    .Some(best?.name.clone())
+}
+
+/// Whether a relative import with that many dots stays in the outermost
+/// package.
+priv fn can_climb(from: str, own_names: Vec<str>, dots: u64) -> bool needs { std.sys.Fs } {
+    if own_names.is_empty() { return has_file(layout.directory_of(from) ?? "/", "__init__.py") }
+    let depth = own_names[0].split(".").len()
+    dots <= if is_package(from) { depth } else { depth - 1 }
+}
+
+priv struct Candidate {
+    /// Whether it is relative and should not be, or the other way round.
+    other_style: bool
+    /// How many characters it has in common with the name it is to be like.
+    common: u64
+    name: str
+}
+
+priv fn Candidate.is_better(a: Candidate, b: Candidate) -> bool {
+    if a.other_style != b.other_style { return !a.other_style }
+    if a.common != b.common { return a.common > b.common }
+    if a.name.len() != b.name.len() { return a.name.len() < b.name.len() }
+    a.name < b.name
+}
+
+priv fn common_start(a: str, b: str) -> u64 {
+    let count: u64 = 0
+    let at: u64 = 0
+    while at < a.len() && at < b.len() && a.byte(at) == b.byte(at) {
+        at += 1
+        if a.is_char_boundary(at) && b.is_char_boundary(at) { count += 1 }
+    }
+    count
+}

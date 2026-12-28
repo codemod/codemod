@@ -1,0 +1,143 @@
+/// Installs the skill of a package into a coding agent, for the
+/// `install-skill` steps of a workflow.yaml.
+namespace skill_install
+
+pub struct Request {
+    /// The package, `name` or `@scope/name`.
+    pub package: str
+    /// The skill in the package, from the step.
+    pub path: Option<str> = .None
+    pub harness: harness.Harness = .Auto
+    /// Without one it is the project, unless someone can be asked.
+    pub scope: Option<harness.Scope> = .None
+    pub force: bool = false
+    pub no_interactive: bool = false
+    /// Whether to print the outcome too.
+    pub print: bool = true
+    /// Ask through `Panel` rather than at the terminal.
+    pub in_panel: bool = false
+    /// Where the package of the workflow is, which may be the one to install.
+    pub bundle: Option<str> = .None
+    /// The project.
+    pub directory: Option<str> = .None
+    /// What the step has instead of the environment.
+    pub environment: Option<Map<str, str>> = .None
+}
+
+/// How the run that has the step was started.
+@derive(Copy)
+pub struct Run {
+    pub no_interactive: bool = false
+    /// Nothing may be printed: a full-screen interface has the terminal.
+    pub quiet: bool = false
+    /// `--format jsonl`
+    pub jsonl: bool = false
+    pub in_panel: bool = false
+}
+
+/// The request for a step.
+pub fn for_step(step: models.InstallSkill, run: Run) -> Request {
+    Request {
+        package: step.package.clone()
+        path: step.path.clone()
+        harness: match step.harness ?? .Auto {
+            .Auto => .Auto, .Claude => .Claude, .Goose => .Goose, .Opencode => .Opencode, .Cursor => .Cursor, .Codex => .Codex
+            .Antigravity => .Antigravity
+        }
+        scope: match step.scope { .Some(.Project) => .Some(.Project), .Some(.User) => .Some(.User), .None => .None }
+        force: step.force ?? false
+        no_interactive: run.no_interactive || (run.quiet && !run.in_panel)
+        print: !run.quiet && !run.jsonl
+        in_panel: run.in_panel
+    }
+}
+
+pub struct Outcome {
+    /// What to tell people.
+    pub text: str
+    /// What to report about it.
+    pub event: telemetry.Event
+}
+
+/// Install the skill that `request` asks for.
+pub fn install(request: Request, cli_version: str) -> Outcome
+    needs { behavior.Workflows, console.Prompts, Panel, Packages, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { Deferred, console.Failure } {
+    let outcome = try { install_skill(request, cli_version)? } catch {
+        harness.HarnessError.Deferred { reason } => fail Deferred { message: reason.clone() }
+        why => fail console.failure(why.message())
+    }
+    if request.print { console.say(if outcome.text.ends_with("\n") { outcome.text[..outcome.text.len() - 1].clone() } else { outcome.text.clone() }) }
+    outcome
+}
+
+priv fn install_skill(request: Request, cli_version: str) -> Outcome
+    needs { behavior.Workflows, console.Prompts, Panel, Packages, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { harness.HarnessError } {
+    let interactive = console.is_interactive(request.no_interactive) && std.sys.Stdio.is_tty(1)
+    let runtime = harness.runtime(cli_version, request.directory, request.environment)?
+    let asked_harness = if interactive && request.harness == .Auto {
+        ask_harness(detected(request, cli_version), request.in_panel)?
+    } else {
+        request.harness
+    }
+    let scope: harness.Scope = if request.scope is .Some(given) {
+        given
+    } else if interactive {
+        ask_scope(asked_harness, request.in_panel)?
+    } else {
+        .Project
+    }
+    let agent = harness.resolve_harness(asked_harness, runtime)
+    let (package, note) = find_package(request)?
+    let done = Done {
+        package: package.id.clone(), version: package.version.clone(), asked: asked_harness, agent: agent.harness, scope, force: request.force
+        cli_version: cli_version.clone()
+    }
+    if interactive && !request.force && harness.package_requires_force(agent.harness, package, scope, runtime)? {
+        done.force = ask_overwrite()?
+        if !done.force { return Outcome { text: "Kept your existing skill files.", event: done.event() } }
+    }
+    let skill = harness.install_package_skill(agent.harness, package, scope, done.force, runtime)?
+    done.installed = .Some(skill.name.clone())
+    done.warnings = agent.warnings.clone()
+    if note is .Some(text) { done.warnings.push(text.clone()) }
+    let text = "Installed package skill `${package.id}` for `${agent.harness.as_str()}` (${scope.as_str()})\nInstalled components:\n"
+    text.push("  - ${skill.name}@${package.version} -> ${console.shown_path(skill.path)}\n")
+    match (try harness.install_discovery_guides(agent.harness, scope, harness.has_command(agent.harness, scope), runtime)) {
+        .Ok(files) => if !files.is_empty() {
+            let shown: Vec<str> = [console.shown_path(file) for file in files]
+            text.push("Notes:\n  - Updated discovery hints in: ${std.text.join(shown, ", ")}\n")
+        }
+        .Err(why) => done.warnings.push("Installed skill, but failed to update harness discovery hints: ${why.message()}")
+    }
+    if !done.warnings.is_empty() { text.push("Warnings:\n") }
+    for warning in done.warnings { text.push("  - ${warning}\n") }
+    text.push("🎉 ${harness.restart_hint(agent.harness)}\n")
+    Outcome { text, event: done.event() }
+}
+
+/// What came of a request.
+priv struct Done {
+    package: str
+    version: str
+    asked: harness.Harness
+    agent: harness.Harness
+    scope: harness.Scope
+    force: bool
+    installed: Option<str> = .None
+    warnings: Vec<str> = []
+    cli_version: str
+}
+
+priv fn Done.event(d: Done) -> telemetry.Event needs { std.sys.Env } {
+    let properties: Map<str, str> = Map.new()
+    let facts = [
+        ("commandName", "codemod.packageSkill.install"), ("packageId", d.package.clone()), ("packageVersion", d.version.clone())
+        ("requestedHarness", d.asked.as_str()), ("resolvedHarness", d.agent.as_str()), ("scope", d.scope.as_str()), ("force", "${d.force}")
+        ("format", "logs"), ("installedCount", if d.installed.is_some() { "1" } else { "0" }), ("installedNames", d.installed.clone() ?? "")
+        ("warningsCount", "${d.warnings.len()}"), ("cliVersion", d.cli_version.clone()), ("os", telemetry.os_name()), ("arch", telemetry.arch_name())
+    ]
+    for (name, value) in facts { properties.insert(name.clone(), value.clone()) }
+    telemetry.Event { kind: "packageSkillInstalled", properties }
+}

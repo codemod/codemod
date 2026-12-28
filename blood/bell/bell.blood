@@ -1,0 +1,33 @@
+/// Waiting until something that a mutex guards has changed, as with a
+/// condition variable. The bell is kept with what is guarded: whoever changes
+/// it rings, and whoever has to wait listens, under the same lock, and then
+/// waits without it.
+namespace bell
+
+pub linear struct Bell { priv flag: Shared<std.sync.WaitFlag> }
+
+/// Hears the next ring, also one from before it waits.
+pub linear struct Listener { priv flag: Shared<std.sync.WaitFlag> }
+
+pub fn Bell.new() -> Bell { Bell { flag: Shared.new(std.sync.WaitFlag.new()) } }
+
+/// Wake everyone who listens.
+pub fn Bell.ring(mut bell: Bell) {
+    let rung = std.mem.replace(mut bell.flag, Shared.new(std.sync.WaitFlag.new()))
+    Shared.with(rung) { flag => flag.notify_all() }
+    Shared.release(move rung)
+}
+
+pub fn Bell.listen(bell: Bell) -> Listener { Listener { flag: bell.flag.share() } }
+
+pub fn Bell.close(move bell: Bell) {
+    let Bell { flag } = bell
+    Shared.release(move flag)
+}
+
+/// Wait for the ring, but no longer than `nanoseconds`.
+pub fn Listener.wait(move listener: Listener, nanoseconds: u64) {
+    let Listener { flag } = listener
+    let _ = Shared.with(flag) { it => it.wait_timeout(nanoseconds) }
+    Shared.release(move flag)
+}

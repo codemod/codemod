@@ -1,0 +1,238 @@
+/// `codemod ai dump-ast`, `node-types`, `docs`, `tools`, `tool`, `call`,
+/// `resources` and `resource`: what the MCP server has, for agents and people
+/// without one.
+namespace agent_commands
+
+pub struct DumpAst {
+    /// A file; standard input without one, or for `-`.
+    pub source: Option<str> = .None
+    /// Else the file's own, or `tsx`.
+    pub language: Option<str> = .None
+    pub json: bool = false
+}
+
+pub fn DumpAst.run(args: DumpAst) -> u8 needs { engines.Syntax, std.sys.Fs, std.sys.Stdio } fails { auth.Error } {
+    let source = match args.source {
+        .Some(path) if path != "-" => read_file(path, "source file")?
+        _ => read_stdin()?
+    }
+    let language = args.language.clone() ?? language_of(args.source ?? "") ?? "tsx"
+    let tree = mcp.dump_ast(source, language) catch { mcp.CallFailed { message } => fail auth.plain(message) }
+    say_text(language, tree, args.json)
+    0
+}
+
+pub struct NodeTypes { pub language: str, pub json: bool = false }
+
+pub fn NodeTypes.run(args: NodeTypes) -> u8 needs { std.sys.Stdio } fails { auth.Error } {
+    let types = mcp.get_node_types(args.language) catch { mcp.CallFailed { message } => fail auth.plain(message) }
+    say_text(args.language, types, args.json)
+    0
+}
+
+priv fn say_text(language: str, text: str, json: bool) needs { std.sys.Stdio } {
+    if json { say_pretty([("language", wire.text_value(language)), ("text", wire.text_value(text))]) } else { console.say(text) }
+}
+
+/// Lists the guides, reads the one that is meant, or else searches in all.
+pub struct Docs { pub query: Vec<str> = [], pub json: bool = false }
+
+pub fn Docs.run(args: Docs) -> u8 needs { agent_docs.Docs, std.sys.Stdio, std.tasks.Tasks } {
+    let query = layout.trimmed(std.text.join(args.query, " "))
+    if query.is_empty() { return Resources { json: args.json }.run() }
+    if guide_meant(query) is .Some(guide) {
+        say_guide(guide, args.json)
+        return 0
+    }
+    let found = search_guides(query)
+    if args.json {
+        let matches = [object([
+            ("name", wire.text_value(one.guide.name)), ("uri", wire.text_value(one.guide.uri)), ("line", std.json.Value.from_u64(one.line)), ("snippet", wire.text_value(one.snippet))
+        ]) for one in found]
+        let Vec { items } = matches
+        say_pretty([("query", wire.text_value(query)), ("matches", std.json.Value.List(items))])
+        return 0
+    }
+    if found.is_empty() { console.say("No docs matched '${query}'.") }
+    for one in found { console.say("${one.guide.name} (${one.guide.uri})\n  line ${one.line}: ${one.snippet}") }
+    0
+}
+
+@derive(Copy)
+pub struct Tools { pub json: bool = false }
+
+pub fn Tools.run(args: Tools) -> u8 needs { std.sys.Stdio } {
+    let tools = mcp.tools()
+    if args.json {
+        let Vec { items } = [tool.json() for tool in tools]
+        console.say(wire.pretty(std.json.Value.List(items)))
+    } else { for tool in tools { console.say("${tool.name}\t${tool.summary}") } }
+    0
+}
+
+pub struct ShowTool { pub name: str, pub json: bool = false }
+
+pub fn ShowTool.run(args: ShowTool) -> u8 needs { std.sys.Stdio } fails { auth.Error } {
+    let .Some(tool) = mcp.tool_named(args.name) else { fail auth.plain("Unknown MCP tool '${args.name}'") }
+    console.say(if args.json { wire.pretty(tool.json()) } else { "${tool.name}\n${tool.summary}\n\n${wire.pretty(tool.input_schema())}" })
+    0
+}
+
+pub struct CallTool {
+    pub name: str
+    /// JSON, `@` with the path of a file that holds it, or `-` for standard
+    /// input.
+    pub input: Option<str> = .None
+}
+
+pub fn CallTool.run(args: CallTool) -> u8
+    needs { workflow_build.Builder, engines.Syntax, sandbox.Library, strictness.Trees, agent_docs.Docs, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.ProcSys, std.tasks.Tasks }
+    fails { auth.Error } {
+    let arguments = args.arguments()?
+    let answer = scope {
+        let fetching = fork { agent_docs.Docs.serve() }
+        let answer: std.Result<str, mcp.CallFailed> = provide { Report } { try mcp.call(args.name, arguments) }
+        agent_docs.Docs.close()
+        std.tasks.Task.cancel(move fetching)
+        answer
+    }
+    match answer {
+        .Ok(text) => console.say(text)
+        .Err(why) => fail auth.plain(why.message)
+    }
+    0
+}
+
+/// What a test run reports as it goes is shown too.
+priv layer Report: testing_utils.Output needs { std.sys.Stdio } {
+    fn out(text: str) { console.put_text(text) }
+    fn err(text: str) { console.put_error(text) }
+}
+
+priv fn CallTool.arguments(args: CallTool) -> std.json.Value needs { std.sys.Fs, std.sys.Stdio } fails { auth.Error } {
+    let given = args.input ?? "{}"
+    let raw = if given == "-" { read_stdin()? } else if given.starts_with("@") {
+        let start: u64 = 0
+        while start < given.len() && given.byte(start) == '@' { start += 1 }
+        read_file(given[start..].clone(), "JSON input file")?
+    } else { given }
+    if layout.trimmed(raw).is_empty() { return object([]) }
+    wire.parse(std.bytes.of_str(raw), { mut reader => reader.value()? }) catch { wire.BadJson { message } => fail auth.because("Failed to parse JSON input", message) }
+}
+
+@derive(Copy)
+pub struct Resources { pub json: bool = false }
+
+pub fn Resources.run(args: Resources) -> u8 needs { std.sys.Stdio } {
+    let guides = agent_docs.guides()
+    if args.json {
+        let Vec { items } = [mcp.guide_json(guide) for guide in guides]
+        console.say(wire.pretty(std.json.Value.List(items)))
+    } else { for guide in guides { console.say("${guide.name}\t${guide.uri}\t${guide.description}") } }
+    0
+}
+
+/// `uri` can be a guide's name too.
+pub struct ReadResource { pub uri: str, pub json: bool = false }
+
+pub fn ReadResource.run(args: ReadResource) -> u8 needs { agent_docs.Docs, std.sys.Stdio, std.tasks.Tasks } fails { auth.Error } {
+    let .Some(guide) = guide_meant(args.uri) else { fail auth.plain("Unknown MCP resource '${args.uri}'") }
+    say_guide(guide, args.json)
+    0
+}
+
+priv fn say_guide(guide: agent_docs.Guide, json: bool) needs { agent_docs.Docs, std.sys.Stdio, std.tasks.Tasks } {
+    let text = scope {
+        let fetching = fork { agent_docs.Docs.serve() }
+        let text = agent_docs.Docs.read(guide, agent_docs.FULL_WAIT)
+        agent_docs.Docs.close()
+        std.tasks.Task.cancel(move fetching)
+        text
+    }
+    if json { say_pretty([("resource", mcp.guide_json(guide)), ("content", wire.text_value(text))]) } else { console.say(text) }
+}
+
+/// The guide with this URI or name, or the first with this in one of them.
+priv fn guide_meant(query: str) -> Option<agent_docs.Guide> {
+    let guides = agent_docs.guides()
+    let exact = std.text.ascii_lower_str(query)
+    for guide in guides {
+        let names = [guide.uri.clone(), guide.name.clone(), guide.name.strip_suffix("-instructions") ?? "", guide.uri.strip_suffix("://instructions") ?? ""]
+        if !exact.is_empty() && names.to_vec().contains(exact) { return .Some(guide.clone()) }
+    }
+    let part = std.text.lower(query)
+    for guide in guides { if guide.name.contains(part) || guide.uri.contains(part) { return .Some(guide.clone()) } }
+    .None
+}
+
+priv struct DocsMatch {
+    guide: agent_docs.Guide
+    /// From 1; 0 for the guide's description.
+    line: u64
+    snippet: str
+}
+
+/// The guides about `query`: by name and description, else the first line
+/// that has it.
+priv fn search_guides(query: str) -> Vec<DocsMatch> {
+    let wanted = std.text.lower(query)
+    let out: Vec<DocsMatch> = []
+    for guide in agent_docs.guides() {
+        if guide.name.contains(wanted) || std.text.lower(guide.description).contains(wanted) {
+            out.push(DocsMatch { guide: guide.clone(), line: 0, snippet: guide.description.clone() })
+            continue
+        }
+        let lines = layout.lines_of(guide.bundled())
+        for i in 0..lines.len() {
+            if std.text.lower(lines[i]).contains(wanted) {
+                out.push(DocsMatch { guide: guide.clone(), line: i + 1, snippet: layout.trimmed(lines[i]) })
+                break
+            }
+        }
+    }
+    out
+}
+
+priv fn object(move fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let out = std.json.object()
+    for (key, value) in move fields { out.push(key, value) }
+    out.finish()
+}
+
+priv fn say_pretty(move fields: Vec<(str, std.json.Value)>) needs { std.sys.Stdio } { console.say(wire.pretty(object(move fields))) }
+
+priv fn read_file(path: str, what: str) -> str needs { std.sys.Fs } fails { auth.Error } {
+    layout.read_text(path) catch { layout.Unreadable { why } => fail auth.because("Failed to read ${what} '${path}'", why) }
+}
+
+priv fn read_stdin() -> str needs { std.sys.Stdio } fails { auth.Error } {
+    let all = std.bytes.Bytes.new()
+    try { while std.sys.Stdio.read_in(mut all)? > 0 {} } catch { std.sys.IoError { kind, .. } => fail auth.because("Failed to read stdin", wire.io_text(kind)) }
+    std.text.from_utf8(std.slice.to_vec(all.view_of())) catch { std.Malformed { .. } => fail auth.because("Failed to read stdin", "stream did not contain valid UTF-8") }
+}
+
+/// The language of a file, by its name.
+priv fn language_of(path: str) -> Option<str> {
+    let extension = std.text.lower(layout.extension(path) ?? return .None)
+    .Some(match extension {
+        "js" | "mjs" | "cjs" => "javascript"
+        "ts" | "mts" | "cts" => "typescript"
+        "tsx" | "jsx" => "tsx"
+        "py" | "pyw" | "pyi" => "python"
+        "rs" => "rust"
+        "java" | "go" | "css" => extension
+        "cpp" | "cxx" | "cc" | "c++" | "hpp" | "hxx" | "hh" | "h++" => "cpp"
+        "c" | "h" => "c"
+        "cs" => "csharp"
+        "html" | "htm" => "html"
+        "xml" | "csproj" | "props" | "targets" | "config" | "resx" | "xaml" => "xml"
+        "json" | "jsonc" => "json"
+        "yaml" | "yml" => "yaml"
+        "php" | "phtml" | "php3" | "php4" | "php5" | "php7" | "phps" => "php"
+        "rb" | "rbw" => "ruby"
+        "kt" | "kts" => "kotlin"
+        "scala" | "sc" => "scala"
+        "ex" | "exs" => "elixir"
+        _ => return .None
+    })
+}

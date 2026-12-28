@@ -1,0 +1,25 @@
+/// What the two Grepkon servers answer alike.
+namespace grep_proxy
+
+/// The most entries either server lists in one page.
+priv const LIST_PAGE: u64 = 1_000
+
+/// The entries of a listing reply, which both servers write alike.
+priv fn listed_entries(reply: std.json.Value) -> Vec<Entry> {
+    let entries: Vec<Entry> = []
+    for entry in json_items(reply, "entries") {
+        if json_str(entry, "path") is .Some(path) {
+            entries.push(Entry { path: path.clone(), directory: (json_str(entry, "type") ?? "") == "directory" })
+        }
+    }
+    entries
+}
+
+/// A server's answer; its body is `null` when an error came without JSON.
+priv struct Reply {
+    status: u16
+    body: std.json.Value
+}
+
+/// The code of an error in the API's envelope, or nothing.
+priv fn error_code(reply: Reply) -> str { json_str(json_field(reply.body, "error"), "code") ?? "" }

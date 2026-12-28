@@ -1,0 +1,35 @@
+namespace agents
+
+priv fn json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
+
+test "file changes are read from the shapes agents use" {
+    let write = file_changes(json(r#"{"file_path":"a.txt","content":"hi"}"#))
+    assert write.len() == 1
+    assert write[0].kind == FileChangeKind.Write
+    assert (write[0].new.clone() ?? "") == "hi"
+
+    let edit = file_changes(json(r#"{"path":"a.txt","old_str":"a","new_str":"b"}"#))
+    assert edit[0].kind == FileChangeKind.Update
+    assert (edit[0].old.clone() ?? "") == "a"
+    assert (edit[0].new.clone() ?? "") == "b"
+
+    let edits = file_changes(json(r#"{"filePath":"a.txt","edits":[{"oldString":"a","newString":"b"},{"oldString":"c","newString":"d"}]}"#))
+    assert edits.len() == 2
+    assert edits[0].path == "a.txt" && edits[1].path == "a.txt"
+
+    assert file_changes(json(r#"{"path":"a.txt"}"#)).is_empty()
+    assert file_changes(json(r#"{"command":"ls"}"#)).is_empty()
+}
+
+test "tool output is flattened to text" {
+    assert text_of(json(r#""plain""#)) == "plain"
+    assert text_of(json(r#"[{"type":"text","text":"a"},{"type":"text","text":"b"}]"#)) == "a\nb"
+    assert text_of(json(r#"{"content":"inner"}"#)) == "inner"
+    assert text_of(json(r#"{"lines":1}"#)) == r#"{"lines":1}"#
+    assert text_of(std.json.Value.Null) == ""
+}
+
+test "a prompt argument never starts with a dash" {
+    assert not_a_flag("--help me") == " --help me"
+    assert not_a_flag("help me") == "help me"
+}

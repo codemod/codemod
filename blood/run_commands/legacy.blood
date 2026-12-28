@@ -1,0 +1,122 @@
+/// Packages of the first generation, which `npx codemod@legacy` runs.
+namespace run_commands
+
+priv fn run_legacy(typed: args.Typed, look: std.sys.EnvMap, disable_analytics: bool) -> running.Exit needs { World } fails { console.Failure } {
+    let legacy: Vec<str> = [typed.text("package")]
+    if typed.one("target") is .Some(target) { legacy.append_cloned(["--target", target.clone()].to_vec()) }
+    let telemetry: Vec<str> = if disable_analytics { ["--no-telemetry"] } else { [] }
+    if typed.has("dry-run") {
+        // It says as JSON what it would change, and the diffs are made here.
+        legacy.append_cloned(["--dry", "--mode", "json", "--no-interactive"].to_vec())
+        if typed.has("allow-dirty") { legacy.push("--skip-git-check") }
+        legacy.append_cloned(telemetry)
+        return try_legacy(legacy, look, typed.has("no-color"))?
+    }
+    if typed.has("allow-dirty") { legacy.push("--skip-git-check") }
+    if typed.has("no-interactive") { legacy.push("--no-interactive") }
+    legacy.append_cloned(telemetry)
+    run_legacy_with(legacy)?
+}
+
+/// `npx codemod@legacy` with these arguments: with `--no-interactive` it gets
+/// nobody to talk to, and its output loses its colors.
+pub fn run_legacy_with(legacy: Vec<str>) -> running.Exit needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Log } fails { console.Failure } {
+    if legacy.contains("--no-interactive") {
+        let ran = captured(legacy)?
+        console.put_text(plain_text(ran.stdout))
+        console.put_error(plain_text(ran.stderr))
+        return check(ran.status)?
+    }
+    let options = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }
+    let status = try { std.sys.spawn_io(npx(legacy), options)?.close_exit()? } catch { why => fail console.failure(wire.io_text(why.kind)) }
+    check(status)?
+}
+
+priv fn npx(legacy: Vec<str>) -> std.sys.Command needs { std.sys.Env, std.sys.Fs, std.Log } {
+    let before: Vec<str> = if std.os.windows() { ["/C", "npx", "codemod@legacy"] } else { ["codemod@legacy"] }
+    before.append_cloned(legacy)
+    std.Log.info("Executing: npx codemod@legacy with args: ${before}")
+    let name = if std.os.windows() { "cmd" } else { "npx" }
+    let command = std.sys.command(std.sys.which(name, .AllowScripts) ?? name)
+    command.args = before
+    command
+}
+
+priv fn captured(legacy: Vec<str>) -> std.sys.BytesOutput needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.Log } fails { console.Failure } {
+    let command = npx(legacy)
+    let env: Vec<str> = []
+    for (name, value) in std.sys.Env.vars() { if name != "CI" && name != "TERM" { env.push("${name}=${value}") } }
+    env.push("CI=true")
+    env.push("TERM=dumb")
+    command.env = .Some(env)
+    let ran = std.sys.run_bytes(command, 0) catch { why => fail console.failure(wire.io_text(why.kind)) }
+    if ran.spawn is .Some(why) { fail console.failure(wire.io_text(why.kind)) }
+    ran
+}
+
+priv fn check(status: std.sys.Exit) -> running.Exit fails { console.Failure } {
+    match status {
+        .Code { code: 0 } => .Fine
+        .Code { code } => fail console.failure("Legacy codemod command failed with exit code: Some(${code})")
+        _ => fail console.failure("Legacy codemod command failed with exit code: None")
+    }
+}
+
+/// What it printed, without colors.
+priv fn plain_text(bytes: Vec<u8>) -> str { agents.strip_ansi(std.text.from_utf8_lossy(bytes)) }
+
+/// A change to a file, as it prints them.
+@derive(Eq)
+struct LegacyChange {
+    kind: str
+    old_path: str
+    old_data: str
+    new_data: str
+}
+
+/// The changes in its output, which can have other lines before them: none
+/// when there is no list, and a failure when it cannot be read.
+fn legacy_changes(output: str) -> Option<Vec<LegacyChange>> fails { wire.BadJson } {
+    let start = (try output.find("[")).ok()?
+    let end = (try output.rfind("]")).ok()?
+    if end < start { return .None }
+    .Some(wire.parse(std.bytes.of_str(output[start..=end]), { mut r => {
+        let all: Vec<LegacyChange> = []
+        r.items({ mut r => all.push(change(mut r)?) })?
+        all
+    } })?)
+}
+
+priv fn change(mut r: wire.Reader) -> LegacyChange fails { wire.BadJson } {
+    let texts: Vec<str> = ["", "", "", ""]
+    let keys: Vec<wire.Key> = [wire.required("kind"), wire.required("oldPath"), wire.required("oldData"), wire.required("newData")]
+    r.fields("LegacyFileChange", keys.view_of(), { mut r, at => if at < 4 { texts[at] = r.text()? } else { let _ = r.value()? } })?
+    LegacyChange { kind: texts[0].clone(), old_path: texts[1].clone(), old_data: texts[2].clone(), new_data: texts[3].clone() }
+}
+
+priv fn try_legacy(legacy: Vec<str>, look: std.sys.EnvMap, plain: bool) -> running.Exit needs { World } fails { console.Failure } {
+    let ran = captured(legacy)?
+    console.put_error(plain_text(ran.stderr))
+    let changes: Option<Vec<LegacyChange>> = legacy_changes(std.text.from_utf8_lossy(ran.stdout)) catch { why => {
+        std.Log.info("Failed to parse JSON output: ${why.message}")
+        .None
+    } }
+    if changes is .Some(all) { provide { std.sys.Env.Fixed(look.clone()) } { say_changes(all, plain) } } else { console.put_text(plain_text(ran.stdout)) }
+    check(ran.status)?
+}
+
+priv fn say_changes(changes: Vec<LegacyChange>, plain: bool) needs { std.sys.Stdio, std.sys.Env } {
+    let additions: u64 = 0
+    let deletions: u64 = 0
+    for change in changes {
+        if change.kind != "updateFile" { continue }
+        let diff = core.unified_diff(change.old_path, change.old_data, change.new_data, core.DiffConfig { color: !plain && std.sys.Env.var("NO_COLOR").is_none() })
+        let rule = "============================================================"
+        console.put_text("\n${rule}\nFile: ${diff.path}\n${rule}\n${diff.text}+${diff.additions} additions, -${diff.deletions} deletions\n")
+        additions += diff.additions
+        deletions += diff.deletions
+    }
+    console.say("\n${console.paint("Dry run summary", console.Look { bold: true })}")
+    console.say(row("Would modify", console.Look { color: .Yellow }, files_text(changes.len())))
+    console.say(row("Changes", console.Look { color: .Cyan }, "+${additions} -${deletions}"))
+}

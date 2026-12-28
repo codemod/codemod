@@ -1,0 +1,437 @@
+/// The skills this CLI installs, as text: Blood cannot embed files yet.
+/// `bundle_tests.blood` compares them with the files they come from.
+namespace harness
+
+/// The `codemod` skill. From `crates/cli/src/templates/ai-native-cli/codemod-cli/SKILL.md`.
+priv const CODEMOD_SKILL: str = r#"---
+name: codemod
+description: Use Codemod CLI whenever the user wants to migrate, upgrade, update, or refactor a codebase in a repeatable way. This includes framework migrations, library upgrades, version bump migrations, API surface changes, deprecations, large-scale mechanical edits, codemod package authoring, AST inspection, tree-sitter node type lookup, and Codemod documentation lookup through `npx codemod ai` commands. First search the Codemod Registry for an existing package, prefer deterministic codemods before open-ended AI rewrites, run dry-runs before apply, and create a codemod package only when no suitable package exists. For authoring and publishing SDK/library version-migration packages from a changelog or migration guide, use the sibling sdk-migration skill.
+allowed-tools:
+  - Bash(codemod *)
+  - Bash(npx codemod *)
+argument-hint: "<migration-intent>"
+---
+
+# Codemod Migration Assistant
+
+codemod-compatibility: mcs-v1
+codemod-skill-version: 1.2.8
+
+Use this skill for migrations, upgrades, deprecation rollouts, large mechanical refactors, codemod package authoring (including read-only mining / Insights metrics packages), and AST inspection. Use Codemod before falling back to an open-ended AI rewrite.
+
+Everything below runs through the Codemod CLI. For work on the user's Codemod platform account (Grep across their repositories, Insights dashboards, campaigns, organizations), use the Codemod MCP at `https://app.codemod.com/api/v1/mcp`. If its tools are not available, ask the user to connect it (setup: https://docs.codemod.com/enterprise/codemod-mcp); do not substitute these CLI commands for platform data.
+
+## CLI commands
+
+- Search the registry: `npx codemod search <terms>`
+- Dry-run a package: `npx codemod run <package-id> --dry-run`
+- Scaffold a package: `npx codemod init <path> --no-interactive`
+- List docs: `npx codemod ai docs`
+- Read a doc: `npx codemod ai docs <name>`, for example `npx codemod ai docs codemod-creation-workflow`
+- Dump AST: `npx codemod ai dump-ast src/App.tsx` or `echo 'const x = 1;' | npx codemod ai dump-ast --`
+- Node kinds and fields: `npx codemod ai node-types tsx`
+- Validate a package: `npx codemod ai call validate_codemod_package --input '{"package_path":"."}'`
+- Report a platform gap, only after the user consents: `npx codemod ai feedback --category <category> --message "<short message>"`
+
+## Which doc to read
+
+| When you | Run |
+| --- | --- |
+| Create a codemod or do a large refactor (read first) | `npx codemod ai docs codemod-creation-workflow` |
+| Write transform or mining code (read before coding) | `npx codemod ai docs jssg-gotchas`, then `npx codemod ai docs ast-grep-gotchas` |
+| Implement the transform once a package exists | `npx codemod ai docs jssg` |
+| Need Node/LLRT APIs, capability-gated modules, or multi-file JSSG work | `npx codemod ai docs jssg-runtime-capabilities` |
+| JS/TS/Java transforms (imports, style, renames, bindings) — read before hand-rolling | `npx codemod ai docs jssg-utils` |
+| Symbol origin, aliases, generic method names, cross-file rename, or transform data (`{ edit, data }`, labels) | `npx codemod ai docs jssg` |
+| Run or discover codemods, or need exact command syntax | `npx codemod ai docs codemod-cli` |
+| Maintain a codemod monorepo or a multi-hop version series | `npx codemod ai docs codemod-maintainer-monorepo` |
+| Split a large migration into multiple PRs | `npx codemod ai docs sharding` |
+| Hit errors or unexpected behavior | `npx codemod ai docs codemod-troubleshooting` |
+
+The Performant codemods section of `jssg-gotchas` is required reading for any JSSG package: discriminating selectors or token gates, no per-file full-repo walks, and a timed no-op vs real run on the same entry path (`workflow run` when the package uses selectors/globs; otherwise `jssg run --language`) before you claim it is done.
+
+For mining / Insights metrics packages, Insights loads the `js-ast-grep` script of the one bound workflow step: return `{ edit: null, data }` from that script, not only from a package-entry file or helper import.
+
+## SDK version migration packages
+
+When the user wants to **author and publish** codemods for an SDK or library upgrade and provides a source version, target version, and a changelog / migration guide / helpful link: use the sibling `sdk-migration` skill at `sdk-migration/SKILL.md` (same skills root as this file). If it is not installed, fetch and follow `https://raw.githubusercontent.com/codemod/codemod/main/skills/sdk-migration/SKILL.md` before scaffolding.
+
+That workflow's outputs are: a public-by-default migration plan (with author name/email from `npx codemod whoami --detailed` or the user), locally built packages, tested packages with fix-and-retest until green, then `npx codemod publish`. Packaging defaults live in `sdk-migration`: **one multi-step package per SDK version bump** unless the user asks to split.
+
+## Migrations: search the registry first
+
+1. Before planning a manual migration, derive a few high-signal terms from the request and run `npx codemod search`. Skip this only when the user says not to use Codemod or not to search.
+2. If a package fits, read its README for prerequisites, config, and limits, then run it with `--dry-run` before applying. Use `--no-interactive --install-skill` when the package ships an installable skill.
+3. Verify with tests and the dry-run summary before applying.
+4. If no package fits, run `npx codemod init` right away instead of continuing broad research.
+
+## Authoring rules
+
+- Keep transforms AST-first. Parser-backed formats (JavaScript, TypeScript, TSX, Python, Rust, Go, Java, HTML, XML, CSS, Kotlin, C#, C, C++, PHP, Ruby, Elixir, JSON, YAML, TOML) use a `js-ast-grep` step: AST queries select the nodes, `node.replace(...)` edits them, `root.root().commitEdits(...)` applies the edits.
+- `commitEdits` throws when two edits overlap, and a write that adds a syntax error fails its file. Skip matches inside another match (`not: { inside: ... }`) rather than passing `{ overlaps: "first-wins" }`, and fix the edit rather than passing `{ check: false }`.
+- Do not use regex, line splitting, whole-file `.replace(...)`, or Python, shell, or Node `fs` rewrites for those formats, and do not use JSSG only as a file walker around such rewrites. Do not add a shell step to reach a related file when JSSG can make that hop. Use raw text only for unsupported plain-text formats, document the fallback, and cover it with fixtures.
+- Run `npx codemod ai dump-ast` before broadening heuristics and `npx codemod ai node-types` when node kinds or fields are unclear.
+- Prefer `@jssg/utils` over hand-rolled import pattern lists, style string building, and bare identifier renames. Add the dependency when used.
+- Use `symbols(lang)` lookups (always on in workflows) when matching generic method names, renaming symbols, or following aliases; use binding-aware checks (`importBindingOf` / `renameReferences` / `definition`) instead of filename-level import gates alone.
+- Count edits by returning `{ edit, data }` from the transform. `data` can be any JSON value; for edit counts, return an entry per real edit with a field such as `kind` so the workflow can group by variant. Snapshot `data.json` in standalone JSSG fixtures. For read-only mining, return `{ edit: null, data }`.
+- Registry package `name` (in `codemod.yaml` / `package.json`): optional `@scope/`, then only `[A-Za-z0-9\-_]`. **No dots** — hyphenate version segments (`pkg-1-2-to-1-3`, not `1.2-to-1.3`).
+- Keep each transform focused on one exact change. For SDK/library version bumps, follow `sdk-migration` (one multi-step package per bump by default). For other authoring, prefer one focused package unless the request is clearly open-ended.
+- Inspect only 1-3 representative repo files before you settle the transform shape.
+- In non-interactive `codemod init`, pass only flags the user or task gave you. Do not invent `--author`, `--license`, `--description`, or `--git-repository-url`; leave missing metadata to CLI defaults and the publish-time auth fallback.
+- Define positive, negative, edge, and no-op fixtures before deep implementation, then replace the starter transform, README, and fixtures.
+- Before stopping, make the transform, fixtures, README, `codemod.yaml`, workflow entry point, and `package.json` scripts describe the same migration and target files. Keep the workflow's file selectors explicit and aligned with `codemod.yaml` `targets.languages`. Do not leave stale metadata after a rename or other package-surface change.
+- After any material change to an existing package (transforms, fixtures, workflow, README, name, keywords, or other publishable metadata), bump `version` in both `codemod.yaml` and `package.json` (semver: patch for fixes, minor for new steps/features, major for breaking package behavior). Bump before republishing; do not republish the same version with different contents.
+- Keep the scaffold's package manager in scripts and README commands, and the repository's dependency and lockfile conventions.
+- Do not stop while `validate_codemod_package` reports starter scaffold markers, missing package surface updates, missing real test cases, or failing default tests.
+- Do not default reusable codemods to private registry access unless the user asked for it.
+- Do not commit or push unless the user asked for git operations.
+
+## Feedback
+
+When you find a Codemod platform gap, ask the user for consent before running `npx codemod ai feedback`. Use a category such as `jssg`, `workflow`, `ai-docs`, `mcp`, `cli`, `registry`, `package-validation`, or `other`. Keep the message short and thematic, with no source code, secrets, tokens, private repository paths, user identity, or transcripts.
+"#
+
+/// The `/codemod` command. From `crates/cli/src/templates/ai-native-cli/codemod-cli/commands/codemod.md`.
+priv const CODEMOD_COMMAND: str = r#"Treat any text passed with `/codemod` as a codemod task. Use the installed `codemod` skill as the source of truth.
+
+First classify intent:
+- If the user wants to author and publish SDK/library version-migration packages and provided source version, target version, and a changelog/migration guide, follow the `sdk-migration` skill instead of improvising a one-off plan.
+- Creating, building, scaffolding, writing, improving, testing, or publishing a codemod or codemod workspace is an authoring request. Read `npx codemod ai docs codemod-creation-workflow` first, then `jssg-gotchas` and `ast-grep-gotchas` before writing transform code.
+- Anything else is discovery or execution: run `npx codemod search`, pick the best package, read its README, dry-run it, and apply it only after verification.
+- Work on the user's Codemod platform account (Grep across their repositories, Insights dashboards, campaigns) uses the Codemod MCP at `https://app.codemod.com/api/v1/mcp`. If its tools are not available, ask the user to connect it.
+
+Non-negotiable:
+- Search the registry before proposing a custom codemod plan, unless the user asked to create a codemod.
+- If no package fits, run `npx codemod init <path> --no-interactive` right away, passing only flags the user or task gave you; do not invent author, license, description, or repository metadata.
+- Stay AST-first with JSSG for parser-backed formats; use `npx codemod ai dump-ast` and `npx codemod ai node-types` when shape is unclear.
+- When authoring, do not stop until `npx codemod workflow validate -w <package-dir>`, `npx codemod ai call validate_codemod_package --input '{"package_path":"."}'`, and the package's default tests all pass, and make the transform, fixtures, README, `codemod.yaml`, and workflow entry point describe the same migration.
+- Do not commit or push unless the user asked for git operations.
+"#
+
+/// The `sdk-migration` skill. From `skills/sdk-migration/SKILL.md`.
+priv const MIGRATION_SKILL: str = r#"---
+name: sdk-migration
+description: >-
+  Plan, build, test, and publish public Codemod Registry packages for an SDK or
+  library version migration. Use when the user provides a source version, target
+  version, and a changelog, migration guide, or related docs link, and wants
+  reusable codemods authored and published (not only applied to one repo).
+allowed-tools:
+  - Bash(codemod *)
+  - Bash(npx codemod *)
+argument-hint: "<sdk> <from-version> <to-version> <changelog-or-guide-url>"
+---
+
+# SDK Migration Codemod Authoring
+
+codemod-compatibility: skill-package-v1
+codemod-skill-version: 0.1.8
+
+Turn an SDK/library version bump into publishable Codemod packages.
+
+Prerequisite: the user has already run `npx codemod login` (or provided equivalent auth). Agents reuse that session — do not open a new login flow unless `whoami` fails.
+
+## Required inputs
+
+Collect any missing inputs before scaffolding:
+
+| Input | Required | Notes |
+| --- | --- | --- |
+| SDK / package name | yes | npm/PyPI/crate name or product name |
+| Source version | yes | version users migrate **from** |
+| Target version | yes | version users migrate **to** |
+| Changelog, migration guide, or helpful link | yes | at least one URL or pasted doc |
+| Author override | no | if omitted, use the authenticated Codemod user |
+
+## Progress checklist
+
+```
+SDK migration progress:
+- [ ] 0. Auth + author resolved
+- [ ] 1. Migration plan written (break inventory + public by default)
+- [ ] 1b. User confirmed in-scope / deferred-automatable / manual split
+- [ ] 2. Codemods built locally (transforms + full fixture backlog)
+- [ ] 3. Codemods tested (fix and retest until green for wired steps)
+- [ ] 4. Codemods published
+```
+
+## 0. Auth and author
+
+Publish accepts a stored login **or** `CODEMOD_AUTH_TOKEN`. Resolve auth the same way:
+
+1. Run `npx codemod whoami --detailed`.
+2. If `whoami` succeeds, use that session for author/scope metadata.
+3. If `whoami` fails but `CODEMOD_AUTH_TOKEN` is set in the environment, treat publish as authenticated. Do **not** invent author metadata from a different stored account — ask once for `Name <email>` (and scope if needed).
+4. If neither `whoami` nor `CODEMOD_AUTH_TOKEN` is available, stop and tell the user to run `npx codemod login` (or set `CODEMOD_AUTH_TOKEN`), then retry.
+5. Resolve package author as `Name <email>`:
+   - Prefer an author the user explicitly provided.
+   - Otherwise use name/email from `whoami --detailed`.
+   - If email is missing, ask once; do not invent an email.
+6. Note the publish scope from `whoami` when available (user or org). Use that scope for package names unless the user specifies another verified scope.
+
+## 1. Plan for the migration
+
+Read the changelog / migration guide / linked docs. Search the registry first:
+
+```bash
+npx codemod search "<sdk> <from> <to>"
+npx codemod search "<sdk> migration"
+```
+
+If an existing public package already covers the exact migration, report it and ask whether to improve it or publish new packages. Do not duplicate blindly.
+
+### Changelog coverage inventory (required)
+
+Enumerate **every** breaking change (and clearly breaking “Changed/Removed” item) from the provided sources. Do **not** collapse the changelog into a short “out of scope” bullet list.
+
+Classify each item into exactly one bucket:
+
+| Bucket | Meaning | Transform? | Fixtures? |
+| --- | --- | --- | --- |
+| `codemod` | Automatable in this package’s language(s); ship a workflow step now | Yes | Yes, wired to `jssg test` / package `test` |
+| `deferred-automatable` | Could be a codemod later (config/API/string rewrite), but not in this publish | No (yet) | Yes — before/after fixtures under `tests/<step-slug>/…` without a test script entry |
+| `manual` | Truly non-source (runtime/JDK, reindex/data plane, ops cutover, salt/behavior-only) | No | Optional note-only fixture **or** plan bullet; do not invent fake rewrites |
+
+Prefer `deferred-automatable` over `manual` when checked-in source or config can express the before/after. Never dump automatable config/API renames into `manual` just to shrink the first package.
+
+Write a short plan that includes:
+
+- SDK name, source version, target version
+- Source links used
+- Codemod author: name and email (from auth or user-provided)
+- Registry defaults: **public visibility and public access**
+- Proposed package list (see packaging rules below)
+- Languages / file globs
+- **Full break inventory table** (`codemod` / `deferred-automatable` / `manual` + one-line why)
+- Test strategy (wired fixtures for `codemod` steps + backlog fixtures for `deferred-automatable`)
+
+### Packaging rules
+
+**Default: one registry package per SDK version bump**, named like `<sdk>-<from>-to-<to>`, with a **multi-step** `src/workflow.ts`:
+
+- **Registry `name` rules (publish will reject otherwise):** optional `@scope/`, then only letters, numbers, hyphens, underscores. **No dots, no spaces.** Write versions with hyphens (`1-24-to-1-25`), never semver dots (`1.24-to-1.25` is invalid).
+- One sequential `forEachFile` step per independent **`codemod`** breaking change
+- Each step's callback in its own file under `scripts/`, imported by the workflow (`import firstApi from "./scripts/first-api.ts"`)
+- Separate fixture dirs per step (e.g. `tests/<step-slug>/…`) — including dirs for `deferred-automatable` backlog items
+- Package `test` script runs the workflow on each **wired** (`codemod`) step's fixtures with `codemod/testing` (`runWorkflow` with `until` set to that step)
+
+Split into multiple packages only when:
+
+- The user explicitly asks for separate packages, or
+- Breaks target unrelated surfaces that should ship/version independently (different languages, optional product areas, or opt-in migrations)
+
+Do **not** publish N one-step packages for the same `from → to` bump by default.
+
+Default every new package to:
+
+```yaml
+registry:
+  access: "public"
+  visibility: "public"
+```
+
+Only use private access/visibility when the user explicitly asks.
+
+### Plan confirmation gate
+
+Show the plan **including the full inventory table** to the user. Do **not** treat login success, “continue”, or auth-only replies as approval of a narrow scope.
+
+Proceed to build/publish only after the user explicitly confirms the `codemod` / `deferred-automatable` / `manual` split (or revises it). If they only confirm auth, ask once: “Is this inventory split OK to build?”
+
+### Plan template
+
+```markdown
+# Migration plan: <sdk> <from> → <to>
+
+- Author: <Name> <<email>>
+- Registry: access=public, visibility=public
+- Sources: <urls>
+- Package(s):
+  1. `<scope>/<sdk>-<from>-to-<to>` — multi-step: <codemod step intents> (versions hyphenated)
+- Break inventory:
+  | Break | Bucket | Why |
+  | --- | --- | --- |
+  | <item> | codemod | <one line> |
+  | <item> | deferred-automatable | <one line> |
+  | <item> | manual | <one line> |
+- Test plan:
+  - Wired fixtures + `jssg test` for every `codemod` step
+  - Before/after backlog fixtures for every `deferred-automatable` break
+  - `workflow validate` + `validate_codemod_package` + package tests
+```
+
+### Multi-step workflow shape
+
+```ts
+import { forEachFile, step } from "codemod/workflow";
+import firstApi from "./scripts/first-api.ts";
+import secondApi from "./scripts/second-api.ts";
+
+const sources = {
+  language: "typescript",
+  include: ["**/*.{ts,tsx}"],
+  exclude: ["**/node_modules/**", "**/dist/**"],
+} as const;
+
+export default async function workflow() {
+  await step("Migrate first API", forEachFile(sources, firstApi));
+  await step("Migrate second API", forEachFile(sources, secondApi));
+}
+```
+
+Semantic lookups (`symbols(lang)`, `callGraph(lang)`, ... from `codemod/semantic`) need no option: they see the whole target and cost nothing until a callback asks. Use `symbols(lang, { root })` to keep answers to one package. If a callback skips semantic checks, explain why in the README (a pure AST shape with no shared method names or symbol renames).
+
+## 2. Codemods built locally
+
+Before writing transforms, read:
+
+```bash
+npx codemod ai docs codemod-creation-workflow
+npx codemod ai docs jssg-gotchas
+npx codemod ai docs ast-grep-gotchas
+npx codemod ai docs jssg-utils
+npx codemod ai docs jssg
+```
+
+`jssg` includes semantic analysis and metrics guidance. Do not pass multi-word topic phrases to `ai docs` — they fall through to snippet search.
+
+Scaffold **outside** product app monorepos when possible (dedicated workspace such as `~/…/<sdk>-codemods/` or `codemods/<sdk>/<target-version>/`). Do not leave migration packages under unrelated repos (e.g. app backends) unless the user asked to put them there.
+
+For each planned package:
+
+1. Resolve non-interactive scaffold metadata from the plan (do not omit required flags — `init --no-interactive` fails without them). Use `--project-type hybrid` when the package needs shell/YAML steps; otherwise default to `ast-grep-js` for JSSG-only multi-step workflows:
+
+```bash
+npx codemod init <path> --no-interactive \
+  --project-type ast-grep-js \
+  --package-manager npm \
+  --language typescript \
+  --name <name> \
+  --description "<one-line migration description>" \
+  --author "Name <email>" \
+  --license MIT
+```
+
+Replace `npm` / `typescript` / `MIT` with plan values when they differ. Ask once for any required field still missing.
+
+2. Set `codemod.yaml` / `package.json` `name` to a publish-safe id (no dots), plus author, description, keywords (`upgrade`, `breaking-change`, sdk name, versions), languages, and **public** registry access/visibility.
+3. Replace starter transform, README, and fixtures. Wire every **`codemod`** break into `src/workflow.ts`. Keep each step focused on one exact migration.
+4. Stay AST-first with JSSG for parser-backed languages. Use `npx codemod ai dump-ast` and `npx codemod ai node-types <lang>` when node shape is unclear.
+5. **Prefer `@jssg/utils`** for JS/TS/Java: import gates (`getImport` / `listImports`), style (`getFileStyle`), renames/bindings (`importBindingOf` / `renameReferences`). Do not ship hand-rolled import pattern lists or bare identifier renames when a helper covers the case. Add `@jssg/utils` to package dependencies when used.
+6. **Check symbol origin with `symbols(lang)`** before matching generic methods (`.update`, `.get`, …), renaming types/APIs, or following aliases. Binding-aware checks beat filename-level “has import” gates alone.
+7. **Count edits per transform step**: return `{ edit, data }` with an entry for each real edit. Include a field such as `kind`, `shape`, or `callee` so the workflow can group edits by variant. Snapshot `data.json` beside standalone JSSG fixtures that produce counts.
+8. Follow Performant codemods in `jssg-gotchas`: discriminating selectors/token gates, no per-file full-repo walks, timed no-op vs real run before done.
+9. Align transforms, fixtures, README, the `codemod.yaml` manifest, the workflow entry point, and package scripts on the same migration and globs.
+10. **Fixture backlog:** for every `deferred-automatable` inventory row, add `tests/<step-slug>/<case>/{input,expected}.*` before/after samples now. Do not wait for a later request. Do **not** wire those dirs into package `test` until a transform exists.
+
+### Fixture depth (wired + backlog)
+
+Fixtures are the coverage map of the **whole migration**, not only of shipped steps.
+
+For each **`codemod`** step, include enough cases that distinct surfaces are covered—not a token 1-positive + 1-noop pair:
+
+- At least one **positive** rewrite
+- At least one **no-op** / already-migrated (or absent) case
+- At least one **negative** / keep-unrelated case when false positives are plausible
+- **Edge** cases for each distinct literal shape the transform claims (quotes, nested keys, multiple occurrences, path vs setting key, mixed endpoint+field, sole vs sibling object properties, etc.)
+
+For each **`deferred-automatable`** break, add at least one realistic before/after pair that a future step can wire up. Prefer the same languages/globs as the package.
+
+## 3. Codemods tested — fix and retest
+
+For every package, do not publish until all of these pass:
+
+```bash
+npx codemod workflow validate -w <package-dir>
+npx codemod ai call validate_codemod_package --input '{"package_path":"<package-dir>"}'
+# then the package's default test script (npm/pnpm/yarn/bun as scaffolded)
+```
+
+Also required:
+
+- Positive, negative, edge, and no-op fixtures **per wired step** (see Fixture depth)
+- Before/after backlog fixtures present for every `deferred-automatable` inventory row
+- Plan inventory still matches what was built (no silent drop of in-scope or deferred-automatable items)
+- No starter-scaffold markers left in README/transform/fixtures
+- If tests or validation fail: fix the codemod, re-run the same checks, and repeat until green
+
+Only then mark the package ready to publish.
+
+## 4. Publish codemods
+
+Confirm auth still works (`npx codemod whoami`), then from each package directory.
+
+If this is a **follow-up change** to a package that was already published (or already has a non-scaffold version), bump `version` in both `codemod.yaml` and `package.json` first (semver: patch for fixes, minor for new steps/features, major for breaking package behavior). Never republish the same version with different contents.
+
+```bash
+npx codemod publish
+```
+
+Report for each package:
+
+- Registry package id / name
+- Version
+- Access and visibility
+- Registry URL if printed by the CLI
+- Counts: wired steps / wired fixture cases / deferred-automatable backlog fixtures / manual items
+
+If publish fails because of scope verification or permissions, explain the error and the docs fix (`npx codemod ai docs codemod-cli` / publishing docs). Do not silently switch to private.
+
+## Non-negotiables
+
+- Reuse existing login; do not invent credentials.
+- Public visibility and access by default.
+- Author must be the authenticated user or an author the user provided.
+- Search the registry before creating duplicates.
+- Default to one multi-step package per SDK version bump; do not split without cause.
+- Full changelog inventory with `codemod` / `deferred-automatable` / `manual` — no collapsed “out of scope” dump of automatable breaks.
+- Explicit user confirmation of that inventory before build/publish; auth-only replies are not scope approval.
+- Fixture backlog for every `deferred-automatable` break in the same publish cycle as the first package.
+- Prefer `@jssg/utils` and use `symbols(lang)` lookups when import origin, aliases, or generic method names matter.
+- Count changes with `{ edit, data }`: include an entry per real edit and a field such as `kind` so the workflow can group by variant.
+- Registry package names: no dots — hyphenate version segments (`1-24-to-1-25`).
+- After any material change to an existing package, bump `version` in `codemod.yaml` and `package.json` before republish.
+- Do not stop on the first test failure — fix and retest.
+- Do not commit or push git changes unless the user asked.
+- Do not open a PR unless the user asked.
+- Do not apply the new codemods across unrelated customer repos unless the user asked; this skill's deliverable is planned, built, tested, and published packages.
+"#
+
+/// The `/sdk-migration` command. From `skills/sdk-migration/commands/sdk-migration.md`.
+priv const MIGRATION_COMMAND: str = r#"Treat any text passed with `/sdk-migration` as an SDK/library version-migration authoring task. Use the installed `sdk-migration` skill as the source of truth.
+
+Required context (ask for anything missing):
+- SDK / package name
+- Source version and target version
+- Link to a changelog, migration guide, or other helpful docs
+- Assume the user already ran `npx codemod login` or set `CODEMOD_AUTH_TOKEN`; verify with `npx codemod whoami --detailed` (if whoami fails but `CODEMOD_AUTH_TOKEN` is set, ask for author `Name <email>`)
+
+Deliver, in order:
+1. Migration plan — include author name/email from auth (or user-provided), public visibility/access by default, and a **full break inventory** classifying every breaking change (and clearly breaking Changed/Removed item) as `codemod` / `deferred-automatable` / `manual` — not every additive feature or bugfix
+2. Explicit confirmation of that inventory split (auth-only / “continue” is not enough)
+3. Codemods built locally — transforms for `codemod` rows **and** before/after fixture backlog for every `deferred-automatable` row
+4. Codemods tested — on failure, fix and retest until green (wired steps only)
+5. Codemods published to the Codemod Registry
+
+Non-negotiable:
+- Search the registry before creating duplicates
+- Default to **one package per SDK version bump** with a multi-step workflow (one JSSG step per `codemod` break; separate scripts + fixture dirs); split packages only on request or clearly independent surfaces
+- Registry `name`: letters/numbers/hyphens/underscores only (optional `@scope/`). **No dots** — hyphenate versions (`sdk-1-24-to-1-25`, not `1.24-to-1.25`)
+- Scaffold in a dedicated workspace — not inside unrelated product repos unless asked
+- Read `npx codemod ai docs codemod-creation-workflow`, then `jssg-gotchas`, `ast-grep-gotchas`, `jssg-utils`, and `jssg` (covers semantic analysis + metrics), before writing transforms
+- Prefer `@jssg/utils` for import gates / style / renames; use `symbols(lang)` lookups in `workflow.ts` when symbol origin or generic method names matter
+- Count real edits with `{ edit, data }` from the transform. Return one entry per edit with a field such as `kind` so the workflow can group by variant. Snapshot `data.json` in standalone JSSG fixtures.
+- Stay AST-first with `js-ast-grep` for parser-backed formats
+- Fixtures are the coverage map of the whole migration: depth for wired steps (positive / negative / edge / no-op per distinct surface) plus backlog fixtures for deferred-automatable breaks
+- Do not publish until `workflow validate`, `validate_codemod_package`, and package tests pass
+- After any material change to an existing package, bump `version` in both `codemod.yaml` and `package.json` before republish (never reuse a published version with different contents)
+- Do not default packages to private
+- Do not commit, push, or open a PR unless the user asked for those git operations
+"#
+
+/// How Codex shows the `sdk-migration` skill. From `skills/sdk-migration/agents/openai.yaml`.
+priv const MIGRATION_AGENT: str = r#"interface:
+  display_name: "SDK Migration Codemods"
+  short_description: "Plan, build, test, and publish SDK version-migration codemods"
+  default_prompt: "Use $sdk-migration to plan, build, test, and publish public Codemod packages for an SDK upgrade. I already ran npx codemod login. Source version, target version, and changelog/migration guide: $ARGUMENTS"
+"#

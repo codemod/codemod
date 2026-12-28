@@ -1,0 +1,103 @@
+/// The manifests of the target as the step's code sees them, for
+/// `codemod/deps`. The run does the work; only here is known what the step
+/// has not written yet.
+namespace step_code
+
+/// The files of the target that say what it depends on, with their text; none
+/// without one.
+priv struct Manifests { packages: Vec<str>, texts: Map<str, Option<str>> }
+
+priv fn asked(name: str, args: Vec<std.json.Value>) -> str needs { Host } fails { Failed } {
+    match Host.answer(name, args) { .Ok(answer) => answer, .Err(why) => fail Failed { why } }
+}
+
+/// The path that the step's files keep a file under.
+priv fn kept_as(step: Step, relative: str) -> str needs { std.sys.Fs } {
+    let path = target.under(step.target, relative)
+    (try layout.canonical(path)).ok() ?? path
+}
+
+priv fn read(step: Step, me: u64, relative: str) -> Option<str> needs { staging.Staging, std.sys.Fs } { (try staging.Staging.read(me, kept_as(step, relative))).ok() }
+
+/// A path from the target.
+priv fn from_target(step: Step, path: str) -> Option<str> needs { std.sys.Fs } {
+    let root = (try layout.canonical(step.target)).ok() ?? step.target.clone()
+    let inside = layout.below(path, root) ?? layout.below(path, step.target) ?? return .None
+    .Some(inside.replace("\\", "/"))
+}
+
+priv fn manifests(step: Step, me: u64) -> Manifests needs { Host, staging.Staging, std.sys.Fs } fails { Failed } {
+    let found = std.json.Value.parse(asked("deps.manifests", [])?) catch { _ => fail Failed { why: "the manifests are no JSON" } }
+    // One that is gone is not one that cannot be read.
+    let packages: Vec<str> = []
+    for path in texts_in(found, "packages") { if staging.Staging.presence(me, kept_as(step, path)) != .Some(false) { packages.push(path.clone()) } }
+    for path in staging.Staging.new_paths(me) {
+        let relative = from_target(step, path) ?? continue
+        let named = relative == "package.json" || relative.ends_with("/package.json")
+        let installed = layout.parts_of(relative).contains("node_modules")
+        if named && !installed && !packages.contains(relative) { packages.push(relative) }
+    }
+    let texts: Map<str, Option<str>> = Map.new()
+    for path in packages { let _ = texts.insert(path.clone(), read(step, me, path)) }
+    for path in texts_in(found, "others") { let _ = texts.insert(path.clone(), read(step, me, path)) }
+    Manifests { packages, texts }
+}
+
+priv fn texts_in(value: std.json.Value, key: str) -> Vec<str> {
+    let list = value.get_view(key) ?? return []
+    [(if list.at_view(i) is .Some(one) { one.as_str() ?? "" } else { "" }) for i in 0..list.len()]
+}
+
+priv fn Manifests.args(m: Manifests) -> Vec<std.json.Value> { [wire.list_value(m.packages), texts_json(m.texts)] }
+
+priv fn texts_json(texts: Map<str, Option<str>>) -> std.json.Value {
+    let paths = texts.keys()
+    paths.sort()
+    let out = std.json.object()
+    for path in paths {
+        let text: Option<str> = texts.lookup(path) ?? .None
+        out.push(path, if text is .Some(text) { wire.text_value(text) } else { std.json.Value.Null })
+    }
+    out.finish()
+}
+
+fn project(step: Step, me: u64) -> str needs { Host, staging.Staging, std.sys.Fs } fails { Failed } { asked("deps.project", manifests(step, me)?.args())? }
+
+/// Edit manifests as the step's code would: each file is taken, and its new
+/// text is the step's.
+fn edit(step: Step, me: u64, changes: str) -> str needs { Host, staging.Staging, std.sys.Fs } fails { Failed } {
+    let all = manifests(step, me)?
+    let args = all.args()
+    args.push(wire.text_value(changes))
+    let files = std.json.Value.parse(asked("deps.edited", args)?) catch { _ => fail Failed { why: "the files to edit are no JSON" } }
+    let taken: Map<str, staging.Taken> = Map.new()
+    defer for one in taken.values() { staging.Staging.give_back(one) }
+    for i in 0..files.len() {
+        let file = if files.at_view(i) is .Some(one) { one.as_str() ?? "" } else { "" }
+        let path = target.under(step.target, file)
+        if !layout.is_file(path) && read(step, me, file).is_none() { continue }
+        let found = staging.Staging.take(me, path, false) catch { bad => fail Failed { why: "cannot read ${file}: ${bad.why}" } }
+        let _ = all.texts.insert(file.clone(), .Some(found.text))
+        let _ = taken.insert(file, found.taken)
+    }
+    let now = all.args()
+    now.push(wire.text_value(changes))
+    let done = std.json.Value.parse(asked("deps.edit", now)?) catch { _ => fail Failed { why: "the edited files are no JSON" } }
+    if done.get_view("files") is .Some(.Object { keys, values }) {
+        for i in 0..keys.len() {
+            if taken.get_view(keys[i]) is .Some(file) { let _ = staging.Staging.set(file.to_owned(), values[i].as_str() ?? "") }
+        }
+    }
+    wire.compact(done.get("answer") ?? std.json.Value.Null)
+}
+
+/// Every file this step changed, from the target: its text, or null when it
+/// is gone. What earlier steps of a dry run changed is not here: whoever runs
+/// the step has that.
+fn changed_texts(step: Step) -> std.json.Value needs { staging.Staging, std.sys.Fs } {
+    let texts: Map<str, Option<str>> = Map.new()
+    for file in staging.Staging.changed() { if from_target(step, file.path) is .Some(path) { let _ = texts.insert(path, .Some(file.after.clone())) } }
+    for file in staging.Staging.created() { if from_target(step, file.path) is .Some(path) { let _ = texts.insert(path, .Some(file.text.clone())) } }
+    for file in staging.Staging.deleted() { if from_target(step, file.path) is .Some(path) { let _ = texts.insert(path, .None) } }
+    texts_json(texts)
+}

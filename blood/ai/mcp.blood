@@ -1,0 +1,222 @@
+/// The `mcp_tool`: a client of the Model Context Protocol, for servers that
+/// speak it over their standard input and output.
+namespace ai
+
+/// A server the model started.
+struct Server {
+    name: str
+    command: Vec<str>
+    timeout: u64
+    program: Program
+    /// The id of the next request.
+    priv next: u64 = 0
+}
+
+/// A server's answer to a request.
+priv enum Answer {
+    Result(std.json.Value)
+    /// It refused, or cannot be reached.
+    Problem(str)
+    Late
+}
+
+priv const CLOSED: str = "Transport closed"
+priv const UNEXPECTED: str = "Unexpected response type"
+
+fn Server.start(name: str, command: Vec<str>, args: Vec<str>, env: Vec<(str, str)>, timeout: u64, canceled: () -> bool) -> Server needs { std.sys.Process, std.sys.Clock, std.sys.Env } fails { ToolFailure } {
+    let run = std.sys.command(command[0])
+    run.args = []
+    for i in 1..command.len() { run.args.push(command[i].clone()) }
+    for arg in args { run.args.push(arg.clone()) }
+    if !env.is_empty() { run.env = .Some(environment(env)) }
+    let options = std.sys.SpawnOptions.piped()
+    options.stderr = .Inherit
+    let server = Server { name: name.clone(), command: command.clone(), timeout, program: Program.start(run, options)? }
+    let problem = server.handshake(canceled)
+    if problem is .Some(message) {
+        server.kill()
+        fail failure(message)
+    }
+    server
+}
+
+fn Server.kill(move server: Server) needs { std.sys.Process } {
+    let Server { program, .. } = move server
+    program.kill()
+}
+
+fn Server.stop(move server: Server) needs { std.sys.Process } {
+    let Server { program, .. } = move server
+    program.finish()
+}
+
+/// This process's environment with `changes`.
+priv fn environment(changes: Vec<(str, str)>) -> Vec<str> needs { std.sys.Env } {
+    let all: Map<str, str> = Map.new()
+    for (name, value) in std.sys.Env.vars() { all.insert(name.clone(), value.clone()) }
+    for (name, value) in changes { all.insert(name.clone(), value.clone()) }
+    ["$name=$value" for (name, value) in all.into_entries()]
+}
+
+/// Introduce ourselves; what went wrong, if anything did.
+priv fn Server.handshake(mut server: Server, canceled: () -> bool) -> Option<str> needs { std.sys.Clock } {
+    let hello = json_object([
+        ("protocolVersion", json_text("2025-03-26"))
+        ("capabilities", json_object([]))
+        ("clientInfo", json_object([("name", json_text("rmcp")), ("version", json_text("0.13.0"))]))
+    ])
+    let deadline = std.sys.Clock.now() + server.timeout * SECOND
+    let id = server.ask("initialize", hello) ?? return .Some("connection closed: initialize response")
+    loop {
+        let message = match server.receive(deadline, canceled) {
+            .Message(received) => received.clone()
+            .Closed => return .Some("connection closed: initialize response")
+            .Late => return .Some("MCP server initialization timed out after ${server.timeout} seconds")
+            .Canceled => return .Some("canceled")
+        }
+        // Until it has introduced itself, nothing else it says is answered.
+        if text_at(message, "method").is_some() { continue }
+        if message.get_view("error") is .Some(error) { return .Some("JSON-RPC error: ${error_text(error.to_owned())}") }
+        let from = if message.get_view("id") is .Some(value) { value.to_owned() } else { std.json.Value.Null }
+        if from.as_u64() != .Some(id) { return .Some("conflict initialized response id: expected $id, got ${from.as_str() ?? to_json(from)}") }
+        return server.send(json_object([("jsonrpc", json_text("2.0")), ("method", json_text("notifications/initialized"))]))
+    }
+}
+
+priv enum Received { Message(std.json.Value), Closed, Late, Canceled }
+
+priv fn Server.receive(mut server: Server, deadline: u64, canceled: () -> bool) -> Received needs { std.sys.Clock } {
+    match server.program.next_line(deadline, canceled) {
+        // Like the server's end of file, a line that is no message ends the
+        // conversation.
+        .Text(line) => Received.Message(parse_json(line) ?? return Received.Closed)
+        .End => Received.Closed
+        .Late => Received.Late
+        .Canceled => Received.Canceled
+    }
+}
+
+/// Send a request; its id, unless the server is gone.
+priv fn Server.ask(mut server: Server, method: str, params: std.json.Value) -> Option<u64> {
+    let id = server.next
+    server.next += 1
+    let sent = server.send(json_object([("jsonrpc", json_text("2.0")), ("id", std.json.Value.from_u64(id)), ("method", json_text(method)), ("params", params.clone())]))
+    if sent.is_some() { .None } else { .Some(id) }
+}
+
+/// Write a message; why it could not be sent, if so.
+priv fn Server.send(mut server: Server, message: std.json.Value) -> Option<str> {
+    try { server.program.write("${to_json(message)}\n")?; .None } catch { ToolFailure { message: reason } => .Some(reason) }
+}
+
+/// Send a request and wait for its answer.
+priv fn Server.request(mut server: Server, method: str, params: std.json.Value, deadline: u64, canceled: () -> bool) -> Answer needs { std.sys.Clock } {
+    let id = server.ask(method, params) ?? return Answer.Problem(CLOSED)
+    loop {
+        let message = match server.receive(deadline, canceled) {
+            .Message(received) => received.clone()
+            .Closed => return Answer.Problem(CLOSED)
+            .Late => return Answer.Late
+            .Canceled => return Answer.Problem("canceled")
+        }
+        if text_at(message, "method") is .Some(asked) {
+            if message.get_view("id") is .Some(from) { server.answer(asked, from.to_owned()) }
+            continue
+        }
+        let ours = message.get_view("id") is .Some(to) && to.as_u64() == .Some(id)
+        if !ours { continue }
+        if message.get_view("error") is .Some(error) { return Answer.Problem("Mcp error: ${error_text(error.to_owned())}") }
+        return if message.get_view("result") is .Some(result) { Answer.Result(result.to_owned()) } else { Answer.Problem(CLOSED) }
+    }
+}
+
+/// What a server asks of us gets the answer of a client that can do nothing
+/// special.
+priv fn Server.answer(mut server: Server, method: str, id: std.json.Value) {
+    let outcome = match method {
+        "ping" => ("result", json_object([]))
+        "roots/list" => ("result", json_object([("roots", json_list([]))]))
+        "elicitation/create" => ("result", json_object([("action", json_text("decline"))]))
+        _ => ("error", json_object([("code", std.json.Value.from_i64(-32601)), ("message", json_text(method))]))
+    }
+    let _ = server.send(json_object([("jsonrpc", json_text("2.0")), ("id", id.clone()), outcome]))
+}
+
+priv fn error_text(error: std.json.Value) -> str {
+    let data = if error.get_view("data") is .Some(more) && !more.is_null() { "(${to_json(more)})" } else { "" }
+    let code = if error.get_view("code") is .Some(number) { to_json(number) } else { "0" }
+    "$code: ${text_at(error, "message") ?? ""}$data"
+}
+
+priv fn Server.meta(server: Server) -> (str, std.json.Value) {
+    ("_meta", json_object([("progressToken", std.json.Value.from_u64(server.next - 1))]))
+}
+
+/// Every tool of the server, page by page.
+fn Server.tools(mut server: Server, canceled: () -> bool) -> Vec<std.json.Value> needs { std.sys.Clock } fails { ToolFailure } {
+    let deadline = std.sys.Clock.now() + server.timeout * SECOND
+    let tools: Vec<std.json.Value> = []
+    let cursor: Option<str> = .None
+    loop {
+        let params: Vec<(str, std.json.Value)> = [server.meta()]
+        if cursor is .Some(from) { params.push(("cursor", json_text(from))) }
+        let page = match server.request("tools/list", json_object(move params), deadline, canceled) {
+            .Late => fail failure("Timed out listing MCP tools after ${server.timeout} seconds")
+            .Problem(message) => fail failure(message)
+            .Result(result) => result.clone()
+        }
+        let .Some(listed) = page.get_view("tools") else { fail failure(UNEXPECTED) }
+        for tool in items_of(listed) { tools.push(tool.clone()) }
+        cursor = text_at(page, "nextCursor")
+        if cursor.is_none() { return tools }
+    }
+}
+
+/// `tools` as the model reads them.
+fn tool_list(server: str, tools: Vec<std.json.Value>) -> str {
+    if tools.is_empty() { return "No tools available from MCP server '$server'" }
+    let out = "Tools available from MCP server '$server':\n\n"
+    for i in 0..tools.len() {
+        let .Some(name) = text_at(tools[i], "name") else { continue }
+        let about = if text_at(tools[i], "description") is .Some(text) { " - $text" } else { "" }
+        let schema = if tools[i].get_view("inputSchema") is .Some(shape) { "   Input schema: ${to_json_pretty(shape)}\n" } else { "" }
+        out.push("${i + 1}. $name$about\n$schema\n")
+    }
+    out
+}
+
+fn Server.call(mut server: Server, tool: str, arguments: std.json.Value, canceled: () -> bool) -> std.json.Value needs { std.sys.Clock } fails { ToolFailure } {
+    if !arguments.is_object() { fail failure("tool_arguments must be a JSON object") }
+    let deadline = std.sys.Clock.now() + server.timeout * SECOND
+    let params = json_object([server.meta(), ("name", json_text(tool)), ("arguments", arguments.clone())])
+    match server.request("tools/call", params, deadline, canceled) {
+        .Late => fail failure("Timed out calling MCP tool '$tool' after ${server.timeout} seconds")
+        .Problem(message) => fail failure(message)
+        .Result(result) => {
+            let known = pick(result, ["content", "structuredContent", "isError", "_meta"])
+            if fields_of(known).is_empty() { fail failure(UNEXPECTED) }
+            let parts: Vec<std.json.Value> = []
+            if known.get_view("content") is .Some(content) { for part in items_of(content) { parts.push(content_part(part)) } }
+            let fields: Vec<(str, std.json.Value)> = [("content", json_list(move parts))]
+            for (key, value) in fields_of(known) { if key != "content" { fields.push((key.clone(), value.clone())) } }
+            json_object(move fields)
+        }
+    }
+}
+
+/// The fields of `value` that the protocol has, in its order.
+priv fn pick(value: std.json.Value, names: Vec<str>) -> std.json.Value {
+    let fields: Vec<(str, std.json.Value)> = []
+    for name in names { if value.get_view(name) is .Some(found) && !found.is_null() { fields.push((name.clone(), found.to_owned())) } }
+    json_object(move fields)
+}
+
+priv fn content_part(part: std.json.Value) -> std.json.Value {
+    match text_at(part, "type") ?? "" {
+        "text" => pick(part, ["type", "text", "_meta", "annotations"])
+        "image" => pick(part, ["type", "data", "mimeType", "_meta", "annotations"])
+        "audio" => pick(part, ["type", "data", "mimeType", "annotations"])
+        "resource" => pick(part, ["type", "_meta", "resource", "annotations"])
+        _ => pick(part, ["type", "uri", "name", "title", "description", "mimeType", "size", "icons", "_meta", "annotations"])
+    }
+}

@@ -1,0 +1,65 @@
+/// What a query is in the middle of.
+namespace flow
+
+priv const MAX_PROJECTION_DEPTH: u32 = 3
+
+struct Walk {
+    /// Callers are being looked for, so parameters stay what they are.
+    ignores_inputs: bool = false
+    /// How many parameters have been followed to callers. Bounds lookups
+    /// that depend on each other, even when a call starts a fresh one.
+    projection_depth: u32 = 0
+    /// What `this` is, in the method the query looks into.
+    receiver: Option<Receiver> = .None
+    /// Calls whose returned values are being followed.
+    returns: Vec<ReturnKey> = []
+    /// What those calls turned out to be. It depends on the calls in
+    /// `returns`, so it is only kept until the outermost one is done.
+    return_targets: Map<ReturnKey, Vec<Invocation>> = Map.new()
+    return_declarations: Map<ReturnKey, Vec<Origin>> = Map.new()
+}
+
+@derive(Copy, Eq, Hash)
+struct ReturnKey { call: NodeId, receiver: Option<Receiver> }
+
+/// Whether a parameter may be followed to its callers. If so, follow with
+/// `leave_projection`.
+fn Walk.enter_projection(mut walk: Walk) -> bool {
+    if walk.ignores_inputs || walk.projection_depth >= MAX_PROJECTION_DEPTH { return false }
+    walk.projection_depth += 1
+    true
+}
+
+fn Walk.leave_projection(mut walk: Walk) { walk.projection_depth -= 1 }
+
+/// Look at `this` without knowing the call. Returns the receiver to put
+/// back.
+fn Walk.forget_receiver(mut walk: Walk) -> Option<Receiver> {
+    let receiver = walk.receiver
+    walk.receiver = .None
+    receiver
+}
+
+/// Leave parameters what they are. Returns what to put back into
+/// `ignores_inputs`.
+fn Walk.ignore_inputs(mut walk: Walk) -> bool {
+    let before = walk.ignores_inputs
+    walk.ignores_inputs = true
+    before
+}
+
+/// What `pause` set aside.
+@derive(Copy)
+struct Paused { priv ignores_inputs: bool, priv receiver: Option<Receiver> }
+
+/// Look for callers: this must not depend on what is known of them, nor on
+/// the call that a question comes from.
+fn Walk.pause(mut walk: Walk) -> Paused {
+    let ignores_inputs = walk.ignore_inputs()
+    Paused { ignores_inputs, receiver: walk.forget_receiver() }
+}
+
+fn Walk.resume(mut walk: Walk, paused: Paused) {
+    walk.ignores_inputs = paused.ignores_inputs
+    walk.receiver = paused.receiver
+}

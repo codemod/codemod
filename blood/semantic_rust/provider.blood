@@ -1,0 +1,183 @@
+/// Semantic analysis of Rust, with names, calls and types as rust-analyzer
+/// resolves them. A workspace is the Cargo project at its root, or the `.rs`
+/// files there if it is none; without one each file is on its own. Build
+/// scripts are not run and procedural macros are not expanded.
+namespace semantic_rust
+
+/// What to analyze.
+pub struct Scope {
+    /// The directory of the workspace. Without one each file is on its own.
+    pub workspace: Option<str> = .None
+    /// Files whose texts are settled at once. Only in a workspace.
+    pub known: Vec<str> = []
+    /// Texts that files have for this run, whatever the disk says.
+    pub texts: Vec<(str, str)> = []
+}
+
+/// Answers any number of questions at a time. All of them are about the texts
+/// that files had when they were first read.
+pub struct Provider { projects: Projects, program: flow.Workspace }
+
+pub fn Provider.new(scope: Scope) -> Provider needs { std.sys.Fs } {
+    let projects = Projects.new(scope.workspace)
+    let rules = flow.Rules { fields: projects.root.is_some() }
+    let provider = Provider { projects: move projects, program: flow.Workspace.new(rules) }
+    if scope.workspace.is_some() {
+        for file in scope.known { if (try std.sys.Fs.read_text(file)).ok() is .Some(text) { provider.notify_file_processed(file, text) } }
+    }
+    for (file, text) in scope.texts { provider.notify_file_processed(file, text) }
+    provider
+}
+
+pub fn Provider.release(move p: Provider) needs { engines.Rust } {
+    let Provider { projects, program } = move p
+    Projects.release(move projects)
+    flow.Workspace.release(move program)
+}
+
+/// Where the name at a range is declared, rather in the workspace than in a
+/// library.
+pub fn Provider.get_definition(p: Provider, file_path: str, range: language_core.ByteRange, options: language_core.DefinitionOptions) -> Option<language_core.DefinitionResult> needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    let about = p.loaded(file_path)?
+    asking(p.projects.gate) { => p.projects.definition(about, range) }
+}
+
+/// The places in the workspace that mean the symbol at a range.
+pub fn Provider.find_references(p: Provider, file_path: str, range: language_core.ByteRange) -> language_core.ReferencesResult needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    let about = p.loaded(file_path)?
+    asking(p.projects.gate) { => p.projects.references(about, range) }
+}
+
+pub fn Provider.get_type(p: Provider, file_path: str, range: language_core.ByteRange) -> Option<str> needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    let about = p.loaded(file_path)?
+    asking(p.projects.gate) { => type_of(about, range) }
+}
+
+pub fn Provider.get_data_flow(p: Provider, file_path: str, range: language_core.ByteRange, options: language_core.FlowOptions) -> language_core.FlowResult needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    let file = p.current(file_path)?
+    provide { Files(p.projects), Host(p.projects) } {
+        let found: Result<language_core.FlowResult, language_core.SemanticError> = asking(p.projects.gate) { => p.program.ask({ mut program =>
+            let at = flow.Place { file: program.file(file), range }
+            if (try flow.applicable(mut program, at, .Flow)) is .Err(refused) { return .Err(refused.clone()) }
+            .Ok(flow.data_flow(mut program, at, options))
+        }) }
+        found?
+    }
+}
+
+pub fn Provider.get_call_graph(p: Provider, file_path: str, range: language_core.ByteRange, options: language_core.CallGraphOptions) -> language_core.CallGraphResult needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    let file = p.current(file_path)?
+    provide { Files(p.projects), Host(p.projects) } {
+        let found: Result<language_core.CallGraphResult, language_core.SemanticError> = asking(p.projects.gate) { => p.program.ask({ mut program =>
+            let at = flow.Place { file: program.file(file), range }
+            if options.direction == .Callers && (try flow.applicable(mut program, at, .Callers)) is .Err(refused) { return .Err(refused.clone()) }
+            .Ok(flow.call_graph(mut program, at, options))
+        }) }
+        found?
+    }
+}
+
+pub fn Provider.get_mutations(p: Provider, file_path: str, range: language_core.ByteRange, options: language_core.MutationOptions) -> language_core.MutationsResult needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    let file = p.current(file_path)?
+    provide { Files(p.projects), Host(p.projects) } {
+        let found: Result<language_core.MutationsResult, language_core.SemanticError> = asking(p.projects.gate) { => p.program.ask({ mut program =>
+            let at = flow.Place { file: program.file(file), range }
+            if (try flow.applicable(mut program, at, .Mutations)) is .Err(refused) { return .Err(refused.clone()) }
+            .Ok(flow.mutations(mut program, at, options))
+        }) }
+        found?
+    }
+}
+
+/// Why the function at a range is called from outside of the workspace's
+/// code: `rust_facts` has the reasons, and there are those of the rules.
+pub fn Provider.get_entry_points(p: Provider, file_path: str, range: language_core.ByteRange) -> Vec<language_core.EntryPoint> needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    let file = p.current(file_path)?
+    provide { Files(p.projects), Host(p.projects) } {
+        let found: Result<Vec<language_core.EntryPoint>, language_core.SemanticError> = asking(p.projects.gate) { => p.program.ask({ mut program =>
+            let at = flow.Place { file: program.file(file), range }
+            if (try flow.applicable(mut program, at, .Callers)) is .Err(refused) { return .Err(refused.clone()) }
+            .Ok(flow.entry_points(mut program, at))
+        }) }
+        found?
+    }
+}
+
+/// Every function with entry points. The language is not looked at.
+pub fn Provider.list_entry_points(p: Provider, language: str) -> Vec<language_core.FunctionEntryPoints> needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    p.projects.settle(p.projects.root, p.program)
+    provide { Files(p.projects), Host(p.projects) } {
+        asking(p.projects.gate) { => p.program.ask({ mut program =>
+            [language_core.FunctionEntryPoints {
+                file_path: program.path(one.function.file).to_owned()
+                range: one.function.range
+                entry_points: one.entry_points.clone()
+            } for one in flow.all_entry_points(mut program)]
+        }) }
+    }
+}
+
+pub fn Provider.set_entry_point_rules(p: Provider, rules: Vec<language_core.EntryPointRule>) { p.projects.rules.with_mutex({ mut known => known = rules.clone() }) }
+
+/// The file of the module that a path like `crate::billing::invoice` means in
+/// `from_file`.
+pub fn Provider.resolve_module(p: Provider, from_file: str, specifier: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    let about = p.loaded(from_file)?
+    asking(p.projects.gate) { => p.projects.resolve_module(about, specifier) }
+}
+
+/// A path that reaches the module of `target` from `from_file`.
+pub fn Provider.specifier_for(p: Provider, from_file: str, target: str, options: language_core.SpecifierOptions) -> Option<str> needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    let wanted = p.projects.real_path(target)
+    let about = p.loaded(from_file)?
+    asking(p.projects.gate) { => p.projects.specifier_for(about, wanted) }
+}
+
+/// The `use` items and `mod` declarations in the workspace that name the
+/// module `target`.
+pub fn Provider.importers(p: Provider, target: str) -> language_core.ImportersResult needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    let about = p.loaded(target)?
+    asking(p.projects.gate) { => p.projects.uses_of(about) }
+}
+
+pub fn Provider.snapshot_content(p: Provider, file_path: str) -> Option<str> needs { std.sys.Fs } { (try p.text(file_path)).ok() }
+
+pub fn Provider.notify_file_processed(p: Provider, file_path: str, content: str) needs { std.sys.Fs } {
+    p.projects.texts.pin(file_path, content)
+    p.projects.tell(p.projects.real_path(file_path), content)
+}
+
+pub fn Provider.supports_language(p: Provider, language: str) -> bool {
+    let name = std.text.lower(language)
+    name == "rust" || name == "rs"
+}
+
+pub fn Provider.mode(p: Provider) -> language_core.ProviderMode { if p.projects.root.is_some() { .WorkspaceScope } else { .FileScope } }
+
+priv fn Provider.text(p: Provider, path: str) -> str needs { std.sys.Fs } fails { language_core.SemanticError } {
+    p.projects.texts.get_or_read(path, { => read_source(path)? })?
+}
+
+priv fn read_source(path: str) -> str needs { std.sys.Fs } fails { language_core.SemanticError } {
+    layout.read_text(path) catch { layout.Unreadable { why } => fail language_core.SemanticError.FileRead { path: path.clone(), message: why } }
+}
+
+/// Have everything ready for a question about a file. The answer is its path
+/// without links. When the project cannot be loaded there are no facts.
+priv fn Provider.current(p: Provider, path: str) -> str needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    let text = p.text(path)?
+    let file = p.projects.real_path(path)
+    p.projects.tell(file, text)
+    p.projects.settle(.Some(file.clone()), p.program)
+    file
+}
+
+/// The same for a question that only the engine can answer.
+priv fn Provider.loaded(p: Provider, path: str) -> Asked needs { std.sys.Fs, std.sys.Clock, engines.Rust } fails { language_core.SemanticError } {
+    let file = p.current(path)?
+    let found: Result<u64, str> = p.projects.at(file, { mut project => if project.analysis() is .Some(analysis) { .Ok(analysis) } else { .Err(project.failure() ?? "") } })
+    match found {
+        .Ok(analysis) => Asked { analysis, file }
+        .Err(why) => fail language_core.SemanticError.Internal("rust-analyzer could not load the workspace: $why")
+    }
+}

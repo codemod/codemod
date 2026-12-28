@@ -1,0 +1,114 @@
+/// Shows the report of a run in the browser: a web server for this machine
+/// with one page, which can also share the report and send feedback about the
+/// codemod.
+namespace report_server
+
+/// The ports the report server tries, in order. The port is not a secret:
+/// requests are let in by `Access`.
+priv const FIRST_PORT: u16 = 9100
+priv const LAST_PORT: u16 = 9200
+priv const IDLE_NS: u64 = 300_000_000_000
+/// How long shutting down waits for the requests being answered: longer than a
+/// drafting agent gets to end.
+priv const STOP_NS: u64 = 5_000_000_000
+
+/// Serve the report and open it in the browser, until the page closes the
+/// server, nobody uses it for five minutes, or Ctrl-C. When the page closes
+/// it, the process ends there, successfully.
+pub fn serve_report(report: core.Report)
+    needs {
+        auth.Browser, web.Web, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.ProcSys, std.sys.Random
+        std.sys.Signals, std.sys.Stdio, std.Log, std.tasks.Tasks
+    }
+    fails { auth.Error } {
+    let door = local_server.listen(FIRST_PORT, LAST_PORT) ?? fail auth.plain("No available port found in range ${FIRST_PORT}-${LAST_PORT}")
+    defer door.close()
+    let access = new_access(door.port) catch { std.os.Errno { code } => fail auth.plain(wire.io_text(std.sys.io_of(code, "").kind)) }
+    // The token stays out of the terminal unless the browser could not be
+    // opened, when the full link is the only way in.
+    console.say("\n📊 Report available at: ${access.display_url()}")
+    auth.Browser.open(access.launch_url()) catch {
+        auth.NoBrowser { why } => console.warn("Failed to open browser: ${why}. Open ${access.launch_url()} manually.")
+    }
+    let html = page()
+    provide { std.sys.Env.Fixed(std.sys.Env.snapshot()), Desk.New } { provide { ReportSite(report.clone(), access, html) } {
+        Desk.touch()
+        // Without a watcher, Ctrl-C ends the process as usual.
+        let served = match move (try std.sys.Signals.open([.Int])) {
+            .Ok(watcher) => {
+                let served = failure_of(door, std.sys.Signals.poll_fd(watcher))
+                std.sys.Signals.close(move watcher) ?? ()
+                served
+            }
+            .Err(_) => failure_of(door, .None)
+        }
+        if served is .Some(why) { console.warn("Report server error: ${why}") }
+        if Desk.is_closing() { std.sys.Process.exit(0) }
+    } }
+}
+
+/// Why serving failed, if it did.
+priv fn failure_of(door: local_server.Door, interrupt: Option<std.os.BorrowedFd>) -> Option<str>
+    needs { local_server.Site, std.sys.Net, std.sys.Poll, std.tasks.Tasks } {
+    try {
+        door.serve(interrupt)?
+        .None
+    } catch { std.sys.IoError { kind, .. } => .Some(wire.io_text(kind)) }
+}
+
+/// The page, from the program itself, or where it was built when this is not a
+/// release.
+priv fn page() -> str needs { std.sys.Fs } {
+    if built_page() is .Some(html) { return html }
+    for path in ["crates/cli/report-ui/dist/index.html", "report-ui/dist/index.html"] {
+        if (try layout.read_text(path)) is .Ok(html) { return html }
+    }
+    r#"<!DOCTYPE html>
+<html>
+<head><title>Codemod Report</title></head>
+<body style="background:#0a0a0a;color:#e5e5e5;font-family:monospace;padding:2rem">
+<h1>Report UI not built</h1>
+<p>Run <code>cd crates/cli/report-ui && pnpm install && pnpm build</code> to build the report UI.</p>
+</body>
+</html>"#
+}
+
+layer ReportSite(move report: core.Report, move access: Access, move page: str): local_server.Site
+    needs { Desk, auth.Browser, web.Web, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.ProcSys, std.sys.Random, std.sys.Stdio, std.Log } {
+    fn visit(mut visit: local_server.Visit) {
+        Desk.enter()
+        defer Desk.leave()
+        let admitted = try access.admit(visit.request)
+        match admitted {
+            .Ok(route) => {
+                Desk.touch()
+                answer(mut visit, route, report, page)
+            }
+            .Err(Refusal { status, why }) => visit.answer(said(status, error_json(why), .None))
+        }
+    }
+
+    fn goes_on(interrupted: bool) -> bool {
+        if interrupted { console.say("\nReport server shutting down.") } else if (Desk.idle_ns() ?? 0) >= IDLE_NS {
+            console.say("\nReport server shutting down after 5 minutes of inactivity.")
+        } else if !Desk.is_closing() { return true }
+        // An agent left running would outlive the server.
+        Desk.stop_jobs()
+        let until = std.sys.Clock.now() + STOP_NS
+        while Desk.visitors() > 0 && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.millis(50)) }
+        // A sign-in that nobody finishes cannot be waited for.
+        if Desk.visitors() > 0 { std.sys.Process.exit(0) }
+        false
+    }
+}
+
+fn said(status: u16, body: str, route: Option<Route>) -> local_server.Answer {
+    let kind = if route is .Some(.Index) { "text/html; charset=utf-8" } else { "application/json" }
+    local_server.Answer { status, headers: hardened(kind, route), body: body.clone() }
+}
+
+fn error_json(why: str) -> str {
+    let out = std.json.object()
+    out.push("error", wire.text_value(why))
+    wire.compact(out.finish())
+}

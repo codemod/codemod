@@ -1,0 +1,231 @@
+/// The tools as the model is told about them.
+namespace ai
+
+/// Every tool, in the order they are offered; one outside the defaults has to
+/// be asked for by name.
+priv const TOOLS: [(str, str, str, bool); 8] = [
+    ("bash", BASH_TEXT, BASH_SCHEMA, true),
+    ("str_replace_based_edit_tool", EDIT_TEXT, EDIT_SCHEMA, true),
+    ("glob", GLOB_TEXT, GLOB_SCHEMA, true),
+    ("sequentialthinking", THINKING_TEXT, THINKING_SCHEMA, true),
+    ("task_done", TASK_DONE_TEXT, TASK_DONE_SCHEMA, true),
+    ("json_edit_tool", JSON_EDIT_TEXT, JSON_EDIT_SCHEMA, true),
+    ("ckg_tool", CKG_TEXT, CKG_SCHEMA, true),
+    ("mcp_tool", MCP_TEXT, MCP_SCHEMA, false),
+]
+
+pub fn default_tools() -> Vec<str> {
+    let names: Vec<str> = []
+    for (name, _, _, by_default) in TOOLS { if by_default { names.push(name.clone()) } }
+    names
+}
+
+/// The tools called `names`, in that order. Names nobody knows are left out.
+pub fn tool_specs(names: Vec<str>) -> Vec<ToolSpec> {
+    let specs: Vec<ToolSpec> = []
+    for name in names {
+        for (known, text, schema, _) in TOOLS {
+            if known == name { specs.push(ToolSpec { name: name.clone(), description: text.clone(), parameters: parse_json(schema) ?? std.json.Value.Null }) }
+        }
+    }
+    specs
+}
+
+priv const BASH_TEXT: str = r#"Run commands in a bash shell
+* When invoking this tool, the contents of the "command" parameter does NOT need to be XML-escaped.
+* You have access to a mirror of common linux and python packages via apt and pip.
+* State is persistent across command calls and discussions with the user.
+* To inspect a particular line range of a file, e.g. lines 10-25, try 'sed -n 10,25p /path/to/the/file'.
+* Please avoid commands that may produce a very large amount of output.
+* Please run long lived commands in the background, e.g. 'sleep 10 &' or start a server in the background."#
+
+priv const BASH_SCHEMA: str = r#"{"type":"object","properties":{
+    "command": {"type": "string", "description": "The bash command to run."},
+    "restart": {"type": "boolean", "description": "Set to true to restart the shell session."}
+},"required":["command"]}"#
+
+priv const EDIT_TEXT: str = r#"Custom editing tool for viewing, creating and editing files
+* State is persistent across command calls and discussions with the user
+* If `path` is a file, `view` displays the result of applying `cat -n`. If `path` is a directory, `view` lists non-hidden files and directories up to 2 levels deep
+* The `create` command cannot be used if the specified `path` already exists as a file !!! If you know that the `path` already exists, please remove it first and then perform the `create` operation!
+* If a `command` generates a long output, it will be truncated and marked with `<response clipped>`
+
+IMPORTANT PATH REQUIREMENT:
+* ALL paths must be ABSOLUTE paths. You MUST construct the full path by combining the [Project root path] from the user's message with the relative file path.
+* Example: If project root is `/home/user/project` and you want to edit `src/main.rs`, use `/home/user/project/src/main.rs`
+* DO NOT use relative paths like `src/main.rs` - they will fail!
+
+Notes for using the `str_replace` command:
+* The `old_str` parameter should match EXACTLY one or more consecutive lines from the original file. Be mindful of whitespaces!
+* If the `old_str` parameter is not unique in the file, the replacement will not be performed. Make sure to include enough context in `old_str` to make it unique
+* The `new_str` parameter should contain the edited lines that should replace the `old_str`"#
+
+priv const EDIT_SCHEMA: str = r#"{"type":"object","properties":{
+    "command": {"type": "string", "enum": ["view", "create", "str_replace", "insert"], "description": "The commands to run. Allowed options are: view, create, str_replace, insert."},
+    "path": {"type": "string", "description": "Absolute path to file or directory, e.g. `/repo/file.py` or `/repo`."},
+    "file_text": {"type": "string", "description": "Required parameter of `create` command, with the content of the file to be created."},
+    "old_str": {"type": "string", "description": "Required parameter of `str_replace` command containing the string in `path` to replace."},
+    "new_str": {"type": "string", "description": "Optional parameter of `str_replace` command containing the new string (if not given, no string will be added). Required parameter of `insert` command containing the string to insert."},
+    "insert_line": {"type": "integer", "description": "Required parameter of `insert` command. The `new_str` will be inserted AFTER the line `insert_line` of `path`."},
+    "view_range": {"type": "array", "items": {"type": "integer"}, "description": "Optional parameter of `view` command when `path` points to a file. If none is given, the full file is shown. If provided, the file will be shown in the indicated line number range, e.g. [11, 12] will show lines 11 and 12. Indexing at 1 to start. Setting `[start_line, -1]` shows all lines from `start_line` to the end of the file."}
+},"required":["command", "path"]}"#
+
+priv const GLOB_TEXT: str = r#"Find files and directories matching glob patterns (cross-platform)
+* Supports standard glob patterns: *, ?, [abc], {foo,bar}, **
+* Works on all platforms (Windows, macOS, Linux)
+* Respects .gitignore files by default (can be disabled)
+* Returns absolute paths for found files and directories
+* Limited to first 1000 matches to prevent overwhelming output
+
+Common glob patterns:
+* `*.rs` - All Rust files in current directory
+* `src/**/*.rs` - All Rust files in src directory recursively
+* `**/*.{js,ts}` - All JavaScript and TypeScript files recursively
+* `**/test_*.py` - All Python test files recursively
+* `[Dd]ocument*` - Files starting with Document or document
+* `file?.txt` - Files like file1.txt, fileA.txt, etc."#
+
+priv const GLOB_SCHEMA: str = r#"{"type":"object","properties":{
+    "pattern": {"type": "string", "description": "Glob pattern to match files and directories. Use / as path separator on all platforms."},
+    "base_path": {"type": "string", "description": "Base directory to start searching from (default: current directory). Must be absolute path."},
+    "include_hidden": {"type": "boolean", "description": "Include hidden files and directories (default: false).", "default": false},
+    "respect_gitignore": {"type": "boolean", "description": "Respect .gitignore files when searching (default: true).", "default": true},
+    "case_sensitive": {"type": "boolean", "description": "Whether pattern matching should be case sensitive (default: platform dependent)."},
+    "max_depth": {"type": "integer", "description": "Maximum directory depth to search (default: unlimited).", "minimum": 1},
+    "files_only": {"type": "boolean", "description": "Only return files, not directories (default: false).", "default": false},
+    "dirs_only": {"type": "boolean", "description": "Only return directories, not files (default: false).", "default": false}
+},"required":["pattern"]}"#
+
+priv const THINKING_TEXT: str = r#"A detailed tool for dynamic and reflective problem-solving through thoughts.
+This tool helps analyze problems through a flexible thinking process that can adapt and evolve.
+Each thought can build on, question, or revise previous insights as understanding deepens.
+
+When to use this tool:
+- Breaking down complex problems into steps
+- Planning and design with room for revision
+- Analysis that might need course correction
+- Problems where the full scope might not be clear initially
+- Problems that require a multi-step solution
+- Tasks that need to maintain context over multiple steps
+- Situations where irrelevant information needs to be filtered out
+
+Key features:
+- You can adjust total_thoughts up or down as you progress
+- You can question or revise previous thoughts
+- You can add more thoughts even after reaching what seemed like the end
+- You can express uncertainty and explore alternative approaches
+- Not every thought needs to build linearly - you can branch or backtrack
+- Generates a solution hypothesis
+- Verifies the hypothesis based on the Chain of Thought steps
+- Repeats the process until satisfied
+- Provides a correct answer
+
+Only set next_thought_needed to false when truly done and a satisfactory answer is reached"#
+
+priv const THINKING_SCHEMA: str = r#"{"type":"object","properties":{
+    "thought": {"type": "string", "description": "Your current thinking step"},
+    "next_thought_needed": {"type": "boolean", "description": "Whether another thought step is needed"},
+    "thought_number": {"type": "integer", "description": "Current thought number. Minimum value is 1.", "minimum": 1},
+    "total_thoughts": {"type": "integer", "description": "Estimated total thoughts needed. Minimum value is 1.", "minimum": 1},
+    "is_revision": {"type": "boolean", "description": "Whether this revises previous thinking"},
+    "revises_thought": {"type": "integer", "description": "Which thought is being reconsidered. Minimum value is 1.", "minimum": 1},
+    "branch_from_thought": {"type": "integer", "description": "Branching point thought number. Minimum value is 1.", "minimum": 1},
+    "branch_id": {"type": "string", "description": "Branch identifier"},
+    "needs_more_thoughts": {"type": "boolean", "description": "If more thoughts are needed"}
+},"required":["thought", "next_thought_needed", "thought_number", "total_thoughts"]}"#
+
+priv const TASK_DONE_TEXT: str = r#"Mark a task as completed. Use this when you have successfully completed the requested task and want to signal completion."#
+
+priv const TASK_DONE_SCHEMA: str = r#"{"type":"object","properties":{
+    "summary": {"type": "string", "description": "Summary of what was accomplished"},
+    "details": {"type": "string", "description": "Optional detailed description of the work done"}
+},"required":["summary"]}"#
+
+priv const JSON_EDIT_TEXT: str = r#"Tool for editing JSON files with JSONPath expressions
+* Supports targeted modifications to JSON structures using JSONPath syntax
+* Operations: view, set, add, remove
+* JSONPath examples: '$.users[0].name', '$.config.database.host', '$.items[*].price'
+* Safe JSON parsing and validation with detailed error messages
+* Preserves JSON formatting where possible
+
+Operation details:
+- `view`: Display JSON content or specific paths
+- `set`: Update existing values at specified paths
+- `add`: Add new key-value pairs (for objects) or append to arrays
+- `remove`: Delete elements at specified paths
+
+JSONPath syntax supported:
+- `$` - root element
+- `.key` - object property access
+- `[index]` - array index access
+- `[*]` - all elements in array/object
+- `..key` - recursive descent (find key at any level)
+- `[start:end]` - array slicing"#
+
+priv const JSON_EDIT_SCHEMA: str = r#"{"type":"object","properties":{
+    "operation": {"type": "string", "enum": ["view", "set", "add", "remove"], "description": "The operation to perform on the JSON file."},
+    "file_path": {"type": "string", "description": "The full, ABSOLUTE path to the JSON file to edit. You MUST combine the [Project root path] with the file's relative path to construct this. Relative paths are NOT allowed."},
+    "json_path": {"type": "string", "description": "JSONPath expression to specify the target location (e.g., '$.users[0].name', '$.config.database'). Required for set, add, and remove operations. Optional for view to show specific paths."},
+    "value": {"type": "object", "description": "The value to set or add. Must be JSON-serializable. Required for set and add operations."},
+    "pretty_print": {"type": "boolean", "description": "Whether to format the JSON output with proper indentation. Defaults to true."}
+},"required":["operation", "file_path"]}"#
+
+priv const CKG_TEXT: str = r#"Code Knowledge Graph tool for analyzing and querying code structure
+* Parses source code files using tree-sitter to extract symbols
+* Stores code symbols (functions, classes, structs, etc.) in a database
+* Supports multiple programming languages: Rust, Python, JavaScript, TypeScript, Java, C, C++, Go
+* Provides powerful querying capabilities to find symbols by name, type, or file
+* Builds relationships between code elements for better understanding
+
+Operations:
+- `build`: Parse files in a directory and build the knowledge graph
+- `query`: Search for symbols in the knowledge graph
+- `analyze`: Get detailed analysis of a specific file or symbol
+- `stats`: Get statistics about the codebase
+
+Supported file extensions:
+- Rust: .rs
+- Python: .py
+- JavaScript: .js
+- TypeScript: .ts
+- Java: .java
+- C: .c
+- C++: .cpp, .cc, .cxx
+- Go: .go"#
+
+priv const CKG_SCHEMA: str = r#"{"type":"object","properties":{
+    "operation": {"type": "string", "enum": ["build", "query", "analyze", "stats"], "description": "The operation to perform"},
+    "path": {"type": "string", "description": "Path to directory (for build) or file (for analyze). Must be absolute path."},
+    "query": {"type": "string", "description": "Search query for symbols (required for query operation)"},
+    "db_path": {"type": "string", "description": "Path to the SQLite database file. Defaults to './ckg.db'"},
+    "recursive": {"type": "boolean", "description": "Whether to recursively process subdirectories (for build operation). Defaults to true."},
+    "file_extensions": {"type": "array", "items": {"type": "string"}, "description": "File extensions to process (for build operation). If not specified, all supported extensions are used."}
+},"required":["operation"]}"#
+
+priv const MCP_TEXT: str = r#"Tool for interacting with MCP (Model Context Protocol) servers
+* Manages connections to external MCP servers
+* Provides access to tools exposed by MCP servers
+* Supports server lifecycle management (start, stop, restart)
+* Handles JSON-RPC communication with MCP servers
+
+Operations:
+- `start_server`: Start an MCP server with given configuration
+- `stop_server`: Stop a running MCP server
+- `list_servers`: List all configured MCP servers
+- `list_tools`: List tools available from a specific MCP server
+- `call_tool`: Call a tool on a specific MCP server
+
+MCP servers are external processes that expose tools and resources
+through the Model Context Protocol. This allows integration with
+various external systems and services."#
+
+priv const MCP_SCHEMA: str = r#"{"type":"object","properties":{
+    "operation": {"type": "string", "enum": ["start_server", "stop_server", "list_servers", "list_tools", "call_tool"], "description": "The operation to perform"},
+    "server_name": {"type": "string", "description": "Name of the MCP server (required for most operations)"},
+    "command": {"type": "array", "items": {"type": "string"}, "description": "Command to start the MCP server (required for start_server)"},
+    "args": {"type": "array", "items": {"type": "string"}, "description": "Arguments for the MCP server command"},
+    "env": {"type": "object", "description": "Environment variables for the MCP server"},
+    "timeout_seconds": {"type": "integer", "description": "Timeout for MCP server operations in seconds (default: 30)"},
+    "tool_name": {"type": "string", "description": "Name of the tool to call (required for call_tool)"},
+    "tool_arguments": {"type": "object", "description": "Arguments to pass to the tool (required for call_tool)"}
+},"required":["operation"]}"#

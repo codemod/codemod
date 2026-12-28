@@ -1,0 +1,227 @@
+/// How the terminal shows what a coding agent does.
+namespace agent_log
+
+pub enum Rendered {
+    /// Stands on its own; without the line feed at its end.
+    Line(str)
+    /// Continues the text before it.
+    Fragment(str)
+}
+
+/// How to show one thing a coding agent did; nothing for what is not shown.
+/// `line_open` says whether the previous fragment left a line open.
+pub fn render_agent_activity(activity: agents.AgentEvent, line_open: bool) -> Option<Rendered> needs { std.sys.Stdio, std.sys.Env } {
+    .Some(match activity {
+        .Started { model, .. } => {
+            let started = "  ${cyan("•")} started"
+            .Line(if model is .Some(name) { "${started} ${dim(name)}" } else { started })
+        }
+        .Text { text, delta: true } => .Fragment(message(text, line_open))
+        .Text { text, delta: false } => {
+            let said = trimmed_end(text)
+            if said.is_empty() { return .None }
+            .Line(trimmed_end(message(said, false)))
+        }
+        .ToolCall { name, input, changes, .. } => {
+            let line = "  ${green("•")} ${console.paint(name, console.Look { bold: true })}"
+            let params = params_text(input)
+            if !params.is_empty() { line.push(" ${dim(params)}") }
+            if !changes.is_empty() { line.push("\n${changes_text(changes)}") }
+            .Line(line)
+        }
+        .ToolResult { output, is_error: true, .. } => {
+            let lines = layout.lines_of(output)
+            .Line("  ${yellow("!")} ${dim(shortened(if lines.is_empty() { "the tool failed" } else { lines[0].clone() }, 160))}")
+        }
+        .Warning { message } => .Line("  ${yellow("!")} ${message}")
+        .Error { message } => .Line("  ${red("✗")} ${message}")
+        .Output { line, .. } => .Line("  ${dim(line)}")
+        .Thinking { .. } | .ToolResult { .. } => return .None
+    })
+}
+
+priv fn cyan(text: str) -> str needs { std.sys.Stdio, std.sys.Env } { console.paint(text, console.Look { color: .Cyan }) }
+priv fn green(text: str) -> str needs { std.sys.Stdio, std.sys.Env } { console.paint(text, console.Look { color: .Green }) }
+priv fn yellow(text: str) -> str needs { std.sys.Stdio, std.sys.Env } { console.paint(text, console.Look { color: .Yellow }) }
+priv fn red(text: str) -> str needs { std.sys.Stdio, std.sys.Env } { console.paint(text, console.Look { color: .Red }) }
+priv fn dim(text: str) -> str needs { std.sys.Stdio, std.sys.Env } { console.paint(text, console.Look { dim: true }) }
+
+priv fn trimmed_end(text: str) -> str {
+    let end: u64 = 0
+    for (at, c) in text.char_indices() { if !std.text.is_whitespace(c) { end = at + std.text.scalar_len(text.byte(at)) } }
+    text[..end].clone()
+}
+
+/// What the agent says, with a mark before each line that begins in it.
+priv fn message(text: str, line_open: bool) -> str needs { std.sys.Stdio, std.sys.Env } {
+    let out = ""
+    let open = line_open
+    let segments = text.split("\n")
+    for i in 0..segments.len() {
+        let ends = i + 1 < segments.len()
+        if !ends && segments[i].is_empty() { break }
+        if !open && !segments[i].is_empty() { out.push("  ${cyan("›")} ") }
+        out.push(segments[i])
+        if ends { out.push("\n") }
+        open = !ends
+    }
+    out
+}
+
+// What a tool is called with
+
+/// The parameter that says most, or the first three.
+priv fn params_text(input: std.json.Value) -> str {
+    match input {
+        .Null => ""
+        .Object { keys, values } => {
+            for key in ["file_path", "filePath", "path", "command", "cmd", "description"] {
+                if input.get_view(key) is .Some(value) { if param(key, value) is .Some(text) { return text } else { break } }
+            }
+            let title = if input.get_view("title") is .Some(title) { title.as_str() ?? "" } else { "" }
+            if !layout.trimmed(title).is_empty() && !keys_any(input) { return shortened(layout.lines_of(title)[0], 120) }
+            let shown: Vec<str> = []
+            for i in 0..keys.len() { if shown.len() < 3 { if param(keys[i], values[i]) is .Some(text) { shown.push(text) } } }
+            std.text.join(shown, " ")
+        }
+        _ => shortened(wire.compact(input), 120)
+    }
+}
+
+/// Whether a parameter is there that comes before the title.
+priv fn keys_any(input: std.json.Value) -> bool {
+    for key in ["file_path", "filePath", "path", "command", "cmd", "description"] { if input.get_view(key).is_some() { return true } }
+    false
+}
+
+priv fn param(key: str, value: std.json.Value) -> Option<str> {
+    if key == "content" || key == "changes" || key == "metadata" || key == "input" { return .None }
+    let text = value.as_str() ?? wire.compact(value)
+    if layout.trimmed(text).is_empty() { return .None }
+    .Some("${key}=${if key.ends_with("path") { short_path(text) } else { shortened(text, 120) }}")
+}
+
+/// The last three parts of a path.
+priv fn short_path(path: str) -> str {
+    let parts: Vec<str> = [part.clone() for part in layout.parts_of(path) if part != ".."]
+    std.text.join(if parts.len() > 3 { parts[parts.len() - 3..].to_vec() } else { parts }, "/")
+}
+
+/// `text` on one line, with `…` in place of what is past `most` characters.
+priv fn shortened(text: str, most: u64) -> str {
+    let line = std.text.join(layout.words(text), " ")
+    let out = ""
+    let count: u64 = 0
+    for (at, _) in line.char_indices() {
+        count += 1
+        if count == most { out = line[..at].clone() }
+    }
+    if count <= most { line } else { "${out}…" }
+}
+
+// What a tool changes
+
+priv const MAX_LINES: u64 = 8
+
+/// The preview under a tool call that changes files: the change itself for
+/// one, a count for several.
+priv fn changes_text(changes: Vec<agents.FileChange>) -> str needs { std.sys.Stdio, std.sys.Env } {
+    let first = changes[0]
+    let path = short_path(first.path)
+    if changes.len() > 1 {
+        let files: Set<str> = Set.new()
+        for change in changes { files.insert(change.path.clone()) }
+        return titled("diff", if files.len() == 1 { "${changes.len()} edits in ${path}" } else { "${files.len()} files, first ${path}" })
+    }
+    if first.diff is .Some(diff) { if !layout.trimmed(diff).is_empty() { return unified(path, diff) } }
+    match (first.kind, first.old, first.new) {
+        (.Delete, .Some(old), _) => compared(path, old, "")
+        (.Create, _, .Some(new)) => created(path, new)
+        (.Write, _, .Some(new)) => titled("writes", "${path} (${line_count(new)} lines)")
+        (_, .Some(old), .Some(new)) => compared(path, old, new)
+        (.Create, _, _) => titled("diff", "creates ${path}")
+        (.Delete, _, _) => titled("diff", "deletes ${path}")
+        _ => titled("diff", "changed ${path}")
+    }
+}
+
+priv fn titled(what: str, text: str) -> str needs { std.sys.Stdio, std.sys.Env } { "    ${dim(what)} ${dim(text)}" }
+
+priv fn line_count(text: str) -> u64 {
+    let count = layout.lines_of(text).len()
+    if text.ends_with("\n") { count } else { std.num.max(count, 1) }
+}
+
+priv fn compared(path: str, old: str, new: str) -> str needs { std.sys.Stdio, std.sys.Env } {
+    if old == new { return titled("diff", "no changes in ${path}") }
+    let (before, after) = (line_diff.split_lines(old), line_diff.split_lines(new))
+    let out = "${titled("diff", path)}\n"
+    let count: u64 = 0
+    for hunk in line_diff.hunks(line_diff.diff_lines(before, after), 1) {
+        out.push("    ${cyan(hunk_header(hunk))}\n")
+        for op in hunk {
+            let lines: Vec<(str, str)> = []
+            if op.tag == .Equal { for i in op.old_at..op.old_end() { lines.push((" ", dim(before[i]))) } } else {
+                for i in op.old_at..op.old_end() { lines.push(("-", red(before[i]))) }
+                for i in op.new_at..op.new_end() { lines.push(("+", green(after[i]))) }
+            }
+            for (sign, line) in lines {
+                if count >= MAX_LINES {
+                    out.push("    ${dim("... diff truncated")}\n")
+                    return trimmed_end(out)
+                }
+                out.push("    ${sign}${line}")
+                if !out.ends_with("\n") { out.push("\n") }
+                count += 1
+            }
+        }
+    }
+    trimmed_end(out)
+}
+
+priv fn hunk_header(hunk: Vec<line_diff.Op>) -> str {
+    let (first, last) = (hunk[0], hunk[hunk.len() - 1])
+    "@@ -${range_text(first.old_at, last.old_end())} +${range_text(first.new_at, last.new_end())} @@"
+}
+
+priv fn range_text(from: u64, to: u64) -> str {
+    let size = to - from
+    if size == 1 { return "${from + 1}" }
+    "${if size == 0 { from } else { from + 1 }},${size}"
+}
+
+priv fn created(path: str, text: str) -> str needs { std.sys.Stdio, std.sys.Env } {
+    let out = "${titled("creates", "${path} (+${line_count(text)} lines)")}\n"
+    let full: Vec<str> = [line.clone() for line in layout.lines_of(text) if !layout.trimmed(line).is_empty()]
+    for i in 0..std.num.min(full.len(), 4) { out.push("    ${green("+${shortened(full[i], 120)}")}\n") }
+    if full.is_empty() { out.push("    ${dim("(empty file)")}\n") } else if full.len() > 4 { out.push("    ${dim("... preview truncated")}\n") }
+    trimmed_end(out)
+}
+
+/// A unified diff, cut short. `path` is used when the diff names no file.
+priv fn unified(path: str, diff: str) -> str needs { std.sys.Stdio, std.sys.Env } {
+    let named = path.clone()
+    let body: Vec<str> = []
+    for line in layout.lines_of(diff) {
+        if line.starts_with("+++ ") {
+            let bare = line["+++ ".len()..].clone()
+            while bare.starts_with("b/") { bare = bare["b/".len()..].clone() }
+            named = short_path(layout.trimmed(bare))
+        } else if !line.starts_with("Index:") && !line.starts_with("===") && !line.starts_with("--- ") { body.push(line.clone()) }
+    }
+    let out = "${titled("diff", named)}\n"
+    let count: u64 = 0
+    for line in body {
+        if line.starts_with("@@") {
+            out.push("    ${cyan(line)}\n")
+            continue
+        }
+        if count >= MAX_LINES {
+            out.push("    ${dim("... diff truncated")}\n")
+            break
+        }
+        out.push("    ${if line.starts_with("-") { red(line) } else if line.starts_with("+") { green(line) } else { dim(line) }}\n")
+        count += 1
+    }
+    trimmed_end(out)
+}

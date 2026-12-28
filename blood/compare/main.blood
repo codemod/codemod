@@ -1,0 +1,25 @@
+/// Prints what the port makes of recorded agent output, one JSON event per
+/// line and then the outcome, to compare with the Rust crate:
+/// `compare AGENT EXECUTABLE CWD full|read-only`.
+namespace compare
+
+pub fn main() -> u8 needs { std.sys.Host, std.sys.ProcSys } {
+    let args = std.os.args()
+    if args.len() != 4 { return 2 }
+    let .Some(agent) = agents.find(args[0]) else { return 2 }
+    let run = agents.Run {
+        agent
+        executable: args[1].clone()
+        task: agents.Task { prompt: "Create hello.txt containing hi.", system_prompt: .Some("Be brief."), model: .Some("small-model"), cwd: args[2].clone(), autonomy: if args[3] == "full" { .Full } else { .ReadOnly } }
+        timeout_ns: .Some(30_000_000_000)
+    }
+    let lines: Vec<str> = []
+    provide { agents.Help.Live } {
+        try {
+            let o = run.run({ => false }, { move event => lines.push(event.to_json().encode()) })?
+            lines.push("${o.agent}|${o.result.clone() ?? "-"}|${o.session_id.clone() ?? "-"}|${o.model.clone() ?? "-"}|${o.usage.input_tokens ?? 0}|${o.usage.output_tokens ?? 0}|${o.usage.cost_usd ?? 0.0}")
+        } catch { e => lines.push("error|${e.message()}") }
+    }
+    std.sys.Stdio.write_out("${std.text.join(lines, "\n")}\n") ?? ()
+    0
+}

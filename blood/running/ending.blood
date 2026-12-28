@@ -1,0 +1,145 @@
+namespace running
+
+/// How a run went.
+pub struct Outcome {
+    pub report: workflow.Report
+    /// In nanoseconds.
+    pub duration: u64
+    /// A dry run in the launcher may have been applied for real since the
+    /// command started.
+    pub dry_run: bool
+    pub format: core.OutputFormat
+}
+
+/// What the process ends with, and says last.
+pub enum Exit {
+    Fine
+    /// The run failed, which its output said already.
+    Failed
+    /// The workflow called `fail()` with this exit code.
+    FailedByWorkflow(i32)
+    /// The run finished, but files failed in it.
+    FailedFiles { files: u64, dry_run: bool }
+    /// The run is saved and waits for an approval, which `workflow resume`
+    /// gives. Not 0, so a CI job does not pass with half a migration done; not
+    /// 1, which is a failure.
+    Waiting { run: str, question: Option<str> }
+}
+
+pub fn Exit.code(e: Exit) -> i32 {
+    match e { .Fine => 0, .Failed => 1, .FailedByWorkflow(code) => code, .FailedFiles { .. } => 2, .Waiting { .. } => 3 }
+}
+
+/// The last line, for the ones that a run's output did not say.
+pub fn Exit.text(e: Exit) -> str {
+    match e {
+        .Fine => ""
+        .Failed => "workflow failed"
+        .FailedByWorkflow(code) => "the workflow failed (exit code ${code})"
+        .FailedFiles { files, dry_run } =>
+            "${files} ${if files == 1 { "file" } else { "files" }} failed; ${if dry_run { "dry run: nothing was written" } else { "changes to the other files were written" }}."
+        .Waiting { run, question } => "waiting for input (exit code 3); continue with: ${resume_command(run, question)}"
+    }
+}
+
+/// The command that gives the approval and goes on.
+priv fn resume_command(run: str, question: Option<str>) -> str {
+    "codemod workflow resume --id ${run} --approve${if question is .Some(id) { " ${id}" } else { "" }}"
+}
+
+/// The run's own steps counted how many files failed, and so did the partial
+/// steps; the higher number counts.
+pub fn Outcome.files_with_errors(o: Outcome) -> u64 { std.num.max(o.report.changed.files.with_errors, o.report.failed_files()) }
+
+/// How the run ended: fine as well when it waits for an approval, or when
+/// some files failed. A dry run that stopped at an approval is not fine: it is
+/// not saved, so it cannot wait to be resumed.
+pub fn Outcome.ended(o: Outcome) -> Exit {
+    match o.report.ending {
+        .AwaitingApproval(_) => if o.dry_run { .Failed } else { .Fine }
+        .Succeeded(_) | .Stopped(_) => .Fine
+        .Failed(_) | .Canceled | .Paused | .Rejected(_) => .Failed
+        .FailedWithOutput { exit_code, .. } => .FailedByWorkflow(exit_code)
+    }
+}
+
+/// How the command ends.
+pub fn Outcome.exit(o: Outcome) -> Exit {
+    let ended = o.ended()
+    if !(ended is .Fine) { return ended }
+    let run = o.report.run
+    if o.report.ending is .AwaitingApproval(_) { return .Waiting { run: run.id.clone(), question: run.question.clone() } }
+    let failed = o.report.failed_files()
+    if failed == 0 { .Fine } else { .FailedFiles { files: failed, dry_run: o.dry_run } }
+}
+
+/// Say how a run ended, and how to go on. JSONL output has it all already.
+/// `saved`: the run can be resumed.
+pub fn say_ending(o: Outcome, saved: bool) needs { std.sys.Stdio, std.sys.Env } {
+    if o.format == .Jsonl { return }
+    let run = o.report.run
+    let resume = "codemod workflow resume --id ${run.id}"
+    let hint = if saved { "\n  " } else { "" }
+    match o.report.ending {
+        .Succeeded(_) | .Stopped(_) => {}
+        .FailedWithOutput { error, .. } => console.warn("\n${bold(.Red, "The run failed:")} ${error}")
+        .AwaitingApproval(message) => {
+            if o.dry_run {
+                console.warn("\n${bold(.Yellow, "The dry run stopped at an approval:")} ${message}\n  A dry run is not saved, so it cannot wait to be resumed. Run it again with --approve to go past approvals.")
+            } else {
+                if saved { hint.push("Approve it and go on with: ${resume_command(run.id, run.question)}") }
+                console.warn("\n${bold(.Yellow, "Waiting for approval:")} ${message}${hint}")
+            }
+        }
+        .Rejected(message) => console.warn("\n${bold(.Red, "Rejected:")} ${message}\n  The run ended; what earlier steps changed was kept.")
+        .Paused => {
+            if run.question is .Some(question) {
+                if saved { hint.push("Approve it and go on with: ${resume} --approve ${question}") }
+                console.warn("\n${bold(.Yellow, "The run was paused at an approval:")} ${run.awaiting ?? question}${hint}")
+            } else {
+                if saved { hint.push("Resume with: ${resume}") }
+                console.warn("\n${bold(.Yellow, "The run was paused.")}${hint}")
+            }
+        }
+        .Failed(error) => {
+            if saved { hint.push("Resume after fixing it with: ${resume}") }
+            // A failed step's error is on its `✗` line.
+            let why = if failed_step(error) is .Some(label) { "step '${label}' failed (see above)" } else { error.clone() }
+            console.warn("\n${bold(.Red, "The run failed:")} ${why}${hint}")
+        }
+        .Canceled => console.warn("\n${bold(.Yellow, "The run was canceled.")}")
+    }
+    if output_summary(o.report.ending.output(), run.id, saved) is .Some(line) { console.warn(line) }
+}
+
+/// The step that a run's error says failed (`StepError: step 'x' failed: …`).
+fn failed_step(error: str) -> Option<str> {
+    let start = "StepError: step '"
+    if !error.starts_with(start) { return .None }
+    let rest = error[start.len()..]
+    let end = (try rest.find("' failed: ")).ok()?
+    .Some(rest[..end].clone())
+}
+
+/// How much of a run's output the text format shows, in characters.
+priv const OUTPUT_SHOWN: u64 = 200
+
+/// `Output: <JSON>` for a run that returned something, cut short when it is
+/// long, with where to read all of it.
+fn output_summary(output: std.json.Value, run: str, saved: bool) -> Option<str> needs { std.sys.Stdio, std.sys.Env } {
+    if output is .Null { return .None }
+    let json = wire.compact(output)
+    let title = bold(.None, "Output:")
+    let shown: u64 = 0
+    let end = json.len()
+    for (at, _) in json.char_indices() {
+        if shown == OUTPUT_SHOWN {
+            end = at
+            break
+        }
+        shown += 1
+    }
+    if end == json.len() { return .Some("${title} ${json}") }
+    let status = if saved { "codemod workflow status --id ${run} --format json, or " } else { "" }
+    .Some("${title} ${json[..end]}…\n  ${dim("The whole output: ${status}`run_finished.output` with --format jsonl")}")
+}

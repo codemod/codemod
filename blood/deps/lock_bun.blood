@@ -1,0 +1,117 @@
+/// Bun's text lockfile, `bun.lock` (Bun 1.2+): JSON with trailing commas.
+/// `workspaces` maps each workspace directory (`""` is the root) to its
+/// package.json sections; `packages` maps an install path of package names
+/// (`parent/child` for a copy nested under `parent`) to
+/// `["name@version", registry, { dependencies, ... }, integrity]`. A
+/// dependency resolves the way Node does, from the nested copies up to the
+/// hoisted one. The binary `bun.lockb` is not read.
+namespace deps.lock
+
+pub fn bun(text: str) -> deps.Graph fails { deps.Failed } {
+    let doc = deps.json.document(without_trailing_commas(text))?
+    let no_map = "no `workspaces` map"
+    let .Some(workspaces) = doc.get_view("workspaces") else { fail deps.Failed { message: no_map } }
+    if !workspaces.is_object() { fail deps.Failed { message: no_map } }
+    let packages: Vec<(str, std.json.Value)> = []
+    if doc.get_view("packages") is .Some(map) { packages = deps.json.members(map) }
+    let graph = deps.Graph.from_lockfile("bun.lock")
+
+    let by_dir: Map<str, u64> = Map.new()
+    for (path, workspace) in deps.json.members(workspaces) {
+        let dir = if path.is_empty() { "." } else { path.clone() }
+        let version = deps.json.str_at(workspace, "version") ?? UNVERSIONED
+        by_dir.insert(dir.clone(), graph.workspace(.Npm, deps.json.str_at(workspace, "name") ?? "<${dir}>", version, dir))
+    }
+
+    let by_key: Map<str, u64> = Map.new()
+    let links: Set<str> = Set.new()
+    for (key, entry) in packages {
+        if !entry.is_array() || entry.len() == 0 { continue }
+        let .Some(first) = entry.at_view(0) else { continue }
+        let .Some(ident) = first.as_str() else { continue }
+        let .Some((name, version)) = split_descriptor(ident) else { continue }
+        if version.starts_with("workspace:") {
+            if by_dir.lookup(version["workspace:".len()..]) is .Some(id) {
+                by_key.insert(key.clone(), id)
+                let _ = links.insert(key.clone())
+            }
+            continue
+        }
+        by_key.insert(key.clone(), graph.node(.Npm, name, version))
+    }
+
+    for (path, workspace) in deps.json.members(workspaces) {
+        let from = by_dir.lookup(if path.is_empty() { "." } else { path.clone() }) ?? 0
+        // A workspace's own nested copies are under its package name.
+        let scope = if path.is_empty() { "" } else { deps.json.str_at(workspace, "name") ?? "" }
+        bun_edges(mut graph, by_key, from, scope, workspace)
+    }
+    for (key, entry) in packages {
+        if links.contains(key) { continue }
+        let .Some(from) = by_key.lookup(key) else { continue }
+        for i in 1..entry.len() {
+            let .Some(info) = entry.at_view(i) else { break }
+            if !info.is_object() { continue }
+            bun_edges(mut graph, by_key, from, key, info)
+            break
+        }
+    }
+    graph
+}
+
+priv fn bun_edges(mut graph: deps.Graph, by_key: Map<str, u64>, from: u64, scope: str, sections: std.json.Value) {
+    for declared in deps.npm_sections(sections) {
+        let to: Option<u64> = if declared.kind == .Peer { .None } else { bun_resolve(by_key, scope, declared.name) }
+        graph.edge(from, to, declared.name, .Some(declared.range.clone()), declared.kind)
+    }
+}
+
+/// The copy of `name` that the package at the install path `scope` gets.
+priv fn bun_resolve(by_key: Map<str, u64>, scope: str, name: str) -> Option<u64> {
+    let parts = package_path(scope)
+    while !parts.is_empty() {
+        if by_key.lookup("${std.text.join(parts, "/")}/${name}") is .Some(id) { return .Some(id) }
+        parts.truncate(parts.len() - 1)
+    }
+    by_key.lookup(name)
+}
+
+/// The package names an install path is made of: `@a/b/c` is `@a/b`, `c`.
+priv fn package_path(key: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    let from: u64 = 0
+    while from < key.len() {
+        let scoped = key.byte(from) == '@'
+        let end = key.find_byte_from(from, { b => b == '/' }) ?? key.len()
+        if scoped && end < key.len() { end = key.find_byte_from(end + 1, { b => b == '/' }) ?? key.len() }
+        parts.push(key[from..end].clone())
+        from = end + 1
+    }
+    parts
+}
+
+/// JSON with the commas before a `}` or `]` dropped.
+pub fn without_trailing_commas(text: str) -> str {
+    let out = std.text.Builder.new()
+    // Where the text not yet copied starts.
+    let kept: u64 = 0
+    let at: u64 = 0
+    let in_string = false
+    while at < text.len() {
+        let b = text.byte(at)
+        if in_string {
+            if b == '\\' { at += 1 } else if b == '"' { in_string = false }
+        } else if b == '"' {
+            in_string = true
+        } else if b == ',' {
+            let next = text.skip_bytes(at + 1, { b => b == ' ' || b == '\t' || b == '\n' || b == '\r' })
+            if next < text.len() && (text.byte(next) == '}' || text.byte(next) == ']') {
+                out.push_str(text[kept..at])
+                kept = at + 1
+            }
+        }
+        at += 1
+    }
+    out.push_str(text[kept..])
+    out.finish()
+}

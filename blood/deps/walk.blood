@@ -1,0 +1,110 @@
+/// Reading the graph: edges into and out of a node, edges by dependency
+/// name, and shortest chains between nodes. Built once per graph, then
+/// shared by every question a workflow asks.
+namespace deps
+
+pub struct Walk {
+    pub graph: Graph
+    priv out: Vec<Vec<u64>>
+    priv into: Vec<Vec<u64>>
+    priv named: Map<str, Vec<u64>>
+    priv by_name: Map<str, Vec<u64>>
+}
+
+pub fn Walk.new(move graph: Graph) -> Walk {
+    let out: Vec<Vec<u64>> = Vec.from_fn(graph.nodes.len(), { _ => [] })
+    let into: Vec<Vec<u64>> = Vec.from_fn(graph.nodes.len(), { _ => [] })
+    let named: Map<str, Vec<u64>> = Map.new()
+    let index: u64 = 0
+    for edge in graph.edges {
+        out[edge.from].push(index)
+        if edge.to is .Some(to) { into[to].push(index) }
+        named.push_entry(edge.name.clone(), index)
+        index += 1
+    }
+    let by_name: Map<str, Vec<u64>> = Map.new()
+    let id: u64 = 0
+    for node in graph.nodes {
+        by_name.push_entry(node.name.clone(), id)
+        id += 1
+    }
+    Walk { graph: move graph, out: move out, into: move into, named: move named, by_name: move by_name }
+}
+
+/// Every node named `name`, one per installed version and workspace.
+pub fn Walk.nodes_named(w: Walk, name: str) -> Vec<u64> { w.by_name.lookup(name) ?? [] }
+
+pub fn Walk.workspaces(w: Walk) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let id: u64 = 0
+    for node in w.graph.nodes {
+        if node.workspace.is_some() { out.push(id) }
+        id += 1
+    }
+    out
+}
+
+/// Edges a node declares.
+pub fn Walk.dependencies(w: Walk, id: u64, kinds: Vec<Kind>) -> Vec<u64> {
+    let .Some(edges) = w.out.get_view(id) else { return [] }
+    of_kinds(w.graph, edges, kinds)
+}
+
+/// Edges installed onto a node. A peer edge lands here only when pnpm
+/// records the peer it was installed with; [[Walk.declaring]] also finds
+/// peer declarations the lockfile does not resolve.
+pub fn Walk.dependents(w: Walk, id: u64, kinds: Vec<Kind>) -> Vec<u64> {
+    let .Some(edges) = w.into.get_view(id) else { return [] }
+    of_kinds(w.graph, edges, kinds)
+}
+
+/// Edges that declare a dependency on `name`, resolved or not.
+pub fn Walk.declaring(w: Walk, name: str, kinds: Vec<Kind>) -> Vec<u64> {
+    let .Some(edges) = w.named.get_view(name) else { return [] }
+    of_kinds(w.graph, edges, kinds)
+}
+
+/// The shortest chain from each start to any target, following installed
+/// edges of `kinds`. A chain passes through the repository's own packages
+/// too, so `web -> shared -> moment` reaches moment from web.
+pub fn Walk.chains(w: Walk, from: Vec<u64>, to: Set<u64>, kinds: Vec<Kind>) -> Vec<Vec<u64>> {
+    let found: Vec<Vec<u64>> = []
+    if to.is_empty() { return found }
+    for start in from { if chain(w, start, to, kinds) is .Some(nodes) { found.push(nodes.clone()) } }
+    found
+}
+
+priv fn chain(w: Walk, start: u64, to: Set<u64>, kinds: Vec<Kind>) -> Option<Vec<u64>> {
+    let previous: Map<u64, u64> = Map.new()
+    let seen: Set<u64> = Set.new()
+    seen.insert(start)
+    let queue: Vec<u64> = [start]
+    let at: u64 = 0
+    while at < queue.len() {
+        let id = queue[at]
+        at += 1
+        for edge in w.dependencies(id, kinds) {
+            let .Some(child) = w.graph.edges[edge].to else { continue }
+            if !seen.insert(child) { continue }
+            previous.insert(child, id)
+            if to.contains(child) {
+                let nodes: Vec<u64> = [child]
+                let node = child
+                while previous.lookup(node) is .Some(parent) {
+                    nodes.push(parent)
+                    node = parent
+                }
+                nodes.reverse()
+                return .Some(nodes)
+            }
+            queue.push(child)
+        }
+    }
+    .None
+}
+
+priv fn of_kinds(graph: Graph, edges: Vec<u64>, kinds: Vec<Kind>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for edge in edges { if kinds.is_empty() || kinds.contains(graph.edges[edge].kind) { out.push(edge) } }
+    out
+}

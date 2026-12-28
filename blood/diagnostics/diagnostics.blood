@@ -1,0 +1,170 @@
+/// How the CLI shows the error a command ends with: what kind it is, the
+/// message, the piece of source it is about where that is known, and help.
+namespace diagnostics
+
+priv const JAVASCRIPT: str = "codemod::runtime::javascript"
+priv const WORKFLOW: str = "codemod::workflow::config"
+priv const SCRIPT_HELP: str = "Fix the TypeScript/JavaScript syntax in the codemod script and rerun the workflow."
+
+/// `failure` as standard error shows it, with a line end.
+pub fn render(failure: console.Failure) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let report = report_of(failure, (try std.sys.Fs.resolve(".")).ok())
+    Diagnosis.text(report, Ink { on: shows_colors() })
+}
+
+/// Only scripts below `here` are read: an error's text can name any file.
+priv fn report_of(failure: console.Failure, here: Option<str>) -> Diagnosis needs { std.sys.Fs } {
+    let text = failure.text()
+    if script_not_loaded(text, here) is .Some(report) { return report }
+    if script_error(failure, text, here) is .Some(report) { return report }
+    if workflow_error(failure, text) is .Some(report) { return report }
+    if ast_grep_error(text) is .Some(report) { return report }
+    if shell_error(text) is .Some(report) { return report }
+    Diagnosis { code: "codemod::cli::error", message: failure.message.clone(), help: causes_help(failure.causes) }
+}
+
+/// Like `render`, for an error that is only a text.
+pub fn render_message(message: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } { render(console.failure(message)) }
+
+/// Errors go to standard error: with colors only when both outputs show them.
+priv fn shows_colors() -> bool needs { std.sys.Env, std.sys.Stdio } {
+    let forced = (std.sys.Env.var("CLICOLOR_FORCE") ?? "0") != "0"
+    (forced || std.sys.Stdio.is_tty(2)) && !console.paint("", console.Look { bold: true }).is_empty()
+}
+
+priv fn causes_help(causes: Vec<str>) -> Option<str> {
+    if causes.is_empty() { return .None }
+    let out = "Caused by:"
+    for cause in causes { out.push("\n  - ${cause}") }
+    .Some(out)
+}
+
+/// The error of loading a codemod's script, which names the script.
+priv fn script_not_loaded(text: str, here: Option<str>) -> Option<Diagnosis> needs { std.sys.Fs } {
+    let path = layout.trimmed(before(after(text, "Error loading module '")?, "'")?)
+    if path.is_empty() { return .None }
+    let detail = layout.trimmed(from(text, "Transpilation failed:") ?? (from(text, "Parse error:") ?? ""))
+    let help = if detail.is_empty() { SCRIPT_HELP.clone() } else { "${shortened(detail)}\n\n${SCRIPT_HELP}" }
+    let report = Diagnosis { code: JAVASCRIPT.clone(), message: "Failed to load codemod script: ${path}", help: .Some(help) }
+    if script_source(path, here) is .Some((name, source)) && !source.is_empty() {
+        report.excerpt = .Some(Excerpt { name: name.clone(), source: source.clone(), at: 0, len: token_length(source, 0), label: "codemod script failed to load" })
+    } else { report.code = "codemod::cli::error" }
+    .Some(report)
+}
+
+/// An error thrown by a script, whose stack says where.
+priv fn script_error(failure: console.Failure, text: str, here: Option<str>) -> Option<Diagnosis> needs { std.sys.Fs } {
+    let place = stack_place(text)?
+    let (name, source) = script_source(place.path, here)?
+    let at = offset_of(source, place.line, place.column)?
+    .Some(Diagnosis {
+        code: JAVASCRIPT.clone()
+        message: error_line(text) ?? failure.message.clone()
+        excerpt: .Some(Excerpt { name, source, at, len: 1, label: "error originated here" })
+        help: .Some("Fix the thrown JavaScript/TypeScript error and rerun the codemod.")
+    })
+}
+
+priv const SCRIPTS: [str; 8] = ["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts"]
+
+/// A script's real path and text.
+priv fn script_source(path: str, here: Option<str>) -> Option<(str, str)> needs { std.sys.Fs } {
+    if path.is_empty() { return .None }
+    let real: str = (try std.sys.Fs.resolve(path)).ok()?
+    if !SCRIPTS.any({ kind => layout.extension(real) == .Some(kind.clone()) }) { return .None }
+    if layout.below(real, here?).is_none() { return .None }
+    let source: str = (try layout.read_text(real)).ok()?
+    .Some((real, source))
+}
+
+/// A `workflow.yaml` that cannot be read or is invalid.
+priv fn workflow_error(failure: console.Failure, text: str) -> Option<Diagnosis> needs { std.sys.Fs } {
+    if !text.contains("Failed to parse workflow file") && !text.contains("Failed to validate workflow") { return .None }
+    let message = first_from(text, ["YAML error:", "Workflow validation error:"])?
+    let help = wrong_type_help(message) ?? "Check the workflow YAML shape and field types, then rerun the workflow."
+    .Some(Diagnosis { code: WORKFLOW.clone(), message, excerpt: workflow_excerpt(failure, message), help: .Some(help) })
+}
+
+priv fn workflow_excerpt(failure: console.Failure, message: str) -> Option<Excerpt> needs { std.sys.Fs } {
+    let path = workflow_path(failure)?
+    let source: str = (try layout.read_text(path)).ok()?
+    // `... at line 4 column 14, JSON error: ...`: the YAML error's place.
+    let yaml = before(message, ", JSON error:") ?? message.clone()
+    let place: std.text.Pair = (try std.text.rsplit_once(yaml, " at line ")).ok()?
+    let line = number(before(place.after, " column ")?)?
+    let column = number(leading_digits(after(place.after, " column ")?))?
+    let at = offset_of(source, line, column)?
+    let len = token_length(source, at)
+    .Some(Excerpt { name: path, source, at, len, label: "invalid workflow field" })
+}
+
+priv fn workflow_path(failure: console.Failure) -> Option<str> {
+    let texts: Vec<str> = [failure.message.clone()]
+    for cause in failure.causes { texts.push(cause.clone()) }
+    for text in texts { for line in layout.lines_of(text) {
+        if after(line, "Failed to parse workflow file: ") is .Some(rest) && layout.trimmed(line).starts_with("Failed to parse workflow file: ") {
+            let path = layout.trimmed(before(rest, ". YAML error: ") ?? before(rest, ": Workflow validation error:") ?? rest)
+            if !path.is_empty() { return .Some(path) }
+        }
+    } }
+    .None
+}
+
+/// `nodes[0].trigger: invalid type: string "manual", expected struct Trigger
+/// at line 4 column 14`, as advice.
+priv fn wrong_type_help(message: str) -> Option<str> {
+    let field = before(message, ": invalid type: ")?
+    let rest = after(message, ": invalid type: ")?
+    let name = layout.trimmed(if field.starts_with("YAML error: ") { field[12..].clone() } else { field })
+    let actual = layout.trimmed(before(rest, ", expected ")?)
+    let wanted = after(rest, ", expected ")?
+    let expected = layout.trimmed(before(wanted, " at line ") ?? wanted)
+    if name.is_empty() || actual.is_empty() || expected.is_empty() { return .None }
+    .Some("Check `${name}` in the workflow YAML: expected ${expected}, but got ${actual}.")
+}
+
+priv const AST_GREP: [str; 9] = [
+    "Config error:", "Language error:", "IO error:", "Path error:", "Glob error:", "YAML error:", "JSON error:"
+    "AST grep config file not found:", "AST-grep rule configuration error"
+]
+
+priv fn ast_grep_error(text: str) -> Option<Diagnosis> {
+    let message = first_from(text, AST_GREP.to_vec())?
+    let help = if message.starts_with("Config error:") || message.contains("rule configuration") {
+        "Check the ast-grep YAML rule syntax, pattern language, and fixer configuration."
+    } else if message.starts_with("Language error:") {
+        "Check that the target file extension maps to a supported ast-grep language."
+    } else if message.starts_with("IO error:") {
+        "Check that the target file exists and is readable, and that modified files are writable."
+    } else { "Fix the ast-grep rule or target file issue and rerun the workflow." }
+    .Some(Diagnosis { code: "codemod::runtime::ast_grep", message, help: .Some(help.clone()) })
+}
+
+/// A command that failed, with its text and output.
+priv fn shell_error(text: str) -> Option<Diagnosis> {
+    let failure = from(text, "Shell command failed")?
+    let message = before(failure, "\n\nCommand:\n")?
+    let body = after(failure, "\n\nCommand:\n")?
+    // Without the white space after it; a mark keeps what is before it.
+    let marked = layout.trimmed("|${before(body, "\n\nOutput:\n") ?? body}")
+    let command = marked[1..].clone()
+    if command.is_empty() { return .None }
+    let code = std.num.parse_i32(layout.trimmed(after(message, "Shell command failed with exit code ") ?? "")) ?? 1
+    let output = layout.trimmed(after(body, "\n\nOutput:\n") ?? "")
+    .Some(Diagnosis {
+        code: "codemod::runtime::shell"
+        message: "Shell command failed with exit code ${code}"
+        excerpt: .Some(Excerpt { name: "shell command", source: command.clone(), at: 0, len: command.len(), label: "command failed here" })
+        help: if output.is_empty() { .None } else { .Some("Process output:\n${shortened(output)}") }
+    })
+}
+
+/// How much output or detail goes into the help, in bytes.
+priv const HELP_LIMIT: u64 = 2000
+
+priv fn shortened(text: str) -> str {
+    if text.len() <= HELP_LIMIT { return text.clone() }
+    let end = HELP_LIMIT
+    while !text.is_char_boundary(end) { end += 1 }
+    "${text[..end]}\n... output truncated ..."
+}

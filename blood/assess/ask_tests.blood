@@ -1,0 +1,203 @@
+namespace assess
+
+/// What `file` imports and what imports it, as lines.
+priv fn graph_of(root: str) -> Vec<str> needs { Modules, TargetFiles, std.sys.Fs } {
+    let g = Graph { root: root.clone() }
+    let lines: Vec<str> = []
+    let found = imported(mut g, "packages/web/src/app.ts")
+    let files = found.keys()
+    files.sort()
+    for file in files {
+        let names = found.lookup(file) ?? []
+        names.sort()
+        lines.push("app.ts takes ${std.text.join(names, ", ")} of ${file}")
+    }
+    let index = index_importers(root, .None)
+    for file in ["deep.ts", "dates.ts"] { lines.push("${file} is used by ${std.text.join(index.lookup("packages/shared/src/${file}") ?? [], ", ")}") }
+    lines
+}
+
+test "imports and dependents are followed through re-exports" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("assess", { dir =>
+            let root = std.path.resolve(dir)?
+            write_files(root, BARREL)?
+            provide { TargetFiles.Disk(root.clone()), Modules.Canned(barrel_facts()) } {
+                // `toMoment` and `viaImport` (re-exported from local.ts, which
+                // imported it from dates.ts) are defined in dates.ts, `deepFn`
+                // in deep.ts through two `export *`, `renamed` in inner.ts.
+                assert graph_of(root) == [
+                    "app.ts takes toMoment, viaImport of packages/shared/src/dates.ts"
+                    "app.ts takes deepFn of packages/shared/src/deep.ts"
+                    "app.ts takes renamed of packages/shared/src/inner.ts"
+                    "deep.ts is used by packages/shared/src/mid.ts, packages/web/src/app.ts"
+                    "dates.ts is used by packages/shared/src/index.ts, packages/shared/src/local.ts, packages/web/src/app.ts"
+                ]
+            }
+        })?
+    }
+}
+
+priv fn where(root: str, path: str) -> str needs { Modules } { inside(root, path) catch { Failed { message } => message.clone() } }
+
+test "paths must stay in the target, and links out of it are refused" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("assess", { dir =>
+            let base = std.path.resolve(dir)?
+            let root = "${base}/target"
+            write_files(base, [("target/a.ts", ""), ("secret.txt", "secret"), ("target-2/b.ts", "")])?
+            std.sys.Fs.symlink("${base}/secret.txt", "${root}/link.txt")?
+            std.sys.Fs.symlink("${base}/target-2", "${root}/beside")?
+            provide { Modules.Canned(Map.new()) } {
+                for path in ["link.txt", "beside", "beside/b.ts"] { assert where(root, path) == "ask(): '${path}' leads out of the target" }
+                for path in ["../x.ts", "/etc/passwd", "", "a/../../x"] { assert where(root, path) == "ask(): '${path}' must be a path relative to the target, inside it" }
+                assert where(root, "a.ts") == "a.ts"
+                assert where(root, "./new/a.ts") == "new/a.ts"
+                // A file an earlier step of a dry run created is not on disk.
+                assert where(root, "beside/new.ts") == "beside/new.ts"
+            }
+        })?
+    }
+}
+
+priv const CLASSIFY: str = r#"{"path":"packages/web/src/app.ts","questions":{
+    "handlesErrors":{"type":"yesNo","instructions":"Does this file handle the errors its calls can throw?"},
+    "smell":{"type":"choice","instructions":"Which error-handling smell fits best?","options":[{"name":"swallowed","description":"Errors are caught and dropped"},{"name":"none","description":null}]},
+    "risk":{"type":"number","instructions":"How risky is rewriting it?","min":1,"max":3},
+    "uses":{"type":"list","instructions":"Which of these does it use?","options":[{"name":"dates"},{"name":"fs"}]}
+}}"#
+
+test "a call gets typed answers about its file and the files it imports" {
+    let asked = std.sync.Shared.new_mutex<Vec<DecisionRequest>>([])
+    defer std.sync.Shared.release_mutex(move asked)
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("assess", { dir =>
+            write_files(dir, BARREL)?
+            provide { TargetFiles.Disk(dir.clone()), Modules.Canned(barrel_facts()), DecisionModel.Fake(asked.share(), false), Assessments.Run(dir.clone(), .None, .None) } {
+                // The definitions behind the barrel, not the barrel.
+                assert Assessments.ask(7, CLASSIFY) == r#"{"ok":true,"value":{"answers":{"handlesErrors":true,"smell":"swallowed","risk":2.0,"uses":["dates"]},"details":{"handlesErrors":{"probability":0.9},"smell":{"probabilities":{"swallowed":0.8,"none":0.0},"confidence":0.7},"risk":{"probabilities":{"1":0.0,"2":1.0,"3":0.0},"likeliest":2,"confidence":0.9},"uses":{"probabilities":{"dates":0.9,"fs":0.1}}},"context":["packages/web/src/app.ts","packages/shared/src/dates.ts","packages/shared/src/deep.ts","packages/shared/src/inner.ts"],"provider":"fake","model":"fake-1","usage":{"calls":1,"inputTokens":100,"outputTokens":2}}}"#
+                let used = Assessments.take(7) ?? StepUsage {}
+                assert wire.compact(used.to_json()) == r#"{"assessments":1,"calls":1,"inputTokens":100,"outputTokens":2}"#
+                assert used.describe() == "assess: 1 answer, 1 model call, 100 input and 2 output tokens"
+                assert Assessments.take(7).is_none()
+            }
+        })?
+    }
+    let requests = std.sync.Shared.with_mutex(asked, { mut a => a.clone() })
+    assert requests.len() == 1
+    assert [id.clone() for (id, _) in requests[0].questions] == ["handlesErrors", "smell", "risk", "__codemod_list_3_0", "__codemod_list_3_1"]
+    let state = requests[0].state.clone()
+    assert state.starts_with("The file being assessed is packages/web/src/app.ts. Answer about this file; the files after it are context.\n\n----- packages/web/src/app.ts -----\n")
+    assert state.contains("\n## Files packages/web/src/app.ts imports\n\n----- packages/shared/src/dates.ts (defines toMoment, viaImport) -----\n")
+    assert state.contains("export function deepFn()")
+    assert !state.contains("----- packages/shared/src/index.ts")
+    // The run's own calls are set up with the run: they name no workflow.
+    assert requests[0].workflow.is_none()
+}
+
+/// What the call shows, or why it fails.
+priv fn shown_by(text: str) -> str fails { wire.BadJson } {
+    let answer = json_of(text)?
+    let value = answer.get_view("value") ?? answer
+    wire.compact(value.get_view("context") ?? (value.get_view("error") ?? answer))
+}
+
+test "dependents and extra files are shown when asked for" {
+    let asked = std.sync.Shared.new_mutex<Vec<DecisionRequest>>([])
+    defer std.sync.Shared.release_mutex(move asked)
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("assess", { dir =>
+            write_files(dir, BARREL)?
+            provide { TargetFiles.Disk(dir.clone()), Modules.Canned(barrel_facts()), DecisionModel.Fake(asked.share(), false), Assessments.Run(dir.clone(), .None, .None) } {
+                let answer = Assessments.ask(1, r#"{"path":"packages/shared/src/deep.ts","questions":{"used":{"type":"yesNo","instructions":"Is deepFn used?"}},"context":{"imports":false,"dependents":true,"extra":["tsconfig.json"]}}"#)
+                assert shown_by(answer)? == r#"["packages/shared/src/deep.ts","packages/shared/src/mid.ts","packages/web/src/app.ts","tsconfig.json"]"#
+                Assessments.finish_step(1)
+            }
+        })?
+    }
+    let state = std.sync.Shared.with_mutex(asked, { mut a => a[0].state.clone() })
+    assert state.contains("\n## Files that import packages/shared/src/deep.ts\n\n") && state.contains("\n## Other files\n\n")
+}
+
+test "the model may ask for more files a bounded number of times" {
+    let asked = std.sync.Shared.new_mutex<Vec<DecisionRequest>>([])
+    defer std.sync.Shared.release_mutex(move asked)
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("assess", { dir =>
+            write_files(dir, BARREL)?
+            provide { TargetFiles.Disk(dir.clone()), Modules.Canned(barrel_facts()), DecisionModel.Fake(asked.share(), true), Assessments.Run(dir.clone(), .None, .None) } {
+                let answer = Assessments.ask(1, r#"{"path":"packages/shared/src/dates.ts","questions":{"pure":{"type":"yesNo","instructions":"Are these functions pure?"}},"context":{"imports":false},"allowMoreContext":2}"#)
+                assert shown_by(answer)? == r#"["packages/shared/src/dates.ts","packages/shared/src/index.ts","packages/shared/src/local.ts"]"#
+                // Two rounds of asking, then the answer.
+                assert answer.ends_with(r#""usage":{"calls":3,"inputTokens":300,"outputTokens":6}}}"#)
+                assert Assessments.take(1) == .Some(StepUsage { assessments: 1, calls: 3, input_tokens: 300, output_tokens: 6 })
+            }
+        })?
+    }
+    let requests = std.sync.Shared.with_mutex(asked, { mut a => a.clone() })
+    // The last call may not ask again.
+    assert [r.questions[r.questions.len() - 1].0 == MORE_CONTEXT for r in requests] == [true, true, false]
+    assert requests[2].state.contains("\n## Files asked for\n\n")
+}
+
+test "a nested codemod asks with its own package's decision model" {
+    let asked = std.sync.Shared.new_mutex<Vec<DecisionRequest>>([])
+    defer std.sync.Shared.release_mutex(move asked)
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("assess", { dir =>
+            write_files(dir, [("target/a.ts", "export const a = 1;\n"), ("child/codemod.yaml", "name: child\ndecision_model:\n  provider: openai\n  model: gpt-child\n")])?
+            let root = "${dir}/target"
+            provide { TargetFiles.Disk(root.clone()), Modules.Canned(Map.new()), DecisionModel.Fake(asked.share(), false), Assessments.Run(root.clone(), .Some("${dir}/child"), .None) } {
+                assert Assessments.ask(1, r#"{"path":"a.ts","text":"changed","questions":{"ok":{"type":"yesNo","instructions":"Is it fine?"}}}"#).starts_with(r#"{"ok":true,"value":{"answers":{"ok":true}"#)
+            }
+        })?
+    }
+    let request = std.sync.Shared.with_mutex(asked, { mut a => a[0].clone() })
+    assert request.workflow == .Some(prefer("openai", "gpt-child"))
+    // The caller's text is shown, not the file's.
+    assert request.state.ends_with("----- a.ts -----\nchanged\n----- end of a.ts -----\n")
+}
+
+/// Calls that fail before the model is asked, and the reasons.
+priv const REJECTED: [(str, str); 15] = [
+    (r#"{"path":"a.ts","questions":{"n":{"type":"number","instructions":"How many?","min":0,"max":20}}}"#, "ask(): question 'n': a number's range must have 2 to 10 whole numbers; 0 to 20 has 21"),
+    (r#"{"path":"a.ts"}"#, "ask(): missing field `questions` at line 1 column 15"),
+    (r#"{"path":"a.ts","question":{}}"#, "ask(): unknown field `question`, expected one of `path`, `text`, `questions`, `context`, `provider`, `model`, `allowMoreContext`, `timeoutMs` at line 1 column 25"),
+    (r#"{"path":"a.ts","question"}"#, "ask(): unknown field `question`, expected one of `path`, `text`, `questions`, `context`, `provider`, `model`, `allowMoreContext`, `timeoutMs` at line 1 column 26"),
+    (r#"{"path":"a.ts",1}"#, "ask(): key must be a string at line 1 column 16"),
+    (r#"{"path":"a.ts""#, "ask(): EOF while parsing an object at line 1 column 14"),
+    (r#"{"path":"a.ts","context":{"depth":2}}"#, "ask(): unknown field `depth`, expected one of `imports`, `dependents`, `extra`, `limit` at line 1 column 33"),
+    (r#"{"path":"a.ts","questions":Q,"allowMoreContext":6}"#, "ask(): allowMoreContext is at most 5, not 6"),
+    (r#"{"path":"a.ts","questions":Q,"timeoutMs":0}"#, "ask(): timeout must be more than 0"),
+    (r#"{"path":"b.ts","questions":Q}"#, "ask(): cannot read 'b.ts' in the target"),
+    (r#"{"path":"../a.ts","questions":Q}"#, "ask(): '../a.ts' must be a path relative to the target, inside it"),
+    (r#"{"path":"a.ts","questions":Q,"context":{"imports":6}}"#, "ask(): context.imports must be true, false or a whole number up to 5"),
+    (r#"{"path":"a.ts","questions":Q,"context":{"dependents":"all"}}"#, "ask(): context.dependents must be true, false or a whole number"),
+    (r#"{"path":"a.ts","questions":Q,"context":{"extra":["b.ts"]}}"#, "ask(): context.extra names 'b.ts', which is not a file in the target"),
+    (r#"{"path":"a.ts","questions":Q,"provider":"x"}"#, ""),
+]
+
+test "calls that cannot be asked say why, and nothing is asked" {
+    let asked = std.sync.Shared.new_mutex<Vec<DecisionRequest>>([])
+    defer std.sync.Shared.release_mutex(move asked)
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("assess", { dir =>
+            write_files(dir, [("a.ts", "x")])?
+            provide { TargetFiles.Disk(dir.clone()), Modules.Canned(Map.new()), DecisionModel.Fake(asked.share(), false), Assessments.Run(dir.clone(), .None, .None) } {
+                for (call, why) in REJECTED {
+                    let answer = json_of(Assessments.ask(1, call.replace("Q", r#"{"ok":{"type":"yesNo","instructions":"Is it fine?"}}"#)))?
+                    let error = if answer.get_view("error") is .Some(.Str(text)) { text.clone() } else { "" }
+                    if !error.starts_with(why) { assert error == why }
+                }
+                assert Assessments.take(1).is_some()
+            }
+            // A run without a model says so.
+            let models = Models.Missing
+            provide { std.tasks.PoolTasks, web.Web.Script([]), ConsentPrompts.Nobody, DecisionModel.Run(models), TargetFiles.Disk(dir.clone()), Modules.Canned(Map.new()), Assessments.Run(dir.clone(), .None, .None) } {
+                let answer = Assessments.ask(1, r#"{"path":"a.ts","questions":{"ok":{"type":"yesNo","instructions":"Is it fine?"}}}"#)
+                assert answer == wire.compact(object_of([("ok", .Bool(false)), ("error", wire.text_value(NO_MODEL))]))
+            }
+        })?
+    }
+    assert std.sync.Shared.with_mutex(asked, { mut a => a.len() }) == 1
+}

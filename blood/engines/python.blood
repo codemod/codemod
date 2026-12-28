@@ -1,0 +1,162 @@
+/// Python as ruff's parser and ty, Astral's type checker, say it is. Package
+/// `semantic_python` is what to use them through.
+namespace engines
+
+pub shareable service Python {
+    /// The syntax tree of a text, with what is wrong with it.
+    fn parse(text: str) -> engines.python.Parsed;
+    /// A file that ty brings along: `stdlib/builtins.pyi`.
+    fn library(path: str) -> Option<str>;
+
+    /// Where the name at `offset` of a text is defined, as ty finds it
+    /// without any other file.
+    fn definitions_in(path: str, text: str, offset: u32) -> Vec<PythonPlace> fails { NoAnswer };
+    /// Where that name is used. None when there is no name.
+    fn references_in(path: str, text: str, offset: u32) -> Option<Vec<PythonPlace>> fails { NoAnswer };
+
+    /// Have ty open a workspace. Nothing is read yet; what ty reads of a file
+    /// then stays as it is.
+    fn open(root: str) -> u64;
+    /// Use `text` for a file from now on.
+    fn give(workspace: u64, path: str, text: str);
+    /// The same, unless ty has a text of the file: then that is the answer.
+    fn offer(workspace: u64, path: str, text: str) -> Option<str>;
+    /// Make the index that the next three need, from the texts as they are
+    /// now.
+    fn index(workspace: u64) fails { NoAnswer };
+    fn definitions(workspace: u64, spot: PythonSpot) -> Vec<PythonPlace> fails { NoAnswer };
+    fn references(workspace: u64, spot: PythonSpot) -> Option<Vec<PythonPlace>> fails { NoAnswer };
+    /// What ty reads a file as: the code of a notebook.
+    fn source(workspace: u64, path: str) -> Option<str>;
+    /// The syntax tree of a file as `type_of` has it: in the text that ty
+    /// read first. None when ty does not have the file.
+    fn typed_tree(workspace: u64, path: str) -> Option<engines.python.Tree>;
+    /// The type, as ty prints it, of the node of that tree with this kind and
+    /// range: an expression, or a function, class, parameter or alias of an
+    /// import.
+    fn type_of(workspace: u64, path: str, kind: engines.python.Kind, start: u32, end: u32) -> Option<str> fails { NoAnswer };
+    /// Where the attribute whose name starts at `offset` is declared, by the
+    /// types there are.
+    fn member(workspace: u64, path: str, offset: u32) -> Vec<PythonPlace>;
+    fn close(workspace: u64);
+}
+
+/// What the library says of a file that ty does not have.
+pub const NO_FILE: str = "no file"
+
+/// Where to ask about a name.
+@derive(Eq, Hash)
+pub struct PythonSpot { pub path: str, pub in_library: bool = false, pub offset: u32 }
+
+@derive(Eq, Hash)
+pub struct PythonPlace {
+    pub path: str
+    pub start: u32
+    pub end: u32
+    /// Whether the file is one that ty brings along.
+    pub in_library: bool
+}
+
+pub layer Python.Live: Python needs { C } {
+    fn parse(text: str) -> engines.python.Parsed {
+        let Message { head, body } = answer(C.python_tree(std.bytes.of_str(text).view_of()))
+        engines.python.Parsed { broken: maybe_text(head, "broken"), tree: engines.python.Tree.decode(body.view_of()) }
+    }
+    fn library(path: str) -> Option<str> {
+        let question = python_question("library")
+        question.push("path", string(path))
+        let found = (try answered(C.ty(message(question.finish(), [])))).ok() ?? return .None
+        .Some(std.text.from_utf8_lossy(found.body.view_of()))
+    }
+    fn definitions_in(path: str, text: str, offset: u32) -> Vec<PythonPlace> fails { NoAnswer } {
+        places(answered(C.ty(message(at_offset("definitions", path, offset), std.bytes.of_str(text).view_of())))?.head) ?? []
+    }
+    fn references_in(path: str, text: str, offset: u32) -> Option<Vec<PythonPlace>> fails { NoAnswer } {
+        places(answered(C.ty(message(at_offset("references", path, offset), std.bytes.of_str(text).view_of())))?.head)
+    }
+
+    fn open(root: str) -> u64 { C.ty_open(std.bytes.of_str(root).view_of()) }
+    fn give(workspace: u64, path: str, text: str) {
+        let _ = answer(C.ty_ask(workspace, message(of_path("text", path), std.bytes.of_str(text).view_of())))
+    }
+    fn offer(workspace: u64, path: str, text: str) -> Option<str> {
+        let said = answer(C.ty_ask(workspace, message(of_path("first_text", path), std.bytes.of_str(text).view_of())))
+        if flag(said.head, "had") { .Some(std.text.from_utf8_lossy(said.body.view_of())) } else { .None }
+    }
+    fn index(workspace: u64) fails { NoAnswer } {
+        let _ = answered(C.ty_ask(workspace, message(python_question("index").finish(), [])))?
+    }
+    fn definitions(workspace: u64, spot: PythonSpot) -> Vec<PythonPlace> fails { NoAnswer } {
+        places(answered(C.ty_ask(workspace, message(at_spot("definitions", spot), [])))?.head) ?? []
+    }
+    fn references(workspace: u64, spot: PythonSpot) -> Option<Vec<PythonPlace>> fails { NoAnswer } {
+        places(answered(C.ty_ask(workspace, message(at_spot("references", spot), [])))?.head)
+    }
+    fn source(workspace: u64, path: str) -> Option<str> {
+        let found = (try answered(C.ty_ask(workspace, message(of_path("source", path), [])))).ok() ?? return .None
+        .Some(std.text.from_utf8_lossy(found.body.view_of()))
+    }
+    fn typed_tree(workspace: u64, path: str) -> Option<engines.python.Tree> {
+        let found = (try answered(C.ty_ask(workspace, message(of_path("tree", path), [])))).ok() ?? return .None
+        .Some(engines.python.Tree.decode(found.body.view_of()))
+    }
+    fn type_of(workspace: u64, path: str, kind: engines.python.Kind, start: u32, end: u32) -> Option<str> fails { NoAnswer } {
+        let question = python_question("type")
+        question.push("path", string(path))
+        question.push("kind", string(kind.name()))
+        question.push("range", list([std.json.Value.from_u64(start.to_u64()), std.json.Value.from_u64(end.to_u64())]))
+        maybe_text(answered(C.ty_ask(workspace, message(question.finish(), [])))?.head, "type")
+    }
+    fn member(workspace: u64, path: str, offset: u32) -> Vec<PythonPlace> {
+        places(answer(C.ty_ask(workspace, message(at_offset("member", path, offset), []))).head) ?? []
+    }
+    fn close(workspace: u64) { C.ty_close(workspace) }
+}
+
+priv fn answered(handle: u64) -> Message needs { C } fails { NoAnswer } {
+    let said = answer(handle)
+    if maybe_text(said.head, "error") is .Some(why) { fail NoAnswer { why } }
+    said
+}
+
+priv fn python_question(what: str) -> std.json.ObjectBuilder {
+    let question = std.json.object()
+    question.push("what", string(what))
+    question
+}
+
+priv fn of_path(what: str, path: str) -> std.json.Value {
+    let question = python_question(what)
+    question.push("path", string(path))
+    question.finish()
+}
+
+priv fn at_offset(what: str, path: str, offset: u32) -> std.json.Value {
+    let question = python_question(what)
+    question.push("path", string(path))
+    question.push("offset", std.json.Value.from_u64(offset.to_u64()))
+    question.finish()
+}
+
+priv fn at_spot(what: str, spot: PythonSpot) -> std.json.Value {
+    let question = python_question(what)
+    question.push("path", string(spot.path))
+    question.push("in_library", std.json.Value.Bool(spot.in_library))
+    question.push("offset", std.json.Value.from_u64(spot.offset.to_u64()))
+    question.finish()
+}
+
+/// The places in an answer: `[path, start, end, in_library]` each.
+priv fn places(head: std.json.Value) -> Option<Vec<PythonPlace>> {
+    if !(head.get_view("places") is .Some(.List(_))) { return .None }
+    .Some([PythonPlace {
+        path: text_at(place, 0) ?? ""
+        start: count_at(place, 1)
+        end: count_at(place, 2)
+        in_library: if place.at_view(3) is .Some(flag) { flag.as_bool() ?? false } else { false }
+    } for place in elements(head, "places")])
+}
+
+priv fn count_at(place: std.json.Value, i: u64) -> u32 {
+    if place.at_view(i) is .Some(count) { (count.as_u64() ?? 0).to_u32() } else { 0 }
+}

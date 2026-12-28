@@ -1,0 +1,843 @@
+/// Steps and callbacks in their own isolates, and what the workflow body may
+/// use.
+namespace workflow
+
+/// Why a workflow does not load.
+priv fn load_error(h: Harness, source: str) -> str needs { workflow_build.Builder, std.sys.Fs } fails { std.sys.IoError } {
+    h.bundle_file("workflow.ts", source)?
+    match (try load(std.path.join(h.bundle, "workflow.ts"))) { .Ok(_) => "it loaded", .Err(why) => why.message() }
+}
+
+test "callbacks can be async and run concurrently" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            for name in ["c", "a", "b", "d"] {
+                h.write("${name}.txt", name)?
+            }
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+const sleep = async (ticks: number) => { for (let i = 0; i < ticks; i++) await null; };
+export default async function main() {
+  return step(forEachFile({ include: "*.txt", concurrency: 4 }, async (file) => {
+    await sleep(5);
+    file.write(file.text.toUpperCase());
+    return file.path;
+  }));
+}
+"#, .Null)?
+            let result = output(report)?
+            assert at(result, "outputs") == json(r#"["a.txt", "b.txt", "c.txt", "d.txt"]"#)
+            assert h.read("b.txt")? == "B"
+        })?
+    }
+}
+
+test "parse from codemod ast grep takes a file or text" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/a.ts", "const a = 1;\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+export default async function main() {
+  return step(forEachFile({ language: "typescript" }, (file) => {
+    const fromFile = parse(file);
+    const fromText = parse("let b = 2;");
+    const legacy = parse("typescript", "var c = 3;");
+    return {
+      filename: fromFile.filename().endsWith("src/a.ts"),
+      language: file.language,
+      kinds: [fromFile, fromText, legacy].map((root) => root.root().child(0)?.kind()),
+    };
+  }));
+}
+"#, .Null)?
+            let result = output(report)?
+            assert at(result, "outputs.0") == json(r#"{ "filename": true, "language": "typescript", "kinds": ["lexical_declaration", "lexical_declaration", "variable_declaration"] }"#)
+        })?
+    }
+}
+
+test "parse text without a language fails the file with a hint" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.txt", "x")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+export default async function main() {
+  return step(forEachFile("*.txt", (file) => { parse(file.text); }));
+}
+"#, .Null)?
+            let error = error_of(report)
+            assert error.contains("parse(text) needs a language")
+        })?
+    }
+}
+
+test "importing the removed metrics module says what replaced it" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let error = load_error(h, r#"
+import { useMetricAtom } from "codemod/metrics";
+export default async function main() {}
+"#)?
+            assert error.contains("returning `{ edit, data }`")
+        })?
+    }
+}
+
+test "dependency graph through a namespace import asks for a named import" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            for module in ["codemod/deps", "codemod:deps"] {
+                let error = load_error(h, r#"
+import { step } from "codemod/workflow";
+import * as deps from "@module@";
+export default async function main() { await step(deps.dependencyGraph((g) => g.workspaces())); }
+"#.replace("@module@", module))?
+                assert error.contains("import dependencyGraph by name (import { dependencyGraph } from \"codemod/deps\")")
+            }
+        })?
+    }
+}
+
+test "a namespace import of the deps module for semver builds" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let _ = h.workflow(r#"
+import * as deps from "codemod/deps";
+export default async function main() { return deps.semver.compare("1.0.0", "2.0.0"); }
+"#)?
+        })?
+    }
+}
+
+test "importing a removed state function says what replaced it" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let error = load_error(h, r#"
+import { setState } from "codemod/workflow";
+export default async function main() { setState("x", 1); }
+"#)?
+            assert error.contains("'setState' was removed")
+        })?
+    }
+}
+
+test "importing git steps from the workflow module points to codemod git" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let error = load_error(h, r#"
+import { step, commit } from "codemod/workflow";
+export default async function main() { await step(commit("x")); }
+"#)?
+            assert error.contains(r#"'commit' moved to "codemod/git": import { commit } from "codemod/git""#)
+        })?
+    }
+}
+
+test "importing ast grep from the workflow module points to codemod ast grep" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            for (names, module) in [
+                ("astGrep", "codemod/workflow"),
+                ("astGrep as rulesOf", "codemod/workflow"),
+                ("step, astGrep", "codemod:workflow"),
+            ] {
+                let error = load_error(h, "import { forEachFile } from \"codemod/workflow\";\nimport { ${names} } from \"${module}\";\nexport default async function main() {}\n")?
+                assert error.contains(r#"workflow.ts:2:"#) && error.contains(r#"'astGrep' moved to "codemod/ast-grep": import { astGrep } from "codemod/ast-grep""#)
+            }
+        })?
+    }
+}
+
+test "ast grep from codemod ast grep builds under any local name" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "var a = 1;\n")?
+            h.bundle_file("rules.yaml", "id: no-var\nlanguage: javascript\nrule:\n  pattern: var $$$$A = $$$$B\nfix: let $$$$A = $$$$B;\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod:workflow";
+import { astGrep as rulesOf, parse } from "codemod:ast-grep";
+import rules from "./rules.yaml";
+export default async function main() {
+  const applied = await step(forEachFile(rulesOf(rules)));
+  const kinds = await step(forEachFile("*.js", (file) => parse(file).root().child(0)?.kind()));
+  return { written: applied.changes.written, kinds: kinds.outputs };
+}
+"#, .Null)?
+            assert output(report)? == json(r#"{ "written": ["a.js"], "kinds": ["lexical_declaration"] }"#)
+            assert h.read("a.js")? == "let a = 1;\n"
+        })?
+    }
+}
+
+test "ast grep under another name takes no path and folds with a reducer" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let error = load_error(h, r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep as rulesOf } from "codemod/ast-grep";
+export default async function main() { await step(forEachFile(rulesOf("rules/config.yml"))); }
+"#)?
+            assert error.contains("astGrep takes rules, not a file path: add import config from \"./rules/config.yml\"")
+            // The reducer is extracted whatever astGrep is called: it folds each
+            // file's counts.
+            h.write("a.js", "x;\nx;\n")?
+            h.write("b.js", "y;\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep as rulesOf } from "codemod/ast-grep";
+export default async function main() {
+  const { reduced } = await step(forEachFile("*.js", rulesOf({ id: "r", language: "javascript", rule: { pattern: "x" } }), (n: number, file: any) => n + file.rules.r.matched, 0));
+  return reduced;
+}
+"#, .Null)?
+            assert output(report)? == json("2")
+        })?
+    }
+}
+
+test "ast grep cannot start inside a callback" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let error = load_error(h, r#"
+import { step, forEachFile } from "codemod/workflow";
+import { astGrep } from "codemod/ast-grep";
+export default async function main() {
+  await step(forEachFile("*.js", () => { astGrep({ id: "r", language: "javascript", rule: { pattern: "x" } }); }));
+}
+"#)?
+            assert error.contains("uses 'astGrep' inside a")
+        })?
+    }
+}
+
+test "a helper the body and callbacks share may import ast grep" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.js", "var a = 1;\n")?
+            h.bundle_file("lib/rules.ts", "import { astGrep, parse } from \"codemod/ast-grep\";\nexport const noVar = { id: \"no-var\", language: \"javascript\", rule: { pattern: \"var $$$$A = $$$$B\" }, fix: \"let $$$$A = $$$$B;\" };\nexport const fixVar = () => astGrep(noVar);\nexport const firstKind = (file: { text: string; path: string }) => parse(file).root().child(0)?.kind();\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { fixVar, firstKind } from "./lib/rules.ts";
+export default async function main() {
+  const before = await step(forEachFile("*.js", (file) => firstKind(file)));
+  await step(forEachFile("*.js", fixVar()));
+  return before.outputs;
+}
+"#, .Null)?
+            assert output(report)? == json(r#"["variable_declaration"]"#)
+            assert h.read("a.js")? == "let a = 1;\n"
+        })?
+    }
+}
+
+test "a helper importing ast grep from the workflow module points to codemod ast grep" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.bundle_file("lib/rules.ts", "import { astGrep } from \"codemod/workflow\";\nexport const fix = () => astGrep({ id: \"r\", language: \"javascript\", rule: { pattern: \"x\" } });\n")?
+            let error = load_error(h, r#"
+import { step, forEachFile } from "codemod/workflow";
+import { fix } from "./lib/rules.ts";
+export default async function main() { await step(forEachFile(fix())); }
+"#)?
+            assert error.contains(r#"'astGrep' moved to "codemod/ast-grep""#)
+        })?
+    }
+}
+
+test "re exporting moved functions from the workflow module points to their module" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            for (names, hint) in [
+                ("branch as makeBranch", r#"'branch' moved to "codemod/git""#),
+                ("semver", r#"'semver' moved to "codemod/deps""#),
+                ("astGrep", r#"'astGrep' moved to "codemod/ast-grep""#),
+            ] {
+                let error = load_error(h, r#"
+export { @export@ } from "codemod/workflow";
+export default async function main() {}
+"#.replace("@export@", names))?
+                assert error.contains(hint)
+            }
+        })?
+    }
+}
+
+test "a helper importing git steps from the workflow module points to codemod git" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.bundle_file("lib/open.ts", "import { pullRequest } from \"codemod/workflow\";\nexport const open = () => pullRequest({ title: \"x\" });\n")?
+            let error = load_error(h, r#"
+import { step } from "codemod/workflow";
+import { open } from "./lib/open.ts";
+export default async function main() { await step(open()); }
+"#)?
+            assert error.contains(r#"'pullRequest' moved to "codemod/git""#)
+        })?
+    }
+}
+
+test "a type only re export from the workflow module builds" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let _ = h.workflow(r#"
+export type { branch } from "codemod/workflow";
+export default async function main() {}
+"#)?
+        })?
+    }
+}
+
+test "git steps cannot start inside a callback" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let error = load_error(h, r#"
+import { step } from "codemod/workflow";
+import { branch } from "codemod/git";
+export default async function main() { await step(() => { branch("x"); }); }
+"#)?
+            assert error.contains("uses 'branch' inside a")
+        })?
+    }
+}
+
+test "callbacks take values by capture and hand back what they found" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "react-19")?
+            h.write("b.ts", "react-18")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  const target = "react-19";
+  const found = await step(forEachFile({ language: "typescript" }, (file) => file.text === target ? file.path : null));
+  return found.outputs.filter(Boolean);
+}
+"#, .Null)?
+            assert output(report)? == json(r#"["a.ts"]"#)
+        })?
+    }
+}
+
+test "callbacks can import files next to the workflow" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.txt", "hello")?
+            h.bundle_file("lib/shout.ts", "export function shout(text: string): string { return text.toUpperCase() + \"!\"; }\n")?
+            h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+import { shout } from "./lib/shout.ts";
+export default async function main() {
+  await step(forEachFile("*.txt", (file) => { file.write(shout(file.text)); }));
+}
+"#, .Null)?
+            assert h.read("a.txt")? == "HELLO!"
+        })?
+    }
+}
+
+test "without a selector files come from the package languages" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "")?
+            h.write("b.py", "")?
+            h.bundle_file("codemod.yaml", "targets:\n  languages: [\"python\"]\n")?
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  return step(forEachFile((file) => file.path));
+}
+"#, .Null)?
+            assert at(output(report)?, "outputs") == json(r#"["b.py"]"#)
+        })?
+    }
+}
+
+test "without a selector or package languages the step fails" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  return step(forEachFile((file) => file.path));
+}
+"#, .Null)?
+            let error = error_of(report)
+            assert error.contains("targets.languages")
+        })?
+    }
+}
+
+test "a function step runs in an isolate with captures and real modules" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import path from "path";
+const sleep = async (ticks: number) => { for (let i = 0; i < ticks; i++) await null; };
+export default async function main({ params }: { params: { name: string } }) {
+  const name = params.name;
+  return step("Compute", async () => {
+    await sleep(1);
+    return { joined: path.join("a", name), realClock: Date.now() > 1_600_000_000_000 };
+  });
+}
+"#, json(r#"{ "name": "b" }"#))?
+            assert output(report)? == json(r#"{ "joined": "a/b", "realClock": true }"#)
+        })?
+    }
+}
+
+test "assigning to an outside variable in a function step is a build error" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let error = load_error(h, r#"
+import { step } from "codemod/workflow";
+export default async function main() {
+  let total = 0;
+  await step(() => { total = 1; });
+}
+"#)?
+            assert error.contains("assigns to 'total'")
+            assert error.contains("function step")
+        })?
+    }
+}
+
+test "a function step passed by name fails with a hint" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+const compute = () => 1;
+export default async function main() {
+  return step(compute);
+}
+"#, .Null)?
+            let error = error_of(report)
+            assert error.contains("write the function inline")
+        })?
+    }
+}
+
+test "a finished function step that changed runs again" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let first = h.start(r#"
+import { step } from "codemod/workflow";
+export default async function main() {
+  await step("One", () => 1);
+  await step("Two", () => { throw new Error("stop"); });
+}
+"#, .Null)?
+            assert !(first.ending is .Succeeded(_))
+            let resumed = h.resume(first, .Some(r#"
+import { step } from "codemod/workflow";
+export default async function main() {
+  return [await step("One", () => 2), await step("Two", () => "fixed")];
+}
+"#),
+            )?
+            assert output(resumed)? == json(r#"[2, "fixed"]"#)
+        })?
+    }
+}
+
+test "the body clock and random numbers replay identically" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let source = r#"
+import { step } from "codemod/workflow";
+export default async function main() {
+  const seed = Math.random();
+  const id = crypto.randomUUID();
+  const at = Date.now();
+  await step("Remember", () => ({ seed, id, at }));
+  await step("Then", () => { if (!@fixed@) throw new Error("stop"); return Date.now(); });
+  return { seed, id, at };
+}
+"#
+            let first = h.start(source.replace("@fixed@", "false"), .Null)?
+            assert !(first.ending is .Succeeded(_))
+            let recorded = found(first.steps[0].result.clone())?
+
+            let resumed = h.resume(first, .Some(source.replace("@fixed@", "true")))?
+            assert output(resumed)? == recorded
+            assert resumed.steps[1].status == .Succeeded
+        })?
+    }
+}
+
+test "the body can use pure builtins and logs to the run" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let report = h.start(r#"
+import path from "path";
+import { format } from "util";
+export default async function main() {
+  console.log("hello", { from: "the body" });
+  return format("%s", path.basename("/a/b.ts", ".ts"));
+}
+"#, .Null)?
+            assert output(report)? == wire.text_value("b")
+            assert Said.take().any({ event => event is Event.RunLog { line, .. } && line == "hello {\"from\":\"the body\"}" })
+        })?
+    }
+}
+
+test "timers in the body fail with a hint" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let error = load_error(h, r#"
+export default async function main() {
+  await new Promise((resolve) => setTimeout(resolve, 1));
+}
+"#)?
+            assert error.contains("setTimeout is not available in the workflow body")
+            // Reached some other way, it fails when called.
+            let report = h.start(r#"
+export default async function main() {
+  await new Promise((resolve) => globalThis.setTimeout(resolve, 1));
+}
+"#, .Null)?
+            let error = error_of(report)
+            assert error.contains("setTimeout is not available in the workflow body")
+            assert error.contains("sleep(")
+        })?
+    }
+}
+
+test "using fs in the body points to files" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let error = load_error(h, r#"
+import { readFileSync } from "fs";
+export default async function main() {
+  return readFileSync("x", "utf8");
+}
+"#)?
+            assert error.contains("fs is not available in 2.0 workflows") && error.contains("codemod/files")
+        })?
+    }
+}
+
+test "an effectful builtin used only in a step is left out of the body" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let workflow = h.workflow(r#"
+import { step } from "codemod/workflow";
+import os from "os";
+export default async function main() {
+  return step(() => os.platform().length > 0);
+}
+"#)?
+            assert !workflow.built.main.contains("\"os\"")
+            let report = h.start_loaded(workflow, .Null, false)?
+            assert output(report)? == json("true")
+        })?
+    }
+}
+
+test "a pure package works in the body" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.bundle_file("node_modules/slug/package.json", r#"{ "name": "slug", "type": "module", "main": "index.js" }"#)?
+            h.bundle_file("node_modules/slug/index.js", "import path from \"path\";\nexport default (text) => path.basename(text).toLowerCase().replace(/[^a-z]+/g, \"-\");\n")?
+            let report = h.start(r#"
+import slug from "slug";
+export default async function main() {
+  return slug("/x/Hello World");
+}
+"#, .Null)?
+            assert output(report)? == wire.text_value("hello-world")
+        })?
+    }
+}
+
+test "a package that reaches fs cannot be used in the body" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.bundle_file("node_modules/reader/package.json", r#"{ "name": "reader", "type": "module", "main": "index.js" }"#)?
+            h.bundle_file("node_modules/reader/index.js", "export { read } from \"./read.js\";\n")?
+            h.bundle_file("node_modules/reader/read.js", "import { readFileSync } from \"node:fs\";\nexport const read = (p) => readFileSync(p, \"utf8\");\n")?
+            let error = load_error(h, r#"
+import { read } from "reader";
+export default async function main() {
+  return read("x");
+}
+"#)?
+            assert error.contains("read.js imports 'node:fs'")
+            assert error.contains("codemod/files")
+
+            // A callback's imports get the same refusal from the isolate.
+            h.bundle_file("node_modules/reader/package.json", r#"{ "name": "reader", "type": "module", "main": "index.js" }"#)?
+            h.bundle_file("node_modules/reader/index.js", "export const read = () => \"ok\";\nimport \"node:fs\";\n")?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { read } from "reader";
+export default async function main() {
+  return step(() => read());
+}
+"#, .Null)?
+            assert error_of(report).contains("codemod/files")
+        })?
+    }
+}
+
+test "importing parse from codemod workflow points to codemod ast grep" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let error = load_error(h, r#"
+import { parse } from "codemod/workflow";
+export default async function main() {}
+"#)?
+            assert error.contains("import { parse } from \"codemod/ast-grep\"")
+        })?
+    }
+}
+
+test "jssg was removed and says what replaced it" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let error = load_error(h, r#"
+import { step, jssg } from "codemod/workflow";
+export default async function main() {}
+"#)?
+            assert error.contains("jssg was removed: per-file logic is a forEachFile callback")
+            assert error.contains("import migrate from \"./scripts/migrate.ts\"")
+        })?
+    }
+}
+
+test "file paths where callbacks go are build errors" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            for (source, message) in [
+                (r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() { await step(forEachFile("src/**", "./scripts/rename-imports.ts")); }
+"#, "forEachFile takes a callback, not a file path: export the function as the default of \"./scripts/rename-imports.ts\", add import renameImports from \"./scripts/rename-imports.ts\" at the top of the workflow, and write forEachFile(selector, renameImports)"),
+                (r#"
+import { step, shard } from "codemod/workflow";
+export default async function main() { await step(shard({ method: { function: "./scripts/shard.ts" } })); }
+"#, "shard's method.function takes a function, not a file path"),
+                (r#"
+import { step, shard } from "codemod/workflow";
+export default async function main() { await step(shard({ method: { type: "directory", maxFilesPerShard: 1 }, jssg: { path: "./t.ts" } })); }
+"#, "shard's jssg was removed"),
+                (r#"
+import { step, forEachFile } from "codemod/workflow";
+import { migrate } from "./scripts/migrate.ts";
+export default async function main() { await step(forEachFile("src/**", migrate)); }
+"#, "forEachFile takes a file's default export, and 'migrate' is the export 'migrate'"),
+                (r#"
+import { step, forEachFile } from "codemod/workflow";
+import migrate from "some-package/migrate";
+export default async function main() { await step(forEachFile("src/**", migrate)); }
+"#, "\"some-package/migrate\" is a package"),
+                (r#"
+import { step, forEachFile } from "codemod/workflow";
+import migrate from "./scripts/migrate.ts";
+export default async function main() {
+  await step(forEachFile("src/**", migrate));
+  migrate({ path: "x", text: "" });
+}
+"#, "'migrate' is the callback imported from \"./scripts/migrate.ts\": only give it to forEachFile(...)"),
+            ] {
+                let error = load_error(h, source)?
+                assert error.contains(message)
+            }
+        })?
+    }
+}
+
+/// The interrupt handler stops only JavaScript that runs: code awaiting a
+/// promise nothing settles is stopped by the step's timeout, wherever it
+/// waits, and the run goes on.
+test "code awaiting a promise nothing settles times out" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.txt", "a")?
+            let started = std.sys.Clock.now()
+            let report = h.start(r#"
+import { step, forEachFile } from "codemod/workflow";
+const never = () => new Promise(() => {});
+async function attempt(label: string, run: () => Promise<unknown>) {
+  try {
+    await run();
+    return `${label}: settled`;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+export default async function main() {
+  return [
+    await attempt("function", () => step("Function", async () => { await never(); }, { timeout: 300 })),
+    await attempt("callback", () => step("Callback", forEachFile("*.txt", async () => { await never(); }), { timeout: 300 })),
+    await attempt("reducer", () => step("Reducer", forEachFile("*.txt", (file) => file.path, async () => { await never(); }, null), { timeout: 300 })),
+  ];
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[ "step 'Function' failed: timed out after 300ms", "step 'Callback' failed: timed out after 300ms", "step 'Reducer' failed: timed out after 300ms" ]"#)
+            assert std.sys.Clock.now() - started < 30 * SECOND
+            for step in report.steps {
+                assert step.status == .Failed
+            }
+        })?
+    }
+}
+
+/// Stopping the run (Ctrl-C) stops a step awaiting a promise nothing
+/// settles, which has no timeout; the run is paused.
+test "stopping the run stops code awaiting a promise nothing settles" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            let workflow = h.workflow(r#"
+import { step } from "codemod/workflow";
+export default async function main() {
+  await step("Wait", async () => { await new Promise(() => {}); });
+}
+"#)?
+            let started = std.sys.Clock.now()
+            let report = scope {
+                let stopper = fork { stop_after(500, [.Pause]) }
+                defer std.tasks.Task.join_ok(move stopper)
+                h.start_loaded(workflow, .Null, false)?
+            }
+            assert report.ending == .Paused
+            assert std.sys.Clock.now() - started < 30 * SECOND
+            assert report.steps[0].status == .Canceled
+        })?
+    }
+}
+
+/// `workflow cancel` from another process stops a `forEachFile` callback
+/// awaiting a promise nothing settles; the run is canceled.
+test "canceling the run stops a callback awaiting a promise nothing settles" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.txt", "a")?
+            let started = std.sys.Clock.now()
+            let workflow = h.workflow(r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step("Wait", forEachFile("*.txt", async () => { await new Promise(() => {}); }));
+}
+"#)?
+            let report = scope {
+                let other = fork { cancel_started_run() }
+                defer std.tasks.Task.join_ok(move other)
+                h.start_loaded(workflow, .Null, false)?
+            }
+            assert report.ending == .Canceled
+            assert std.sys.Clock.now() - started < 30 * SECOND
+            assert report.steps[0].status == .Canceled
+        })?
+    }
+}
+
+/// The build refuses what no isolate has (the network, workers, `process`,
+/// ...), so a workflow fails before it runs, not when a callback imports
+/// it; steps keep the modules their isolates have.
+test "the build refuses builtin modules no isolate has" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            for (module, hint) in [
+                ("node:https", "http(url, options)"),
+                ("net", "http(url, options)"),
+                ("node:timers/promises", "sleep(\"10s\")"),
+                ("node:worker_threads", "shell(command)"),
+                ("node:process", "node:crypto"),
+                ("node:stream", "node:path"),
+                ("node:sqlite", "node:os"),
+            ] {
+                let error = load_error(h, "import { step } from \"codemod/workflow\";\nimport * as m from \"${module}\";\nexport default async function main() {\n  return step(\"Use\", () => typeof m);\n}\n")?
+                assert error.contains("'${module}' is not available to workflow code")
+                assert error.contains(hint)
+            }
+            h.write("a.txt", "a")?
+            let report = h.start(r#"
+import { step } from "codemod/workflow";
+import { createHash } from "node:crypto";
+import { EOL } from "node:os";
+export default async function main() {
+  return step("Use", () => [createHash("sha256").update("a").digest("hex").length, typeof EOL]);
+}
+"#, .Null)?
+            assert output(report)? == json(r#"[64, "string"]"#)
+        })?
+    }
+}
+
+/// The workflow file is the migration: steps first, then the module-level
+/// functions they call, which may use modules only steps can.
+test "module level helpers only steps call may use step only modules" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("src/a.ts", "const foo = 1;\n")?
+            let report = h.start(r#"
+import { parse } from "codemod/ast-grep";
+import { replace } from "codemod/ast-edit";
+import { createFile, files } from "codemod/files";
+import { commitChanges, step } from "codemod/workflow";
+
+export default async function main() {
+  await step("rename", () => commitChanges(renameFoo("src/a.ts")));
+}
+
+const NEW_NAME = "bar";
+function renameFoo(path: string) {
+  const root = parse({ text: files.read(path), path }).root();
+  return [replace(root.find("foo")!, NEW_NAME), noteFile()];
+}
+const noteFile = () => createFile("NOTE.md", "renamed\n");
+"#, .Null)?
+            let _ = output(report)?
+            assert h.read("src/a.ts")? == "const bar = 1;\n"
+            assert h.read("NOTE.md")? == "renamed\n"
+        })?
+    }
+}
+
+/// Helpers three levels deep, a class, a package import, and a
+/// helper both a forEachFile callback and a function step use: all copied
+/// into each isolate, none of them the body's.
+test "helpers reached through other helpers and classes are copied into each isolate" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Fixtures } {
+        in_harness({ h =>
+            h.write("a.ts", "a\n")?
+            h.write("b.ts", "b\n")?
+            h.bundle_file("node_modules/@scope/model/package.json", r#"{ "name": "@scope/model", "type": "module", "main": "index.js" }"#)?
+            h.bundle_file("node_modules/@scope/model/index.js", "export const kind = (text) => \"model:\" + text.trim();\n")?
+            let report = h.start(r#"
+import { forEachFile, step } from "codemod/workflow";
+import { files } from "codemod/files";
+import { kind } from "@scope/model";
+
+export default async function main() {
+  const each = await step(forEachFile("*.ts", (file) => describe(file.path)));
+  const one = await step(() => describe("b.ts"));
+  return { each: each.outputs, one };
+}
+
+type Label = string;
+const PREFIX = "file";
+function describe(path: string): Label {
+  return new Describer(PREFIX).run(path);
+}
+class Describer {
+  prefix: string;
+  constructor(prefix: string) { this.prefix = prefix; }
+  run(path: string) { return this.prefix + " " + level2(path); }
+}
+function level2(path: string) { return level3(files.read(path)); }
+const level3 = (text: string) => kind(text);
+"#, .Null)?
+            assert output(report)? == json(r#"{ "each": ["file model:a", "file model:b"], "one": "file model:b" }"#)
+        })?
+    }
+}
+

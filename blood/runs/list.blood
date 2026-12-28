@@ -1,0 +1,55 @@
+namespace runs
+
+/// `codemod workflow list`: the runs, most recent first. Those this version
+/// cannot read are listed too, with the version that made them.
+pub struct List { pub limit: u64 = 10, pub format: Format = .Text }
+
+pub fn List.read(typed: args.Typed) -> List { List { limit: std.num.parse_u64(typed.text("limit")) ?? 10, format: format_of(typed) } }
+
+priv enum Entry { Run(state.RunRecord), Unreadable(state.UnreadableRun) }
+
+priv fn started_at(entry: Entry) -> Option<std.time.Timestamp> { match entry { .Run(run) => .Some(run.started_at), .Unreadable(run) => run.started_at } }
+
+pub fn List.run(args: List) -> u8 needs { state.RunStore, std.sys.Stdio } fails { console.Failure } {
+    let entries: Vec<Entry> = []
+    let readable = state.RunStore.list_runs(args.limit) catch { why => fail store_failure(why) }
+    for run in readable { entries.push(.Run(run.clone())) }
+    for run in state.RunStore.list_unreadable() ?? [] { entries.push(.Unreadable(run.clone())) }
+    // Those without a time come last.
+    entries.sort_by_key({ entry => if started_at(entry) is .Some(at) { (0u8, 0 - at.ns) } else { (1u8, 0i64) } })
+    if entries.len() > args.limit { entries.truncate(args.limit) }
+    if args.format == .Json {
+        let shown: Vec<std.json.Value> = [entry_json(entry) for entry in entries]
+        let Vec { items } = shown
+        console.say(wire.compact(.List(items)))
+    } else if entries.is_empty() { console.say("No workflow runs found.") } else {
+        console.say(table(["ID", "Name", "Status", "Started"], [entry_row(entry) for entry in entries]))
+    }
+    0
+}
+
+priv fn entry_json(entry: Entry) -> std.json.Value needs { state.RunStore } {
+    match entry {
+        .Run(run) => run_json(run, state.RunStore.load_steps(run.id) ?? [], false)
+        .Unreadable(run) => {
+            let out = std.json.object()
+            out.push("id", wire.text_value(run.id))
+            out.push("status", wire.text_value("unreadable"))
+            out.push("startedAt", time_value(run.started_at))
+            out.push("codemodVersion", wire.opt_value(run.codemod_version))
+            out.push("error", wire.text_value(run.error))
+            out.finish()
+        }
+    }
+}
+
+priv fn entry_row(entry: Entry) -> Vec<str> needs { state.RunStore } {
+    let started = if started_at(entry) is .Some(at) { moment(at) } else { "" }
+    match entry {
+        .Run(run) => {
+            let name = if run.name is .Some(name) { name.clone() } else { layout.file_name(run.workflow_path) ?? "" }
+            [run.id.clone(), name, status_label(run), started]
+        }
+        .Unreadable(run) => [run.id.clone(), "", unreadable_label(run), started]
+    }
+}

@@ -1,0 +1,250 @@
+/// `--control stdio`, where another program answers a run's questions, and
+/// `workflow attach`, which follows a run from outside.
+namespace e2e
+
+test "control needs JSONL" {
+    provide { Machine } {
+        let p = approvals_place()?
+        defer p.close()
+        let ran = p.run(["--control", "stdio"])?
+        ran.expect_failure()
+        ran.expect_says("--format jsonl")
+    }
+}
+
+test "an experimental API is one event over control, and leaves the output alone" {
+    provide { Machine } {
+        let p = place_with(r#"
+import { sleep } from "codemod/workflow";
+export default async function workflow() {
+  await sleep(1);
+  await sleep(1);
+  return { answer: 42 };
+}
+"#)?
+        defer p.close()
+        let run = p.control(p.run_args([]))?
+        defer run.close()
+        let _ = run.event("hello")?
+        assert said(run.event("experimental")?, "api") == "sleep()"
+        assert json(run.event("run_finished")?, "output") == r#"{"answer":42}"#
+        let ran = run.finish()?
+        ran.expect_exit(0)
+        assert ran.all("experimental").len() == 1
+        assert !ran.err.contains("Experimental:")
+    }
+}
+
+test "one approval is given and the next rejected, which ends the run" {
+    provide { Machine } {
+        let p = approvals_place()?
+        defer p.close()
+        let run = p.control(p.run_args([]))?
+        defer run.close()
+        let hello = run.event("hello")?
+        assert json(hello, "protocol") == "1"
+        assert json(hello, "dry_run") == "false"
+        assert at(hello, "run_id").is_str()
+
+        let first = run.event("question")?
+        assert said(first, "kind") == "approval"
+        assert said(first, "message") == "Go on to b?"
+        assert said(first, "id") == "approval:1"
+        assert said(first, "step") == "1"
+        // The run waits: nothing after the approval ran.
+        assert p.read("target/src/a.ts") == "let a = 1;\n"
+        assert p.read("target/src/b.ts") == "var b = 2;\n"
+        run.approve("approval:1")
+        let approved = run.event("question_closed")?
+        assert said(approved, "id") == "approval:1"
+        assert said(approved, "answer") == "approved"
+
+        assert said(run.event("question")?, "id") == "approval:3"
+        // The camelCase spelling works too.
+        run.command(r#"{"command":"reject","questionId":"approval:3"}"#)
+        assert said(run.event("question_closed")?, "answer") == "rejected"
+        assert said(run.event("run_finished")?, "status") == "rejected"
+
+        let ran = run.finish()?
+        ran.expect_exit(1)
+        let id = ran.run_id()
+        assert said(hello, "run_id") == id
+        // Every event after hello is numbered, in order.
+        let events = ran.events()
+        for i in 2..events.len() { assert number(events[i - 1], "seq") < number(events[i], "seq") }
+        let rejected = [event.clone() for event in ran.all("step_finished") if said(event, "step") == "3"]
+        assert said(rejected[0], "status") == "rejected"
+        assert said(rejected[0], "kind") == "approval"
+
+        // What earlier steps changed stays.
+        assert p.read("target/src/a.ts") == "let a = 1;\n"
+        assert p.read("target/src/b.ts") == "let b = 2;\n"
+        assert said(p.status(id)?, "status") == "rejected"
+
+        // A rejected run is over, unless it is resumed with --force.
+        let resumed = p.resume(id, [])?
+        resumed.expect_failure()
+        resumed.expect_says("--force")
+    }
+}
+
+test "stopping over control pauses the run at its question, and resume goes on" {
+    provide { Machine } {
+        let p = approvals_place()?
+        defer p.close()
+        let run = p.control(p.run_args([]))?
+        defer run.close()
+        let id = said(run.event("hello")?, "run_id")
+        let _ = run.event("question")?
+        run.command(r#"{"command":"stop","mode":"pause"}"#)
+        assert said(run.event("question_closed")?, "by") == "stop"
+        let finished = run.event("run_finished")?
+        assert said(finished, "status") == "paused"
+        assert said(finished, "question") == "approval:1"
+        assert said(finished, "awaiting") == "Go on to b?"
+        let ran = run.finish()?
+        ran.expect_exit(1)
+        // The approval's step waits; it was not canceled.
+        assert [said(event, "status") for event in ran.all("step_finished") if said(event, "step") == "1"] == ["awaiting-approval"]
+        let paused = p.status(id)?
+        assert said(paused, "status") == "paused"
+        assert said(paused, "question") == "approval:1"
+        assert said(paused, "awaiting") == "Go on to b?"
+        assert said(paused, "steps.1.status") == "awaiting-approval"
+
+        // `--approve ID` names the question the paused run waits for.
+        let _ = p.resume(id, ["--approve", "approval:1"])?
+        assert p.read("target/src/b.ts") == "let b = 2;\n"
+        assert said(p.status(id)?, "question") == "approval:3"
+        p.resume(id, ["--approve"])?.expect_exit(0)
+        assert said(p.status(id)?, "status") == "succeeded"
+    }
+}
+
+test "canceling from another terminal ends a run that waits at a question" {
+    provide { Machine } {
+        let p = approvals_place()?
+        defer p.close()
+        let run = p.control(p.run_args([]))?
+        defer run.close()
+        let id = said(run.event("hello")?, "run_id")
+        let _ = run.event("question")?
+        p.codemod(["workflow", "cancel", "--id", id.clone()])?.expect_exit(0)
+        assert said(run.event("question_closed")?, "by") == "stop"
+        assert said(run.event("run_finished")?, "status") == "canceled"
+        run.finish()?.expect_exit(1)
+        assert said(p.status(id)?, "status") == "canceled"
+    }
+}
+
+test "the end of standard input pauses the run" {
+    provide { Machine } {
+        let p = approvals_place()?
+        defer p.close()
+        let run = p.control(p.run_args([]))?
+        defer run.close()
+        let _ = run.event("question")?
+        run.close_stdin()
+        assert said(run.event("question_closed")?, "by") == "eof"
+        let finished = run.event("run_finished")?
+        assert said(finished, "status") == "paused"
+        assert said(finished, "question") == "approval:1"
+    }
+}
+
+test "a dry run ends at an approval, but over control it waits like a real one" {
+    provide { Machine } {
+        let p = approvals_place()?
+        defer p.close()
+        let ended = p.run(["--dry-run"])?
+        ended.expect_exit(1)
+        ended.expect_says("--approve")
+        ended.expect_never_says("workflow resume")
+
+        let run = p.control(p.run_args(["--dry-run"]))?
+        defer run.close()
+        assert json(run.event("hello")?, "dry_run") == "true"
+        run.approve(said(run.event("question")?, "id"))
+        let question = said(run.event("question")?, "id")
+        run.command("{\"command\":\"answer\",\"question_id\":\"${question}\",\"value\":\"approve\"}")
+        assert said(run.event("run_finished")?, "status") == "succeeded"
+        let ran = run.finish()?
+        ran.expect_exit(0)
+        assert ran.all("run_diff").len() == 2
+        assert p.read("target/src/a.ts") == "var a = 1;\n"
+    }
+}
+
+/// `text` on one line: an error is wrapped to the terminal's width, with a
+/// bar before each line.
+priv fn unwrapped(text: str) -> str { std.text.join(text.replace("│", " ").split_whitespace(), " ") }
+
+test "a target is changed by one run at a time" {
+    provide { Machine } {
+        let p = approvals_place()?
+        defer p.close()
+        let first = p.control(p.run_args([]))?
+        defer first.close()
+        let id = said(first.event("hello")?, "run_id")
+        let _ = first.event("question")?
+
+        // A second run on the target fails at once, and names the first.
+        let second = p.run(["--approve"])?
+        second.expect_exit(1)
+        let shown = unwrapped(second.text())
+        for part in ["another run (${id})", "codemod workflow attach --id ${id}", "codemod workflow cancel --id ${id}"] { expect_has(shown, part) }
+        assert p.read("target/src/b.ts") == "var b = 2;\n"
+
+        // A killed run's lock goes with its process.
+        first.kill()
+        let _ = first.finish()?
+        p.run(["--approve"])?.expect_exit(0)
+        assert p.read("target/src/b.ts") == "let b = 2;\n"
+        // And the killed run can be resumed once the target is free.
+        p.resume(id, ["--approve"])?.expect_exit(0)
+    }
+}
+
+/// An event without its time, which is another one in a replay.
+priv fn timeless(event: std.json.Value) -> str {
+    let std.json.Value.Object { keys, values } = event else { return wire.compact(event) }
+    std.text.join(["${keys.get(i)}=${wire.compact(values.get(i))}" for i in 0..keys.len() if keys.get(i) != "ts"], " ")
+}
+
+test "attach replays a run that has finished" {
+    provide { Machine } {
+        let p = approvals_place()?
+        defer p.close()
+        let ran = p.run(["--format", "jsonl", "--approve"])?
+        ran.expect_exit(0)
+        let attached = p.codemod(["workflow", "attach", "--id", ran.run_id(), "--format", "jsonl"])?
+        attached.expect_exit(0)
+        let replayed = attached.events()
+        let hello = replayed.remove(0)?
+        assert said(hello, "event") == "hello"
+        assert said(hello, "run_id") == ran.run_id()
+        assert [timeless(event) for event in replayed] == [timeless(event) for event in ran.events()]
+    }
+}
+
+test "attach follows a live run until it ends" {
+    provide { Machine } {
+        let p = approvals_place()?
+        defer p.close()
+        let run = p.control(p.run_args([]))?
+        defer run.close()
+        let id = said(run.event("hello")?, "run_id")
+        let question = said(run.event("question")?, "id")
+
+        let attached = p.follow(Order { args: ["workflow", "attach", "--id", id, "--format", "jsonl"] })?
+        defer attached.close()
+        assert said(attached.event("question")?, "id") == question
+
+        run.approve(question)
+        run.approve(said(run.event("question")?, "id"))
+        assert said(run.event("run_finished")?, "status") == "succeeded"
+        run.finish()?.expect_exit(0)
+        assert said(attached.event("run_finished")?, "status") == "succeeded"
+        attached.finish()?.expect_exit(0)
+    }
+}

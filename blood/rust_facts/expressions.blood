@@ -1,0 +1,271 @@
+/// Expressions and blocks. Each function gives the node of the value.
+namespace rust_facts
+
+/// The value of a block: that of its last expression, if there is one.
+fn Builder.block(mut b: Builder, at: u32) -> Option<u32> {
+    let list = b.file.tree.child(at, .StmtList) ?? return .None
+    for statement in b.file.tree.children(list, { kind => kind is .LetStmt | .ExprStmt || is_item(kind) }) {
+        match b.file.tree.kind(statement) {
+            .LetStmt => b.let_statement(statement)
+            .ExprStmt => if b.file.tree.expression(statement) is .Some(value) { let _ = b.expression(value) }
+            _ => b.item(statement)
+        }
+    }
+    let last = b.file.tree.expression(list) ?? return .None
+    .Some(b.expression(last))
+}
+
+priv fn Builder.let_statement(mut b: Builder, at: u32) {
+    let value = b.expression_in(at)
+    if b.file.tree.child(at, .LetElse) is .Some(otherwise) && b.file.tree.child(otherwise, .BlockExpr) is .Some(body) { let _ = b.block(body) }
+    let pattern = b.file.tree.pattern(at) ?? return
+    let is_name = b.file.tree.kind(pattern) is .IdentPat
+    if value is .Some(value) { b.bind_pattern(pattern, value, .Assign) } else if is_name {
+        // `let x;`, which gets its value later.
+        let _ = b.name_binding(pattern, .Variable)
+    }
+    if is_name && b.bindings.lookup(b.file.tree.range(pattern)) is .Some(binding) { b.declare_type(binding, at) }
+}
+
+/// The first expression right below an element.
+priv fn Builder.expression_in(mut b: Builder, at: u32) -> Option<u32> {
+    let inner = b.file.tree.expression(at) ?? return .None
+    .Some(b.expression(inner))
+}
+
+/// The node of an element that has its value from the expression in it.
+priv fn Builder.from_inner(mut b: Builder, at: u32, kind: language_core.FlowEdgeKind) -> u32 {
+    let node = b.node(b.file.tree.range(at))
+    if b.expression_in(at) is .Some(value) { b.edge(value, node, kind) }
+    node
+}
+
+priv fn Builder.from_block(mut b: Builder, block: u32, node: u32) { if b.block(block) is .Some(value) { b.edge(value, node, .Alias) } }
+
+fn Builder.expression(mut b: Builder, at: u32) -> u32 {
+    match b.file.tree.kind(at) {
+        .PathExpr => b.path(at)
+        .Literal => b.describe(b.file.tree.range(at), .Literal, .Some(b.written(at)))
+        .ParenExpr | .RefExpr => b.from_inner(at, .Alias)
+        .PrefixExpr => b.from_inner(at, if b.file.tree.kind(at + 1) is .Star { .Alias } else { .Derive })
+        .TryExpr | .AwaitExpr | .CastExpr => b.from_inner(at, .Derive)
+        .BinExpr => b.binary(at)
+        .CallExpr => b.call(at)
+        .MethodCallExpr => b.method_call(at)
+        .FieldExpr => b.field(at)
+        .IndexExpr => b.index(at)
+        .RecordExpr => b.record(at)
+        .TupleExpr | .ArrayExpr => b.sequence(at)
+        .BlockExpr => {
+            let node = b.node(b.file.tree.range(at))
+            b.from_block(at, node)
+            node
+        }
+        .IfExpr => b.condition(at)
+        .LetExpr => b.let_expression(at)
+        .MatchExpr => b.choice(at)
+        .ForExpr | .WhileExpr | .LoopExpr => b.repetition(at)
+        .ReturnExpr => b.returned(at)
+        .ClosureExpr => b.closure(at)
+        .MacroExpr => b.macro_call(at)
+        _ => {
+            let node = b.node(b.file.tree.range(at))
+            for part in b.file.tree.expressions(at) {
+                let value = b.expression(part)
+                b.edge(value, node, .Derive)
+            }
+            node
+        }
+    }
+}
+
+priv fn Builder.field(mut b: Builder, at: u32) -> u32 {
+    let name = b.name_of(b.file.tree.child(at, .NameRef))
+    let node = b.describe(b.file.tree.range(at), .Member, name)
+    if b.expression_in(at) is .Some(object) { b.edge(object, node, .Property) }
+    b.field_access(node, at, false)
+    node
+}
+
+priv fn Builder.index(mut b: Builder, at: u32) -> u32 {
+    let parts = b.file.tree.expressions(at)
+    let position: Option<flow.Name> = if parts.len() > 1 && b.file.tree.kind(parts[1]) is .Literal { .Some(b.written(parts[1])) } else { .None }
+    let node = b.describe(b.file.tree.range(at), .Member, position)
+    if !parts.is_empty() {
+        let base = b.expression(parts[0])
+        b.edge(base, node, .Element)
+    }
+    if parts.len() > 1 { let _ = b.expression(parts[1]) }
+    node
+}
+
+priv fn Builder.record(mut b: Builder, at: u32) -> u32 {
+    let name: Option<flow.Name> = if b.file.tree.child(at, .Path) is .Some(path) { .Some(b.written(path)) } else { .None }
+    let node = b.describe(b.file.tree.range(at), .Object, name)
+    let list = b.file.tree.child(at, .RecordExprFieldList) ?? return node
+    for field in b.file.tree.children(list, { kind => kind is .RecordExprField }) {
+        let expression = b.file.tree.expression(field) ?? continue
+        let value = b.expression(expression)
+        b.edge(value, node, .Capture)
+        let key = b.key(b.file.tree.child(field, .NameRef), b.only_name(expression))
+        b.object_members.push_entry(node, flow.Named { name: key, at: value })
+        b.field_access(value, field, true)
+    }
+    if b.expression_in(list) is .Some(spread) { b.edge(spread, node, .Capture) }
+    node
+}
+
+/// The name that an expression is, like the `x` of `Point { x }`.
+priv fn Builder.only_name(b: Builder, at: u32) -> Option<u32> {
+    if !(b.file.tree.kind(at) is .PathExpr) { return .None }
+    let path = b.file.tree.child(at, .Path) ?? return .None
+    if b.file.tree.child(path, .Path).is_some() { .None } else { b.file.tree.last_name(path) }
+}
+
+/// `(a, b)` and `[a, b]`.
+priv fn Builder.sequence(mut b: Builder, at: u32) -> u32 {
+    let node = b.describe(b.file.tree.range(at), .Array, .None)
+    let elements: Vec<Option<u32>> = []
+    for item in b.file.tree.expressions(at) {
+        let value = b.expression(item)
+        b.edge(value, node, .Capture)
+        elements.push(.Some(value))
+    }
+    b.array_elements.insert(node, elements)
+    node
+}
+
+/// A block as the first of several parts is one that is missing its body, not
+/// what the body is for.
+priv fn Builder.head(b: Builder, parts: Vec<u32>) -> Option<u32> {
+    if parts.is_empty() || (parts.len() == 1 && b.file.tree.kind(parts[0]) is .BlockExpr) { .None } else { .Some(parts[0]) }
+}
+
+priv fn Builder.condition(mut b: Builder, at: u32) -> u32 {
+    let node = b.node(b.file.tree.range(at))
+    let parts = b.file.tree.expressions(at)
+    if b.head(parts) is .Some(condition) { let _ = b.expression(condition) }
+    if parts.len() > 1 && b.file.tree.kind(parts[1]) is .BlockExpr { b.from_block(parts[1], node) }
+    if parts.len() > 2 {
+        match b.file.tree.kind(parts[2]) {
+            .BlockExpr => b.from_block(parts[2], node)
+            .IfExpr => {
+                let value = b.expression(parts[2])
+                b.edge(value, node, .Alias)
+            }
+            _ => ()
+        }
+    }
+    node
+}
+
+/// `let pattern = value` in the condition of an `if` or `while`.
+priv fn Builder.let_expression(mut b: Builder, at: u32) -> u32 {
+    let node = b.node(b.file.tree.range(at))
+    if b.expression_in(at) is .Some(value) && b.file.tree.pattern(at) is .Some(pattern) { b.bind_pattern(pattern, value, .Assign) }
+    node
+}
+
+priv fn Builder.choice(mut b: Builder, at: u32) -> u32 {
+    let node = b.node(b.file.tree.range(at))
+    let subject = b.expression_in(at)
+    let list = b.file.tree.child(at, .MatchArmList) ?? return node
+    for arm in b.file.tree.children(list, { kind => kind is .MatchArm }) {
+        if subject is .Some(subject) && b.file.tree.pattern(arm) is .Some(pattern) { b.bind_pattern(pattern, subject, .Assign) }
+        if b.file.tree.child(arm, .MatchGuard) is .Some(guard) { let _ = b.expression_in(guard) }
+        if b.expression_in(arm) is .Some(value) { b.edge(value, node, .Alias) }
+    }
+    node
+}
+
+/// `for`, `while` and `loop`.
+priv fn Builder.repetition(mut b: Builder, at: u32) -> u32 {
+    let range = b.file.tree.range(at)
+    let node = b.node(range)
+    let kind = b.file.tree.kind(at)
+    let blocks = b.file.tree.children(at, { kind => kind is .BlockExpr })
+    if !(kind is .LoopExpr) && b.head(b.file.tree.expressions(at)) is .Some(head) {
+        let value = b.expression(head)
+        if kind is .ForExpr && b.file.tree.pattern(at) is .Some(pattern) { b.bind_each(pattern, value) }
+    }
+    if !blocks.is_empty() {
+        b.facts.loops.push(range)
+        let _ = b.block(if blocks.len() > 1 && !(kind is .LoopExpr) { blocks[1] } else { blocks[0] })
+    }
+    node
+}
+
+priv fn Builder.returned(mut b: Builder, at: u32) -> u32 {
+    let node = b.node(b.file.tree.range(at))
+    if b.expression_in(at) is .Some(value) && b.function is .Some(function) { b.edge(value, b.facts.functions[function].node, .Return) }
+    node
+}
+
+/// The value of a macro like `format!("{}", x)` or `vec![a, b]` comes from
+/// the locals that are named in its arguments.
+priv fn Builder.macro_call(mut b: Builder, at: u32) -> u32 {
+    let range = b.file.tree.range(at)
+    let call = b.file.tree.child(at, .MacroCall) ?? return b.node(range)
+    let named: Option<u32> = if b.file.tree.child(call, .Path) is .Some(path) { b.file.tree.last_name(path) } else { .None }
+    let name = if named is .Some(named) { b.file.tree.name_text(named).to_owned() } else { "" }
+    let is_list = name == "vec"
+    let node = b.describe(range, if is_list { .Array } else { .Expression }, .Some(b.name("$name!")))
+    let arguments = b.file.tree.child(call, .TokenTree) ?? return node
+    for token in arguments..b.file.tree.elements[arguments].after {
+        if !(b.file.tree.kind(token) is .Ident) || b.is_after_dot(token) { continue }
+        let binding = b.local(token) ?? continue
+        let read = b.describe(b.file.tree.range(token), .Reference, .Some(b.written(token)))
+        b.edge(binding, read, .Read)
+        b.edge(read, node, if is_list { .Capture } else { .Derive })
+    }
+    node
+}
+
+/// Whether a name is that of a field: `x` in `a.x`.
+priv fn Builder.is_after_dot(b: Builder, name: u32) -> bool {
+    b.file.tree.kind(name - 1) is .Dot && b.file.tree.range(name - 1).end == b.file.tree.range(name).start
+}
+
+/// A name or path as a value.
+priv fn Builder.path(mut b: Builder, at: u32) -> u32 {
+    let range = b.file.tree.range(at)
+    if b.local(at) is .Some(binding) {
+        let node = b.describe(range, .Reference, .Some(b.written(at)))
+        b.edge(binding, node, .Read)
+        return node
+    }
+    let path = b.file.tree.child(at, .Path) ?? return b.node(range)
+    let short = b.name_of(b.file.tree.last_name(path)) ?? b.written(at)
+    match b.file.tree.meaning(at) {
+        .Function(number) => {
+            let (file, target) = place_of(b.file.functions.view_of()[number]) ?? return b.describe(range, .Global, .Some(short))
+            if !b.own[file] { return b.describe(range, .Global, .Some(short)) }
+            if b.here != .Some(file) { return b.imported(range, short, file, target) }
+            let node = b.describe(range, .Reference, .Some(short))
+            b.function_reads.push((node, target))
+            node
+        }
+        .Global(number) => {
+            let target = b.file.globals[number] ?? return b.describe(range, .Global, .Some(short))
+            if b.here != .Some(target.file) { return b.imported(range, short, target.file, target.range) }
+            let node = b.describe(range, .Reference, .Some(short))
+            if b.bindings.lookup(target.range) is .Some(binding) { b.edge(binding, node, .Read) }
+            node
+        }
+        // A local that nothing here binds, but a macro does.
+        .Local(_) => b.describe(range, .Reference, .Some(b.written(at)))
+        // `None`, `Self`: a value that is written in place.
+        .Item => b.describe(range, .Literal, .Some(b.written(at)))
+        _ => b.describe(range, .Global, .Some(short))
+    }
+}
+
+/// A function or constant of another file. `Host.resolve_import` of package
+/// `semantic_rust` reads the name that this gives it.
+priv fn Builder.imported(mut b: Builder, range: language_core.ByteRange, short: flow.Name, file: u32, target: language_core.ByteRange) -> u32 {
+    let node = b.describe(range, .Import, .Some(short))
+    let path = b.file.files.view_of()[file].clone()
+    let module = b.name(path)
+    b.facts.imports.insert(node, flow.Imported { module, name: b.name("${target.start}-${target.end}"), is_namespace: false })
+    node
+}

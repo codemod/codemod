@@ -1,0 +1,14 @@
+Package {
+    name: "semantic_rust"
+    deps: [
+        Dep { name: "engines", source: .Path { path: "../engines" }, allow_ffi: true },
+        Dep { name: "flow", source: .Path { path: "../flow" } },
+        Dep { name: "language_core", source: .Path { path: "../language_core" } },
+        Dep { name: "rust_facts", source: .Path { path: "../rust_facts" }, allow_ffi: true },
+        Dep { name: "layout", source: .Path { path: "../layout" } },
+        Dep { name: "selection", source: .Path { path: "../selection" } },
+        Dep { name: "toml", source: .Blood },
+    ]
+    // The tests call the engine library.
+    ffi: Ffi { symbols: ["codemod_*"] }
+}

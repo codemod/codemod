@@ -1,0 +1,10 @@
+Package {
+    name: "engines"
+    deps: [Dep { name: "language_core", source: .Path { path: "../language_core" } }, Dep { name: "capabilities", source: .Path { path: "../capabilities" } }, Dep { name: "grammars", source: .Path { path: "../grammars" } }, Dep { name: "web", source: .Path { path: "../web" } }]
+    ffi: Ffi {
+        symbols: ["codemod_*"]
+        common: Link { lib_dirs: ["lib"], libs: ["codemod_engines"] }
+        macos: Link { frameworks: ["CoreServices", "CoreFoundation", "Security", "SystemConfiguration"] }
+        linux: Link { libs: ["m", "dl", "pthread"] }
+    }
+}

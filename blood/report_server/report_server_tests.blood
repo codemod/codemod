@@ -1,0 +1,194 @@
+namespace report_server
+
+priv fn candidate(id: str, installed: bool) -> Candidate {
+    let agent = agents.find(id)
+    assert agent.is_some()
+    Candidate { agent: agent ?? agents.all()[0].clone(), executable: if installed { .Some("/bin/agent") } else { .None } }
+}
+
+priv fn sample() -> core.Report {
+    let diff = core.ReportDiff {
+        path: "src/private/path.ts", diff_text: .Some("secret source code"), additions: 4, deletions: 2
+        step_id: .Some("step-a"), step_name: .Some("Private step")
+    }
+    core.Report {
+        id: "report-id"
+        codemod_name: "@org/private-codemod"
+        codemod_version: .Some("1.0.0")
+        executed_at: "2026-06-25T00:00:00Z"
+        duration_ms: 1200.0
+        dry_run: false
+        target_path: "/Users/me/private/project"
+        cli_version: "0.0.0"
+        os: "macos"
+        arch: "aarch64"
+        stats: core.ReportStats { files_modified: 1, files_unmodified: 2, files_with_errors: 1, total_additions: 4, total_deletions: 2 }
+        diffs: [diff]
+        diff_groups: [core.ReportGroup { step_id: .Some("step-a"), step_name: "Private step", additions: 4, deletions: 2, diffs: [] }]
+    }
+}
+
+/// The chosen agent, or why there is none.
+priv fn chosen(all: Vec<Candidate>, requested: Option<str>) -> str {
+    match (try choose(all, requested)) { .Ok(drafter) => drafter.agent.id.clone(), .Err(why) => why.message.clone() }
+}
+
+test "the first installed agent drafts, unless one is asked for" {
+    assert chosen([candidate("claude-code", false), candidate("codex", true), candidate("goose", true)], .None) == "codex"
+    let all: Vec<Candidate> = [candidate("codex", false), candidate("goose", true)]
+    assert chosen(all, .Some("codex")) == "Codex was not found on PATH."
+    assert chosen(all, .Some("Goose")) == "goose"
+    assert chosen(all, .Some("nope")) == "'nope' is not a supported coding agent."
+}
+
+test "agents that cannot be kept read-only do not draft feedback" {
+    let all: Vec<Candidate> = [candidate("kimi", true), candidate("amp", true), candidate("goose", true)]
+    assert chosen(all, .None) == "goose"
+    assert chosen(all, .Some("kimi")).contains("Kimi Code cannot be kept read-only")
+    assert chosen([candidate("kimi", true)], .None) == "No supported coding agent was found on PATH."
+}
+
+test "the feedback is read from the agent's answer" {
+    for answer in [
+        r#"{"message":"Changed one file and surfaced missing coverage."}"#
+        "Here is the feedback:\n{\"message\":\"Changed one file and surfaced missing coverage.\"}\n"
+        "Changed one file and surfaced missing coverage."
+    ] { assert message_in(answer, "")? == "Changed one file and surfaced missing coverage." }
+}
+
+test "feedback loses its colors, code and paths, and may not be empty" {
+    assert checked_message("\u{1b}[32mUseful feedback\u{1b}[0m")? == "Useful feedback"
+    assert (try checked_message("   ")).is_err()
+    let answer = "Changed files under /Users/me/private/project.\n```ts\nconst secret = true;\n```\nNeeds better error reporting."
+    assert message_in(answer, "/Users/me/private/project")? == "Changed files under [target path].\nNeeds better error reporting."
+}
+
+test "the agent learns where the changes are, but not their text" {
+    let prompt = draft_prompt(sample())
+    for told in ["@org/private-codemod", "/Users/me/private/project", "read-only actions", "\"extension\":\"ts\""] { assert prompt.contains(told) }
+    for kept in ["src/private/path.ts", "secret source code", "Private step"] { assert !prompt.contains(kept) }
+}
+
+test "share requests need a JSON body" {
+    assert share_level(std.bytes.of_str("{}"))? == .WithFiles
+    assert share_level(std.bytes.of_str(r#"{"level":"metricsOnly"}"#))? == .MetricsOnly
+    for body in ["", "level=metricsOnly", r#"{"level":"everything"}"#] { assert (try share_level(std.bytes.of_str(body))).is_err() }
+}
+
+/// Ends, as an agent's run does, once it is told to stop.
+priv fn drafting() needs { Desk, std.sys.Clock } {
+    let job = Desk.begin_job()
+    defer Desk.end_job(job)
+    while !Desk.is_stopping() { std.sys.Clock.sleep(std.time.millis(10)) }
+}
+
+test "agents that draft keep the server open, and stop with it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Desk.New } {
+        scope {
+            let job = fork { drafting() }
+            while Desk.idle_ns().is_some() { std.sys.Clock.sleep(std.time.millis(1)) }
+            Desk.stop_jobs()
+            std.tasks.Task.join_ok(move job)
+        }
+        assert Desk.idle_ns().is_some()
+    }
+}
+
+test "a canceled draft stops its agent" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        std.r#test.with_temp_dir("drafts", { dir =>
+            let executable = "${dir}/codex"
+            std.sys.write_text(executable, "#!/bin/sh\nsleep 30\n")?
+            layout.set_mode(std.path.OsPath.from_str(executable), 0o755)?
+            let begun = std.sys.Clock.now()
+            let drafter = Drafter { agent: candidate("codex", true).agent, executable }
+            let why = match (try drafter.draft("prompt", dir, { => true }, { move _event => () })) { .Ok(answer) => answer, .Err(why) => why.message.clone() }
+            assert why.contains("Codex was stopped")
+            assert std.sys.Clock.now() - begun < 20_000_000_000
+        })?
+    }
+}
+
+priv layer NoBrowser: auth.Browser { fn open(_url: str) fails { auth.NoBrowser } { fail auth.NoBrowser { why: "none in tests" } } }
+
+/// Sends requests as the page would, and closes the server at the end.
+priv struct Caller { port: u16, token: str }
+
+priv fn Caller.send(c: Caller, method: str, path: str, headers: str) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: c.port }, .None)?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, "${method} ${path} HTTP/1.1\r\n${headers}content-length: 2\r\n\r\n{}")?
+    let got = std.bytes.Bytes.new()
+    while std.sys.Net.recv(fd, mut got)? > 0 {}
+    std.text.from_utf8_lossy(got.view_of())
+}
+
+/// What each of the page's and others' requests gets, and then closes.
+priv fn call_all(port: u16, token: str) -> Vec<str> needs { Desk, std.sys.Net } fails { std.sys.IoError } {
+    defer Desk.close()
+    let page = Caller { port, token: token.clone() }
+    let (host, key) = ("host: 127.0.0.1:${port}\r\n", "${TOKEN_HEADER}: ${token}\r\n")
+    [
+        page.send("GET", "/", "${host}")?
+        page.send("GET", "/api/report", "${host}")?
+        page.send("GET", "/api/report", "${host}${key}")?
+        page.send("GET", "/api/report", "host: report.example:${port}\r\n${key}")?
+    ]
+}
+
+/// The statuses of requests to a route that acts, without what it needs.
+priv fn call_act(port: u16, token: str, path: str) -> Vec<str> needs { std.sys.Net } fails { std.sys.IoError } {
+    let page = Caller { port, token: token.clone() }
+    let (host, key) = ("host: 127.0.0.1:${port}\r\n", "${TOKEN_HEADER}: ${token}\r\n")
+    let (origin, json) = ("origin: http://127.0.0.1:${port}\r\n", "content-type: application/json\r\n")
+    let got = [
+        page.send("POST", path, "${host}${origin}${json}")?
+        page.send("POST", path, "${host}${key}${json}")?
+        page.send("POST", path, "${host}${key}${json}origin: https://example.com\r\n")?
+        page.send("POST", path, "${host}${key}${origin}content-type: text/plain\r\n")?
+    ]
+    for answer in got { assert answer.contains("\r\ncache-control: no-store\r\n") }
+    [answer.split(" ")[1].clone() for answer in got]
+}
+
+/// The real server on a loopback port the system picks. Only requests that are
+/// refused, or that read the report, are sent: nothing here reads credentials
+/// or causes effects.
+test "the server gives the report only to its page" {
+    provide { std.sys.Host, std.sys.ProcSys, std.tasks.PoolTasks, std.Log.Null, web.Web.Canned([]), NoBrowser, Desk.New } {
+        let .Some(door) = local_server.listen(0, 1) else { fail std.NotFound {} }
+        defer door.close()
+        let access = new_access(door.port)?
+        let (port, token) = (door.port, access.token.clone())
+        Desk.touch()
+        provide { std.sys.Env.Fixed(std.sys.Env.snapshot()) } { provide { ReportSite(sample(), access, "<html></html>") } {
+            scope {
+                let calling = fork {
+                    defer Desk.close()
+                    let acts: Vec<Vec<str>> = []
+                    for path in ["/api/share", "/api/feedback", "/api/feedback/agent/stream", "/api/feedback/agent", "/api/login", "/api/shutdown"] {
+                        acts.push(call_act(port, token, path)?)
+                    }
+                    (acts, call_all(port, token)?)
+                }
+                let served = try door.serve(.None)
+                let (acts, got) = std.tasks.Task.join(move calling)?
+                served?
+                for statuses in acts { assert statuses == ["401", "403", "403", "415"] }
+                // The page: no token needed, nothing cached, no referrer, no
+                // framing.
+                let page = got[0]
+                assert page.starts_with("HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\n") && page.ends_with("<html></html>")
+                for header in ["cache-control: no-store", "referrer-policy: no-referrer", "x-frame-options: DENY"] { assert page.contains("\r\n${header}\r\n") }
+                assert page.contains("connect-src 'self'") && !page.contains("access-control-allow-origin") && !page.contains(token)
+                // The report: with the token only.
+                assert got[1].starts_with("HTTP/1.1 401 ") && !got[1].contains("private-codemod")
+                assert got[2].starts_with("HTTP/1.1 200 ") && got[2].contains("@org/private-codemod") && !got[2].contains(token)
+                assert got[2].contains("\r\ncache-control: no-store\r\n") && !got[2].contains("access-control-allow-origin")
+                // Another Host is refused before anything else, even with the
+                // token.
+                assert got[3].starts_with("HTTP/1.1 421 ")
+            }
+        } }
+    }
+}

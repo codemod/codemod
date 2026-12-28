@@ -1,0 +1,89 @@
+namespace ai
+
+/// A provider that gives its replies in turn, and what it was asked.
+struct Provided { replies: Vec<(u16, str)>, asked: Vec<web.Request> = [] }
+
+layer web.Web.Replies(move provided: std.sync.Shared<std.sync.Mutex<Provided>>): web.Web {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        std.sync.Shared.with_mutex(provided, { mut p => p.asked.push(request.clone()) })
+        let next: Option<(u16, str)> = std.sync.Shared.with_mutex(provided, { mut p => if p.asked.len() <= p.replies.len() { Option<(u16, str)>.Some(p.replies[p.asked.len() - 1].clone()) } else { Option<(u16, str)>.None } })
+        let .Some((status, body)) = next else { fail web.Unreachable { url: request.url.clone(), reason: "no more replies" } }
+        web.Response { status, body: std.bytes.of_str(body) }
+    }
+}
+
+/// Generates an identifier with a provider that gives this reply, and checks
+/// where the request went.
+priv fn generate_with(provider: str, status: u16, reply: str, path: str) -> GenerateResponse fails { GenerateError } {
+    let provided = std.sync.Shared.new_mutex<Provided>(Provided { replies: [(status, reply.clone())] })
+    let request = GenerateRequest {
+        endpoint: "http://model"
+        api_key: "test-key"
+        model: "requested-model"
+        provider: provider.clone()
+        system_prompt: .Some("Return JSON")
+        prompt: "Generate an identifier"
+        output_schema: (try parse_json(r#"{"type":"object","properties":{"identifier":{"type":"string"}},"required":["identifier"],"additionalProperties":false}"#)).ok()
+        max_tokens: .Some(128)
+    }
+    let outcome = provide { web.Web.Replies(provided.share()) } { try generate(request) }
+    let asked = std.sync.Shared.with_mutex(provided, { mut p => ["${r.method} ${r.url}" for r in p.asked] })
+    std.sync.Shared.release_mutex(move provided)
+    if asked != ["POST http://model$path"] { fail GenerateError.Configuration("asked ${std.text.join(asked, ", ")}") }
+    match outcome {
+        .Ok(response) => response.clone()
+        .Err(error) => fail error
+    }
+}
+
+priv fn openai_reply(model: str, usage: str, text: str) -> str {
+    to_json(json_object([
+        ("id", json_text("resp_test")), ("object", json_text("response")), ("created_at", std.json.Value.from_u64(1)), ("status", json_text("completed"))
+        ("error", std.json.Value.Null), ("incomplete_details", std.json.Value.Null), ("instructions", std.json.Value.Null)
+        ("max_output_tokens", std.json.Value.from_u64(128)), ("model", json_text(model)), ("usage", parse_json(usage) ?? std.json.Value.Null)
+        ("output", json_list([json_object([
+            ("type", json_text("message")), ("id", json_text("msg_test")), ("role", json_text("assistant")), ("status", json_text("completed"))
+            ("content", json_list([json_object([("type", json_text("output_text")), ("text", json_text(text))])]))
+        ])]))
+        ("tools", json_list([]))
+    ]))
+}
+
+test "OpenAI's usage is told with the answer" {
+    let usage = r#"{"input_tokens":100,"input_tokens_details":{"cached_tokens":40},"output_tokens":20,"output_tokens_details":{"reasoning_tokens":5},"total_tokens":120}"#
+    let response = generate_with("openai", 200, openai_reply("gpt-test", usage, r#"{"identifier":"welcomeTitle"}"#), "/responses")?
+    assert response.output == r#"{"identifier":"welcomeTitle"}"#
+    assert response.provider == "openai"
+    assert response.model == "gpt-test"
+    assert response.usage == .Some(TokenUsage {
+        uncached_input_tokens: .Some(60), cache_read_input_tokens: .Some(40), output_tokens: .Some(20), reasoning_tokens: .Some(5), total_tokens: .Some(120)
+    })
+}
+
+test "a compatible provider keeps its name" {
+    let response = generate_with(" OpenAI_Compatible ", 200, openai_reply("compatible-model", "null", "welcomeTitle"), "/responses")?
+    assert response.provider == "openai_compatible"
+    assert response.model == "compatible-model"
+}
+
+test "Anthropic's cache usage is told with the answer" {
+    let reply = r#"{"id":"msg_test","type":"message","role":"assistant","model":"claude-test","content":[{"type":"text","text":"{\"identifier\":\"welcomeTitle\"}"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":10,"cache_read_input_tokens":4,"cache_creation_input_tokens":2,"output_tokens":3}}"#
+    let response = generate_with("anthropic", 200, reply, "/v1/messages")?
+    assert response.output == r#"{"identifier":"welcomeTitle"}"#
+    assert response.provider == "anthropic"
+    assert response.model == "claude-test"
+    assert response.usage == .Some(TokenUsage {
+        uncached_input_tokens: .Some(10), cache_read_input_tokens: .Some(4), cache_write_input_tokens: .Some(2), output_tokens: .Some(3), total_tokens: .Some(19)
+    })
+}
+
+test "usage that is missing is not zero" {
+    let response = generate_with("openai", 200, openai_reply("gpt-test", "null", "welcomeTitle"), "/responses")?
+    assert response.output == "welcomeTitle"
+    assert response.usage.is_none()
+}
+
+test "a provider's error fails the request" {
+    let outcome = try generate_with("openai", 429, r#"{"error":{"message":"rate limited","type":"rate_limit_error"}}"#, "/responses")
+    assert outcome is .Err(GenerateError.Request(_))
+}

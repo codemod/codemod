@@ -1,0 +1,190 @@
+/// What the registry says of a package when it is searched for.
+namespace commands
+
+struct Found {
+    total: u32 = 0
+    packages: Vec<Listing> = []
+}
+
+struct Listing {
+    id: str = ""
+    name: str = ""
+    scope: Option<str> = .None
+    display_name: Option<str> = .None
+    description: Option<str> = .None
+    author: str = ""
+    license: Option<str> = .None
+    repository: Option<str> = .None
+    homepage: Option<str> = .None
+    keywords: Vec<str> = []
+    category: Option<str> = .None
+    latest_version: Option<str> = .None
+    downloads: u32 = 0
+    stars: u32 = 0
+    created_at: str = ""
+    updated_at: Option<str> = .None
+    owner: Owner = Owner {}
+    organization: Option<Owner> = .None
+    // What it takes to choose a package without a person.
+    frameworks: Option<Vec<str>> = .None
+    languages: Option<Vec<str>> = .None
+    version_ranges: Option<Vec<str>> = .None
+    confidence_hints: Option<Vec<str>> = .None
+    known_limits: Option<Vec<str>> = .None
+    quality: Option<f32> = .None
+    maintenance: Option<f32> = .None
+    adoption: Option<f32> = .None
+    pro_required: Option<bool> = .None
+    login_required: Option<bool> = .None
+}
+
+/// A user, or an organization, whose handle is a slug.
+struct Owner { id: str = "", handle: str = "", name: str = "" }
+
+fn Listing.full_name(p: Listing) -> str { if p.scope is .Some(scope) { "@${scope}/${p.name}" } else { p.name.clone() } }
+
+priv fn read_found(mut r: wire.Reader) -> Found fails { wire.BadJson } {
+    let f = Found {}
+    r.fields("RegistrySearchResponse", [wire.required("total"), wire.required("packages")], { mut r, field =>
+        if field == 0 { f.total = r.unsigned("u32", 4294967295)?.to_u32() } else {
+            let all: Vec<Listing> = []
+            r.items({ mut r => all.push(read_listing(mut r)?) })?
+            f.packages = all
+        }
+    })?
+    f
+}
+
+priv fn read_listing(mut r: wire.Reader) -> Listing fails { wire.BadJson } {
+    let p = Listing {}
+    let keys = [
+        wire.required("id"), wire.required("name"), wire.optional("scope"), wire.optional("display_name"), wire.optional("description")
+        wire.required("author"), wire.optional("license"), wire.optional("repository"), wire.optional("homepage"), wire.optional("keywords")
+        wire.optional("category"), wire.optional("latest_version"), wire.optional("download_count"), wire.optional("star_count")
+        wire.required("created_at"), wire.optional("updated_at"), wire.required("owner"), wire.optional("organization")
+        wire.optional("frameworks"), wire.optional("languages"), wire.optional("version_ranges"), wire.optional("confidence_hints")
+        wire.optional("known_limits"), wire.optional("quality_score"), wire.optional("maintenance_score"), wire.optional("adoption_score")
+        wire.optional("pro_required"), wire.optional("login_required")
+    ]
+    r.fields("RegistrySearchPackage", keys, { mut r, field =>
+        match field {
+            0 => p.id = r.text()?
+            1 => p.name = r.text()?
+            2 => p.scope = r.opt_text()?
+            3 => p.display_name = r.opt_text()?
+            4 => p.description = r.opt_text()?
+            5 => p.author = r.text()?
+            6 => p.license = r.opt_text()?
+            7 => p.repository = r.opt_text()?
+            8 => p.homepage = r.opt_text()?
+            9 => p.keywords = r.texts()?
+            10 => p.category = r.opt_text()?
+            11 => p.latest_version = r.opt_text()?
+            12 => p.downloads = r.unsigned("u32", 4294967295)?.to_u32()
+            13 => p.stars = r.unsigned("u32", 4294967295)?.to_u32()
+            14 => p.created_at = r.text()?
+            15 => p.updated_at = r.opt_text()?
+            16 => p.owner = read_owner(mut r, "RegistryPackageOwner", ["id", "username", "name"])?
+            17 => p.organization = if r.null()? { .None } else { .Some(read_organization(mut r)?) }
+            18 => p.frameworks = opt_texts(mut r)?
+            19 => p.languages = opt_texts(mut r)?
+            20 => p.version_ranges = opt_texts(mut r)?
+            21 => p.confidence_hints = opt_texts(mut r)?
+            22 => p.known_limits = opt_texts(mut r)?
+            23 => p.quality = opt_score(mut r)?
+            24 => p.maintenance = opt_score(mut r)?
+            25 => p.adoption = opt_score(mut r)?
+            26 => p.pro_required = opt_flag(mut r)?
+            _ => p.login_required = opt_flag(mut r)?
+        }
+    })?
+    p
+}
+
+priv fn read_owner(mut r: wire.Reader, what: str, keys: [str; 3]) -> Owner fails { wire.BadJson } {
+    let o = Owner {}
+    r.fields(what, [wire.required(keys[0]), wire.required(keys[1]), wire.required(keys[2])], { mut r, field =>
+        match field {
+            0 => o.id = r.text()?
+            1 => o.handle = r.text()?
+            _ => o.name = r.text()?
+        }
+    })?
+    o
+}
+
+priv fn read_organization(mut r: wire.Reader) -> Owner fails { wire.BadJson } {
+    let o = Owner {}
+    r.fields("RegistryPackageOrganization", [wire.required("id"), wire.required("name"), wire.required("slug")], { mut r, field =>
+        match field {
+            0 => o.id = r.text()?
+            1 => o.name = r.text()?
+            _ => o.handle = r.text()?
+        }
+    })?
+    o
+}
+
+priv fn opt_texts(mut r: wire.Reader) -> Option<Vec<str>> fails { wire.BadJson } { if r.null()? { .None } else { .Some(r.texts()?) } }
+
+priv fn opt_flag(mut r: wire.Reader) -> Option<bool> fails { wire.BadJson } { if r.null()? { .None } else { .Some(r.boolean()?) } }
+
+priv fn opt_score(mut r: wire.Reader) -> Option<f32> fails { wire.BadJson } {
+    if r.null()? { return .None }
+    let value = r.value()?
+    let found = match value {
+        .Number(_) => return .Some((value.as_f64() ?? 0.0).to_f32())
+        .Bool(flag) => "boolean `${flag}`"
+        .Str(text) => "string \"${text}\""
+        .List { .. } => "sequence"
+        _ => "map"
+    }
+    fail r.fault("invalid type: ${found}, expected f32")
+}
+
+fn Listing.to_json(p: Listing) -> std.json.ObjectBuilder {
+    let owner = std.json.object()
+    owner.push("id", wire.text_value(p.owner.id))
+    owner.push("username", wire.text_value(p.owner.handle))
+    owner.push("name", wire.text_value(p.owner.name))
+    let out = std.json.object()
+    out.push("id", wire.text_value(p.id))
+    out.push("name", wire.text_value(p.name))
+    out.push("scope", wire.opt_value(p.scope))
+    out.push("display_name", wire.opt_value(p.display_name))
+    out.push("description", wire.opt_value(p.description))
+    out.push("author", wire.text_value(p.author))
+    out.push("license", wire.opt_value(p.license))
+    out.push("repository", wire.opt_value(p.repository))
+    out.push("homepage", wire.opt_value(p.homepage))
+    out.push("keywords", wire.list_value(p.keywords))
+    out.push("category", wire.opt_value(p.category))
+    out.push("latest_version", wire.opt_value(p.latest_version))
+    out.push("download_count", std.json.Value.from_u64(p.downloads.to_u64()))
+    out.push("star_count", std.json.Value.from_u64(p.stars.to_u64()))
+    out.push("created_at", wire.text_value(p.created_at))
+    out.push("updated_at", wire.opt_value(p.updated_at))
+    out.push("owner", owner.finish())
+    if p.organization is .Some(o) {
+        let organization = std.json.object()
+        organization.push("id", wire.text_value(o.id))
+        organization.push("name", wire.text_value(o.name))
+        organization.push("slug", wire.text_value(o.handle))
+        out.push("organization", organization.finish())
+    } else {
+        out.push("organization", std.json.Value.Null)
+    }
+    for (key, list) in [("frameworks", p.frameworks.clone()), ("languages", p.languages.clone()), ("version_ranges", p.version_ranges.clone()), ("confidence_hints", p.confidence_hints.clone()), ("known_limits", p.known_limits.clone())] {
+        out.push(key, if list is .Some(texts) { wire.list_value(texts) } else { std.json.Value.Null })
+    }
+    for (key, score) in [("quality_score", p.quality), ("maintenance_score", p.maintenance), ("adoption_score", p.adoption)] {
+        out.push(key, if score is .Some(x) { score_value(x) } else { std.json.Value.Null })
+    }
+    for (key, flag) in [("pro_required", p.pro_required), ("login_required", p.login_required)] {
+        out.push(key, if flag is .Some(set) { std.json.Value.Bool(set) } else { std.json.Value.Null })
+    }
+    out
+}
+
+/// With no more digits than tell it from the next `f32`.
+priv fn score_value(x: f32) -> std.json.Value { std.json.Value.from_f64(std.num.parse_f64("${x}") ?? 0.0) }

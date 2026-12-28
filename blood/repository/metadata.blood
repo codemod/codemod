@@ -1,0 +1,49 @@
+namespace repository
+
+/// Write where a package's sources are into its `codemod.yaml`.
+pub fn set_repository(path: str, url: str, directory: str, output: Output) needs { std.sys.Fs, std.sys.Stdio } fails { console.Failure } {
+    let address = repository_url(url)?
+    let inside = directory_in_repository(directory)?
+    let file = layout.join(path, manifest.FILE)
+    let changed = update_manifest(file, address, inside)?
+    let json = std.json.object()
+    json.push("manifestPath", wire.text_value(file))
+    json.push("repositoryUrl", wire.text_value(address))
+    json.push("repositoryDirectory", wire.opt_value(inside))
+    json.push("changed", std.json.Value.Bool(changed))
+    report(output, file, changed, json.finish())
+}
+
+/// Set `repository` and keep the rest, though comments and layout are lost.
+/// False when it was already so.
+priv fn update_manifest(path: str, url: str, directory: Option<str>) -> bool needs { std.sys.Fs } fails { console.Failure } {
+    let original = try { layout.read_text(path)? } catch {
+        layout.Unreadable { why } => fail console.because("Failed to read manifest ${path}", why)
+    }
+    let root = try { yaml_value.read(original)? } catch {
+        why => fail console.because("Failed to parse manifest ${path}", why.text())
+    }
+    let repository = if directory is .Some(folder) {
+        yaml_value.Value.Map([yaml_value.entry("url", yaml_value.text(url)), yaml_value.entry("directory", yaml_value.text(folder))])
+    } else {
+        yaml_value.text(url)
+    }
+    if root.get("repository") is .Some(current) { if current.same(repository) { return false } }
+    let .Some(changed) = with_repository(root, repository) else { fail console.failure("Manifest root must be a YAML mapping") }
+    let stat = try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))? } catch {
+        std.sys.IoError { kind, .. } => fail console.because("Failed to inspect manifest ${path}", wire.io_text(kind))
+    }
+    replace_file(path, "manifest", yaml_value.write(changed), .Some(stat.mode.to_u32()))?
+    true
+}
+
+priv fn with_repository(root: yaml_value.Value, repository: yaml_value.Value) -> Option<yaml_value.Value> {
+    match root {
+        .Map(entries) => .Some(yaml_value.Value.Map(yaml_value.with_key(entries, "repository", repository)))
+        .Tagged { tag, value } => {
+            let .Some(inner) = with_repository(value.get(), repository) else { return .None }
+            .Some(yaml_value.Value.Tagged { tag: tag.clone(), value: std.Box.new(inner) })
+        }
+        _ => .None
+    }
+}

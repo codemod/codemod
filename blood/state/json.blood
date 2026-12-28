@@ -1,0 +1,225 @@
+/// The records as JSON: what the run store's files hold, and what they are
+/// read back from.
+namespace state
+
+const RUN_STATUSES: [RunStatus; 7] = [.Running, .AwaitingApproval, .Paused, .Succeeded, .Failed, .Canceled, .Rejected]
+const STEP_STATUSES: [StepStatus; 9] = [.Started, .Skipped, .Succeeded, .Partial, .Failed, .Canceled, .AwaitingApproval, .Rejected, .Waiting]
+
+// ---------------------------------------------------------------- writing ---
+
+pub fn RunRecord.to_json(run: RunRecord) -> std.json.Value {
+    let o = std.json.object()
+    o.push("id", wire.text_value(run.id))
+    o.push("name", wire.opt_value(run.name))
+    o.push("workflowPath", wire.text_value(run.workflow_path))
+    o.push("target", wire.text_value(run.target))
+    o.push("params", run.params)
+    o.push("status", wire.text_value(run.status.as_str()))
+    o.push("startedAt", wire.text_value(wire.time_text(run.started_at)))
+    o.push("endedAt", if run.ended_at is .Some(at) { wire.text_value(wire.time_text(at)) } else { .Null })
+    o.push("awaiting", wire.opt_value(run.awaiting))
+    if run.question.is_some() { o.push("question", wire.opt_value(run.question)) }
+    o.push("error", wire.opt_value(run.error))
+    o.push("output", run.output.clone() ?? .Null)
+    o.push("exitCode", if run.exit_code is .Some(code) { std.json.Value.from_i64(code.to_i64()) } else { .Null })
+    o.push("settings", run.settings.to_json())
+    if run.codemod_version.is_some() { o.push("codemodVersion", wire.opt_value(run.codemod_version)) }
+    if run.redactions is .Some(redactions) { o.push("redactions", redactions.to_json()) }
+    o.finish()
+}
+
+pub fn RunSettings.to_json(s: RunSettings) -> std.json.Value {
+    let o = std.json.object()
+    o.push("capabilities", wire.list_value(s.capabilities))
+    o.push("managedGit", .Bool(s.managed_git))
+    o.push("agent", wire.opt_value(s.agent))
+    o.push("host", wire.opt_value(s.host))
+    if s.check_uncommitted { o.push("checkUncommitted", .Bool(true)) }
+    if s.trusted { o.push("trusted", .Bool(true)) }
+    o.finish()
+}
+
+pub fn Redactions.to_json(r: Redactions) -> std.json.Value {
+    let o = std.json.object()
+    o.push("format", std.json.Value.from_u64(r.format.to_u64()))
+    if !r.sources.is_empty() { o.push("sources", wire.list_value(r.sources)) }
+    if !r.params.is_empty() { o.push("params", wire.list_value(r.params)) }
+    if !r.shared.is_empty() {
+        let items = std.buf.new<std.json.Value>()
+        for value in r.shared {
+            let item = std.json.object()
+            item.push("sources", wire.list_value(value.sources))
+            item.push("fingerprint", wire.text_value(value.fingerprint))
+            items.push(item.finish())
+        }
+        o.push("shared", .List { items: move items })
+    }
+    o.finish()
+}
+
+pub fn StepRecord.to_json(step: StepRecord) -> std.json.Value {
+    let o = std.json.object()
+    o.push("position", std.json.Value.from_u64(step.position))
+    o.push("label", wire.text_value(step.label))
+    o.push("key", wire.text_value(step.key))
+    o.push("status", wire.text_value(step.status.as_str()))
+    o.push("result", step.result.clone() ?? .Null)
+    o.push("error", wire.opt_value(step.error))
+    if step.finished_at is .Some(at) { o.push("finishedAt", std.json.Value.from_i64(at)) }
+    if step.seq is .Some(seq) { o.push("seq", std.json.Value.from_u64(seq)) }
+    if step.given { o.push("given", .Bool(true)) }
+    if step.since is .Some(at) { o.push("since", std.json.Value.from_i64(at)) }
+    if step.attempts is .Some(n) { o.push("attempts", std.json.Value.from_u64(n.to_u64())) }
+    if step.files is .Some(files) {
+        let count = std.json.object()
+        count.push("failed", std.json.Value.from_u64(files.failed))
+        count.push("total", std.json.Value.from_u64(files.total))
+        o.push("files", count.finish())
+    }
+    if step.duration_ms is .Some(ms) { o.push("durationMs", std.json.Value.from_u64(ms)) }
+    if step.redactions is .Some(redactions) { o.push("redactions", redactions.to_json()) }
+    o.finish()
+}
+
+pub fn TargetHolder.to_json(h: TargetHolder) -> std.json.Value {
+    let o = std.json.object()
+    o.push("runId", wire.text_value(h.run_id))
+    o.push("pid", if h.pid is .Some(pid) { std.json.Value.from_u64(pid.to_u64()) } else { .Null })
+    o.push("target", wire.text_value(h.target))
+    o.finish()
+}
+
+// ---------------------------------------------------------------- reading ---
+
+priv fn read_run_status(mut r: wire.Reader) -> RunStatus fails { wire.BadJson } {
+    let names: Vec<str> = [s.as_str() for s in RUN_STATUSES]
+    RUN_STATUSES[r.variant(names)?]
+}
+
+priv fn read_step_status(mut r: wire.Reader) -> StepStatus fails { wire.BadJson } {
+    let names: Vec<str> = [s.as_str() for s in STEP_STATUSES]
+    STEP_STATUSES[r.variant(names)?]
+}
+
+priv fn read_opt_redactions(mut r: wire.Reader) -> Option<Redactions> fails { wire.BadJson } {
+    if r.null()? { .None } else { .Some(read_redactions(mut r)?) }
+}
+
+pub fn read_run(mut r: wire.Reader) -> RunRecord fails { wire.BadJson } {
+    let run = RunRecord { id: "", workflow_path: "", target: "", status: .Running, started_at: std.time.Timestamp { ns: 0 } }
+    let keys = [
+        wire.required("id"), wire.optional("name"), wire.required("workflowPath"), wire.required("target"), wire.optional("params"), wire.required("status"),
+        wire.required("startedAt"), wire.optional("endedAt"), wire.optional("awaiting"), wire.optional("question"), wire.optional("error"), wire.optional("output"),
+        wire.optional("exitCode"), wire.optional("settings"), wire.optional("codemodVersion"), wire.optional("redactions"),
+    ]
+    r.fields("RunRecord", keys, { mut r, field =>
+        match field {
+            0 => run.id = r.text()?
+            1 => run.name = r.opt_text()?
+            2 => run.workflow_path = r.path()?
+            3 => run.target = r.path()?
+            4 => run.params = r.value()?
+            5 => run.status = read_run_status(mut r)?
+            6 => run.started_at = r.time()?
+            7 => run.ended_at = if r.null()? { .None } else { .Some(r.time()?) }
+            8 => run.awaiting = r.opt_text()?
+            9 => run.question = r.opt_text()?
+            10 => run.error = r.opt_text()?
+            11 => run.output = r.opt_value()?
+            12 => run.exit_code = if r.null()? { .None } else { .Some(r.signed("i32", -2147483648, 2147483647)?.to_i32()) }
+            13 => run.settings = read_settings(mut r)?
+            14 => run.codemod_version = r.opt_text()?
+            _ => run.redactions = read_opt_redactions(mut r)?
+        }
+    })?
+    run
+}
+
+pub fn read_settings(mut r: wire.Reader) -> RunSettings fails { wire.BadJson } {
+    let s = RunSettings {}
+    let keys = [wire.optional("capabilities"), wire.optional("managedGit"), wire.optional("agent"), wire.optional("host"), wire.optional("checkUncommitted"), wire.optional("trusted")]
+    r.fields("RunSettings", keys, { mut r, field =>
+        match field {
+            0 => s.capabilities = r.texts()?
+            1 => s.managed_git = r.boolean()?
+            2 => s.agent = r.opt_text()?
+            3 => s.host = r.opt_text()?
+            4 => s.check_uncommitted = r.boolean()?
+            _ => s.trusted = r.boolean()?
+        }
+    })?
+    s
+}
+
+pub fn read_redactions(mut r: wire.Reader) -> Redactions fails { wire.BadJson } {
+    let out = Redactions {}
+    r.fields("Redactions", [wire.required("format"), wire.optional("sources"), wire.optional("params"), wire.optional("shared")], { mut r, field =>
+        match field {
+            0 => out.format = r.unsigned("u32", 4294967295)?.to_u32()
+            1 => out.sources = r.texts()?
+            2 => out.params = r.texts()?
+            _ => {
+                out.shared = []
+                r.items({ mut r => out.shared.push(read_shared_value(mut r)?) })?
+            }
+        }
+    })?
+    out
+}
+
+priv fn read_shared_value(mut r: wire.Reader) -> SharedValue fails { wire.BadJson } {
+    let out = SharedValue { sources: [], fingerprint: "" }
+    r.fields("SharedValue", [wire.required("sources"), wire.required("fingerprint")], { mut r, field =>
+        if field == 0 { out.sources = r.texts()? } else { out.fingerprint = r.text()? }
+    })?
+    out
+}
+
+pub fn read_step(mut r: wire.Reader) -> StepRecord fails { wire.BadJson } {
+    let step = StepRecord { position: 0, label: "", key: "", status: .Started }
+    let keys = [
+        wire.required("position"), wire.required("label"), wire.required("key"), wire.required("status"), wire.optional("result"), wire.optional("error"), wire.optional("finishedAt"),
+        wire.optional("seq"), wire.optional("given"), wire.optional("since"), wire.optional("attempts"), wire.optional("files"), wire.optional("durationMs"), wire.optional("redactions"),
+    ]
+    r.fields("StepRecord", keys, { mut r, field =>
+        match field {
+            0 => step.position = r.unsigned("u64", wire.MAX_U64)?
+            1 => step.label = r.text()?
+            2 => step.key = r.text()?
+            3 => step.status = read_step_status(mut r)?
+            4 => step.result = r.opt_value()?
+            5 => step.error = r.opt_text()?
+            6 => step.finished_at = r.opt_i64()?
+            7 => step.seq = r.opt_u64()?
+            8 => step.given = r.boolean()?
+            9 => step.since = r.opt_i64()?
+            10 => step.attempts = r.opt_u32()?
+            11 => step.files = if r.null()? { .None } else { .Some(read_file_count(mut r)?) }
+            12 => step.duration_ms = r.opt_u64()?
+            _ => step.redactions = read_opt_redactions(mut r)?
+        }
+    })?
+    step
+}
+
+priv fn read_file_count(mut r: wire.Reader) -> FileCount fails { wire.BadJson } {
+    let out = FileCount { failed: 0, total: 0 }
+    r.fields("FileCount", [wire.required("failed"), wire.required("total")], { mut r, field =>
+        let n = r.unsigned("usize", wire.MAX_U64)?
+        if field == 0 { out.failed = n } else { out.total = n }
+    })?
+    out
+}
+
+pub fn read_holder(mut r: wire.Reader) -> TargetHolder fails { wire.BadJson } {
+    let out = TargetHolder { run_id: "" }
+    r.fields("TargetHolder", [wire.required("runId"), wire.optional("pid"), wire.optional("target")], { mut r, field =>
+        match field {
+            0 => out.run_id = r.text()?
+            1 => out.pid = r.opt_u32()?
+            _ => out.target = r.path()?
+        }
+    })?
+    out
+}
+

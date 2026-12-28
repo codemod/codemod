@@ -1,0 +1,244 @@
+/// `forEachFile(selector, astGrep(rules))`: applies ast-grep rules to the
+/// selected files, with no JavaScript for each.
+///
+/// Besides its totals the result says for each rule what matched and what was
+/// fixed (`matchesByRule`). `byFile: true` also says it for each file, and
+/// `findings: true` lists the matches themselves, up to a limit; a reducer
+/// folds the counts of the files in the order of their paths. Those of single
+/// files are kept only when one of these asks for them, so a step over many
+/// files records a result the size of its rules.
+namespace workflow
+
+/// The most matches a step lists: the first in the order of paths. The rest
+/// are counted.
+priv const FINDINGS_LIMIT: u64 = 1000
+
+priv struct Scans {
+    planned: Vec<target.PlannedChange> = []
+    failures: Vec<(str, str)> = []
+    matches: u64 = 0
+    unmodified: u64 = 0
+    by_rule: std.BTreeMap<str, rules.Counts> = std.BTreeMap.new()
+    /// `{ path, rules }` of each file with matches.
+    by_file: Vec<(str, std.json.Value)> = []
+    findings: Vec<std.json.Value> = []
+    found: u64 = 0
+}
+
+fn run_scan(run: Run, step: Step, options: Options) -> Outcome
+    needs { Coding, Tally, target.Syntax } fails { StepError } {
+    let given: Vec<std.json.Value> = if options.value.get_view("rules") is .Some(.List { items }) { [items[i].clone() for i in 0..items.len()] } else { [] }
+    if given.is_empty() { fail StepError.Failed("astGrep needs at least one rule") }
+    // The result counts by rule id, and findings name it.
+    if repeated_id(given) is .Some(id) {
+        fail StepError.Failed("astGrep: more than one rule has the id '${id}'; give each rule an id of its own, as the step's counts and findings are by rule id")
+    }
+    let reduce = reducer(run, options)?
+    let by_file = options.flag("byFile")
+    let findings = options.flag("findings")
+    let set = engines.Rules.open(given) catch { why => fail StepError.Failed("ast-grep failed: ${why.message}") }
+    defer engines.Rules.close(set.id)
+    let files = scan_files(options, set.languages) catch { why => fail StepError.Failed("ast-grep failed: ${why.message}") }
+    let scanning = Scanning {
+        files: files.clone()
+        groups: rules.groups(set.languages)
+        scan: rules.Scan { rules: set.id, passes: std.num.max(options.count("repeat") ?? 1, 1), findings: if findings { FINDINGS_LIMIT } else { 0 } }
+        containing: options.text("containing")
+        earlier: earlier(run) ?? Map.new()
+    }
+    let outcomes = scanning.all(step)
+
+    let all = Scans {}
+    // In the order of the paths, whichever file was done first.
+    for i in 0..files.len() { all.add(files[i].path, outcomes[i], by_file || reduce.is_some()) }
+    let total = all.planned.len() + all.unmodified + all.failures.len()
+    Tally.count(core.FileCounts { unmodified: all.unmodified, with_errors: all.failures.len() })
+    step.log_failures(all.failures)
+    if !all.failures.is_empty() && all.failures.len() == total {
+        fail StepError.Failed("ast-grep failed on every file; first error: ${all.failures[0].0}: ${all.failures[0].1}")
+    }
+    if stopped() { fail StepError.Canceled }
+    // A reducer that failed fails the step before anything is written.
+    let reduced: Option<step_code.Reduced> = if reduce is .Some(reduce) { .Some(folded(run, step, reduce, all.by_file)?) } else { .None }
+    let planned = all.planned.clone()
+    if reduced is .Some(reduced) { planned.append_move(plan_of("the reducer", reduced.changes, reduced.committed)?) }
+    // The host that asked folds the counts itself, and then commits.
+    let changed = if options.flag("stage") {
+        Tally.stage(step.position, planned)
+        std.json.Value.Null
+    } else { commit(run, step, planned)?.to_json() }
+
+    let out: Vec<(str, std.json.Value)> = [
+        ("changes", changed), ("matches", std.json.Value.from_u64(all.matches)), ("failures", failures_json(all.failures)),
+        ("matchesByRule", rules_json(all.by_rule)),
+    ]
+    if by_file { out.push(("matchesByFile", list_value([entry.1.clone() for entry in all.by_file]))) }
+    if findings {
+        let omitted = std.json.Value.from_u64(all.found - all.findings.len())
+        out.push(("findings", record([("records", list_value(all.findings)), ("omitted", omitted)])))
+    }
+    if reduced is .Some(reduced) { out.push(("reduced", reduced.value.clone())) }
+    Outcome { result: record(out), files: .Some(state.FileCount { failed: all.failures.len(), total }) }
+}
+
+/// What became of one file.
+priv enum FileScan {
+    /// No rule is for it, it does not have the text, or it is gone.
+    Skipped
+    Failed(str)
+    Done { before: str, scanned: rules.Scanned }
+}
+
+priv struct Scanning {
+    files: Vec<selection.Selected>
+    groups: Vec<rules.Group>
+    scan: rules.Scan
+    /// Leaves out files without this text.
+    containing: Option<str>
+    /// Texts of files that earlier steps of a dry run changed.
+    earlier: Map<str, Option<str>>
+}
+
+/// How many files are scanned at a time, at most.
+priv const SCANNERS: u64 = 12
+
+/// Scan every file, as many at a time as help. When the step is canceled, the
+/// rest are skipped.
+priv fn Scanning.all(s: Scanning, step: Step) -> Vec<FileScan> needs { Events, Halt, engines.Rules, std.sys.Fs, std.tasks.Tasks } {
+    let next: Shared<Mutex<u64>> = Shared.new_mutex(0u64)
+    defer Shared.release_mutex(move next)
+    let finished: Shared<Mutex<Vec<(u64, FileScan)>>> = Shared.new_mutex([])
+    defer Shared.release_mutex(move finished)
+    let total = s.files.len()
+    scope {
+        let working: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        for _i in 0..std.num.clamp(std.tasks.Tasks.width(), 1, std.num.min(SCANNERS, std.num.max(total, 1))) {
+            working.push(fork { s.some(step, next, finished) })
+        }
+        for one in move working { std.tasks.Task.join_ok(move one) }
+    }
+    let out: Vec<FileScan> = [.Skipped for _file in s.files]
+    for (index, done) in finished.with_mutex({ mut all => std.mem.replace(mut all, []) }) { out[index] = done.clone() }
+    out
+}
+
+/// Scan the files that no other task has taken.
+priv fn Scanning.some(s: Scanning, step: Step, next: Shared<Mutex<u64>>, finished: Shared<Mutex<Vec<(u64, FileScan)>>>) needs { Events, Halt, engines.Rules, std.sys.Fs } {
+    let total = s.files.len()
+    loop {
+        let index = next.with_mutex({ mut at => {
+            at += 1
+            at - 1
+        } })
+        if index >= total { return }
+        let done = if stopped() { FileScan.Skipped } else { s.one(s.files[index]) }
+        // Within the lock, so progress never goes back.
+        finished.with_mutex({ mut all => {
+            all.push((index, done.clone()))
+            step.count(all.len(), total)
+        } })
+    }
+}
+
+priv fn Scanning.one(s: Scanning, file: selection.Selected) -> FileScan needs { engines.Rules, std.sys.Fs } {
+    let covering = rules.covering(s.groups, file.file)
+    if covering.is_empty() { return .Skipped }
+    let text = match s.earlier.lookup(file.path) {
+        .Some(.Some(text)) => text
+        .Some(.None) => return .Skipped
+        .None => match (try layout.read_text(file.file)) {
+            .Ok(text) => text.clone()
+            // Gone since it was selected.
+            .Err(bad) => return if layout.exists(file.file) { .Failed("IO error: ${bad.why}") } else { .Skipped }
+        }
+    }
+    if s.containing is .Some(needle) && !text.contains(needle) { return .Skipped }
+    match (try s.scan.on(covering, file.file, text)) {
+        .Ok(scanned) => .Done { before: text, scanned: scanned.clone() }
+        // A file that fails counts nothing.
+        .Err(bad) => .Failed(bad.why.clone())
+    }
+}
+
+priv fn text_list(args: Vec<std.json.Value>) -> Vec<str> {
+    let out: Vec<str> = []
+    if args.len() > 0 && args[0] is .List { items } { for i in 0..items.len() { out.push(items[i].as_str() ?? "") } }
+    out
+}
+
+/// A file whose language no rule has is left out by the scan.
+priv fn scan_files(options: Options, languages: Vec<str>) -> Vec<selection.Selected> needs { target.Target } fails { selection.Invalid } {
+    let include: Vec<str> = []
+    if options.value.get_view("include") is .Some(given) && !(given is .Null) { include = globs_of(given) } else {
+        for language in languages { include.append_move(selection.language_globs(language)?) }
+    }
+    let exclude: Vec<str> = if options.value.get_view("exclude") is .Some(given) { globs_of(given) } else { [] }
+    target.Target.select("", selection.Globs { include, exclude, literal: false })?
+}
+
+/// One glob, or a list of them.
+priv fn globs_of(value: std.json.Value) -> Vec<str> {
+    if value.as_str() is .Some(glob) { return [glob] }
+    text_list([value.clone()])
+}
+
+priv fn folded(run: Run, step: Step, reduce: step_code.Reduce, entries: Vec<(str, std.json.Value)>) -> step_code.Reduced
+    needs { Coding } fails { StepError } {
+    let work = session_of(run, .Fold { entries: entries.clone(), initial: reduce.initial.clone() }, reduce.code)
+    work.earlier = earlier(run)
+    let done = run_code(run, step, work)?
+    match done.reduced {
+        .Some(.Ok(reduced)) => reduced.clone()
+        .Some(.Err(why)) => fail StepError.Failed(why.clone())
+        .None => fail StepError.Failed("the reducer gave nothing")
+    }
+}
+
+priv fn repeated_id(rules: Vec<std.json.Value>) -> Option<str> {
+    let seen: Set<str> = Set.new()
+    for rule in rules {
+        let .Some(id) = member(rule, "id") else { continue }
+        if seen.contains(id) { return .Some(id) }
+        seen.insert(id)
+    }
+    .None
+}
+
+priv fn Scans.add(mut s: Scans, path: str, file: FileScan, keep_file: bool) {
+    match file {
+        .Skipped => {}
+        .Failed(why) => s.failures.push((path.clone(), why.clone()))
+        .Done { before, scanned } => {
+            s.matches += scanned.matches
+            s.found += scanned.found
+            for finding in scanned.findings { if s.findings.len() < FINDINGS_LIMIT { s.findings.push(finding_json(path, finding)) } }
+            for (rule, count) in scanned.counts.entries_cloned() {
+                let so_far = s.by_rule.get_cloned(rule) ?? rules.Counts {}
+                s.by_rule.insert(rule.clone(), rules.Counts { matched: so_far.matched + count.matched, fixed: so_far.fixed + count.fixed })
+            }
+            if keep_file && !scanned.counts.is_empty() {
+                s.by_file.push((path.clone(), record([("path", wire.text_value(path)), ("rules", rules_json(scanned.counts))])))
+            }
+            if scanned.content is .Some(after) { s.planned.push(target.PlannedChange.edit(path, before, after)) } else { s.unmodified += 1 }
+        }
+    }
+}
+
+/// `{ [ruleId]: { matched, fixed } }`.
+priv fn rules_json(counts: std.BTreeMap<str, rules.Counts>) -> std.json.Value {
+    let out: Vec<(str, std.json.Value)> = []
+    for (rule, count) in counts.entries_cloned() {
+        out.push((rule.clone(), record([("matched", std.json.Value.from_u64(count.matched)), ("fixed", std.json.Value.from_u64(count.fixed))])))
+    }
+    record(out)
+}
+
+priv fn finding_json(path: str, f: rules.Finding) -> std.json.Value {
+    let range = record([("start", std.json.Value.from_u64(f.start)), ("end", std.json.Value.from_u64(f.end))])
+    let out: Vec<(str, std.json.Value)> = [
+        ("path", wire.text_value(path)), ("ruleId", wire.text_value(f.rule)), ("pass", std.json.Value.from_u64(f.pass)), ("language", wire.text_value(f.language)),
+        ("range", range), ("outcome", wire.text_value(f.outcome)),
+    ]
+    if f.reason is .Some(why) { out.push(("reason", wire.text_value(why))) }
+    record(out)
+}

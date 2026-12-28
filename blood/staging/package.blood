@@ -1,0 +1,9 @@
+Package {
+    name: "staging",
+    deps: [
+        Dep { name: "bell", source: .Path { path: "../bell" } },
+        Dep { name: "layout", source: .Path { path: "../layout" } },
+        Dep { name: "paths", source: .Path { path: "../paths" } },
+        Dep { name: "wire", source: .Path { path: "../wire" } },
+    ],
+}

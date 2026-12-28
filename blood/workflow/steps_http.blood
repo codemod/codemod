@@ -1,0 +1,352 @@
+/// `http(url, { method, headers, body, json, timeout, allowErrorStatus,
+/// dryRun })`.
+///
+/// Callbacks have no network: a workflow that needs one declares the request
+/// as a step. The response is the step's result, so it is recorded with the
+/// run, and a resumed run gets it back without sending the request again.
+///
+/// A header given as `{ env: "NAME" }` is read from the environment when the
+/// request is sent; the run records the name, never the value.
+///
+/// Before a request is sent, the run asks, naming the URL and the variables
+/// that the headers read: the workflow chooses both, so a request can carry
+/// anything the run can read to any host. An unattended run of a package
+/// refuses without `--approve`, as it does a `shell()` step.
+namespace workflow
+
+/// The most of a response's body that a step keeps: the run records it.
+priv const MAX_BODY: u64 = 10 * 1024 * 1024
+/// How long a request may take when the step does not say, in milliseconds.
+priv const REQUEST_TIMEOUT: u64 = 30_000
+
+fn run_http(run: Run, step: Step, options: Options) -> Outcome
+    needs { web.Web, std.sys.Env, Interaction, Events, Secrets, Halt } fails { StepError } {
+    let given = options.required("url")?
+    let method = std.text.ascii_upper_str(options.text("method") ?? "GET")
+    // A preview-only package's dry run is approved as a whole: it sends
+    // nothing, whatever the step asks.
+    if run.dry_run && (run.allowed.skip_shard_steps || options.text("dryRun") != .Some("perform")) {
+        step.log("skipped: would request ${method} ${given} (http steps do not run in a dry run unless they set dryRun: \"perform\")")
+        return skipped()
+    }
+    if !is_token(method) { fail StepError.Failed("'${method}' is not an HTTP method") }
+    let parsed = std.url.parse(given) catch { std.Malformed { .. } => fail StepError.Failed("invalid url '${given}': ${url_problem(given)}") }
+    if parsed.scheme != "http" && parsed.scheme != "https" { fail StepError.Failed("http steps request http:// or https:// URLs, not '${given}'") }
+    let url = address(given, parsed)
+
+    // Before any variable is read.
+    let headers = given_headers(options)
+    let variables: Vec<str> = []
+    for header in headers { if header.from_env { variables.push(header.value.clone()) } }
+    let approval = Approval.HttpRequest { method: method.clone(), url: url.clone(), env: variables.clone() }
+    match step.approve(run, approval) {
+        .Approved => {}
+        .Denied => fail step.not_approved("the request ${method} ${url}", approval)
+        .Deferred => fail StepError.AwaitingApproval("approve sending: ${method} ${url}")
+    }
+
+    let sent = sent_headers(headers)?
+    let body: Vec<u8> = if options.text("body") is .Some(text) { std.bytes.of_str(text) } else { [] }
+    if options.value.get_view("json") is .Some(json) && !json.is_null() {
+        body = std.bytes.of_str(as_serde_writes(json))
+        if !sent.contains("content-type") { sent.insert("content-type", "application/json") }
+    }
+    if !sent.contains("accept") { sent.insert("accept", "*/*") }
+    if !sent.contains("user-agent") { sent.insert("user-agent", "codemod-workflow/${VERSION}") }
+    let timeout = options.count("timeout") ?? REQUEST_TIMEOUT
+    step.log("${method} ${url}")
+    let response = web.Web.send(web.Request {
+        method: method.clone()
+        // A header given for it counts more than the name in the URL.
+        url: if sent.contains("authorization") { without_user(url, parsed) } else { url.clone() }
+        headers: sent.into_entries()
+        body
+        timeout_ns: nanoseconds(timeout)
+        max_body: MAX_BODY
+        // Headers read from the environment stay with the host that was
+        // approved.
+        redirects: if variables.is_empty() { .Follow } else { .SameOrigin }
+    }) catch { why => fail (if stopped() { StepError.Canceled } else { StepError.Failed(send_problem(why)) }) }
+
+    let reason = status_reason(response.status)
+    let received = joined_headers(response.headers)
+    // The workflow gets the cookies that the server sets; the run's records
+    // and events do not (a resumed run replays the marker, and says so).
+    if received.lookup("set-cookie") is .Some(cookies) { Secrets.add("http.set-cookie", cookies) }
+    step.log("${response.status} ${reason}")
+    let result = response_value(response, reason, received)
+    if response.status >= 400 && !options.flag("allowErrorStatus") {
+        // Secrets are replaced before the start is taken, which could end
+        // inside one.
+        let said = first_chars(Secrets.text(if result.get_view("body") is .Some(text) { text.as_str() ?? "" } else { "" }), 500)
+        fail StepError.Failed("${method} ${url} answered ${response.status} ${reason}${if is_blank(said) { "" } else { ":\n${said}" }}")
+    }
+    Outcome { result }
+}
+
+// ------------------------------------------------------------- request ---
+
+priv struct Header {
+    name: str
+    /// The text of it, or the variable that has it.
+    value: str
+    from_env: bool
+}
+
+/// By name, the order in which they are asked about and sent.
+priv fn given_headers(options: Options) -> Vec<Header> {
+    let headers: Vec<Header> = []
+    if options.value.get_view("headers") is .Some(.Object { keys, values }) {
+        for i in 0..keys.len() {
+            let from_env = values[i].is_object()
+            let value = if from_env { (try values[i].get("env")).ok() ?? .Null } else { values[i].clone() }
+            headers.push(Header { name: keys[i].clone(), value: value.as_str() ?? "", from_env })
+        }
+    }
+    headers.sort_by({ a, b => a.name.cmp(b.name) })
+    headers
+}
+
+/// The headers with their values, by lower-case name; of names that differ
+/// only by case, the last counts. Values that are secret are known as such
+/// from here on, should the server echo them.
+priv fn sent_headers(headers: Vec<Header>) -> Map<str, str> needs { std.sys.Env, Secrets } fails { StepError } {
+    let sent: Map<str, str> = Map.new()
+    for header in headers {
+        let name = header.name.clone()
+        let value = header.value.clone()
+        if header.from_env {
+            let .Some(found) = std.sys.Env.var(header.value) else {
+                fail StepError.Failed("header '${name}' reads the environment variable ${header.value}, which is not set")
+            }
+            Secrets.add("env.${header.value}", found)
+            value = found
+        } else if is_credential_header(name) && Secrets.text(value) == value {
+            // One built from a secret parameter keeps that marker instead.
+            Secrets.add("http.header", value)
+        }
+        if !is_token(name) { fail StepError.Failed("'${name}' is not a valid header name") }
+        for i in 0..value.len() {
+            let c = value.byte(i)
+            if (c < ' ' && c != '\t') || c == 127 { fail StepError.Failed("header '${name}' has an invalid value") }
+        }
+        sent.insert(std.text.ascii_lower_str(name), value)
+    }
+    sent
+}
+
+/// Whether a request header carries a credential: its value is kept out of
+/// what the run records (and out of the step's key, by the orchestrator, whose
+/// `isCredentialHeader` has the same names).
+fn is_credential_header(name: str) -> bool {
+    let lower = std.text.ascii_lower_str(name)
+    lower is "authorization" | "proxy-authorization" | "cookie" | "x-api-key" | "api-key" || lower.contains("token") || lower.contains("secret")
+}
+
+/// What HTTP allows as the name of a method or a header.
+priv fn is_token(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !letter && !"!#$$%&'*+-.^_`|~".contains(std.text.from_utf8_lossy([c])) { return false }
+    }
+    !text.is_empty()
+}
+
+/// Milliseconds as nanoseconds; 0 stays a time that is over at once, which is
+/// no limit to `web.Web`.
+priv fn nanoseconds(ms: u64) -> u64 {
+    if ms == 0 { 1 } else if ms > std.u64.MAX / 1_000_000 { std.u64.MAX } else { ms * 1_000_000 }
+}
+
+/// The URL as it is asked about and sent. Rust's `url` leaves a `^` in a path
+/// as it is; the standard has since come to escape it.
+priv fn address(given: str, parsed: std.url.Url) -> str {
+    let href = parsed.href()
+    if !given.contains("^") || std.text.ascii_lower_str(given).contains("%5e") { return href }
+    let path = href.find_from("/", parsed.scheme.len() + 3) ?? href.len()
+    "${href[..path]}${href[path..].clone().replace("%5E", "^")}"
+}
+
+priv fn without_user(url: str, parsed: std.url.Url) -> str {
+    if parsed.userinfo.is_empty() { return url.clone() }
+    let from = parsed.scheme.len() + 3
+    "${url[..from]}${url[from + parsed.userinfo.len() + 1..]}"
+}
+
+/// What is wrong with a URL that cannot be parsed, in the words of Rust's
+/// `url`.
+priv fn url_problem(url: str) -> str {
+    let end = url.find(":") ?? return NO_SCHEME
+    for i in 0..end {
+        let c = url.byte(i)
+        if !(std.text.is_ascii_alpha(c) || (i > 0 && (std.text.is_ascii_digit(c) || c == '+' || c == '-' || c == '.'))) { return NO_SCHEME }
+    }
+    if end == 0 { return NO_SCHEME }
+    let from = end + 1
+    while from < url.len() && (url.byte(from) == '/' || url.byte(from) == '\\') { from += 1 }
+    // The host is behind the last `@`, and a port behind a `:` that is not
+    // in the brackets of an IPv6 address.
+    let to = from
+    let colon: Option<u64> = .None
+    let bracketed = false
+    while to < url.len() {
+        match url.byte(to) {
+            '/' | '\\' | '?' | '#' => break
+            '@' => {
+                from = to + 1
+                colon = .None
+                bracketed = false
+            }
+            '[' => bracketed = true
+            ']' => bracketed = false
+            ':' => if !bracketed && colon.is_none() { colon = .Some(to) }
+            _ => {}
+        }
+        to += 1
+    }
+    let host = url[from..colon ?? to].clone()
+    if host.is_empty() { return "empty host" }
+    if (try std.url.parse("http://${host}/")).is_ok() { return "invalid port number" }
+    if host.starts_with("[") { return "invalid IPv6 address" }
+    let labels = (host.strip_suffix(".") ?? host.clone()).split(".")
+    let last = std.text.ascii_lower_str(labels[labels.len() - 1])
+    if last.starts_with("0x") || (!last.is_empty() && last.rskip_bytes(last.len(), { c => std.text.is_ascii_digit(c) }) == 0) { return "invalid IPv4 address" }
+    "invalid international domain name"
+}
+
+priv const NO_SCHEME: str = "relative URL without a base"
+
+// ------------------------------------------------------------ response ---
+
+/// Why there is no response. One that broke off in its body was one.
+priv fn send_problem(why: web.Unreachable) -> str {
+    if why.too_large { return "the response is larger than ${MAX_BODY / (1024 * 1024)} MiB, the most an http step records" }
+    if why.reason.starts_with("request or response body error") || why.reason.starts_with("error decoding response body") {
+        return "reading the response failed: ${why.reason}"
+    }
+    if why.timed_out { "the request timed out" } else { "the request failed: ${why.reason}" }
+}
+
+/// Repeated headers are joined, as fetch's `Headers` does.
+priv fn joined_headers(headers: Vec<(str, str)>) -> Map<str, str> {
+    let joined: Map<str, str> = Map.new()
+    for (name, value) in headers {
+        joined.insert(name.clone(), if joined.get_view(name) is .Some(before) { "${before}, ${value}" } else { value.clone() })
+    }
+    joined
+}
+
+/// The step's result: what fetch's `Response` has, with the body as text (in
+/// base64 when it is none), and as `json` when it says it is that.
+priv fn response_value(response: web.Response, reason: str, headers: Map<str, str>) -> std.json.Value {
+    let out = std.json.object()
+    out.push("status", std.json.Value.from_u64(response.status.to_u64()))
+    out.push("statusText", wire.text_value(reason))
+    out.push("ok", .Bool(response.ok()))
+    out.push("url", wire.text_value(response.url))
+    let received = std.json.object()
+    headers.for_each({ name, value => received.push(name, wire.text_value(value)) })
+    out.push("headers", received.finish())
+    match (try std.text.from_utf8(response.body)) {
+        .Ok(text) => {
+            if says_json(headers.lookup("content-type") ?? "") && (try wire.parse(response.body.clone(), { mut r => r.value()? })) is .Ok(json) { out.push("json", json) }
+            out.push("body", wire.text_value(text))
+        }
+        .Err(_) => {
+            out.push("body", wire.text_value(std.enc.base64_str(response.body.view_of(), .Standard)))
+            out.push("bodyEncoding", wire.text_value("base64"))
+        }
+    }
+    out.finish()
+}
+
+priv fn says_json(content_type: str) -> bool {
+    let kind = (content_type.split(";"))[0].trim()
+    std.text.eq_ignore_ascii_case(kind, "application/json") || kind.ends_with("+json")
+}
+
+priv fn first_chars(text: str, count: u64) -> str {
+    let taken = 0u64
+    for (at, _c) in text.char_indices() {
+        if taken == count { return text[..at].clone() }
+        taken += 1
+    }
+    text.clone()
+}
+
+priv fn is_blank(text: str) -> bool {
+    for (_at, c) in text.char_indices() { if !std.text.is_whitespace(c) { return false } }
+    true
+}
+
+/// The usual words for a status; none for one that has none.
+priv fn status_reason(status: u16) -> str {
+    for (known, reason) in REASONS { if known == status { return reason.clone() } }
+    ""
+}
+
+/// The words that Rust's `http` knows for each status.
+priv const REASONS: [(u16, str); 61] = [
+    (100, "Continue"),
+    (101, "Switching Protocols"),
+    (102, "Processing"),
+    (200, "OK"),
+    (201, "Created"),
+    (202, "Accepted"),
+    (203, "Non Authoritative Information"),
+    (204, "No Content"),
+    (205, "Reset Content"),
+    (206, "Partial Content"),
+    (207, "Multi-Status"),
+    (208, "Already Reported"),
+    (226, "IM Used"),
+    (300, "Multiple Choices"),
+    (301, "Moved Permanently"),
+    (302, "Found"),
+    (303, "See Other"),
+    (304, "Not Modified"),
+    (305, "Use Proxy"),
+    (307, "Temporary Redirect"),
+    (308, "Permanent Redirect"),
+    (400, "Bad Request"),
+    (401, "Unauthorized"),
+    (402, "Payment Required"),
+    (403, "Forbidden"),
+    (404, "Not Found"),
+    (405, "Method Not Allowed"),
+    (406, "Not Acceptable"),
+    (407, "Proxy Authentication Required"),
+    (408, "Request Timeout"),
+    (409, "Conflict"),
+    (410, "Gone"),
+    (411, "Length Required"),
+    (412, "Precondition Failed"),
+    (413, "Payload Too Large"),
+    (414, "URI Too Long"),
+    (415, "Unsupported Media Type"),
+    (416, "Range Not Satisfiable"),
+    (417, "Expectation Failed"),
+    (418, "I'm a teapot"),
+    (421, "Misdirected Request"),
+    (422, "Unprocessable Entity"),
+    (423, "Locked"),
+    (424, "Failed Dependency"),
+    (425, "Too Early"),
+    (426, "Upgrade Required"),
+    (428, "Precondition Required"),
+    (429, "Too Many Requests"),
+    (431, "Request Header Fields Too Large"),
+    (451, "Unavailable For Legal Reasons"),
+    (500, "Internal Server Error"),
+    (501, "Not Implemented"),
+    (502, "Bad Gateway"),
+    (503, "Service Unavailable"),
+    (504, "Gateway Timeout"),
+    (505, "HTTP Version Not Supported"),
+    (506, "Variant Also Negotiates"),
+    (507, "Insufficient Storage"),
+    (508, "Loop Detected"),
+    (510, "Not Extended"),
+    (511, "Network Authentication Required"),
+]

@@ -1,0 +1,13 @@
+Package {
+    name: "harness",
+    deps: [
+        Dep { name: "hints", source: .Path { path: "../hints" } }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "agents", source: .Path { path: "../agents" }, allow_ffi: true }
+        Dep { name: "expr", source: .Path { path: "../expr" } }
+        Dep { name: "paths", source: .Path { path: "../paths" } }
+        Dep { name: "toml", source: .Blood }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+        Dep { name: "yaml", source: .Blood }
+    ],
+}

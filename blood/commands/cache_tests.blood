@@ -1,0 +1,124 @@
+namespace commands
+
+test "sizes, counts and times are short" {
+    let sizes = [size_text(n) for n in [0u64, 1023, 1024, 1280, 1536, 1048576, 1099511627776, 1125899906842624]]
+    assert sizes == ["0 B", "1023 B", "1.0 KB", "1.2 KB", "1.5 KB", "1.0 MB", "1.0 TB", "1024.0 TB"]
+    let counts = [count_text(n) for n in [0u32, 999, 1000, 1150, 1250, 1350, 999999, 1000000, 2500000]]
+    assert counts == ["0", "999", "1K", "1.1K", "1.2K", "1.4K", "1000.0K", "1M", "2.5M"]
+    assert age_text(0) == "0s" && age_text(90_061_000_002_003) == "1day 1h 1m 1s 2us 3ns"
+    assert age_text(2 * 31_557_600_000_000_000 + 2_630_016_000_000_000) == "2years 1month"
+}
+
+test "a cell of a table can have several lines" {
+    assert table(["a", "b"], [["x\n yz", "1"], ["", "22"]]) == "╭─────┬────╮
+│ a   │ b  │
+├─────┼────┤
+│ x   │ 1  │
+│  yz │    │
+│     │ 22 │
+╰─────┴────╯"
+}
+
+test "a control character takes a column" {
+    assert line_width("tab\t") == 4 && line_width("\u{1}") == 1 && line_width("日本") == 4
+}
+
+/// Reads `@scope/name@version`, without checks.
+layer Plain: PackageNames {
+    fn parse(text: str) -> PackageName fails { auth.Error } {
+        let scoped = text.starts_with("@")
+        let parts = (if scoped { text[1..].clone() } else { text.clone() }).split("@")
+        let path = parts[0].split("/")
+        PackageName { scope: if scoped { .Some("@${path[0]}") } else { .None }, name: if scoped { path[1].clone() } else { parts[0].clone() }, version: if parts.len() > 1 { .Some(parts[1].clone()) } else { .None } }
+    }
+}
+
+/// Puts `len` bytes in the cache.
+priv fn keep(version: str, len: u64) needs { std.sys.Env, std.sys.Fs } fails { auth.Error, std.sys.IoError } {
+    let dir = "${package_cache()?}/${version}/files"
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.write("${dir}/a", [0 for _ in 0..len])?
+}
+
+priv fn cleared(package: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, PackageNames } fails { auth.Error } {
+    Cache.Clear { package: .Some(package.clone()), all: false }.run()?
+}
+
+test "the cache is shown, listed and cleared" {
+    provide { std.sys.Host, Plain } { provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        at_home({ =>
+            assert printed({ => try Cache.Info.run() })? == "No cache directory found. Cache is empty.\n= 0"
+            assert printed({ => try Cache.List { detailed: true }.run() })? == "No cached packages found.\n= 0"
+            assert printed({ => try Cache.Prune { max_age: 30, dry_run: false }.run() })? == "No cache directory found.\n= 0"
+            keep("global/b/1.0.0", 1024)?
+            keep("@acme/a/1.0.0", 1000)?
+            keep("@acme/a/2.0.0", 24)?
+            keep("other/ignored/1.0.0", 9)?
+            assert printed({ => try Cache.Info.run() })? == "📦 Package Cache Information
+   📁 Location: ${package_cache()?}
+   📊 Total packages: 2
+   📊 Total versions: 3
+   💾 Total size: 2.0 KB
+   📊 Average size per package: 1.0 KB
+= 0"
+            assert printed({ => try Cache.List { detailed: false }.run() })? == "📦 Cached Packages (2):
+╭─────────┬─────────────┬───────────────╮
+│ 📦 Name │ 🔑 Versions │ 💾 Total Size │
+├─────────┼─────────────┼───────────────┤
+│ @acme/a │ 2 versions  │ 1.0 KB        │
+│ /b      │ 1 versions  │ 1.0 KB        │
+╰─────────┴─────────────┴───────────────╯
+= 0"
+            assert printed({ => try Cache.List { detailed: true }.run() })?.contains("│ @acme/a │ 1.0.0 (1000 B, ")
+            assert printed({ => try cleared("@acme/a@1.0.0") })? == "= Specify a package name without a version"
+            assert printed({ => try cleared("nope") })? == "Package not found in cache: nope\n= 0"
+            assert printed({ => try cleared("@acme/a") })? == "✓ Cache cleared for package: @acme/a\n= 0"
+            assert !auth.is_there("${package_cache()?}/@acme/a")
+            assert printed({ => try Cache.Clear { package: .None, all: false }.run() })? == "= Either specify a package name or use --all"
+            assert printed({ => try Cache.Clear { package: .None, all: true }.run() })? == "✓ All cached packages cleared\n= 0"
+            assert std.sys.Fs.list(package_cache()?)?.is_empty()
+        })?
+    } }
+}
+
+test "a scope that is a link is not cleared" {
+    provide { std.sys.Host, Plain } { provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        at_home({ =>
+            keep("global/b/1.0.0", 1)?
+            let elsewhere = "${layout.home_folder() ?? ""}/elsewhere"
+            std.sys.Fs.make_dir_all("${elsewhere}/a")?
+            std.sys.Fs.symlink(elsewhere, "${package_cache()?}/@acme")?
+            assert printed({ => try cleared("@acme/a") })? == "= Refusing to clear a linked cache scope"
+            assert auth.is_there("${elsewhere}/a")
+        })?
+    } }
+}
+
+/// The time `days` from now.
+layer Later(days: i64): std.sys.Clock needs { std.sys.Clock } {
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: std.sys.Clock.wall().ns + days * 86_400_000_000_000 } }
+    fn now() -> u64 { std.sys.Clock.now() }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { std.sys.Clock.zone_offset(t)? }
+    fn sleep(d: std.time.Duration) { std.sys.Clock.sleep(d) }
+}
+
+test "only what is older than asked is pruned" {
+    provide { std.sys.Host, Plain } { provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        at_home({ =>
+            keep("global/b/1.0.0", 1024)?
+            keep("strange/b/1.0.0", 1024)?
+            let old = "${package_cache()?}/global/b/1.0.0"
+            // An age before 1970 is no reason to prune everything.
+            for max_age in [30u32, 4294967295] {
+                assert printed({ => try Cache.Prune { max_age, dry_run: false }.run() })? == "✓ Pruned 0 packages (0 B) older than ${max_age} days\n= 0"
+            }
+            provide { Later(31) } {
+                let said = printed({ => try Cache.Prune { max_age: 30, dry_run: true }.run() })?
+                assert said.contains("Would remove: ${old} (1.0 KB)\n") && said.ends_with("Would prune 2 packages (2.0 KB) older than 30 days\n= 0")
+                assert auth.is_there(old)
+                assert printed({ => try Cache.Prune { max_age: 30, dry_run: false }.run() })? == "✓ Pruned 2 packages (2.0 KB) older than 30 days\n= 0"
+                assert !auth.is_there(old)
+            }
+        })?
+    } }
+}

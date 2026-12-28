@@ -1,0 +1,49 @@
+namespace core
+
+/// The name of the file that is run for the package with these files, or why
+/// there is none.
+priv fn located(files: Vec<(str, str)>, name: Option<str>) -> str fails { std.sys.IoError } {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/package")?
+        for (file, text) in files { std.sys.write_text(paths.join("/package", file), text)? }
+        try {
+            let path = locate_workflow("/package", name)?
+            path[(path.rfind("/") ?? 0) + 1..].clone()
+        } catch { Problem { message } => message.clone() }
+    }
+}
+
+test "a package without a declaration uses the first of the usual files" {
+    assert located([("workflow.yaml", ""), ("workflow.ts", "")], .None)? == "workflow.ts"
+    // A manifest that names no workflow changes nothing.
+    assert located([("workflow.yaml", ""), ("workflow.ts", ""), ("codemod.yaml", "name: demo\n")], .None)? == "workflow.ts"
+    assert located([("butterflow.yaml", "")], .None)? == "butterflow.yaml"
+}
+
+test "the manifest decides when it declares workflows" {
+    let files: Vec<(str, str)> = [
+        ("workflow.ts", ""),
+        ("main.yaml", ""),
+        ("sharded.yaml", ""),
+        ("codemod.yaml", "workflows:\n  - name: main\n    path: main.yaml\n  - name: sharded\n    path: ./sharded.yaml\n    default: true\n"),
+    ]
+    assert located(files, .None)? == "sharded.yaml"
+    assert located(files, .Some("main"))? == "main.yaml"
+    assert located(files, .Some("other"))? == "workflow `other` not found in codemod.yaml; available: main, sharded"
+}
+
+test "a declared workflow that is missing is an error, not a fallback" {
+    assert located([("workflow.ts", ""), ("codemod.yaml", "workflow: gone.yaml\n")], .None)?.starts_with("workflow `default` declared in codemod.yaml is missing: ")
+    assert located([("codemod.yaml", "workflow: ../elsewhere.yaml\n")], .None)?.ends_with("workflow path '../elsewhere.yaml' must be relative and stay inside the package")
+}
+
+test "a file is its own workflow" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/custom.ts", "")?
+        assert locate_workflow("/custom.ts", .None)? == "/custom.ts"
+        let named = try { locate_workflow("/custom.ts", .Some("main"))? } catch { Problem { message } => message }
+        assert named == "cannot select a named workflow when the source is a workflow file: /custom.ts"
+        let below = try { "${declared_workflows("/custom.ts")?.len()}" } catch { Problem { message } => message }
+        assert below == "cannot read /custom.ts/codemod.yaml: Not a directory (os error 20)"
+    }
+}

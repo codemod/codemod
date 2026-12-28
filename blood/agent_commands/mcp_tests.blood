@@ -1,0 +1,27 @@
+namespace agent_commands
+
+/// Writes down what is sent, at `path`.
+priv layer Posted(path: str): web.Web needs { std.sys.Fs } {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        std.sys.write_text(path, "${request.url} ${std.text.from_utf8_lossy(request.body.view_of())}") ?? ()
+        web.Response { status: 200 }
+    }
+}
+
+test "the use of tools is told only once the user agreed to it" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("mcp-feedback", { dir =>
+            let environment = std.sys.Env.snapshot()
+            for (name, value) in [("HOME", dir.clone()), ("XDG_CONFIG_HOME", ""), ("CODEMOD_REGISTRY_URL", "https://registry.test"), ("DISABLE_ANALYTICS", "")] { environment = environment.set(name, value)? }
+            let sent = "${dir}/sent"
+            provide { Posted(sent), mcp.Feedback.Live(environment) } {
+                mcp.Feedback.used("tool:dump_ast")
+                assert !layout.exists(sent)
+                mcp.Feedback.allow()?
+                mcp.Feedback.used("tool:dump_ast")
+                let said = layout.read_text(sent)?
+                assert said.starts_with("https://registry.test/api/v1/ai/feedback {\"source\":\"mcp\",\"event\":\"tool:dump_ast\",\"consentedAt\":")
+            }
+        })?
+    }
+}

@@ -1,0 +1,74 @@
+/// What TypeScript's checker is asked, and how its places become ours.
+namespace semantic_js
+
+test "offsets go to UTF-16 and back" {
+    let text = "// é\nconst x = \"😀\"; x"
+    let x = (std.text.rfind(text, "x") ?? 0).to_u32()
+    let there = utf16_of(text, x)
+    assert there == x - 1 - 2
+    assert byte_of(text, there) == x
+}
+
+test "spaces and comments in front of a declaration are left out" {
+    let text = "a  /* c */ // d\n  b"
+    assert skip_trivia(text, 1) == range_of(text, "b").start
+}
+
+priv fn type_of(t: Trial, file: str, range: language_core.ByteRange) -> Option<str> needs { engines.JavaScript, std.sys.Fs } fails { language_core.SemanticError } { t.provider.get_type(t.path(file), range)? }
+
+priv fn declarations_at(t: Trial, file: str, place: u32) -> Vec<Declaration> needs { engines.JavaScript, std.sys.Fs } {
+    let path = t.path(file)
+    let text = t.text(file)
+    t.provider.all.types.with_mutex({ mut types => types.declared(path, text, place) })
+}
+
+test "the checker says types and where a member is declared" {
+    provide { Machine } {
+        let text = "// é\nclass C { m() {} }\nconst c: C = new C();\nc.m();\n"
+        try_out([("a.ts", text.clone())], .Typed, { t =>
+            let c = std.text.rfind(text, "c.m") ?? 0
+            assert type_of(t, "a.ts", range_at(c, 1))? == .Some("C")
+            let found = declarations_at(t, "a.ts", c.to_u32() + 2)
+            assert found.len() == 1
+            assert piece(text, found[0].range_in(text)) == "m() {}"
+            assert found[0].path == t.path("a.ts")
+            assert !found[0].is_library
+        })?
+    }
+}
+
+test "a declaration in TypeScript's library has its text" {
+    provide { Machine } {
+        let text = "[1].map(String);\n"
+        try_out([("a.ts", text.clone())], .Typed, { t =>
+            let found = declarations_at(t, "a.ts", (std.text.find(text, "map") ?? 0).to_u32())
+            assert found[0].is_library
+            let library = t.provider.library_text(found[0].path) ?? ""
+            assert piece(library, found[0].range_in(library)).starts_with("map<U>(")
+        })?
+    }
+}
+
+test "the checker reads the texts of the step, not the disk" {
+    provide { Machine } {
+        let text = "import { v } from \"./b\";\nv;\n"
+        try_out([("a.ts", text.clone()), ("b.ts", "export const v = 1 as number;")], .Typed, { t =>
+            t.provider.notify_file_processed(t.path("b.ts"), "export const v = \"s\" as string;")?
+            assert type_of(t, "a.ts", range_at(std.text.rfind(text, "v") ?? 0, 1))? == .Some("string")
+        })?
+    }
+}
+
+// The checker lists the directories of a project with threads of its own.
+test "many tasks can wait for the checker at once" {
+    provide { Machine } {
+        let text = "const c = { m: 1 };\nc;\n"
+        let files: Vec<(str, str)> = [("d${i}/f.ts", text.clone()) for i in 0..256]
+        files.push(("tsconfig.json", "{ \"include\": [\"**/*.ts\"] }"))
+        let c = range_at(std.text.rfind(text, "c") ?? 0, 1)
+        try_out(files, .Typed, { t =>
+            let answers = std.tasks.par_map_dynamic(files.view_of()[..256], 1, { file => (try type_of(t, file.0, c)).ok() ?? .None })
+            assert answers.all({ answer => answer == .Some("{ m: number; }") })
+        })?
+    }
+}

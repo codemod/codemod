@@ -1,0 +1,167 @@
+/// Runs whose body another JavaScript host runs: Node.js or Bun, through the
+/// `codemod` npm package. That runs the body, function steps and `forEachFile`
+/// callbacks, and asks for what the engine owns: the run store, events, the
+/// other steps, and selecting and committing files. Package `node_addon` has
+/// the engine in the host's process.
+///
+/// There is no sandbox in such a host: the code it runs has whatever the host
+/// gives it. What `shard`, `codemod` and the like run is still in the engine.
+namespace hosted
+
+/// What the host asks for: `OpenOptions` in `crates/node/src/run.rs`.
+struct Opening {
+    /// Relative paths of tasks resolve against its directory. It need not
+    /// exist.
+    workflow: str = ""
+    target: str = ""
+    params: std.json.Value = no_params()
+    name: Option<str> = .None
+    dry_run: bool = false
+    /// A test run stops after the step with this label, and gives steps
+    /// results by their labels.
+    until: Option<str> = .None
+    given: Option<std.json.Value> = .None
+    approvals: run_control.Approvals = run_control.Approvals { all: true }
+    /// On top of codemod.yaml's.
+    capabilities: Vec<str> = []
+    /// Whether the run is saved.
+    saved: bool = false
+    /// Continue this run.
+    resume: Option<str> = .None
+    rerun_steps: Vec<u64> = []
+    skip_steps: Vec<u64> = []
+    model: Option<assess.GivenModel> = .None
+}
+
+priv fn no_params() -> std.json.Value { std.json.object().finish() }
+
+priv struct Refused { why: str }
+
+/// Serve one run.
+pub fn serve() needs { step_code.Library, running.Machine, Line } {
+    let .Some(opening) = first_message() else { return }
+    match (try { perform(read_opening(opening)?)? }) {
+        .Ok(report) => Line.send(message("report", report))
+        .Err(why) => Line.send(message("failed", wire.text_value(why.why)))
+    }
+}
+
+priv fn first_message() -> Option<std.json.Value> needs { Line } {
+    loop {
+        let messages = Line.receive(1000)?
+        if !messages.is_empty() { return .Some(messages[0].clone()) }
+    }
+}
+
+priv fn read_opening(value: std.json.Value) -> Opening fails { Refused } {
+    let out = Opening {}
+    let reader = wire.Reader.new(std.bytes.of_str(value.encode()))
+    let keys: Vec<wire.Key> = [
+        wire.required("workflow"), wire.required("target"), wire.optional("params"), wire.optional("name"), wire.optional("dryRun"), wire.optional("until")
+        wire.optional("given"), wire.optional("approve"), wire.optional("approved"), wire.optional("capabilities"), wire.optional("store")
+        wire.optional("resume"), wire.optional("rerunSteps"), wire.optional("skipSteps"), wire.optional("decisionModel")
+    ]
+    let store = "memory"
+    try {
+        reader.fields("OpenOptions", keys.view_of(), { mut r, key =>
+            if key > 1 && r.null()? { return }
+            match key {
+                0 => out.workflow = r.text()?
+                1 => out.target = r.text()?
+                2 => out.params = r.value()?
+                3 => out.name = .Some(r.text()?)
+                4 => out.dry_run = r.boolean()?
+                5 => out.until = .Some(r.text()?)
+                6 => out.given = .Some(r.value()?)
+                7 => out.approvals.all = r.boolean()?
+                8 => out.approvals.ids = r.texts()?
+                9 => out.capabilities = r.texts()?
+                10 => store = r.text()?
+                11 => out.resume = .Some(r.text()?)
+                12 => r.items({ mut r => out.rerun_steps.push(r.unsigned("u32", 0xFFFF_FFFF)?) })?
+                13 => r.items({ mut r => out.skip_steps.push(r.unsigned("u32", 0xFFFF_FFFF)?) })?
+                _ => out.model = .Some(read_model(r.value()?))
+            }
+        })?
+    } catch { why => fail Refused { why: "bad options: ${why.message}" } }
+    if store != "memory" && store != "local" { fail Refused { why: "unknown store '${store}'; use \"memory\" or \"local\"" } }
+    out.saved = store == "local"
+    out
+}
+
+priv fn read_model(value: std.json.Value) -> assess.GivenModel {
+    assess.GivenModel { provider: given_text(value, "provider"), model: given_text(value, "model"), api_key: given_text(value, "apiKey"), base_url: given_text(value, "baseUrl") }
+}
+
+priv fn given_text(value: std.json.Value, name: str) -> Option<str> { if value.get_view(name) is .Some(.Str(found)) { .Some(found.clone()) } else { .None } }
+
+/// Run it, and give its report.
+priv fn perform(opening: Opening) -> std.json.Value needs { step_code.Library, running.Machine, Line } fails { Refused } {
+    let path = opening.workflow
+    // The CLI builds a workflow before it runs it, and refuses what cannot run
+    // in the engine (a callback that changes an outer variable, `fs` in the
+    // body, ...). The same rules hold here, so a workflow that passes its tests
+    // also runs with the CLI.
+    let built = layout.is_file(path) && params.is_typescript(path)
+    let loaded = if built { workflow.load(path) catch { why => fail Refused { why: why.message() } } } else { workflow.Loaded { path: path.clone(), built: workflow.nothing_built() } }
+    let allowed = workflow.Allowed { capabilities: granted(path, opening.capabilities)?, no_input: true }
+    let models = assess.given_models(running.model_setup(path), opening.model, { => built && workflow_build.Builder.uses_ask(path) }) catch { why => fail Refused { why: why.message.clone() } }
+    provide { Node, Told, Given(opening.approvals.clone()), workflow.Stop.Live, assess.ConsentPrompts.Nobody, workflow.Skills.Unavailable } {
+        provide { assess.DecisionModel.Run(models) } {
+            if opening.saved { run(opening, loaded, allowed)? } else { provide { state.RunStore.At(.Memory) } { run(opening, loaded, allowed)? } }
+        }
+    }
+}
+
+priv fn run(opening: Opening, loaded: workflow.Loaded, allowed: workflow.Allowed) -> std.json.Value
+    needs { step_code.Library, running.Machine, workflow.Body, workflow.Events, workflow.Interaction, workflow.Stop, workflow.Skills, assess.DecisionModel } fails { Refused } {
+    let report = try {
+        if opening.resume is .Some(id) {
+            // The parameters are the secret ones, which the run does not have.
+            workflow.resume_hosted(id, workflow.Resume { rerun_steps: opening.rerun_steps.clone(), skip_steps: opening.skip_steps.clone(), params: opening.params.clone(), allowed: allowed.clone() })?
+        } else {
+            let tests = opening.until.is_some() || opening.given.is_some()
+            workflow.start_hosted(workflow.Start {
+                workflow: loaded.clone()
+                target: opening.target.clone()
+                params: opening.params.clone()
+                name: opening.name.clone()
+                dry_run: opening.dry_run
+                plan: if tests { .Some(workflow.TestPlan { until: opening.until.clone(), given: opening.given.clone() ?? no_params() }) } else { .None }
+                allowed: allowed.clone()
+            })?
+        }
+    } catch { why => fail Refused { why: why.message() } }
+    let files = report.changed.files
+    let out = report.to_json()
+    with(out, "stats", record([
+        ("filesModified", std.json.Value.from_u64(files.modified)), ("filesUnmodified", std.json.Value.from_u64(files.unmodified))
+        ("filesWithErrors", std.json.Value.from_u64(files.with_errors))
+    ]))
+}
+
+priv fn with(object: std.json.Value, name: str, value: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = object else { return object.clone() }
+    let out = std.json.object()
+    for i in 0..keys.len() { out.push(keys[i], values[i]) }
+    out.push(name, value)
+    out.finish()
+}
+
+/// What codemod.yaml declares, as far as it can be read, and what the host
+/// grants.
+priv fn granted(path: str, names: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { Refused } {
+    let out = manifest.resolve_capabilities(manifest.Allowed {}, .None, layout.directory_of(path))
+    for name in names {
+        let module = capabilities.module(name) catch { _ => fail Refused { why: "unknown capability '${name}'" } }
+        if !out.contains(module) { out.push(module.clone()) }
+    }
+    out
+}
+
+/// Nobody can be asked: questions are answered ahead, all of them or some.
+layer Given(approvals: run_control.Approvals): workflow.Interaction {
+    fn ask(ask: workflow.Ask, approval: workflow.Approval) -> workflow.Decision {
+        if approvals.gives(ask.id, approval) { .Approved } else { approval.unanswered() }
+    }
+}

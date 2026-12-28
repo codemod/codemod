@@ -1,0 +1,167 @@
+/// What a step says about the files it wants.
+namespace selection
+
+/// `forEachFile`'s first argument.
+pub struct Selector {
+    /// The globs to pick files by. None: the language's files. An empty list
+    /// picks nothing.
+    pub include: Option<Vec<str>> = .None
+    pub exclude: Vec<str> = []
+    pub language: Option<str> = .None
+    /// Only files with this text.
+    pub containing: Option<str> = .None
+    /// Files each worker keeps in flight; more than one only helps callbacks
+    /// that wait (network, `codemod/llm`).
+    pub concurrency: Option<u64> = .None
+    /// Gone in 2.1: lookups always see the workspace. Accepted, ignored, and
+    /// warned about with where each setting moved.
+    pub semantic_analysis: Option<std.json.Value> = .None
+    /// Capabilities the callback needs besides the run's (`fs`, `fetch`,
+    /// `child_process`).
+    pub capabilities: Vec<str> = []
+}
+
+pub fn Selector.from_json(value: std.json.Value) -> Selector fails { Invalid } {
+    let out = Selector {}
+    let keys = [
+        wire.optional("include"), wire.optional("exclude"), wire.optional("language"), wire.optional("containing"),
+        wire.optional("concurrency"), wire.optional("semanticAnalysis"), wire.optional("capabilities"),
+    ]
+    let reader = wire.Reader.new(std.bytes.of_str(value.encode()))
+    try {
+        reader.fields("Selector", keys, { mut r, key =>
+            match key {
+                0 => if r.null()? { out.include = .None } else { out.include = .Some(r.texts()?) }
+                1 => out.exclude = r.texts()?
+                2 => out.language = r.opt_text()?
+                3 => out.containing = r.opt_text()?
+                4 => if r.null()? { out.concurrency = .None } else { out.concurrency = .Some(r.unsigned("usize", wire.MAX_U64)?) }
+                5 => out.semantic_analysis = r.opt_value()?
+                _ => out.capabilities = r.texts()?
+            }
+        })?
+    } catch {
+        // The value came from the workflow: a place in it means nothing.
+        wire.BadJson { message } => fail Invalid { message: message[0..message.rfind(" at line ") ?? message.len()].clone() },
+    }
+    out
+}
+
+/// The globs to pick files by.
+pub struct Globs {
+    pub include: Vec<str> = []
+    pub exclude: Vec<str> = []
+    /// An `include` glob that names a file as written means that file (see
+    /// `literal_paths`). `astGrep` does without.
+    pub literal: bool = true
+}
+
+/// The globs a selector stands for; none when it picks no file at all, which
+/// an empty `include` says: often a list an earlier step worked out.
+///
+/// One that names neither globs nor a language is about the languages of the
+/// package in `package_dir`, and is given its language if it has only one.
+pub fn Selector.globs(mut s: Selector, package_dir: str) -> Option<Globs> needs { std.sys.Fs } fails { Invalid } {
+    if s.include is .Some(include) {
+        return if include.is_empty() { .None } else { .Some(Globs { include: include.clone(), exclude: s.exclude.clone() }) }
+    }
+    let languages: Vec<str> = if s.language is .Some(name) { [name.clone()] } else { package_languages(package_dir)? }
+    if languages.is_empty() {
+        fail Invalid { message: "forEachFile needs a selector here: give it one (a glob, or { language }), or list the package's languages under `targets.languages` in codemod.yaml" }
+    }
+    if languages.len() == 1 { s.language = .Some(languages[0].clone()) }
+    let globs = Globs { exclude: s.exclude.clone() }
+    for name in languages { for glob in language_globs(name)? { globs.include.push(glob.clone()) } }
+    .Some(globs)
+}
+
+/// `targets.languages` of the package's `codemod.yaml`; empty without one.
+pub fn package_languages(package_dir: str) -> Vec<str> needs { std.sys.Fs } fails { Invalid } {
+    let file = std.path.join(package_dir, "codemod.yaml")
+    let read: Option<str> = try std.sys.Fs.read_text(file)
+    let .Some(text) = read else { return [] }
+    let options = yaml.Options.default()
+    options.allow_duplicate_keys = false
+    let doc = try { yaml.parse_with(text, options)? } catch {
+        yaml.Error { msg, line, col, .. } => fail Invalid { message: "${file}: ${msg} at line ${line} column ${col}" },
+    }
+    named_languages(doc) ?? []
+}
+
+priv fn named_languages(doc: yaml.Doc) -> Option<Vec<str>> {
+    let root = doc.resolve(doc.root_id()?)?
+    let targets = doc.resolve(doc.get(root, "targets")?)?
+    let list = doc.resolve(doc.get(targets, "languages")?)?
+    let out: Vec<str> = []
+    if doc.kind(list) != .Seq { return .Some(out) }
+    let next = doc.first_child(list)
+    while next is .Some(item) {
+        next = doc.next_child(list, item)
+        let .Some(found) = doc.resolve(item) else { continue }
+        if doc.kind(found) != .Scalar { continue }
+        let .Some(name) = doc.as_str(found) else { continue }
+        if doc.scalar_style(found) != .Plain || is_text(name) { out.push(name) }
+    }
+    .Some(out)
+}
+
+/// Whether YAML reads a word without quotes as text, not as a value.
+priv fn is_text(word: str) -> bool {
+    for other in ["", "~", "null", "Null", "NULL", "true", "True", "TRUE", "false", "False", "FALSE"] { if word == other { return false } }
+    (try std.num.parse_f64(word)) is .Err(_)
+}
+
+/// A pattern that names a file that `exists` as it is written (Next.js
+/// `app/[id]/route.ts`) means that file: its glob characters are escaped.
+pub fn literal_paths(globs: [str], exists: str -> bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for glob in globs {
+        let escaped = ""
+        for c in glob.chars() {
+            let letter = std.text.from_scalar(c)
+            if "[]{}*?".contains(letter) { escaped.push("[${letter}]") } else { escaped.push(letter) }
+        }
+        out.push(if escaped != glob && exists(glob) { escaped } else { glob.clone() })
+    }
+    out
+}
+
+/// How much of a file is looked at to tell whether it is text.
+priv const PREFIX: u64 = 8192
+
+/// Whether a file looks like text, without reading it through: its first bytes
+/// have no NUL and are UTF-8, but for a character cut off at their end. One
+/// that turns out not to be further in is left out when it is read.
+pub fn starts_as_text(file: str) -> bool needs { std.sys.Fs } {
+    let start = std.bytes.Bytes.new()
+    let .Ok(fd) = (try std.sys.Fs.open(file, .Read)) else { return false }
+    let read = try std.sys.Fs.read_at(fd, 0, PREFIX, mut start)
+    std.sys.Fs.close_quiet(move fd)
+    if read is .Err(_) { return false }
+    text_start(start.view_of())
+}
+
+priv fn text_start(start: [u8]) -> bool {
+    for b in start { if b == 0 { return false } }
+    if (try std.bytes.to_str(start)) is .Ok(_) { return true }
+    if start.len() != PREFIX { return false }
+    // The character that is cut off starts in the last three bytes.
+    for cut in 1u64..4 {
+        let at = start.len() - cut
+        if start[at] >= 0xC0 { return (try std.bytes.to_str(start[0..at])) is .Ok(_) && can_start(start[at..]) }
+        if start[at] < 0x80 { return false }
+    }
+    false
+}
+
+/// Whether some character starts with these bytes and goes on after them.
+priv fn can_start(part: [u8]) -> bool {
+    let first = part[0]
+    let len: u64 = if first >= 0xC2 && first <= 0xDF { 2 } else if first >= 0xE0 && first <= 0xEF { 3 } else if first >= 0xF0 && first <= 0xF4 { 4 } else { 0 }
+    if part.len() >= len { return false }
+    if part.len() == 1 { return true }
+    let second = part[1]
+    let low: u8 = if first == 0xE0 { 0xA0 } else if first == 0xF0 { 0x90 } else { 0x80 }
+    let high: u8 = if first == 0xED { 0x9F } else if first == 0xF4 { 0x8F } else { 0xBF }
+    second >= low && second <= high
+}

@@ -1,0 +1,361 @@
+/// Records in the stored form of `state.Redactions`, and reading them back.
+namespace redact
+
+/// Why a record cannot be read back.
+pub struct Unreadable { pub reason: str }
+
+// ---------------------------------------------------------------- writing ---
+
+/// `text` in the stored form: each known secret replaced by its marker (its
+/// source added to `used`), and the literal text `[redacted` written
+/// `[redacted!`, so nothing the run gave can be read back as a marker.
+fn encode(s: Secrets, text: str, form: Form, mut used: Vec<str>) -> str {
+    // Whether something to replace may start with a byte.
+    let starts: Vec<bool> = Vec.filled(256, false)
+    starts['['] = true
+    for secret in s.known { if secret.searched { starts[secret.written(form).byte(0).to_u64()] = true } }
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let copied: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        if !starts[text.byte(at).to_u64()] {
+            at += 1
+            continue
+        }
+        let rest: view str = text[at..]
+        let taken: u64 = 0
+        // Longest value first (`known` is kept in that order).
+        for secret in s.known {
+            if !secret.searched || !rest.starts_with(secret.written(form)) { continue }
+            out.push_str(text[copied..at])
+            out.push_str(marker(secret.source))
+            include(mut used, secret.source)
+            taken = secret.written(form).len()
+            break
+        }
+        if taken == 0 && rest.starts_with(OPEN_WORD) {
+            out.push_str(text[copied..at])
+            out.push_str(LITERAL_OPEN)
+            taken = OPEN_WORD.len()
+        }
+        if taken == 0 { at += 1 } else {
+            at += taken
+            copied = at
+        }
+    }
+    out.push_str(text[copied..])
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn encode_value(s: Secrets, value: std.json.Value, mut used: Vec<str>) -> std.json.Value {
+    map_texts(value, { text => encode(s, text, .Plain, mut used) })
+}
+
+/// Whether a string or key in `value` has `[redacted` in it.
+priv fn mentions(value: std.json.Value) -> bool { wire.compact(value).contains(OPEN_WORD) }
+
+/// A step as it is recorded: in the stored form when there is anything to
+/// replace or keep apart. A step already in that form (read from the store)
+/// is kept as it is.
+pub fn Secrets.step(s: Secrets, given: state.StepRecord) -> state.StepRecord {
+    let step = given.clone()
+    if step.redactions.is_some() { return step }
+    let error = step.error.clone() ?? ""
+    let result = step.result.clone() ?? .Null
+    if s.is_empty() && !step.label.contains(OPEN_WORD) && !step.key.contains(OPEN_WORD) && !error.contains(OPEN_WORD) && !mentions(result) { return step }
+    let used: Vec<str> = []
+    step.label = encode(s, step.label, .Plain, mut used)
+    step.key = encode(s, step.key, .Json, mut used)
+    if step.result.is_some() { step.result = .Some(encode_value(s, result, mut used)) }
+    if step.error.is_some() { step.error = .Some(encode(s, error, .Plain, mut used)) }
+    step.redactions = .Some(state.Redactions { format: state.REDACTIONS_FORMAT, shared: shared_values(s, used), sources: used })
+    step
+}
+
+/// A run as it is recorded: its parameters in the stored form (secret ones
+/// replaced by name), and known secrets replaced in what it shows (name,
+/// error, output), which is never read back. A run whose parameters are
+/// already in that form (read from the store) keeps them.
+pub fn Secrets.run(s: Secrets, given: state.RunRecord) -> state.RunRecord {
+    let run = given.clone()
+    if run.redactions.is_none() && (!s.is_empty() || mentions(run.params)) {
+        let used: Vec<str> = []
+        let replaced: Vec<str> = []
+        run.params = if run.params is .Object { keys, values } {
+            let out = Fields {}
+            for i in 0..keys.len() {
+                let name = keys.get(i)
+                let stored = encode(s, name, .Plain, mut used)
+                if s.params.contains(name) && !values.get(i).is_null() {
+                    replaced.push(name.clone())
+                    out.set(stored, wire.text_value(marker("param.${name}")))
+                } else {
+                    out.set(stored, encode_value(s, values.get(i), mut used))
+                }
+            }
+            out.finish()
+        } else {
+            encode_value(s, run.params, mut used)
+        }
+        run.redactions = .Some(state.Redactions { format: state.REDACTIONS_FORMAT, sources: used, params: replaced })
+    }
+    if run.name is .Some(name) { run.name = .Some(s.text(name)) }
+    if run.error is .Some(error) { run.error = .Some(s.text(error)) }
+    if run.awaiting is .Some(message) { run.awaiting = .Some(s.text(message)) }
+    if run.output is .Some(output) { run.output = .Some(s.value(output)) }
+    run
+}
+
+/// `hmac-sha256:<hex>` of `text` under `key`: what a step key holds in place
+/// of values it must not (a nested codemod's parameters). It tells whether
+/// two values are the same, and without the key it cannot be checked against
+/// a guess.
+pub fn fingerprint(key: [u8], text: str) -> str { "hmac-sha256:${std.enc.hex_32(std.crypto.hmac_sha256(key, std.bytes.of_str(text)))}" }
+
+/// The values behind `sources` that other sources a resume gets again also
+/// gave, each with its fingerprint. None without a key.
+priv fn shared_values(s: Secrets, sources: Vec<str>) -> Vec<state.SharedValue> {
+    let .Some(key) = s.key else { return [] }
+    let out: Vec<state.SharedValue> = []
+    for source in sources {
+        if !is_restorable(source) { continue }
+        let .Some(at) = s.known.find_index({ secret => secret.source == source }) else { continue }
+        let given: Vec<str> = [source.clone()]
+        for other in s.known[at].also { if is_restorable(other) { given.push(other.clone()) } }
+        if given.len() > 1 { out.push(state.SharedValue { sources: given, fingerprint: fingerprint(key, s.known[at].value) }) }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- reading ---
+
+/// What reading a record back goes by.
+struct Reading {
+    /// The sources the record lists.
+    allowed: Vec<str>
+    /// The source to fill a marker in from, where that is not its own.
+    aliases: Map<str, str> = Map.new()
+    /// The sources of the markers read.
+    found: Vec<str> = []
+}
+
+priv fn Reading.of(r: state.Redactions) -> Reading fails { Unreadable } {
+    if r.format != state.REDACTIONS_FORMAT {
+        fail Unreadable { reason: "it was recorded in stored form ${r.format} by another version of codemod (this one reads ${state.REDACTIONS_FORMAT})" }
+    }
+    Reading { allowed: r.sources.clone() }
+}
+
+/// The source of the marker that starts at `at`, where the text has
+/// `[redacted`. `None` when it is the escaped literal text.
+priv fn marker_at(text: str, at: u64) -> Option<str> fails { Unreadable } {
+    let from = at + MARKER_OPEN.len()
+    if from <= text.len() && text.byte(from - 1) == '!' { return .None }
+    if from > text.len() || text.byte(from - 1) != ':' { fail Unreadable { reason: "'${OPEN_WORD}' is neither a marker nor escaped" } }
+    let end = text.find_from("]", from) catch { NotFound => fail Unreadable { reason: "a marker is not closed" } }
+    let source = text[from..end].clone()
+    if !is_source(source) { fail Unreadable { reason: "a marker names no valid source ('${source}')" } }
+    .Some(source)
+}
+
+/// Stored-form `text` read back: `[redacted!` is the literal `[redacted`; a
+/// marker is filled in with its value when its source is one the record lists
+/// and one a resumed run gets again (see `is_restorable`); a marker of a
+/// value that was never kept (`agent.apiKey`, `http.header`,
+/// `http.set-cookie`) stays a marker. Anything else (a marker the record does
+/// not list, a restorable one this run does not know, malformed text) is
+/// refused: it is not read as something it might not be.
+fn decode(s: Secrets, text: str, form: Form, mut reading: Reading) -> str fails { Unreadable } {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let copied: u64 = 0
+    while (try text.find_from(OPEN_WORD, copied)).ok() is .Some(at) {
+        out.push_str(text[copied..at])
+        let .Some(source) = marker_at(text, at)? else {
+            out.push_str(OPEN_WORD)
+            copied = at + LITERAL_OPEN.len()
+            continue
+        }
+        if !reading.allowed.contains(source) {
+            fail Unreadable { reason: "a marker for '${source}' is not among the values the record says were replaced" }
+        }
+        include(mut reading.found, source)
+        let from = reading.aliases.lookup(source) ?? source.clone()
+        let known = s.known.find_index { secret => secret.is_from(from) }
+        if known is .Some(i) && is_restorable(source) {
+            out.push_str(s.known[i].written(form))
+        } else if is_restorable(source) && !is_nested(source) {
+            fail Unreadable { reason: "the value of '${source}' is not known to this run" }
+        } else {
+            out.push_str(marker(source))
+        }
+        copied = at + marker(source).len()
+    }
+    out.push_str(text[copied..])
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn decode_value(s: Secrets, value: std.json.Value, mut reading: Reading) -> std.json.Value fails { Unreadable } {
+    map_texts(value, { text => decode(s, text, .Plain, mut reading)? })?
+}
+
+/// Why a record without `Redactions` that has marker-shaped text is not
+/// replayed; nothing when `text` has none.
+priv fn check_plain(text: str) fails { Unreadable } {
+    let sources = sources_in(text)
+    if sources.is_empty() { return }
+    fail Unreadable { reason: "it was recorded without the provenance this version keeps for replaced values, and holds '${marker(sources[0])}', which could be a value a codemod replaced or text the run produced" }
+}
+
+/// A recorded step as the workflow body replays it: the values the engine
+/// replaced in it, and that this run knows, filled in again; literal text as
+/// it was (see `state.Redactions`). A record this version did not write in
+/// that form is only taken as it is when nothing in it looks like a marker:
+/// otherwise what it holds cannot be told apart and the record is refused.
+pub fn Secrets.restore_step(s: Secrets, stored: state.StepRecord) -> state.StepRecord fails { Unreadable } {
+    let step = stored.clone()
+    let .Some(redactions) = step.redactions.clone() else {
+        check_plain(step.label)?
+        check_plain(step.key)?
+        if step.error is .Some(error) { check_plain(error)? }
+        if step.result is .Some(result) { check_plain(wire.compact(result))? }
+        return step
+    }
+    let reading = Reading.of(redactions)?
+    reading.aliases = aliases(s, redactions.shared)
+    step.redactions = .None
+    step.label = decode(s, step.label, .Plain, mut reading)?
+    step.key = decode(s, step.key, .Json, mut reading)?
+    if step.result.clone() is .Some(result) { step.result = .Some(decode_value(s, result, mut reading)?) }
+    if step.error.clone() is .Some(error) { step.error = .Some(decode(s, error, .Plain, mut reading)?) }
+    step
+}
+
+/// For each shared value whose marker's source gives another value now, the
+/// source that still gives the recorded one, if any.
+priv fn aliases(s: Secrets, shared: Vec<state.SharedValue>) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    let .Some(key) = s.key else { return out }
+    for value in shared {
+        for i in 0..value.sources.len() {
+            if s.value_of(value.sources[i]) is .Some(given) && fingerprint(key, given) == value.fingerprint {
+                if i > 0 { out.insert(value.sources[0].clone(), value.sources[i].clone()) }
+                break
+            }
+        }
+    }
+    out
+}
+
+/// A stored run's parameters read back, apart from the secret ones replaced
+/// by name (left as their markers; the resume gives them): literal text as it
+/// was, values the run knows filled in again. See `Secrets.restore_step` for
+/// a record not in the stored form.
+pub fn Secrets.restore_params(s: Secrets, run: state.RunRecord) -> std.json.Value fails { Unreadable } {
+    let .Some(redactions) = run.redactions else {
+        check_plain(wire.compact(run.params))?
+        return run.params.clone()
+    }
+    let reading = Reading.of(redactions)?
+    let .Object { keys, values } = run.params else { return decode_value(s, run.params, mut reading)? }
+    let params = Fields {}
+    for i in 0..keys.len() {
+        let name = decode(s, keys.get(i), .Plain, mut reading)?
+        params.set(name, if redactions.params.contains(name) { values.get(i).clone() } else { decode_value(s, values.get(i), mut reading)? })
+    }
+    // A parameter is never read back as a marker: a value the run gave a
+    // nested codemod's secret parameter is not known until it runs.
+    for source in reading.found {
+        if is_nested(source) && s.value_of(source).is_none() {
+            fail Unreadable { reason: "a parameter holds a value a nested codemod keeps secret ('${source}'); mark that parameter @secret so a resume can be given it" }
+        }
+    }
+    params.finish()
+}
+
+/// The sources of values replaced in a stored step's key that a resumed run
+/// cannot fill in again: such a step can never match its record.
+pub fn unkept_in_key(step: state.StepRecord) -> Vec<str> {
+    let found: Vec<str> = []
+    let .Some(redactions) = step.redactions else { return found }
+    let at: u64 = 0
+    while (try step.key.find_from(OPEN_WORD, at)).ok() is .Some(from) {
+        // Malformed text is reported by `Secrets.restore_step`.
+        let read = marker_at(step.key, from) catch { Unreadable { .. } => return [] }
+        at = from + LITERAL_OPEN.len()
+        if read is .Some(source) && redactions.sources.contains(source) && !is_restorable(source) { include(mut found, source) }
+    }
+    found
+}
+
+/// The sources of the values the engine recorded replacing in `run`'s
+/// parameters and in `steps`.
+pub fn recorded_sources(run: state.RunRecord, steps: Vec<state.StepRecord>) -> Vec<str> {
+    let found: Vec<str> = []
+    if run.redactions is .Some(redactions) { for source in redactions.sources { include(mut found, source) } }
+    for step in steps {
+        if step.redactions is .Some(redactions) { for source in redactions.sources { include(mut found, source) } }
+    }
+    found
+}
+
+/// What a resumed run needs given again before it can go on.
+pub struct Missing {
+    /// Secret parameters replaced by name.
+    pub params: Vec<str> = []
+    /// The sources of other values.
+    pub sources: Vec<str> = []
+}
+
+/// The secret parameters the engine recorded replacing in `run` that `given`
+/// (an object) lacks, and the sources of values it recorded replacing in the
+/// run's parameters and steps that a resume gets again (see `is_restorable`)
+/// and this one does not know. Only recorded provenance counts, never text
+/// that looks like a marker.
+pub fn Secrets.missing_for_resume(s: Secrets, run: state.RunRecord, given: std.json.Value, steps: Vec<state.StepRecord>) -> Missing {
+    let out = Missing {}
+    if run.redactions is .Some(redactions) {
+        for name in redactions.params { if given.get_view(name).is_none() { out.params.push(name.clone()) } }
+    }
+    for part in recorded_sources(run, steps) {
+        // A line of a value is named as the value.
+        let source = base_source(part)
+        if !is_restorable(source) || is_nested(source) || s.value_of(source).is_some() { continue }
+        // A parameter asked for above is named once.
+        if source.starts_with("param.") && out.params.contains(source["param.".len()..]) { continue }
+        include(mut out.sources, source)
+    }
+    out
+}
+
+// ---------------------------------------------------------------- showing ---
+
+/// Stored-form `text` as it is shown: the literal text `[redacted` as it was
+/// (stored `[redacted!`), markers as they are. For reports and listings; a
+/// record read back for a resume goes through `Secrets.restore_step`.
+fn shown(text: str) -> str { text.replace(LITERAL_OPEN, OPEN_WORD) }
+
+priv fn shown_value(value: std.json.Value) -> std.json.Value { map_texts(value, { text => shown(text) }) }
+
+/// A step as read from the store, as it is shown (see `shown`). A step not in
+/// the stored form, or already shown, is as it was.
+pub fn shown_step(given: state.StepRecord) -> state.StepRecord {
+    let step = given.clone()
+    if step.redactions.is_none() { return step }
+    step.redactions = .None
+    step.label = shown(step.label)
+    step.key = shown(step.key)
+    if step.error is .Some(error) { step.error = .Some(shown(error)) }
+    if step.result is .Some(result) { step.result = .Some(shown_value(result)) }
+    step
+}
+
+/// A run as read from the store, as it is shown: its parameters, the one part
+/// of it kept in the stored form (see `shown`).
+pub fn shown_run(given: state.RunRecord) -> state.RunRecord {
+    let run = given.clone()
+    if run.redactions.is_some() {
+        run.redactions = .None
+        run.params = shown_value(run.params)
+    }
+    run
+}

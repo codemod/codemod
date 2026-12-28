@@ -1,0 +1,20 @@
+namespace launcher_ui
+
+/// Where the parts of the run screen are.
+struct Places { head: screen.Rect, badge: screen.Rect, steps: screen.Rect, pane: screen.Rect, foot: screen.Rect }
+
+fn run_places(width: u64, height: u64, badge: u64) -> Places {
+    // The boxes keep three rows as long as there are any.
+    let head: u64 = if height > 3 { 1 } else { 0 }
+    let foot: u64 = if height > 4 { 1 } else { 0 }
+    let body = height - head - foot
+    let badge_width = std.num.min(badge, less(width, 1))
+    let steps = (width * 38 + 50) / 100
+    Places {
+        head: screen.Rect { width: width - badge_width, height: head }
+        badge: screen.Rect { x: width - badge_width, width: badge_width, height: head }
+        steps: screen.Rect { y: head, width: steps, height: body }
+        pane: screen.Rect { x: steps, y: head, width: width - steps, height: body }
+        foot: screen.Rect { y: head + body, width, height: foot }
+    }
+}

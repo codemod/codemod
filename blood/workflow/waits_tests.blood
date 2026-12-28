@@ -1,0 +1,375 @@
+namespace workflow
+
+/// The id of the run that starts next, once it exists.
+priv fn started_run() -> str needs { state.RunStore, std.sys.Clock } {
+    for _ in 0..500 {
+        let runs: Vec<state.RunRecord> = (try state.RunStore.list_runs(1)).ok() ?? []
+        if !runs.is_empty() { return runs[0].id.clone() }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    "no run started"
+}
+
+/// Once a run starts, send it these events, `ms` apart.
+priv fn send_all(events: Vec<(str, str)>, ms: i64) needs { state.RunStore, std.sys.Clock } {
+    let run = started_run()
+    for (name, value) in events {
+        let _ = try send_event(run, name, json(value))
+        std.sys.Clock.sleep(std.time.millis(ms))
+    }
+}
+
+priv fn cancel_started_run() needs { state.RunStore, std.sys.Clock } {
+    let run = started_run()
+    std.sys.Clock.sleep(std.time.millis(200))
+    let _ = try state.RunStore.request_cancel(run)
+}
+
+priv const SECOND: u64 = 1_000_000_000
+
+/// Fails until it has been tried three times.
+priv const THIRD_TIME_LUCKY: str = r#"
+import { step, shell } from "codemod/workflow";
+export default async function main({ target }) {
+  await step(
+    "Flaky",
+    shell(`echo x >> ${target}/tries.txt; test $(wc -l < ${target}/tries.txt) -ge 3`),
+    { retries: RETRIES, retryDelay: 0 },
+  );
+  return "done";
+}
+"#
+
+test "a failed step runs again while it has retries" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            let report = h.start(THIRD_TIME_LUCKY.replace("RETRIES", "2"), .Null)?
+
+            assert output(report)? == wire.text_value("done")
+            assert h.read("tries.txt")? == "x\nx\nx\n"
+            assert report.steps.len() == 1
+            assert report.steps[0].attempts == .Some(3)
+            let retries: Vec<str> = []
+            for event in Said.take() { if event is .StepRetrying { attempt, attempts, .. } { retries.push("${attempt} of ${attempts}") } }
+            assert retries == ["1 of 3", "2 of 3"]
+        })?
+    }
+}
+
+test "a step out of retries fails with its last error" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            let report = h.start(THIRD_TIME_LUCKY.replace("RETRIES", "1"), .Null)?
+
+            let error = error_of(report)
+            assert error.contains("step 'Flaky' failed")
+            assert h.read("tries.txt")? == "x\nx\n"
+            assert report.steps[0].status == .Failed
+            assert report.steps[0].attempts == .Some(2)
+
+            // A resume gives the step its attempts again.
+            let resumed = h.resume(report, .None)?
+            assert output(resumed)? == wire.text_value("done")
+            assert h.read("tries.txt")? == "x\nx\nx\n"
+        })?
+    }
+}
+
+test "how a step is run does not make it another step" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            let source = r#"
+import { step, shell } from "codemod/workflow";
+export default async function main({ target }) {
+  await step("Once", shell(`echo x >> ${target}/log.txt`), OPTIONS);
+  await step("Gate", shell(`test -f ${target}/go`));
+  return "done";
+}
+"#
+            let first = h.start(source.replace("OPTIONS", "{ retries: 1 }"), .Null)?
+            assert !(first.ending is .Succeeded(_))
+
+            h.write("go", "")?
+            let changed = source.replace("OPTIONS", "{ retries: 5, timeout: \"1m\" }")
+            let second = h.resume(first, .Some(changed))?
+            assert output(second)? == wire.text_value("done")
+            assert h.read("log.txt")? == "x\n"
+        })?
+    }
+}
+
+test "step options are checked" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            for (options, expected) in [
+                ("{ retry: 2 }", "unknown option 'retry'"),
+                ("{ retries: -1 }", "retries must be a whole number"),
+                ("{ timeout: \"soon\" }", "timeout: expected milliseconds or a duration"),
+                ("{ timeout: 0 }", "timeout must be more than 0"),
+            ] {
+                let report = h.start(
+                    r#"
+import { step, shell } from "codemod/workflow";
+export default async function main() {
+  await step("Checked", shell("true"), OPTIONS);
+}
+"#.replace("OPTIONS", options),.Null,
+                )?
+                let error = error_of(report)
+                assert error.contains(expected)
+                assert error.contains("step 'Checked'")
+            }
+        })?
+    }
+}
+
+test "a command that takes too long is stopped and the run goes on" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            let started = std.sys.Clock.now()
+            let report = h.start(
+                r#"
+import { step, shell } from "codemod/workflow";
+export default async function main({ target }) {
+  let error = null;
+  try {
+    await step("Slow", shell(`sleep 30; echo late > ${target}/late.txt`), { timeout: "300ms" });
+  } catch (caught) {
+    error = caught.message;
+  }
+  await step("After", shell(`echo after > ${target}/after.txt`));
+  return error;
+}
+"#,.Null,
+            )?
+
+            assert output(report)? == wire.text_value("step 'Slow' failed: timed out after 300ms")
+            assert std.sys.Clock.now() - started < 10 * SECOND
+            assert report.run.status == .Succeeded
+            assert report.steps[0].status == .Failed
+            assert h.exists("after.txt")
+            assert !h.exists("late.txt")
+        })?
+    }
+}
+
+test "a function step that never returns is stopped" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            let report = h.start(
+                r#"
+import { step } from "codemod/workflow";
+export default async function main() {
+  await step("Spin", () => { for (;;) {} }, { timeout: 300 });
+}
+"#,.Null,
+            )?
+            let error = error_of(report)
+            assert error.contains("timed out after 300ms")
+        })?
+    }
+}
+
+test "a timed out step writes none of its file changes" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            h.write("a.txt", "a")?
+            h.write("b.txt", "b")?
+            let report = h.start(
+                r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step(
+    "Edit",
+    forEachFile("*.txt", (file) => {
+      file.write(file.text + "+");
+      if (file.path === "b.txt") for (;;) {}
+    }),
+    { timeout: 400 },
+  );
+}
+"#,.Null,
+            )?
+            let error = error_of(report)
+            assert error.contains("timed out after 400ms")
+            assert h.read("a.txt")? == "a"
+            assert h.read("b.txt")? == "b"
+        })?
+    }
+}
+
+test "sleep waits and is a step" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            let started = std.sys.Clock.now()
+            let report = h.start(
+                r#"
+import { sleep } from "codemod/workflow";
+export default async function main() {
+  return [await sleep("200ms"), await sleep(0)];
+}
+"#,.Null,
+            )?
+            assert output(report)? == json(r#"[null, null]"#)
+            assert std.sys.Clock.now() - started >= SECOND / 5
+            assert ["${step.label} ${step.status.as_str()}" for step in report.steps] == ["sleep 200ms succeeded", "sleep 0ms succeeded"]
+            // Beginning to wait is saved, not reported as the step finishing.
+            assert [true for event in Said.take() if event is .StepFinished { .. }].len() == 2
+        })?
+    }
+}
+
+test "an interrupted sleep goes on from when it began" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            let first = scope {
+                let other = fork { cancel_started_run() }
+                defer std.tasks.Task.join_ok(move other)
+                h.start(
+                r#"
+import { sleep } from "codemod/workflow";
+export default async function main() {
+  await sleep("1h");
+  return "rested";
+}
+"#,.Null,
+            )?
+            }
+            assert first.ending == .Canceled
+            let step = first.steps[0].clone()
+            assert step.status == .Canceled
+            // The wait's beginning is kept.
+            let since = found(step.since)?
+            // As if the hour had passed while the run was stopped.
+            step.since = .Some(since - 3_600_000)
+            state.RunStore.put_step(first.run.id, step)?
+            let started = std.sys.Clock.now()
+            // A canceled run is over unless forced.
+            let second = resume(first.run.id, Resume { force: true })?
+            assert output(second)? == wire.text_value("rested")
+            assert std.sys.Clock.now() - started < 10 * SECOND
+            assert second.steps[0].since == .Some(since - 3_600_000)
+        })?
+    }
+}
+
+test "a dry run does not sleep and cannot wait for events" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            let started = std.sys.Clock.now()
+            let report = h.dry_run(r#"
+import { sleep, waitForEvent } from "codemod/workflow";
+export default async function main() {
+  await sleep("1h");
+  await waitForEvent("go");
+}
+"#)?
+            assert std.sys.Clock.now() - started < 10 * SECOND
+            let error = error_of(report)
+            assert error.contains("a dry run is not saved")
+        })?
+    }
+}
+
+priv const WAIT_FOR_GO: str = r#"
+import { waitForEvent } from "codemod/workflow";
+export default async function main() {
+  const event = await waitForEvent("go"OPTIONS);
+  return { event };
+}
+"#
+
+test "a waiting step takes the event sent to its run" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            let report = scope {
+                let other = fork { send_all([("stop", "null"), ("go", r#"{ "passed": true }"#)], 200) }
+                defer std.tasks.Task.join_ok(move other)
+                h.start(WAIT_FOR_GO.replace("OPTIONS", ""), .Null)?
+            }
+
+            assert output(report)? == json(r#"{ "event": { "passed": true } }"#)
+            assert report.steps[0].label == "wait for go"
+            assert report.steps[0].status == .Succeeded
+        })?
+    }
+}
+
+test "a wait that times out fails and a resume waits again" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            let source = WAIT_FOR_GO.replace("OPTIONS", ", { timeout: \"300ms\" }")
+            let first = h.start(source, .Null)?
+            let error = error_of(first)
+            assert error.contains("no 'go' event came within 300ms")
+
+            // Sent while nothing runs: kept for the step.
+            send_event(first.run.id, "go", json(r#"1"#))?
+            let second = h.resume(first, .None)?
+            assert output(second)? == json(r#"{ "event": 1 }"#)
+        })?
+    }
+}
+
+test "events are taken once each in the order sent" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            let report = scope {
+                let other = fork { send_all([("item", "\"first\""), ("item", "\"second\"")], 0) }
+                defer std.tasks.Task.join_ok(move other)
+                h.start(
+                r#"
+import { waitForEvent } from "codemod/workflow";
+export default async function main() {
+  const one = await waitForEvent("item", { timeout: "5s" });
+  const two = await waitForEvent("item", { timeout: "5s" });
+  return [one, two];
+}
+"#,.Null,
+            )?
+            }
+            assert output(report)? == json(r#"["first", "second"]"#)
+        })?
+    }
+}
+
+test "sending checks the name and the run" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            let report = h.start(
+                r#"
+export default async function main() {
+  return "done";
+}
+"#,.Null,
+            )?
+            assert (try send_event(report.run.id, "not a name", .Null)) is .Err(.EventName(_))
+            assert (try send_event("missing", "go", .Null)) is .Err(.NotFound(_))
+            assert (try send_event(report.run.id, "go", .Null)) is .Err(.AlreadyFinished(_))
+        })?
+    }
+}
+
+test "a bad event name or duration is refused where it is written" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            for (call, expected) in [
+                ("waitForEvent(\"two words\")", "the event name must be"),
+                ("waitForEvent(\"go\", { within: 1 })", "unknown option 'within'"),
+                ("sleep(\"a while\")", "sleep: expected milliseconds"),
+            ] {
+                let report = h.start(
+                    r#"
+import { sleep, waitForEvent } from "codemod/workflow";
+export default async function main() {
+  await CALL;
+}
+"#.replace("CALL", call),.Null,
+                )?
+                let error = error_of(report)
+                assert error.contains(expected)
+            }
+        })?
+    }
+}
+

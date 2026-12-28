@@ -1,0 +1,58 @@
+/// What a TypeScript file declares and imports, read by oxc's parser.
+namespace engines
+
+pub struct Outline {
+    /// The file does not parse. Its comments are known all the same.
+    pub broken: bool = false
+    /// In source order.
+    pub comments: Vec<Span> = []
+    /// What the file's own statements are about, in source order.
+    pub items: Vec<Item> = []
+}
+
+/// Where something is in the source, in bytes.
+@derive(Copy, Eq)
+pub struct Span { pub from: u64, pub to: u64 }
+
+pub enum Item {
+    /// Another module: its name as written, and what the file imports or
+    /// exports again from it by name.
+    Module { module: str, names: Vec<Imported> }
+    /// An interface, or an alias of an object type.
+    Type { name: str, members: Vec<Member> }
+    /// A function with a name that is not exported where it is declared, and
+    /// the type of its first parameter.
+    Function { name: str, context: Option<Shape> }
+    /// The default export: the name of something the file declares, or a
+    /// function.
+    Default { name: Option<str>, context: Option<Shape> }
+}
+
+/// A name in another module, and what it is called here.
+pub struct Imported { pub there: str, pub here: str }
+
+pub enum Shape {
+    /// A type by its name, with its first type argument.
+    Named { name: str, argument: Option<Box<Shape>> }
+    Object { members: Vec<Member> }
+}
+
+/// A property of an object type.
+pub struct Member {
+    pub name: str
+    pub start: u64
+    pub optional: bool
+    /// Its type as written.
+    pub written: Option<Span>
+    /// Its type, in the parameter of a function. Not known further down than
+    /// the members of a member.
+    pub shape: Option<Shape>
+}
+
+pub shareable service TypeScript {
+    fn outline(source: str) -> Outline;
+}
+
+pub layer TypeScript.Live: TypeScript needs { C } {
+    fn outline(source: str) -> Outline { outline_of(script.read(.TypeScript, source, .Whole)) }
+}

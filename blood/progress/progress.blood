@@ -1,0 +1,140 @@
+/// Progress bars, on standard error when that is a terminal.
+namespace progress
+
+/// How often a bar is drawn at most.
+priv const REDRAW_NS: u64 = 50_000_000
+
+/// The bar of a run over many files:
+/// `00:00:03 ━━━━━━━━╸                       12/57      ...tton/Primary.tsx`.
+pub struct Files { priv total: u64, priv began: u64, priv done: u64 = 0, priv message: str, priv drawn: Option<u64> = .None }
+
+pub fn Files.start(total: u64) -> Files needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Tty } {
+    let bar = Files { total, began: std.sys.Clock.now(), message: console.paint("Starting", console.Look { dim: true }) }
+    bar.draw()
+    bar
+}
+
+/// Work on this file began.
+pub fn Files.at(mut bar: Files, path: str) needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Tty } {
+    bar.message = console.paint(name_in(path, NAME), console.Look { color: .Cyan })
+    bar.redraw()
+}
+
+/// One more file is done.
+pub fn Files.advance(mut bar: Files) needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Tty } {
+    bar.done += 1
+    bar.redraw()
+}
+
+/// The bar stays, full.
+pub fn Files.finish(mut bar: Files) needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Tty } {
+    bar.done = bar.total
+    bar.message = console.paint(if bar.total == 1 { "Processed 1 file" } else { "Processed files" }, console.Look { color: .Green })
+    bar.draw()
+    put("\n")
+}
+
+priv fn Files.redraw(mut bar: Files) needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Tty } {
+    if bar.drawn is .Some(at) { if std.sys.Clock.now() - at < REDRAW_NS { return } }
+    bar.draw()
+}
+
+priv fn Files.draw(mut bar: Files) needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Tty } {
+    if !std.sys.Stdio.is_tty(2) { return }
+    let now = std.sys.Clock.now()
+    bar.drawn = .Some(now)
+    let counts = "${padded("${bar.done}", 7, true)}/${padded("${bar.total}", 7, false)}"
+    let clock = console.paint(clock_text(now - bar.began), console.Look { dim: true })
+    let line = "${clock} ${console.paint(filled(bar.done, bar.total, BAR), console.Look { color: .Cyan })} ${counts}"
+    // The message only where the line does not wrap, which could not be
+    // drawn over.
+    if columns() > 8 + 1 + BAR + 1 + 15 + 1 + NAME { line.push(" ${bar.message}") }
+    put("\r\u{1b}[2K${line}")
+}
+
+priv const BAR: u64 = 40
+priv const NAME: u64 = 25
+
+/// The bar of a download, which can start over for the next one:
+/// `⠁ [00:00:01] [━━━━━━━━━━╸          ] 1.50 MiB/3.00 MiB (1.0s)`.
+pub struct Download { priv began: Option<u64> = .None, priv drawn: u64 = 0, priv turn: u64 = 0, priv over: bool = false }
+
+pub fn Download.new() -> Download { Download {} }
+
+/// `done` of `total` bytes are here. Nothing is shown before the size is
+/// known.
+pub fn Download.at(mut bar: Download, done: u64, total: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, std.sys.Tty } {
+    if bar.over || total == 0 || !std.sys.Stdio.is_tty(2) { return }
+    let now = std.sys.Clock.now()
+    let began = bar.began ?? now
+    bar.over = done >= total
+    if bar.began.is_some() && !bar.over && now - bar.drawn < REDRAW_NS { return }
+    bar.began = .Some(began)
+    bar.drawn = now
+    bar.turn += 1
+    let left = if done == 0 || bar.over { 0.0 } else { (now - began).to_f64() / 1e9 * (total - done).to_f64() / done.to_f64() }
+    let spinner = if bar.over { " " } else { SPINNER[bar.turn % SPINNER.len()].clone() }
+    let after = "] ${bytes_text(done)}/${bytes_text(total)} (${std.text.fmt_f64_fixed_ties_even(left, 1)}s)"
+    let before = " [${clock_text(now - began)}] ["
+    let taken = 1 + std.text.str_width(before) + std.text.str_width(after)
+    let room = columns()
+    let gauge = filled(done, total, if room > taken { room - taken } else { 0 })
+    put("\r\u{1b}[2K${console.paint(spinner, console.Look { color: .Green })}${before}${gauge}${after}${if bar.over { "\n" } else { "" }}")
+}
+
+priv const SPINNER: [str; 7] = ["⠁", "⠂", "⠄", "⡀", "⢀", "⠠", "⠐"]
+
+/// Nobody can be told that the terminal is gone.
+priv fn put(text: str) needs { std.sys.Stdio } { if std.sys.Stdio.is_tty(2) { std.sys.Stdio.write_err_bytes(text) ?? () } }
+
+priv fn columns() -> u64 needs { std.sys.Tty } {
+    let output = std.os.from_raw(2)
+    let size = (try std.sys.Tty.winsize(output)).ok()
+    let _ = std.os.into_raw(move output)
+    if size is .Some(size) { if size.cols > 0 { return size.cols.to_u64() } }
+    80
+}
+
+/// A bar `width` wide, as full as `done` is of `total`.
+priv fn filled(done: u64, total: u64, width: u64) -> str {
+    let part = if total == 0 || done >= total { width } else { done * width / total }
+    let head: u64 = if part < width && done > 0 { 1 } else { 0 }
+    "${std.text.repeat("━", part)}${std.text.repeat("╸", head)}${std.text.repeat(" ", width - part - head)}"
+}
+
+/// `00:01:05`, with days before it if need be: `2d 00:01:05`.
+priv fn clock_text(ns: u64) -> str {
+    let seconds = ns / 1_000_000_000
+    let days = seconds / 86_400
+    let time = "${two(seconds / 3600 % 24)}:${two(seconds / 60 % 60)}:${two(seconds % 60)}"
+    if days > 0 { "${days}d ${time}" } else { time }
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+
+/// `512 B`, `1.50 MiB`.
+priv fn bytes_text(bytes: u64) -> str {
+    let (size, unit): (f64, u64) = (bytes.to_f64(), 0)
+    while size >= 1024.0 && unit < 5 { size /= 1024.0; unit += 1 }
+    if unit == 0 { "${bytes} B" } else { "${std.text.fmt_f64_fixed_ties_even(size, 2)} ${["KiB", "MiB", "GiB", "TiB", "PiB"][unit - 1]}" }
+}
+
+priv fn padded(text: str, width: u64, before: bool) -> str {
+    let space = std.text.repeat(" ", width - std.num.min(text.len(), width))
+    if before { "${space}${text}" } else { "${text}${space}" }
+}
+
+/// The name of a file in exactly `width` columns; of a longer one the end,
+/// which says most.
+priv fn name_in(path: str, width: u64) -> str {
+    let name = layout.file_name(path) ?? ""
+    let taken = std.text.str_width(name)
+    if taken <= width { return "${name}${std.text.repeat(" ", width - taken)}" }
+    let start: u64 = 0
+    for (at, c) in name.char_indices() {
+        start = at
+        if taken <= width - 3 { break }
+        taken -= std.text.char_width(c)
+    }
+    "...${name[start..]}${std.text.repeat(" ", width - 3 - taken)}"
+}

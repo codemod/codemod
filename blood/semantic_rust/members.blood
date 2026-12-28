@@ -1,0 +1,104 @@
+/// The directories that a workspace's `members` and `exclude` name.
+namespace semantic_rust
+
+/// Directories that are never searched.
+const SKIPPED: [str; 3] = ["target", "node_modules", ".git"]
+
+/// What patterns match below a directory, without links. What leads out of it
+/// does not count.
+fn matching(root: str, patterns: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
+    let found: Set<str> = Set.new()
+    for pattern in patterns {
+        for path in matches_of(root, pattern) {
+            let real = (try layout.canonical(path)).ok() ?? continue
+            let below = layout.below(real, root) ?? continue
+            if !layout.parts_of(below).any({ part => is_skipped(part) }) { found.insert(real) }
+        }
+    }
+    found.items()
+}
+
+fn is_skipped(name: str) -> bool {
+    for skipped in SKIPPED { if name == skipped { return true } }
+    false
+}
+
+/// Whether a path is one of these or in one of them.
+fn is_in(path: str, directories: Vec<str>) -> bool { directories.any({ directory => layout.below(path, directory).is_some() }) }
+
+priv fn matches_of(root: str, pattern: str) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<str> = [root.clone()]
+    for part in pattern.split("/") {
+        if part.is_empty() || part == "." { continue }
+        let next: Vec<str> = []
+        for directory in found {
+            if part == "**" {
+                add_directories(directory, mut next)
+            } else if part.contains("*") || part.contains("?") || part.contains("[") {
+                for name in names_in(directory) { if matches_name(part, name) { next.push(layout.join(directory, name)) } }
+            } else if layout.exists(layout.join(directory, part)) { next.push(layout.join(directory, part)) }
+        }
+        found = move next
+    }
+    found
+}
+
+priv fn names_in(directory: str) -> Vec<str> needs { std.sys.Fs } {
+    let .Ok(entries) = (try std.sys.Fs.list(directory)) else { return [] }
+    [entry.name.clone() for entry in entries]
+}
+
+/// A directory and all below it. Links are not followed.
+priv fn add_directories(directory: str, mut found: Vec<str>) needs { std.sys.Fs } {
+    found.push(directory.clone())
+    let .Ok(entries) = (try std.sys.Fs.list(directory)) else { return }
+    for entry in entries { if entry.kind == .Dir { add_directories(layout.join(directory, entry.name), mut found) } }
+}
+
+/// `*` is any run of characters, `?` one, `[ab]`, `[a-c]` and `[!a]` one of
+/// or not of some.
+fn matches_name(pattern: str, name: str) -> bool { matches_from(letters(pattern), 0, letters(name), 0) }
+
+priv fn letters(text: str) -> Vec<std.text.Char> {
+    let all: Vec<std.text.Char> = []
+    for c in text.chars() { all.push(c) }
+    all
+}
+
+priv fn matches_from(pattern: Vec<std.text.Char>, start: u64, name: Vec<std.text.Char>, from: u64) -> bool {
+    let p = start
+    let at = from
+    while p < pattern.len() {
+        if pattern[p] == '*' {
+            for rest in at..name.len() + 1 { if matches_from(pattern, p + 1, name, rest) { return true } }
+            return false
+        }
+        if at == name.len() { return false }
+        let next = p + 1
+        if pattern[p] == '[' {
+            let end = p + 2
+            while end < pattern.len() && pattern[end] != ']' { end += 1 }
+            // An open bracket makes the pattern invalid.
+            if end >= pattern.len() || !is_one_of(pattern.view_of()[p + 1..end], name[at]) { return false }
+            next = end + 1
+        } else if pattern[p] != '?' && pattern[p] != name[at] { return false }
+        p = next
+        at += 1
+    }
+    at == name.len()
+}
+
+priv fn is_one_of(set: [std.text.Char], c: std.text.Char) -> bool {
+    let is_negated = set.len > 1 && set[0] == '!'
+    let at: u64 = if is_negated { 1 } else { 0 }
+    while at < set.len {
+        if at + 2 < set.len && set[at + 1] == '-' {
+            if set[at] <= c && c <= set[at + 2] { return !is_negated }
+            at += 3
+        } else {
+            if set[at] == c { return !is_negated }
+            at += 1
+        }
+    }
+    is_negated
+}

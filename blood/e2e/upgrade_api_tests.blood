@@ -1,0 +1,242 @@
+/// `codemod workflow upgrade` of code: from the modules and methods of 2.0
+/// and 2.1 to those of 2.2.
+namespace e2e
+
+test "imports move to the modules of 2.1, with the calls that changed" {
+    provide { Machine } {
+        let p = place_with(r#"import { step, forEachFile, createFile } from "codemod/workflow";
+import { parse, symbols, type FlowMeta } from "codemod/ast-grep";
+import { files } from "codemod/files";
+import { moveFile } from "codemod/ast-edit";
+import type TSX from "codemod/langs/tsx";
+import { kind } from "codemod/main";
+
+export default async function workflow() {
+  await step("Go", forEachFile("src/**/*.ts", (file) => {
+    const root = parse<TSX>(file);
+    const node = root.root();
+    const meta: FlowMeta[] = [];
+    void [meta, kind, moveFile, symbols];
+    const store = makeStore();
+    store.mutations();
+    if (node.mutations({ after: node }).length > 0 && root.hasTopLevelEffects()) {
+      files.create("made.txt", "x");
+      createFile("other.txt", root.resolveExport("./a", "a")?.exportName ?? "");
+    }
+  }));
+}
+
+function makeStore() {
+  return { mutations: () => [] };
+}
+"#)?
+        defer p.close()
+        let ran = p.upgrade([])?
+        ran.expect_exit(0)
+        assert p.read("package/workflow.ts") == r#"import { step, forEachFile, commitChanges } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import { files, createFile, moveFile } from "codemod/files";
+import type TSX from "codemod/ast-grep/langs/tsx";
+import { kind } from "codemod/ast-grep";
+import { symbols, type FlowMeta, mutations, hasTopLevelEffects, resolveExport } from "codemod/semantic";
+
+export default async function workflow() {
+  await step("Go", forEachFile("src/**/*.ts", (file) => {
+    const root = parse<TSX>(file);
+    const node = root.root();
+    const meta: FlowMeta[] = [];
+    void [meta, kind, moveFile, symbols];
+    const store = makeStore();
+    store.mutations();
+    if (mutations(node, { after: node }).length > 0 && hasTopLevelEffects(root)) {
+      commitChanges([createFile("made.txt", "x")]);
+      commitChanges([createFile("other.txt", resolveExport(root, "./a", "a")?.exportName ?? "")]);
+    }
+  }));
+}
+
+function makeStore() {
+  return { mutations: () => [] };
+}
+"#
+        ran.expect_says("TODO")
+        // Another object's mutations() is not a node's.
+        ran.expect_says("left store.mutations() as it is")
+        p.expect_valid()?
+
+        // Upgraded once, there is nothing left to move.
+        let again = p.upgrade([])?
+        again.expect_exit(0)
+        again.expect_says("Nothing to upgrade")
+    }
+}
+
+/// The transform imports only `@codemod.com/jssg-types`, and relies on what
+/// 2.2 removed: `definition()`, `references()` and edits that overlap.
+test "a 1.x package gives the same diff in 2.2 mode as in compatibility mode before" {
+    provide { Machine } {
+        let p = place_of([
+            ("package/codemod.yaml", manifest_for("workflow.yaml"))
+            ("package/workflow.yaml", YAML)
+            ("package/scripts/codemod.ts", r#"import type { SgNode, SgRoot } from "@codemod.com/jssg-types/main";
+import type TS from "@codemod.com/jssg-types/langs/typescript";
+
+function declared(node: SgNode<TS>) {
+  const definition = node.definition({ resolveExternal: false });
+  if (!definition) return null;
+  return definition.root.filename() === node.getRoot().filename() ? definition.node : null;
+}
+
+export default function transform(root: SgRoot<TS>) {
+  const node = root.root();
+  const edits = [];
+  for (const use of node.findAll({ rule: { kind: "identifier", regex: "^tmpDir$" } })) {
+    if (use.parent()?.kind() === "import_specifier") continue;
+    const decl = declared(use);
+    if (!decl) continue;
+    for (const ref of decl.references()) {
+      for (const each of ref.nodes) edits.push(each.replace("tmpdir"));
+    }
+  }
+  const imports = node.find({ rule: { kind: "named_imports" } });
+  if (imports) {
+    edits.push(imports.replace("{ tmpdir }"));
+    const name = imports.find({ rule: { kind: "identifier", regex: "^tmpDir$" } });
+    if (name) edits.push(name.replace("tmpdir"));
+  }
+  return edits.length > 0 ? node.commitEdits(edits) : null;
+}
+"#)
+            ("target/src/a.ts", "import { tmpDir } from \"os\";\nconst dir = tmpDir;\nconsole.log(dir, tmpDir);\n")
+        ])?
+        defer p.close()
+        let before = p.run(["--format", "jsonl", "--dry-run"])?
+        before.expect_exit(0)
+        assert before.diff().contains("+console.log(dir, tmpdir);")
+
+        p.upgrade([])?.expect_exit(0)
+        assert p.read("package/codemod.yaml").contains("engine: \"2.2\"")
+        let transform = p.read("package/scripts/codemod.ts")
+        for part in [
+            "import { symbols } from \"codemod/semantic\";"
+            "(symbols(\"typescript\").definition.get(node)?.[0] ?? null)"
+            "referencesByFile(decl, \"typescript\", true)"
+            "node.commitEdits(edits, { overlaps: \"first-wins\" })"
+            "function referencesByFile<M extends TypesMap>("
+        ] { expect_has(transform, part) }
+        assert !transform.contains(".definition({")
+
+        let after = p.run(["--format", "jsonl", "--dry-run", "--compat", "off"])?
+        after.expect_exit(0)
+        assert after.diff() == before.diff()
+        assert p.run(["--format", "jsonl", "--dry-run"])?.all("compat").is_empty()
+    }
+}
+
+/// It moves re-exports, removed types and `semanticAnalysis` too.
+test "what the upgrade cannot rewrite gets a TODO, and the package stays in compatibility mode" {
+    provide { Machine } {
+        let p = place_of([
+            ("package/codemod.yaml", manifest_for("workflow.ts"))
+            ("package/lib/helpers.ts", r#"export * from "codemod/llm";
+export { kind } from "codemod/main";
+import type { FileReferences, SgNode } from "codemod/ast-grep";
+
+export function files(refs: FileReferences[]): number {
+  return refs.length;
+}
+
+export class Walker {
+  definition() {
+    return null;
+  }
+  find(node: SgNode) {
+    return this.definition() ?? node;
+  }
+}
+"#)
+            ("package/workflow.ts", r#"import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+import * as cf from "codemod/files";
+
+export default async function workflow() {
+  await step("Look", forEachFile({ include: "src/*.ts", semanticAnalysis: "workspace" }, (file) => {
+    const root = parse(file).root();
+    void root;
+    if (file.path === "none") cf.files.create("made.txt", "x");
+  }));
+  await step("Scope", forEachFile({ include: "src/*.ts", semanticAnalysis: "file" }, () => {}));
+}
+"#)
+        ])?
+        defer p.close()
+        let ran = p.upgrade([])?
+        ran.expect_exit(0)
+        let helpers = p.read("package/lib/helpers.ts")
+        for part in [
+            "export * from \"codemod/ai\";"
+            "export { kind } from \"codemod/ast-grep\";"
+            "type FileReferences<M extends TypesMap = TypesMap> = { root: SgRoot<M>; nodes: Array<SgNode<M>> };"
+            // this.definition() is the class's own.
+            "return this.definition() ?? node;"
+        ] { expect_has(helpers, part) }
+        assert !helpers.contains("FileReferences, ")
+        let workflow = p.read("package/workflow.ts")
+        for part in [
+            "forEachFile({ include: \"src/*.ts\", semanticAnalysis: \"workspace\" }, (file) =>"
+            "commitChanges([createFile(\"made.txt\", \"x\")])"
+            "semanticAnalysis: \"file\""
+        ] { expect_has(workflow, part) }
+        ran.expect_says("semanticAnalysis: \"file\" was removed")
+        ran.expect_says("stays in 2.1 compatibility mode")
+        assert !p.read("package/codemod.yaml").contains("engine:")
+    }
+}
+
+/// Without a codemod.yaml it runs in compatibility mode. Edits land right
+/// after text that is not ASCII, and a helper that only calls `commitEdits`
+/// keeps 2.1's first-wins.
+test "a workflow.ts alone gets a codemod.yaml for the 2.2 API" {
+    provide { Machine } {
+        let p = place_of([
+            ("package/workflow.ts", r#"// Café ✓ — renames vars
+import { step, forEachFile } from "codemod/workflow";
+import { rename } from "./lib/rename.ts";
+
+export default async function workflow() {
+  await step("Rename ✓", forEachFile({ include: "src/*.ts", semanticAnalysis: "workspace" }, (file) => {
+    file.write(rename(file));
+  }));
+}
+"#)
+            ("package/lib/rename.ts", r#"import { parse } from "codemod/ast-grep";
+export function rename(file: { path: string; text: string }) {
+  const node = parse(file).root();
+  const edits = node.findAll({ rule: { pattern: "var $X = $Y" } }).flatMap((decl: any) => [
+    decl.replace(`let ${decl.getMatch("X").text()} = ${decl.getMatch("Y").text()}`),
+    decl.getMatch("Y").replace("2"),
+  ]);
+  return node.commitEdits(edits);
+}
+"#)
+        ])?
+        defer p.close()
+        let before = p.run(["--dry-run"])?
+        before.expect_exit(0)
+        before.expect_says("in 2.1 compatibility mode")
+
+        p.upgrade([])?.expect_exit(0)
+        expect_has(p.read("package/workflow.ts"), "forEachFile({ include: \"src/*.ts\", semanticAnalysis: \"workspace\" }, (file) => {")
+        expect_has(p.read("package/lib/rename.ts"), "node.commitEdits(edits, { overlaps: \"first-wins\" })")
+        let manifest = p.read("package/codemod.yaml")
+        expect_has(manifest, "engine: \"2.2\"")
+        expect_has(manifest, "workflow: workflow.ts")
+
+        p.expect_valid()?
+        let ran = p.run([])?
+        ran.expect_exit(0)
+        ran.expect_never_says("compatibility mode")
+        // The pattern takes the declaration's `;` with it.
+        assert p.read("target/src/a.ts") == "let a = 1\n"
+    }
+}

@@ -1,0 +1,52 @@
+/// `codemod manifest`: what Codemod Builder writes into someone's repository.
+namespace repository
+
+@derive(Copy)
+pub enum Output { Text, Json }
+
+/// The package's folder in its repository; nothing for the root.
+priv fn directory_in_repository(input: str) -> Option<str> fails { console.Failure } {
+    let trimmed = layout.trimmed(input)
+    if trimmed.contains("\\") { fail console.failure("Repository directory must use forward slashes") }
+    if layout.leaves_root(trimmed) {
+        fail console.failure("Repository directory must be a repository-relative path without `..`")
+    }
+    let parts = layout.parts_of(trimmed)
+    if parts.is_empty() { .None } else { .Some(std.text.join(parts, "/")) }
+}
+
+/// Put `text` in the file at `path`, all of it or none. `what` names the file
+/// in messages.
+priv fn replace_file(path: str, what: str, text: str, mode: Option<u32>) needs { std.sys.Fs } fails { console.Failure } {
+    let file = try { std.sys.AtomicFile.create_os(std.path.OsPath.from_str(path), 0o600)? } catch {
+        std.sys.IoError { kind, .. } => fail console.because("Failed to create a temporary ${what} in ${layout.directory_of(path) ?? ""}", wire.io_text(kind))
+    }
+    if mode is .Some(bits) {
+        try { layout.set_mode(file.temp_path(), bits)? } catch {
+            std.sys.IoError { kind, .. } => {
+                file.abort()
+                fail console.because("Failed to preserve ${what} permissions", wire.io_text(kind))
+            }
+        }
+    }
+    try { file.write_all(text)? } catch {
+        std.sys.IoError { kind, .. } => {
+            file.abort()
+            fail console.because("Failed to write the temporary ${what}", wire.io_text(kind))
+        }
+    }
+    try { file.commit_durable_staged(.Stable)? } catch {
+        std.sys.AtomicCommitError.Sync { error } => fail console.because("Failed to flush the temporary ${what}", wire.io_text(error.kind))
+        std.sys.AtomicCommitError.Close { error } => fail console.because("Failed to flush the temporary ${what}", wire.io_text(error.kind))
+        std.sys.AtomicCommitError.Rename { error } => fail console.because("Failed to replace ${what} ${path}", wire.io_text(error.kind))
+        // The file is there; only its directory entry could still be lost.
+        std.sys.AtomicCommitError.SyncDir { .. } => return
+    }
+}
+
+priv fn report(output: Output, path: str, changed: bool, json: std.json.Value) needs { std.sys.Stdio } {
+    match output {
+        .Text => console.say("${if changed { "Updated" } else { "Already up to date" }}: ${path}")
+        .Json => console.say(wire.compact(json))
+    }
+}

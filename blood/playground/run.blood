@@ -1,0 +1,124 @@
+/// Running a module: code goes on until it has nothing left to do, or waits
+/// for the page. Then the page does what it was asked to, and wakes it.
+namespace playground
+
+priv const OWN: str = "codemod-internal:"
+
+/// What `runModule` gets.
+struct Run {
+    /// What the requests of this run are called.
+    invocation: str
+    /// The module that runs, its JavaScript, and the function that is called.
+    name: str
+    code: str
+    method: str
+    /// The argument, as JSON.
+    input: str
+    /// What can be imported: names, and TypeScript.
+    modules: Vec<(str, str)>
+}
+
+/// Start a run. The answer is that of `resume`, with the number of the
+/// session, which stays open until it is closed.
+fn start(run: Run) -> Message needs { C } fails { Refused } {
+    let opened = answered(C.js_open(written(modules(run)?, []).view_of()))?
+    let session = number_of(opened.head, "session")
+    let told = if ran(session, run) is .Some(why) { thrown(why) } else { outcome(session) }
+    let head = std.json.object()
+    if told.head is .Object { keys, values } { for i in 0..keys.len() { head.push(keys[i], values[i].clone()) } }
+    head.push("session", std.json.Value.from_u64(session))
+    Message { head: head.finish(), body: told.body.clone() }
+}
+
+/// Bring a run the answer to one of its requests. The answer to that has
+/// `waits` when the code still does, or `thrown`, an error, or it is the value
+/// that the function returned.
+fn resume(session: u64, call: u64, worked: bool, said: str) -> Message needs { C } {
+    let answer = std.json.object()
+    answer.push("call", std.json.Value.from_u64(call))
+    answer.push("worked", std.json.Value.Bool(worked))
+    let _ = step(session, "wake", answer.finish(), said)
+    outcome(session)
+}
+
+priv fn thrown(why: str) -> Message {
+    let head = std.json.object()
+    head.push("thrown", string(why))
+    Message { head: head.finish(), body: [] }
+}
+
+priv fn step(session: u64, name: str, what: std.json.Value, body: str) -> std.json.Value needs { C } {
+    let head = std.json.object()
+    head.push(name, what)
+    answer(C.js_step(session, written(head.finish(), std.bytes.of_str(body).view_of()).view_of())).head
+}
+
+/// A step that only its name says, whose answer has a body.
+priv fn plain_step(session: u64, name: str, body: str) -> Message needs { C } { answer(C.js_step(session, written(string(name), std.bytes.of_str(body).view_of()).view_of())) }
+
+priv fn outcome(session: u64) -> Message needs { C } {
+    let _ = plain_step(session, "jobs", "")
+    plain_step(session, "outcome", "")
+}
+
+/// Run the module and call its function; or why not.
+priv fn ran(session: u64, run: Run) -> Option<str> needs { C } {
+    if error_of(step(session, "prepare", string("${OWN}setup"), "")) is .Some(why) { return .Some("A QuickJS error occured: ${why}") }
+    let module = step(session, "run", string(run.name), run.code)
+    if text_of(module, "unread") is .Some(why) { return .Some("Error loading module: ${why}") }
+    if error_of(module) is .Some(why) { return .Some("Error evaluating module: ${why}") }
+    let _ = plain_step(session, "jobs", "")
+    if error_of(step(session, "function", string(run.method), "")) is .Some(why) { return .Some("Error getting `default` function: ${why}") }
+    if error_of(plain_step(session, "argument", run.input).head) is .Some(why) { return .Some("Error parsing input values: ${why}") }
+    error_of(plain_step(session, "call", "").head)
+}
+
+/// What the code threw, or what the library says is wrong.
+priv fn error_of(head: std.json.Value) -> Option<str> {
+    if text_of(head, "thrown") is .Some(why) { return .Some(why) }
+    text_of(head, "error")
+}
+
+/// What the code of a run can import.
+priv fn modules(run: Run) -> std.json.Value needs { C } fails { Refused } {
+    let given: Vec<std.json.Value> = []
+    for (name, source) in run.modules {
+        // The module that runs is no module to import.
+        if name == run.name { continue }
+        let code = strip(source) catch { Refused { why } => fail Refused { why: "Error loading module: ${name}: ${why}" } }
+        if name.is_empty() || code.is_empty() { continue }
+        given.push(list([string(name), string(code)]))
+        given.push(list([string("${name}.js"), string(code)]))
+    }
+    let requests = "codemod-${run.invocation}"
+    given.push(list([string("@fetch"), string("import { fetch } from \"${requests}\";\nexport default function(inputs) { return fetch(\"${run.invocation}\", inputs); }\n")]))
+    let names = list([list([string("ast-grep"), string("${OWN}ast-grep")]), list([string(requests), string("${OWN}capabilities")])])
+    let head = std.json.object()
+    head.push("given", list(move given))
+    head.push("names", names)
+    head.finish()
+}
+
+/// The JavaScript of one of the playground's own modules.
+priv fn own_module(name: str) -> str needs { C } fails { Refused } {
+    let source = answer(C.module(std.bytes.of_str(name.replace("-", "_")).view_of())).text()
+    if source.is_empty() { fail Refused { why: "there is no module ${OWN}${name}" } }
+    strip(source)?
+}
+
+/// What code gets when it calls the program with a text.
+fn answer_code(name: str, text: str) -> str needs { C } fails { Refused, edits.Thrown } {
+    match name {
+        "module" => own_module(text)?
+        "edits.commit" => commit_edits(std.json.Value.parse(text) ?? .Null)?
+        _ => fail Refused { why: "internal error: nothing answers ${name}" }
+    }
+}
+
+/// `[text, offset, whether the node is a root, text id, edits, options]`.
+priv fn commit_edits(args: std.json.Value) -> str fails { edits.Thrown } {
+    let old = if args.at_view(0) is .Some(text) { text.as_str() ?? "" } else { "" }
+    let is_root = if args.at_view(2) is .Some(flag) { flag.as_bool() ?? false } else { false }
+    let recent = edits.Recent.new()
+    edits.commit_edits(old, number_at(args, 1), is_root, number_at(args, 3), false, edits.read_edits(args.at(4) ?? .Null)?, (try args.at(5)).ok(), mut recent)?
+}

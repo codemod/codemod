@@ -1,0 +1,91 @@
+/// Everything around a run while it executes: where its events go, who answers
+/// its questions, and what stops it.
+namespace running
+
+/// What the engine is to do.
+enum Job {
+    Start(workflow.Start)
+    Resume { id: str, options: workflow.Resume }
+}
+
+/// The run's journal; dry runs are not saved, so they keep none.
+fn Job.journal(job: Job) -> Option<str> {
+    match job { .Start(run) => if run.dry_run { .None } else { run.id.clone() }, .Resume { id, .. } => .Some(id.clone()) }
+}
+
+fn carry_out(settings: Settings, job: Job, models: assess.Models, dry_run: bool) -> Outcome needs { World } fails { workflow.EngineError } {
+    let begun = std.sys.Clock.now()
+    let look = look_of(settings.plain)
+    let live = std.sys.Stdio.is_tty(2)
+    let report = provide { workflow.Stop.Live, Screen.Live(live), Desk.Live } {
+        if settings.format == .Jsonl {
+            provide { JsonLines } { record(settings, job, models, look)? }
+        } else {
+            provide { TextLines(look.clone(), settings.trusted) } { record(settings, job, models, look)? }
+        }
+    }
+    let outcome = Outcome { report, duration: std.sys.Clock.now() - begun, dry_run, format: settings.format }
+    provide { std.sys.Env.Fixed(look.clone()) } { say_ending(outcome, !dry_run) }
+    outcome
+}
+
+priv fn record(settings: Settings, job: Job, models: assess.Models, look: std.sys.EnvMap) -> workflow.Report
+    needs { World, workflow.Stop, workflow.Skills, Screen, Keyboard, Desk, run_events.Stamped } fails { workflow.EngineError } {
+    provide { run_events.Recorder(job.journal()) } {
+        if settings.control {
+            // Whether an ask() call may send files is not asked over a control
+            // channel; it needs --allow-ai.
+            provide { run_control.Control.Live(settings.approvals.clone()), assess.ConsentPrompts.Nobody } { follow(settings, job, models)? }
+        } else {
+            let interactive = console.is_interactive(settings.no_interactive)
+            provide { Terminal(interactive, settings.approvals.clone(), look.clone()) } {
+                if interactive {
+                    provide { assess.ConsentPrompts.Terminal } { decide_and_run(settings, job, models)? }
+                } else {
+                    provide { assess.ConsentPrompts.Nobody } { decide_and_run(settings, job, models)? }
+                }
+            }
+        }
+    }
+}
+
+/// Run while following the commands on standard input.
+priv fn follow(settings: Settings, job: Job, models: assess.Models) -> workflow.Report
+    needs { World, workflow.Stop, workflow.Skills, workflow.Events, workflow.Interaction, assess.ConsentPrompts, Desk, run_control.Control } fails { workflow.EngineError } {
+    scope {
+        let commands = fork { run_control.listen() }
+        let report = (try decide_and_run(settings, job, models))
+        std.tasks.Task.cancel(move commands)
+        report?
+    }
+}
+
+priv fn decide_and_run(settings: Settings, job: Job, models: assess.Models) -> workflow.Report
+    needs { World, workflow.Stop, workflow.Skills, workflow.Events, workflow.Interaction, assess.ConsentPrompts, Desk } fails { workflow.EngineError } {
+    let is_quiet = settings.format == .Jsonl
+    provide { assess.DecisionModel.Run(models.clone()) } {
+        if settings.install_skills { run(job, is_quiet)? } else { provide { workflow.Skills.Unavailable } { run(job, is_quiet)? } }
+    }
+}
+
+/// The engine runs in a task of its own; this one keeps the keyboard and the
+/// process's signals, which other tasks have no access to.
+priv fn run(job: Job, is_quiet: bool) -> workflow.Report
+    needs { World, workflow.Stop, workflow.Skills, workflow.Events, workflow.Interaction, assess.DecisionModel, Desk } fails { workflow.EngineError } {
+    provide { std.sys.Env.Fixed(std.sys.Env.snapshot()) } {
+        scope {
+            let engine = fork { execute(job)? }
+            provide { Interrupts.Pause } { attend(is_quiet) }
+            std.tasks.Task.join(move engine)?
+        }
+    }
+}
+
+priv fn execute(job: Job) -> workflow.Report
+    needs { Machine, workflow.Stop, workflow.Skills, workflow.Events, workflow.Interaction, assess.DecisionModel, Desk } fails { workflow.EngineError } {
+    defer Desk.close()
+    match job {
+        .Start(request) => workflow.start(request.clone())?
+        .Resume { id, options } => workflow.resume(id, options.clone())?
+    }
+}

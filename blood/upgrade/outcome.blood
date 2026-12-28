@@ -1,0 +1,97 @@
+/// What the upgrade's workflow did, for people.
+namespace upgrade
+
+/// The marks that lines begin with.
+fn done_mark() -> str needs { std.sys.Stdio, std.sys.Env } { console.paint("✓", console.Look { color: .Green }) }
+fn note_mark() -> str needs { std.sys.Stdio, std.sys.Env } { console.paint("↻", console.Look { color: .Cyan }) }
+fn look_mark() -> str needs { std.sys.Stdio, std.sys.Env } { console.paint("!", console.Look { color: .Yellow }) }
+
+/// What was upgraded, or why nothing was, from the workflow's output.
+pub fn Request.report(r: Request, ending: workflow.Ending) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    match ending {
+        .Succeeded(output) => r.report_success(output)
+        .FailedWithOutput { output, .. } => report_blocked(output)
+        _ => ()
+    }
+}
+
+priv fn Request.report_success(r: Request, output: std.json.Value) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    let upgraded = list_in(output, "upgraded")
+    let modules = list_in(output, "modules")
+    let engines = list_in(output, "engine")
+    let changed = modules.any({ file => !list_in(file, "changes").is_empty() }) || engines.any({ package => text_in(package, "engine").is_some() })
+    if upgraded.is_empty() && !changed {
+        return console.say("Nothing to upgrade: no workflow.yaml, and no imports of codemod modules that moved, in ${r.target}")
+    }
+    for package in upgraded { say_package(package, upgraded.len() > 1) }
+    for file in modules { say_module(file) }
+    for package in engines { say_engine(package) }
+    if r.dry_run || upgraded.is_empty() { return }
+    let validate = if upgraded.len() > 1 { "<package>" } else {
+        let name = text_in(upgraded[0], "package") ?? "."
+        if name == "." { r.target.clone() } else { layout.join(r.target, name) }
+    }
+    console.say("\nCheck the result with: codemod workflow validate -w ${validate}")
+    say_types_hint(r.target)
+}
+
+priv fn say_package(package: std.json.Value, named: bool) needs { std.sys.Stdio, std.sys.Env } {
+    if named { console.say(console.paint(text_in(package, "package") ?? ".", console.Look { bold: true })) }
+    for converted in list_in(package, "converted") {
+        console.say("${done_mark()} ${text_in(converted, "from") ?? ""} -> ${text_in(converted, "to") ?? ""}")
+    }
+    for note in texts_in(package, "notes") { console.say("  ${note_mark()} ${note}") }
+    for warning in texts_in(package, "warnings") { console.say("  ${look_mark()} ${warning}") }
+    if is_true(package, "manifest") { console.say("${done_mark()} updated codemod.yaml") }
+}
+
+/// A file whose imports moved, and what a person still has to look at.
+priv fn say_module(file: std.json.Value) needs { std.sys.Stdio, std.sys.Env } {
+    let changes = texts_in(file, "changes")
+    if !changes.is_empty() { console.say("${done_mark()} ${text_in(file, "path") ?? ""}: ${std.text.join(changes, "; ")}") }
+    for todo in texts_in(file, "todos") { console.say("  ${look_mark()} TODO: ${todo}") }
+}
+
+/// Whether a package is now on the 2.2 API (`engine: "2.2"` in codemod.yaml),
+/// or stays in 2.1 compatibility mode.
+priv fn say_engine(package: std.json.Value) needs { std.sys.Stdio, std.sys.Env } {
+    let name = text_in(package, "package") ?? "."
+    if text_in(package, "engine").is_some() {
+        let new = if is_true(package, "created") { "a new " } else { "" }
+        return console.say("${done_mark()} ${name}: engine \"2.2\" in ${new}codemod.yaml, so it runs on the 2.2 API")
+    }
+    let todos = if package.get_view("compat") is .Some(count) { count.as_u64() ?? 0 } else { 0 }
+    if todos == 0 { return }
+    let plural = if todos == 1 { "" } else { "s" }
+    console.say("  ${look_mark()} ${name} stays in 2.1 compatibility mode until its ${todos} TODO${plural} are done; then add engine: \"2.2\" to its codemod.yaml")
+}
+
+priv fn report_blocked(output: std.json.Value) needs { std.sys.Stdio, std.sys.Env } {
+    let mark = console.paint("✗", console.Look { color: .Red })
+    for blocked in list_in(output, "blocked") {
+        console.warn("${mark} ${text_in(blocked, "package") ?? "."} cannot be upgraded:")
+        for problem in texts_in(blocked, "problems") { console.warn("  - ${problem}") }
+    }
+    for collision in list_in(output, "collisions") {
+        console.warn("${mark} ${text_in(collision, "path") ?? ""} would be written by ${std.text.join(texts_in(collision, "packages"), " and ")}")
+    }
+    for path in texts_in(output, "unselected") {
+        console.warn("${mark} ${path} cannot be changed: the upgrade does not select it (it is ignored by a .gitignore, or is a link)")
+    }
+}
+
+priv fn list_in(value: std.json.Value, name: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if value.get_view(name) is .Some(.List { items }) { for i in 0..items.len() { out.push(items[i].clone()) } }
+    out
+}
+
+priv fn text_in(value: std.json.Value, name: str) -> Option<str> { if value.get_view(name) is .Some(found) { found.as_str() } else { .None } }
+
+priv fn is_true(value: std.json.Value, name: str) -> bool { value.get_view(name) is .Some(.Bool(true)) }
+
+priv fn texts_in(value: std.json.Value, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in list_in(value, name) { if item.as_str() is .Some(text) { out.push(text) } }
+    out
+}

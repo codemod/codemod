@@ -1,0 +1,210 @@
+/// Properties that `Object.defineProperty` puts on objects of the file or on
+/// what its constructors make. The descriptor says what the value is, without
+/// a declaration.
+namespace javascript_facts
+
+@derive(Copy)
+priv struct Definition {
+    target: u64
+    name: flow.Name
+    /// The value, or the function that gets it.
+    value: u64
+    has_getter: bool
+    is_configurable: bool
+}
+
+/// A parameter of a function, by the function's symbol.
+@derive(Copy, Eq, Hash)
+priv struct Parameter { function: u64, position: u64 }
+
+fn Builder.collect_descriptors(mut b: Builder) {
+    // The classes that a function of the file is given as `this` by their
+    // constructors. It puts its properties on those, not on every object that
+    // somebody passes.
+    let given: Map<Parameter, Vec<u32>> = Map.new()
+    let definitions: Vec<(u64, Definition)> = []
+    for at in 0..b.count() {
+        if !(b.kind(at) is .CallExpression) { continue }
+        if b.definition(at) is .Some(definition) { definitions.push((at, definition)) } else { b.note_given_this(at, mut given) }
+    }
+    for (at, definition) in definitions { b.define(at, definition, given) }
+}
+
+priv fn Builder.note_given_this(mut b: Builder, call: u64, mut given: Map<Parameter, Vec<u32>>) {
+    let class_node = b.constructed_class(call) ?? return
+    let callee = b.inner(call + 1)
+    if !(b.kind(callee) is .IdentifierReference) || b.script.tree.nodes[call].is_optional { return }
+    let function = b.script.tree.nodes[callee].symbol ?? return
+    if !b.is_plain_function(function) { return }
+    let arguments = b.script.tree.arguments(call)
+    if arguments.any({ argument => b.kind(argument) is .SpreadElement }) { return }
+    for position in 0..arguments.len() {
+        if b.kind(b.inner(arguments[position])) is .ThisExpression { given.push_entry(Parameter { function, position }, class_node) }
+    }
+}
+
+priv fn Builder.define(mut b: Builder, at: u64, definition: Definition, given: Map<Parameter, Vec<u32>>) {
+    let owners = b.owners(at, definition.target, given)
+    let values = b.described_values(definition)
+    for owner in owners {
+        // Also without values: then the property is there, and not known.
+        let known = b.lists.descriptor_values.ensure_default(owner)
+        for value in values { b.lists.descriptor_values.push_at(known, flow.Named { name: definition.name, at: value }) }
+    }
+    // An object that is a parameter is the caller's: that is a store there.
+    // One that may be configured again says nothing for sure.
+    if !owners.is_empty() || !definition.has_getter || definition.is_configurable || !(b.kind(definition.target) is .IdentifierReference) { return }
+    let binding = b.binding(definition.target) ?? return
+    if !(b.facts.nodes[binding].kind is .Parameter) { return }
+    for value in values { b.note_store(definition.target, definition.name, value) }
+}
+
+/// The objects and classes that get the property.
+priv fn Builder.owners(mut b: Builder, at: u64, target: u64, given: Map<Parameter, Vec<u32>>) -> Vec<u32> {
+    if b.allocated_object(target) is .Some(object) { return [b.node(object)] }
+    if b.kind(target) is .ThisExpression { return if b.constructed_class(at) is .Some(class_node) { [class_node] } else { [] } }
+    if !(b.kind(target) is .IdentifierReference) { return [] }
+    given.lookup(b.parameter_of(at, target) ?? return []) ?? []
+}
+
+/// The literal that an expression surely is.
+priv fn Builder.allocated_object(b: Builder, target: u64) -> Option<u64> {
+    let seen: Vec<u64> = []
+    let at = b.inner(target)
+    while b.kind(at) is .IdentifierReference {
+        let symbol = b.script.tree.nodes[at].symbol ?? return .None
+        if seen.contains(symbol) || b.is_assigned(symbol) { return .None }
+        seen.push(symbol)
+        let declarator = b.script.declaration(symbol)
+        if !(b.kind(declarator) is .VariableDeclarator) || !b.declares(declarator, symbol) { return .None }
+        at = b.inner(b.script.tree.init(declarator) ?? return .None)
+    }
+    if b.kind(at) is .ObjectExpression { .Some(at) } else { .None }
+}
+
+/// `Object.defineProperty(target, "name", { … })` with a descriptor that says
+/// it all.
+priv fn Builder.definition(b: Builder, call: u64) -> Option<Definition> {
+    let callee = b.inner(call + 1)
+    if !(b.kind(callee) is .StaticMemberExpression) || b.script.tree.nodes[call].is_optional || b.script.tree.nodes[callee].is_optional { return .None }
+    if b.text(b.member_name(callee)) != "defineProperty" || !b.is_global(callee + 1, "Object") { return .None }
+    let arguments = b.script.tree.arguments(call)
+    if arguments.len() != 3 { return .None }
+    let key = b.inner(arguments[1])
+    let descriptor = b.inner(arguments[2])
+    if b.kind(arguments[0]) is .SpreadElement || !(b.kind(key) is .StringLiteral) || !(b.kind(descriptor) is .ObjectExpression) { return .None }
+    let found = Definition { target: b.inner(arguments[0]), name: b.name_at(key), value: 0, has_getter: false, is_configurable: false }
+    let keys: Vec<flow.Name> = []
+    for property in b.script.tree.children(descriptor) {
+        let node = b.script.tree.nodes[property]
+        if !(node.kind is .ObjectProperty) || node.is_computed || node.is_getter() || node.is_setter() { return .None }
+        let name = b.static_name(property + 1) ?? return .None
+        if keys.contains(name) { return .None }
+        keys.push(name)
+        let value = b.inner(b.script.tree.after(property + 1))
+        match b.text(name) {
+            "get" | "value" if found.value == 0 => {
+                found.value = value
+                found.has_getter = b.text(name) == "get"
+            }
+            "configurable" => {
+                if !(b.kind(value) is .BooleanLiteral) { return .None }
+                found.is_configurable = b.text(b.name_at(value)) == "true"
+            }
+            "enumerable" | "writable" | "set" => ()
+            _ => return .None
+        }
+    }
+    let contradicts = if found.has_getter { "writable" } else { "set" }
+    if found.value == 0 || keys.any({ name => b.text(name) == contradicts }) { .None } else { .Some(found) }
+}
+
+/// The class whose constructor a place is in, not counting functions inside
+/// of it.
+priv fn Builder.constructed_class(b: Builder, at: u64) -> Option<u32> {
+    let function = b.enclosing(at) ?? return .None
+    let method = b.parent(b.function_nodes[function])
+    if b.kind(method) is .MethodDefinition && b.script.tree.nodes[method].is_constructor() { b.facts.functions[function].class_node } else { .None }
+}
+
+/// Whether a symbol is always the same function, which runs when it is
+/// called.
+priv fn Builder.is_plain_function(b: Builder, symbol: u64) -> bool {
+    let declaration = b.script.declaration(symbol)
+    let node = b.script.tree.nodes[declaration]
+    node.kind is .Function && b.script.tree.declared_name(declaration).is_some() && !node.is_async && !node.is_generator() && !b.is_assigned(symbol)
+}
+
+/// Which parameter of the function around it an identifier is.
+priv fn Builder.parameter_of(b: Builder, at: u64, identifier: u64) -> Option<Parameter> {
+    let function = b.function_nodes[b.enclosing(at) ?? return .None]
+    if !(b.kind(function) is .Function) { return .None }
+    let symbol = b.script.tree.nodes[identifier].symbol ?? return .None
+    if b.is_assigned(symbol) { return .None }
+    let own = b.script.tree.declared_name(function) ?? return .None
+    let parameters = b.script.tree.parameters(function)
+    let position = parameters.find_index({ parameter =>
+        if b.script.tree.binding(b.script.tree.after_decorators(parameter)) is .Some(name) { b.script.tree.nodes[name].symbol == .Some(symbol) } else { false }
+    }) ?? return .None
+    .Some(Parameter { function: b.script.tree.nodes[own].symbol ?? return .None, position })
+}
+
+/// What a property can have as its value.
+priv fn Builder.described_values(mut b: Builder, definition: Definition) -> Vec<u32> {
+    let getter = definition.value
+    if !definition.has_getter { return [b.node(getter)] }
+    let node = b.script.tree.nodes[getter]
+    if !b.script.tree.is_function(getter) || node.is_async || node.is_generator() { return [] }
+    let lazy: Option<(u64, u64)> = if node.kind is .ArrowFunctionExpression { b.cached_value(getter) } else if definition.is_configurable { b.replaced_value(getter, definition.name) } else { .None }
+    let function = b.node(getter)
+    let values = b.graph.sources(function, .Return)
+    if lazy is .Some((read, value)) {
+        let read = b.node(read)
+        values.retain({ source => source != read })
+        values.push(b.node(value))
+    }
+    values
+}
+
+/// The last two statements of a function when they are an expression and
+/// `return …`: the expression and what is returned.
+priv fn Builder.last_step(b: Builder, body: u64) -> Option<(u64, u64)> {
+    let statements = b.script.tree.statements(body)
+    if statements.len() < 2 { return .None }
+    let step = statements[statements.len() - 2]
+    let last = statements[statements.len() - 1]
+    if !(b.kind(step) is .ExpressionStatement) || !(b.kind(last) is .ReturnStatement) { return .None }
+    .Some((b.inner(step + 1), b.script.tree.first(last) ?? return .None))
+}
+
+/// `() => { cache ??= build(); return cache }` with a variable around it that
+/// is empty at first and set nowhere else: what is returned, and the value.
+priv fn Builder.cached_value(b: Builder, getter: u64) -> Option<(u64, u64)> {
+    let body = b.script.tree.function_body(getter) ?? return .None
+    let (store, returned) = b.last_step(body) ?? return .None
+    if b.script.tree.statements(body).len() != 2 || !(b.kind(store) is .AssignmentExpression) { return .None }
+    let operator: view str = b.text(b.name_at(store))
+    let read = b.inner(returned)
+    if (operator != "??=" && operator != "||=") || !(b.kind(store + 1) is .IdentifierReference) || !(b.kind(read) is .IdentifierReference) { return .None }
+    let symbol = b.script.tree.nodes[store + 1].symbol ?? return .None
+    if b.script.tree.nodes[read].symbol != .Some(symbol) { return .None }
+    let writes: u64 = 0
+    for reference in b.script.references(symbol) { if b.script.tree.nodes[reference].is_write { writes += 1 } }
+    let declarator = b.script.declaration(symbol)
+    if writes != 1 || !(b.kind(declarator) is .VariableDeclarator) || b.script.tree.init(declarator).is_some() { return .None }
+    if b.span(declarator).end > b.span(body).start || b.script.tree.binding(declarator + 1).is_none() { return .None }
+    .Some((returned, b.script.tree.after(store + 1)))
+}
+
+/// A getter that puts the value in its own place:
+/// `Object.defineProperty(this, "p", { value }); return this.p`. What it
+/// returns is that value.
+priv fn Builder.replaced_value(b: Builder, getter: u64, name: flow.Name) -> Option<(u64, u64)> {
+    let (store, returned) = b.last_step(b.script.tree.function_body(getter) ?? return .None) ?? return .None
+    if !(b.kind(store) is .CallExpression) { return .None }
+    let definition = b.definition(store) ?? return .None
+    let read = b.inner(returned)
+    if definition.has_getter || !(b.kind(definition.target) is .ThisExpression) || definition.name != name { return .None }
+    if !(b.kind(read) is .StaticMemberExpression) || b.script.tree.nodes[read].is_optional || b.member_name(read) != name { return .None }
+    if b.kind(b.inner(read + 1)) is .ThisExpression { .Some((returned, definition.value)) } else { .None }
+}

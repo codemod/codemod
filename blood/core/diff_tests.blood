@@ -1,0 +1,41 @@
+namespace core
+
+priv fn plain_diff(original: str, modified: str) -> FileDiff { unified_diff("test.txt", original, modified, DiffConfig {}) }
+
+test "a hunk's header is a line of its own" {
+    let result = unified_diff("a.js", "console.log(1);\n", "logger.info(1);\n", DiffConfig {})
+    assert result.text == "--- [before] a.js\n+++ [after]  a.js\n@@ -1 +1 @@\n-console.log(1);\n+logger.info(1);\n"
+}
+
+test "added and deleted lines are shown and counted" {
+    let changed = plain_diff("line1\nline2\nline3\n", "line1\nmodified\nline3\n")
+    assert changed.additions == 1 && changed.deletions == 1
+    assert changed.text.contains("-line2") && changed.text.contains("+modified")
+
+    let longer = plain_diff("line1\nline2\n", "line1\nline2\nline3\n")
+    assert longer.additions == 1 && longer.deletions == 0
+    assert longer.text.contains("+line3")
+
+    let shorter = plain_diff("line1\nline2\nline3\n", "line1\nline2\n")
+    assert shorter.additions == 0 && shorter.deletions == 1
+    assert shorter.text.contains("-line3")
+
+    let same = plain_diff("line1\nline2\n", "line1\nline2\n")
+    assert same.additions == 0 && same.deletions == 0
+}
+
+test "a colored diff has red deletions and green additions" {
+    let text = unified_diff("test.txt", "line1\n", "line2\n", DiffConfig { color: true }).text
+    assert text.contains("\x1b[31m")
+    assert text.contains("\x1b[32m")
+}
+
+test "a diff longer than the limit is cut, and says so" {
+    let original = ""
+    let modified = ""
+    for i in 0..1000 {
+        original.push("line${i}\n")
+        modified.push("modified${i}\n")
+    }
+    assert unified_diff("test.txt", original, modified, DiffConfig { max_lines: 10 }).text.contains("(diff truncated)")
+}

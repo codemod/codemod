@@ -1,0 +1,86 @@
+/// Installing the archive of a package in the cache.
+namespace core
+
+/// What a package must have to run: a codemod.yaml, and the workflow file it
+/// declares or one of the usual ones.
+fn validate_package(dir: str) needs { std.sys.Fs } fails { RegistryError } {
+    if !paths.is_file(paths.join(dir, "codemod.yaml")) { fail RegistryError.MissingPackageFile(MissingFile { file: "codemod.yaml", path: dir.clone() }) }
+    let _ = locate_workflow(dir, .None) catch { Problem { message } => fail RegistryError.InvalidPackageWorkflow(message.clone()) }
+}
+
+/// Unpack a `.tar.gz` or a `.tar` as the directory `target`, in place of what
+/// is there, once all of it is found to be a package.
+fn install_archive(archive: Vec<u8>, target: str) needs { std.sys.Fs, std.sys.Random } fails { RegistryError } {
+    let staging = paths.join(paths.directory_of(target) ?? ".", ".tmp${random_name()?}")
+    try {
+        std.sys.Fs.create_dir_mode(staging, 0o777)?
+        defer { if std.sys.Fs.exists(staging) ?? false { std.sys.Fs.remove_tree(staging) ?? () } }
+        if is_gzip(archive) {
+            unpack(std.compress.gzip.decompress(archive.view_of(), std.u64.MAX) catch { why => fail RegistryError.Io("${why}") }, staging)?
+        } else {
+            unpack(archive, staging)?
+        }
+        validate_package(staging)?
+        if paths.is_there(target) { std.sys.Fs.remove_tree(target)? }
+        std.sys.Fs.rename(staging, target)?
+    } catch {
+        std.sys.IoError { kind, .. } => fail RegistryError.Io(wire.io_text(kind))
+        _ => ?
+    }
+}
+
+fn is_gzip(data: Vec<u8>) -> bool { data.len() >= 2 && data[0] == 0x1f && data[1] == 0x8b }
+
+priv fn random_name() -> str needs { std.sys.Random } fails { RegistryError } {
+    let bytes = std.sys.Random.bytes(8) catch { _ => fail RegistryError.Io("no random bytes") }
+    std.enc.hex_str(bytes.view_of())
+}
+
+/// The files and directories of `archive`, below `root`. Links and devices
+/// have no place in a package, nor has a path that leads out of it.
+priv fn unpack(archive: Vec<u8>, root: str) needs { std.sys.Fs } fails { RegistryError, std.sys.IoError } {
+    let reader = tar.Reader.with_options(tar.Options.raw())
+    reader.push(archive.view_of())
+    reader.finish()
+    let within = false
+    let writing = false
+    let data = std.bytes.Bytes.new()
+    let at = ""
+    let mode: u32 = 0
+    loop {
+        let step = reader.next() catch {
+            tar.Error.UnsupportedType { .. } => fail RegistryError.InvalidArchiveEntry
+            // The blocks of zeros at the end may be missing, and what follows
+            // them is not looked at.
+            tar.Error.Truncated { at } if !within && at > 0 && at == archive.len() => return
+            tar.Error.WrongState { .. } if !within => return
+            why => fail RegistryError.Io("${why}")
+        }
+        match step {
+            .Entry { header } => {
+                if !(header.kind is .Regular | .Directory) || leads_up(header.path) { fail RegistryError.InvalidArchiveEntry }
+                within = true
+                mode = header.mode & 0o777
+                let parts = [part.clone() for part in paths.components(header.path) if part != "/"]
+                at = paths.join(root, std.text.join(parts, "/"))
+                if parts.is_empty() { continue }
+                std.sys.Fs.make_dir_all(paths.directory_of(at) ?? root)?
+                // Old archives mark a directory with only a slash.
+                if header.kind is .Directory || header.path.ends_with("/") {
+                    if !paths.is_directory(at) { std.sys.Fs.create_dir_mode(at, mode)? }
+                } else { writing = true }
+            }
+            .Data { at: from, len } => { if writing { data.push_bytes(reader.buffer()[from..from + len]) } }
+            .EntryEnd => {
+                if writing { paths.write_new(at, data, mode)? }
+                writing = false
+                within = false
+                data = std.bytes.Bytes.new()
+            }
+            .End | .NeedMore => return
+        }
+    }
+}
+
+priv fn leads_up(path: str) -> bool { std.slice.any(path.split("/"), { part => part == ".." }) }
+

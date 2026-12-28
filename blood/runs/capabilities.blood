@@ -1,0 +1,31 @@
+namespace runs
+
+/// The modules of the JavaScript runtime that reach outside of a codemod, with
+/// their names in the question about them.
+priv const UNSAFE: [(str, str); 3] = [("fetch", "Fetch"), ("fs", "Fs"), ("child_process", "ChildProcess")]
+
+/// The modules a JSSG codemod may have: those a flag allows, and those the
+/// user was asked about.
+pub struct Granted { pub modules: Vec<str> = [] }
+
+/// Ask before a codemod gets unsafe modules, once for each. Unattended (no
+/// terminal, CI, `--no-interactive`) nothing is asked: the `--allow-*` flags
+/// are the grant.
+pub fn Granted.check(mut g: Granted, modules: Vec<str>, no_interactive: bool) needs { console.Prompts, std.sys.Env, std.sys.Stdio } fails { console.Failure } {
+    if !console.is_interactive(no_interactive) { return }
+    let wanted: Vec<str> = []
+    let names: Vec<str> = []
+    for (module, name) in UNSAFE {
+        if modules.contains(module) && !g.modules.contains(module) {
+            names.push(name.clone())
+            wanted.push(module.clone())
+        }
+    }
+    if names.is_empty() { return }
+    let yes = console.Prompts.confirm(console.YesNo {
+        message: "🛡️  \u{1b}[31mSecurity Notice\u{1b}[0m: This action will grant access to `${std.text.join(names, ", ")}`, which may perform sensitive operations. Are you sure you want to continue?"
+        help: .Some("Press 'y' to continue or 'n' to abort")
+    }) catch { why => fail console.failure("Failed to get user input: ${why.text()}") }
+    for module in wanted { g.modules.push(module.clone()) }
+    if !yes { fail console.failure("Aborting due to capabilities warning") }
+}

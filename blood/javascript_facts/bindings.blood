@@ -1,0 +1,109 @@
+/// The names that a file declares, and what each stands for at first.
+namespace javascript_facts
+
+/// The name TypeScript gives to what `export = x` exports.
+pub const EXPORT_ASSIGNMENT: str = "export="
+
+/// What the declaration of a symbol says of it.
+priv struct Declared {
+    kind: language_core.FlowNodeKind = .Variable
+    /// The position of a parameter.
+    index: Option<u32> = .None
+    collects_rest: bool = false
+    imported: Option<flow.Imported> = .None
+    /// The function or class that it is.
+    value: Option<u64> = .None
+}
+
+fn Builder.collect_bindings(mut b: Builder) {
+    for symbol in 0..b.bindings.len() {
+        let known: view engines.script.Symbol = b.script.tree.symbols[symbol]
+        if known.is(.TypeAlias) || known.is(.Interface) || known.is(.TypeParameter) { continue }
+        b.add_binding(symbol)
+    }
+}
+
+priv fn Builder.add_binding(mut b: Builder, symbol: u64) {
+    let declaration = b.script.declaration(symbol)
+    let declared = b.declared(symbol, declaration)
+    let name = named(b.script.tree.symbols[symbol].text)
+    let binding = b.place(b.name_span(symbol))
+    b.describe(binding, declared.kind, .Some(name), b.enclosing(declaration))
+    b.facts.nodes[binding].kind = declared.kind
+    b.facts.nodes[binding].index = declared.index
+    b.facts.nodes[binding].binding = true
+    b.bindings[symbol] = binding
+    if b.is_assigned(symbol) { b.facts.rebound_bindings.insert(binding) }
+    if declared.collects_rest { b.facts.variadic.insert(binding, .Positional) }
+    if declared.imported is .Some(imported) { b.facts.imports.insert(binding, imported) }
+    if declared.value is .Some(value) {
+        let value = b.node(value)
+        b.edge(value, binding, .Assign)
+    }
+}
+
+/// Whether something assigns to a symbol after its declaration.
+fn Builder.is_assigned(b: Builder, symbol: u64) -> bool {
+    for reference in b.script.references(symbol) { if b.script.tree.nodes[reference].is_write { return true } }
+    false
+}
+
+/// The place of a symbol's name. oxc's can go on over the type (`x: string`).
+priv fn Builder.name_span(b: Builder, symbol: u64) -> engines.script.Span {
+    let known: view engines.script.Symbol = b.script.tree.symbols[symbol]
+    let written: view str = b.source[known.span.start..known.span.end]
+    if written.len() > known.name.len() && written.starts_with(known.name) {
+        engines.script.Span { start: known.span.start, end: known.span.start + known.name.len() }
+    } else { known.span }
+}
+
+priv fn Builder.declared(mut b: Builder, symbol: u64, at: u64) -> Declared {
+    let parent = b.parent(at)
+    match b.kind(at) {
+        .FormalParameter => Declared { kind: .Parameter, index: if b.kind(parent) is .FormalParameters { .Some(b.position(at)) } else { .None } }
+        .BindingRestElement if b.kind(parent) is .FormalParameters => Declared { kind: .Parameter, index: .Some(b.position(at)), collects_rest: true }
+        .ImportSpecifier => Declared { kind: .Import, imported: b.imported(parent, b.name_at(at + 1), false) }
+        .ImportDefaultSpecifier => {
+            let name = b.name("default")
+            Declared { kind: .Import, imported: b.imported(parent, name, false) }
+        }
+        .ImportNamespaceSpecifier => {
+            let name = b.name("*")
+            Declared { kind: .Import, imported: b.imported(parent, name, true) }
+        }
+        .TSImportEqualsDeclaration => {
+            let module = b.script.tree.required_module(at) ?? return Declared {}
+            let name = b.name(EXPORT_ASSIGNMENT)
+            Declared { kind: .Import, imported: .Some(flow.Imported { module: b.name_at(module), name, is_namespace: false }) }
+        }
+        .Function => Declared { value: b.implementation(symbol) }
+        .Class => Declared { value: .Some(at) }
+        _ => Declared {}
+    }
+}
+
+priv fn Builder.imported(b: Builder, statement: u64, name: flow.Name, is_namespace: bool) -> Option<flow.Imported> {
+    let module = b.script.tree.module(statement) ?? return .None
+    .Some(flow.Imported { module: b.name_at(module), name, is_namespace })
+}
+
+/// Which of the children of its parent a node is.
+fn Builder.position(b: Builder, at: u64) -> u32 {
+    let position = 0u32
+    let sibling = b.parent(at) + 1
+    while sibling < at {
+        sibling = b.script.tree.after(sibling)
+        position += 1
+    }
+    position
+}
+
+/// The declaration of a function that has a body. Its overloads come before.
+fn Builder.implementation(b: Builder, symbol: u64) -> Option<u64> {
+    let first = b.script.declaration(symbol)
+    if b.has_body(first) { return .Some(first) }
+    for again in b.script.redeclarations(symbol) { if b.has_body(again) { return .Some(again) } }
+    .None
+}
+
+priv fn Builder.has_body(b: Builder, at: u64) -> bool { b.kind(at) is .Function && b.script.tree.function_body(at).is_some() }

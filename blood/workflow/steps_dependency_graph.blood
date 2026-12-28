@@ -1,0 +1,29 @@
+/// `dependencyGraph({ lockfiles }, (g) => ...)`: the target's lockfiles in one
+/// graph, and a function that walks it.
+namespace workflow
+
+/// Where `commitChanges()` is not kept: shard functions and `dependencyGraph`
+/// callbacks.
+const NO_COMMIT: str = "commitChanges() works in function steps, forEachFile callbacks and reducers, not in shard functions or dependencyGraph callbacks"
+
+/// The graph stays here: what `g` is asked comes back as `graph.*` calls, and
+/// only what the function returns is recorded.
+fn run_dependency_graph(run: Run, step: Step, options: Options) -> Outcome
+    needs { Coding, Tally, target.Syntax } fails { StepError } {
+    let code = callback(run, options.required("callback")?, options.value.get("captures") ?? .Null)?
+    let only = if options.text("lockfiles") is .Some(glob) { [glob].to_vec() } else { options.texts("lockfiles") }
+    let graph = deps.lock.load(run.target, only, walk.resolve_global_ignore_env()) catch { deps.Failed { message } => fail StepError.Failed(message) }
+    step.log(if !graph.lockfiles.is_empty() { "read ${std.text.join(graph.lockfiles, ", ")} (${graph.nodes.len()} packages, ${graph.edges.len()} dependencies)" }
+        else if !graph.skipped.is_empty() { "no lockfile could be read, so the graph is empty" }
+        else { "no lockfile at the target's root, so the graph is empty; nested ones are read when `lockfiles` names them, such as **/yarn.lock" })
+    for skipped in graph.skipped { step.log("skipped ${skipped.lockfile}: ${skipped.error}") }
+    let work = session_of(run, .Graph { lockfiles: graph.lockfiles.clone(), skipped: skipped_json(graph) }, code)
+    work.earlier = earlier(run)
+    let graphs = Shared.new_mutex([deps.Walk.new(move graph)].to_vec())
+    defer Shared.release_mutex(move graphs)
+    let done = (provide { NoFiles } { run_code_with(run, step, work, graphs) }).done?
+    if !done.committed.is_empty() { fail StepError.Failed(NO_COMMIT) }
+    let result = returned(done)?
+    commit(run, step, plan_of("the step", done.changes, [])?)?
+    Outcome { result }
+}

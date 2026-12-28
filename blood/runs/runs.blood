@@ -1,0 +1,64 @@
+/// The commands that show and steer the runs in the run store, or describe a
+/// workflow: `codemod workflow status`, `list`, `attach`, `send`, `cancel` and
+/// `inspect`.
+///
+/// Each is a struct of its arguments, which `read` takes from the command
+/// line, with a `run` that returns the process's exit code.
+namespace runs
+
+@derive(Copy, Eq)
+pub enum Format { Text, Json }
+
+fn format_of(typed: args.Typed) -> Format { if typed.text("format") == "json" { .Json } else { .Text } }
+
+fn store_failure(why: state.StoreError) -> console.Failure {
+    match why {
+        .NotFound { .. } => console.failure(why.message())
+        .Io { reason, .. } => console.because(why.message(), reason)
+        .Json { message, .. } => console.because(why.message(), message)
+    }
+}
+
+/// An error of the engine, with what is behind it.
+pub fn engine_failure(why: workflow.EngineError) -> console.Failure {
+    match why {
+        .Store(store) => store_failure(store)
+        .Read { reason, .. } => console.because(why.message(), reason)
+        _ => console.failure(why.message())
+    }
+}
+
+fn no_run(id: str) -> console.Failure { console.failure("run '${id}' not found") }
+
+/// A run's record; for a run this version cannot read, an error that says
+/// which version made it.
+pub fn find_run(id: str) -> Option<state.RunRecord> needs { state.RunStore } fails { console.Failure } {
+    state.RunStore.get_run(id) catch { why => {
+        for run in state.RunStore.list_unreadable() ?? [] {
+            if run.id == id { fail console.failure("run '${id}' is ${unreadable_label(run)}, and codemod ${workflow.VERSION} cannot read it: ${why.message()}") }
+        }
+        fail store_failure(why)
+    } }
+}
+
+/// How a run is called that this version cannot read.
+pub fn unreadable_label(run: state.UnreadableRun) -> str {
+    "unreadable (made by ${if run.codemod_version is .Some(version) { "codemod ${version}" } else { "another codemod version" }})"
+}
+
+/// A run's status for people. One whose record says running while nothing
+/// executes it was interrupted: its process was killed.
+pub fn status_label(run: state.RunRecord) -> str needs { state.RunStore } {
+    if run.status == .Running && !(state.RunStore.is_held(run.id) ?? true) { "interrupted" } else { run.status.as_str() }
+}
+
+fn time_value(at: Option<std.time.Timestamp>) -> std.json.Value { if at is .Some(time) { wire.text_value(std.text.replace(wire.time_text(time), "Z", "+00:00")) } else { .Null } }
+
+/// `2026-12-23 09:30:00`.
+fn moment(at: std.time.Timestamp) -> str {
+    let text = wire.time_text(at)
+    "${text[0..10]} ${text[11..19]}"
+}
+
+/// Whole milliseconds, toward zero.
+fn millis_between(from: std.time.Timestamp, to: std.time.Timestamp) -> i64 { (to.ns - from.ns) / 1_000_000 }

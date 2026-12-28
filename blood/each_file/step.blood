@@ -1,0 +1,156 @@
+/// What the isolates of one step share.
+namespace each_file
+
+/// A selected file.
+pub struct File {
+    /// From the target: what the callback gets.
+    pub path: str
+    /// The file to read, which may not be what the path leads to (a `\` in a
+    /// name).
+    pub file: str
+}
+
+/// The files that one isolate has in flight.
+pub struct Batch {
+    /// Their places among the step's files.
+    pub indices: Vec<u64> = []
+    pub texts: Vec<str> = []
+}
+
+/// What became of one file.
+pub enum Done {
+    /// Not one of the step's: it does not have the text that is asked for.
+    Skipped
+    NotText
+    Failed(str)
+    Ran { outcome: Outcome, original: Option<str> }
+}
+
+/// Hears about each file as it is done.
+pub shareable service Report { fn file(index: u64, done: Done); }
+
+pub shareable service Step {
+    fn target() -> str;
+    fn file(index: u64) -> File;
+    /// The next files, read: none may be left of them. `None` when there are
+    /// no more, or the step stops.
+    fn next(canceled: || -> bool) -> Option<Batch>;
+    /// Say what became of a batch's files: for each, what its callback did or why
+    /// it failed.
+    fn done(batch: Batch, outcomes: Vec<Result<Outcome, str>>);
+    /// Remember what files are renamed to, both absolute.
+    fn rename(renames: Map<str, str>);
+    fn renames() -> Map<str, str>;
+}
+
+pub struct Files {
+    pub target: str
+    pub files: Vec<File>
+    /// Files without this text are not the step's.
+    pub containing: Option<str> = .None
+    /// How many files each isolate has in flight; at least one.
+    pub concurrency: u64 = 1
+    /// What earlier steps of a dry run left, by path from the target: `None`
+    /// for a file that is gone.
+    pub earlier: Map<str, Option<str>> = Map.new()
+    /// Outputs go to `Fold`, and not into the result.
+    pub folded: bool = false
+}
+
+/// How many isolates a step gets.
+pub fn workers(files: u64, concurrency: u64, processors: u64) -> u64 {
+    std.num.max(std.num.min(processors, (files + concurrency - 1) / concurrency), 1)
+}
+
+priv struct Progress {
+    /// The first file that no isolate has had.
+    next: u64 = 0
+    renames: Map<str, str> = Map.new()
+}
+
+pub layer OfFiles(work: Files): Step needs { Report, Fold, std.sys.Fs } {
+    let progress: Shared<Mutex<Progress>> = Shared.new_mutex(Progress {})
+    defer release_progress(move progress)
+
+    fn target() -> str { work.target.clone() }
+    fn file(index: u64) -> File { work.files[index].clone() }
+    fn next(canceled: || -> bool) -> Option<Batch> {
+        if canceled() { return .None }
+        let start = progress.with_mutex { mut all =>
+            all.next += work.concurrency
+            all.next - work.concurrency
+        }
+        let end = std.num.min(start + work.concurrency, work.files.len())
+        // Not too far ahead of the reducer.
+        if start >= end || (work.folded && !Fold.wait_turn(start, canceled)) { return .None }
+        let batch = Batch {}
+        for index in start..end {
+            let left: Done = .NotText
+            if text_of(work, index) is .Some(text) {
+                if work.containing is .Some(needle) && !text.contains(needle) { left = .Skipped } else {
+                    batch.indices.push(index)
+                    batch.texts.push(text)
+                    continue
+                }
+            }
+            if work.folded { Fold.put(index, .None) }
+            Report.file(index, left)
+        }
+        .Some(batch)
+    }
+    fn done(batch: Batch, outcomes: Vec<Result<Outcome, str>>) {
+        for i in 0..batch.indices.len() {
+            let index = batch.indices[i]
+            let output: Option<Output> = .None
+            let done: Done = match outcomes[i].clone() {
+                .Err(error) => .Failed(error)
+                .Ok(outcome) => {
+                    if work.folded && outcome.output is .Some(value) {
+                        output = .Some(Output { path: work.files[index].path.clone(), json: wire.compact(value) })
+                        outcome.output = .None
+                    }
+                    // Only a commit needs the text. What a 1.x transform
+                    // changed is in the unwritten files already.
+                    .Ran { original: if outcome.effects.is_empty() { .None } else { .Some(batch.texts[i].clone()) }, outcome }
+                }
+            }
+            if work.folded { Fold.put(index, output) }
+            Report.file(index, done)
+        }
+    }
+    fn rename(renames: Map<str, str>) {
+        progress.with_mutex { mut all => for (path, to) in renames.entries() { let _ = all.renames.insert(path.clone(), to.clone()) } }
+    }
+    fn renames() -> Map<str, str> { progress.with_mutex { mut all => all.renames.clone() } }
+}
+
+priv fn release_progress(move progress: Shared<Mutex<Progress>>) { Shared.release_mutex(move progress) }
+
+/// A file's text, as earlier steps of a dry run left it.
+priv fn text_of(work: Files, index: u64) -> Option<str> needs { std.sys.Fs } {
+    let file = work.files[index].clone()
+    if work.earlier.get_view(file.path) is .Some(known) { return known.to_owned() }
+    (try std.sys.Fs.read_text(file.file)).ok()
+}
+
+/// Every file that is not as the step found it, by path. `renames` are by the
+/// renamed file's path without links.
+pub fn changed_files(me: u64, renames: Map<str, str>) -> Vec<target.UnwrittenFile> needs { staging.Staging } {
+    let left = renames.clone()
+    let changes: Vec<target.UnwrittenFile> = []
+    for file in staging.Staging.changed() {
+        changes.push(target.UnwrittenFile { path: file.path.clone(), original: .Some(file.before.clone()), content: .Some(file.after.clone()), rename_to: left.remove(file.path) })
+    }
+    for file in staging.Staging.deleted() {
+        let _ = left.remove(file.path)
+        changes.push(target.UnwrittenFile { path: file.path.clone(), original: .Some(file.text.clone()) })
+    }
+    for (path, to) in left.entries() {
+        if (try staging.Staging.read(me, path)).ok() is .Some(text) {
+            changes.push(target.UnwrittenFile { path: path.clone(), original: .Some(text.clone()), content: .Some(text.clone()), rename_to: .Some(to.clone()) })
+        }
+    }
+    for file in staging.Staging.created() { changes.push(target.UnwrittenFile { path: file.path.clone(), content: .Some(file.text.clone()) }) }
+    changes.sort_by { a, b => staging.in_path_order(a.path, b.path) }
+    changes
+}

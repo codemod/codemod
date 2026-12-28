@@ -1,0 +1,11 @@
+Package {
+    name: "behavior"
+    deps: [
+        Dep { name: "console", source: .Path { path: "../console" } }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "manifest", source: .Path { path: "../manifest" } }
+        Dep { name: "models", source: .Path { path: "../models" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+        Dep { name: "yaml_value", source: .Path { path: "../yaml_value" } }
+    ]
+}

@@ -1,0 +1,245 @@
+/// Where a value comes from and where it goes, through `let`s, patterns, fields,
+/// calls and macros.
+namespace semantic_rust
+
+test "a let comes from its initializer" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", "pub fn f(price: u32) -> u32 { let net = price * 2; net }\n"),
+        ], { shop =>
+            assert has_like(shop.sources("src/lib.rs", "net#2")?, "src/lib.rs:price")
+        })?
+    }
+}
+
+test "a parameter comes from the argument in another file" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                mod tax;
+                pub fn total() -> u32 { let base = 100; tax::vat(base) }
+                """),
+            ("src/tax.rs", "pub fn vat(net: u32) -> u32 { net / 5 }\n"),
+        ], { shop =>
+            assert has_like(shop.sources("src/tax.rs", "net /")?, "src/lib.rs:100")
+        })?
+    }
+}
+
+test "a returned value flows to the caller" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                fn secret() -> String { String::from("pw") }
+                pub fn f() -> usize { let s = secret(); s.len() }
+                """),
+        ], { shop =>
+            assert has_like(shop.uses("src/lib.rs", "String::from(\"pw\")")?, "src/lib.rs:s.len")
+        })?
+    }
+}
+
+test "a struct field comes from the struct literal" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                pub struct User { pub email: String }
+                pub fn f(input: String) -> String { let u = User { email: input }; u.email }
+                """),
+        ], { shop =>
+            assert has_like(shop.sources("src/lib.rs", "u.email")?, "src/lib.rs:input")
+        })?
+    }
+}
+
+test "a destructured tuple part comes from the tuple" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", "pub fn f(a: u32, b: u32) -> u32 { let (x, y) = (a, b); y }\n"),
+        ], { shop =>
+            // The shared walk does not track positions: y's sources include a as
+            // well as b.
+            
+            assert has_like(shop.sources("src/lib.rs", "y#2")?, "src/lib.rs:b")
+        })?
+    }
+}
+
+test "an if let binding comes from the matched value" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", "pub fn f(found: Option<u32>) -> u32 { if let Some(v) = found { v } else { 0 } }\n"),
+        ], { shop =>
+            assert has_like(shop.sources("src/lib.rs", "v }")?, "src/lib.rs:found")
+        })?
+    }
+}
+
+test "a local named in format flows into it" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", "pub fn f(token: String) -> String { let line = format!(\"t={}\", token); line }\n"),
+        ], { shop =>
+            let uses = shop.uses("src/lib.rs", "token")?
+            assert has_like(uses, "src/lib.rs:line")
+        })?
+    }
+}
+
+test "a closure parameter comes from what the closure is called with" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", "pub fn f(seed: u32) -> u32 { let add = |n: u32| n + 1; add(seed) }\n"),
+        ], { shop =>
+            assert has_like(shop.sources("src/lib.rs", "n + 1")?, "src/lib.rs:seed")
+        })?
+    }
+}
+
+test "a field stored in one function is read in another" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                pub struct Vault { pub secret: String }
+                pub fn put(slot: &mut Vault, incoming: String) { slot.secret = incoming; }
+                pub fn get(held: &Vault) -> &str { &held.secret }
+                impl Vault {
+                pub fn stash(&mut self, secret: String) { self.secret = secret; }
+                }
+                """),
+        ], { shop =>
+            // The value written (`incoming` on the right), and the member it is
+            // written to, both reach the read.
+            let from_value = shop.hops("src/lib.rs", "incoming#2", .Forward)?
+            assert has_like(from_value, "src/lib.rs:held.secret via property")
+            let from_slot = shop.hops("src/lib.rs", "slot.secret", .Forward)?
+            assert has_like(from_slot, "src/lib.rs:held.secret via property")
+            let from_self = shop.hops("src/lib.rs", "self.secret", .Forward)?
+            assert has_like(from_self, "src/lib.rs:held.secret via property")
+            let back = shop.hops("src/lib.rs", "held.secret", .Backward)?
+            assert has_like(back, "src/lib.rs:slot.secret via store")
+            assert has_like(back, "src/lib.rs:self.secret via store")
+        })?
+    }
+}
+
+test "a struct literal field is read in another file" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                mod vault;
+                pub fn show(v: &vault::Vault) -> &str { &v.secret }
+                """),
+            ("src/vault.rs", """
+                pub struct Vault { pub secret: String }
+                pub fn load(secret: String) -> Vault { Vault { secret } }
+                pub fn make(input: String) -> Vault { Vault { secret: input } }
+                """),
+        ], { shop =>
+            for value in ["secret#3", "input#2"] {
+                let forward = shop.hops("src/vault.rs", value, .Forward)?
+                assert has_like(forward, "src/lib.rs:v.secret via property")
+            }
+            let sources = shop.sources("src/vault.rs", "secret#3")?
+            assert has_like(sources, "src/vault.rs:secret")
+            let back = shop.hops("src/lib.rs", "v.secret", .Backward)?
+            assert has_like(back, "src/vault.rs:secret via store")
+            assert has_like(back, "src/vault.rs:input via store")
+        })?
+    }
+}
+
+test "a field read inside a closure comes from the store" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                pub struct Vault { pub secret: String }
+                pub fn put(slot: &mut Vault, secret: String) { slot.secret = secret; }
+                pub fn later(held: &Vault) -> String {
+                let read = || held.secret.clone();
+                read()
+                }
+                """),
+        ], { shop =>
+            let back = shop.hops("src/lib.rs", "held.secret", .Backward)?
+            assert has_like(back, "src/lib.rs:slot.secret via store")
+            let uses = shop.uses("src/lib.rs", "held.secret")?
+            assert has_like(uses, "src/lib.rs:held.secret.clone")
+            let sources = shop.sources("src/lib.rs", "held.secret.clone()")?
+            assert has_like(sources, "src/lib.rs:held.secret")
+        })?
+    }
+}
+
+test "the same field name on another struct is not linked" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                mod other;
+                pub struct Vault { pub secret: String }
+                pub fn put(slot: &mut Vault, secret: String) { slot.secret = secret; }
+                pub fn typo(slot: &Vault) -> i32 { slot.missing }
+                """),
+            ("src/other.rs", """
+                pub struct Drawer { pub secret: String }
+                pub fn get(held: &Drawer) -> &str { &held.secret }
+                """),
+        ], { shop =>
+            let back = shop.hops("src/other.rs", "held.secret", .Backward)?
+            assert !has_like(back, "slot.secret")
+            let missing = shop.hops("src/lib.rs", "slot.missing", .Backward)?
+            assert missing.is_empty()
+        })?
+    }
+}
+
+test "trait dispatch carries the receiver and explicit argument into the impl" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", """
+                mod key;
+                pub trait Signer { fn sign(&self, msg: u32) -> u32; }
+                pub fn seal(key: &dyn Signer) -> u32 { key.sign(42) }
+                """),
+            ("src/key.rs", """
+                pub struct Key(u32);
+                impl crate::Signer for Key { fn sign(&self, msg: u32) -> u32 { self.0 + msg } }
+                """),
+        ], { shop =>
+            let inputs = shop.sources("src/key.rs", "self.0 + msg")?
+            assert has_like(inputs, "src/lib.rs:key")
+            assert has_like(inputs, "src/lib.rs:42")
+            let uses = shop.uses("src/lib.rs", "42")?
+            assert has_like(uses, "src/key.rs:msg")
+            let result = shop.sources("src/lib.rs", "key.sign(42)")?
+            assert has_like(result, "src/key.rs:self.0 + msg")
+
+            // The one-hop question behind `calls` tells where both arrive.
+            let options = language_core.FlowOptions { direction: .Forward, one_hop: true, call_steps: true }
+            for (value, parameter, index) in [("key#3", "&self", 0u32), ("42", "msg", 1u32)] {
+                let range = shop.range("src/key.rs", parameter)?
+                assert arrives(shop.flow("src/lib.rs", value, options)?, shop.path("src/key.rs"), range, index)
+            }
+        })?
+    }
+}
+
+test "a call to a mut self method mutates the receiver" {
+    provide { Live } {
+        in_shop("", [
+            ("src/lib.rs", "pub fn f() -> Vec<u32> { let mut seen = Vec::new(); seen.push(1); seen }\n"),
+        ], { shop =>
+            let found = shop.provider.get_mutations(shop.path("src/lib.rs"), shop.range("src/lib.rs", "seen")?, language_core.MutationOptions {})?
+            assert ["${one.kind.as_str()} ${one.confidence.as_str()}" for one in found.mutations] == ["method-call likely"]
+        })?
+    }
+}
+
+/// Whether a value arrives at a parameter: its place, and which one it is.
+fn arrives(flow: language_core.FlowResult, file: str, range: language_core.ByteRange, index: u32) -> bool {
+    for one in flow.files {
+        if one.file_path != file { continue }
+        for step in one.steps { if step.range == range && step.index == .Some(index) && step.crossing == .Some(.Into) { return true } }
+    }
+    false
+}

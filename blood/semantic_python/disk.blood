@@ -1,0 +1,95 @@
+/// Which files there are, and reading them.
+namespace semantic_python
+
+/// Directories that are not the workspace's own code.
+fn is_skipped(directory: str) -> bool {
+    match directory {
+        ".git" | ".hg" | ".venv" | "venv" | "env" | ".env" | "node_modules" | "__pycache__" | "site-packages" | ".tox" | ".nox" | ".mypy_cache" | ".pytest_cache" | ".ruff_cache" | "build" | "dist" => true
+        _ => directory.starts_with(".")
+    }
+}
+
+/// Whether a file is the workspace's own code.
+fn Tree.is_own(tree: Tree, path: str) -> bool {
+    let .Some(root) = tree.root else { return true }
+    let .Some(relative) = inside(path, root) else { return false }
+    !names_of(relative).any({ name => is_skipped(name) })
+}
+
+/// Every Python file of the workspace, without stubs. In file scope, the
+/// files that were seen.
+fn Tree.files(tree: Tree) -> Vec<str> needs { std.sys.Fs } {
+    let .Some(root) = tree.root else { return tree.texts.seen() }
+    let found: Vec<str> = []
+    let open: Vec<str> = [root.clone()]
+    while (try open.pop()).ok() is .Some(directory) {
+        for entry in std.sys.Fs.list(directory) ?? [] {
+            let path = layout.join(directory, entry.name)
+            match entry.kind {
+                .Dir => if !is_skipped(entry.name) { open.push(path) }
+                .File => if entry.name.ends_with(".py") { found.push(path) }
+                _ => {}
+            }
+        }
+    }
+    found.sort_by({ a, b => selection.path_order(a, b) })
+    found
+}
+
+/// The text that queries about a file have.
+fn Tree.text(tree: Tree, path: str) -> Text needs { std.sys.Fs, engines.Python } fails { language_core.SemanticError } {
+    let file = tree.texts.canonical(path)
+    if tree.texts.kept(file) is .Some(kept) { return kept }
+    tree.texts.keep(file, tree.read_file(path, file)?)
+}
+
+/// The same when it does not matter why there is none.
+fn Tree.text_of(tree: Tree, path: str) -> Option<str> needs { std.sys.Fs, engines.Python } {
+    if (try tree.text(path)).ok() is .Some(found) { .Some(found.text) } else { .None }
+}
+
+priv fn Tree.read_file(tree: Tree, path: str, file: str) -> str needs { std.sys.Fs } fails { language_core.SemanticError } {
+    let base = tree.base.clone()
+    let relative = ""
+    if inside(file, base) is .Some(found) { relative = found } else {
+        base = layout.directory_of(file) ?? "/"
+        relative = layout.file_name(file) ?? fail language_core.SemanticError.FileRead { path: path.clone(), message: "Invalid file path" }
+    }
+    read_below(base, relative) catch { e => fail language_core.SemanticError.FileRead { path: path.clone(), message: e.message() } }
+}
+
+priv fn read_below(base: str, path: str) -> str needs { std.sys.Fs } fails { language_core.VfsError } {
+    language_core.physical_path(base).join(path)?.read_to_string()?
+}
+
+/// The text of a file for the flow queries. In file scope, one that nobody
+/// asks about stays unsettled.
+fn Tree.text_for_flow(tree: Tree, file: str) -> Option<Text> needs { std.sys.Fs, engines.Python } {
+    let found = tree.texts.kept(file)
+    if found.is_none() && (try std.sys.Fs.read_text(file)).ok() is .Some(text) {
+        found = .Some(if tree.root.is_some() { tree.texts.keep(file, move text) } else { Text.new(move text) })
+    }
+    tree.texts.note_read(file, if found is .Some(found) { found.revision } else { MISSING })
+    found
+}
+
+/// A file with its facts. None when it cannot be read or parsed.
+fn Tree.source(tree: Tree, file: str) -> Option<flow.Source> needs { std.sys.Fs, engines.Python } {
+    let Text { text, revision } = tree.text_for_flow(file) ?? return .None
+    tree.facts_of(file, move text, revision)
+}
+
+fn Tree.facts_of(tree: Tree, file: str, move text: str, revision: u64) -> Option<flow.Source> needs { engines.Python } {
+    let code = python_facts.read(text)
+    if code.broken is .Some(why) {
+        tree.texts.note_failure(file, revision, why)
+        return .None
+    }
+    .Some(python_facts.facts_of(move code))
+}
+
+/// The files that do not parse, of those that were read or told of.
+fn Tree.unparsed(tree: Tree) -> Vec<language_core.UnparsedFile> needs { std.sys.Fs, engines.Python } {
+    for file in tree.texts.unread() { let _ = tree.source(file) }
+    tree.texts.failures()
+}

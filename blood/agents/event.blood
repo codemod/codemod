@@ -1,0 +1,70 @@
+/// What a coding agent did, in one shape for every agent.
+namespace agents
+
+@derive(Copy, Eq)
+pub enum FileChangeKind {
+    Create
+    /// The file gets new content, whether or not it existed.
+    Write
+    Update
+    Delete
+}
+
+/// A change a tool call makes to a file, in one shape for every agent.
+pub struct FileChange {
+    pub path: str
+    pub kind: FileChangeKind
+    /// The text that is replaced, when the agent gives it.
+    pub old: Option<str> = .None
+    /// The new text: the whole file for `Create` and `Write`, otherwise what
+    /// replaces `old`.
+    pub new: Option<str> = .None
+    /// A unified diff of the change, when the agent gives one.
+    pub diff: Option<str> = .None
+}
+
+@derive(Copy, Eq)
+pub enum Stream { Stdout, Stderr }
+
+/// One thing an agent did, normalized from its own output format.
+pub enum AgentEvent {
+    /// The agent started a session.
+    Started { session_id: Option<str>, model: Option<str> }
+    /// Text the agent wrote. `delta` text continues the previous text.
+    Text { text: str, delta: bool }
+    /// The agent's reasoning, when it shows it.
+    Thinking { text: str }
+    /// The agent called a tool: ran a command, edited a file, searched, ...
+    ToolCall { id: Option<str>, name: str, input: std.json.Value, changes: Vec<FileChange> }
+    /// What a tool call returned.
+    ToolResult { id: Option<str>, output: str, is_error: bool }
+    /// Something went wrong but the agent carries on.
+    Warning { message: str }
+    /// The agent reported a failure.
+    Error { message: str }
+    /// A line of output the adapter does not understand.
+    Output { stream: Stream, line: str }
+}
+
+/// Tokens and cost of a run, as far as the agent reports them.
+@derive(Copy)
+pub struct Usage {
+    pub input_tokens: Option<u64> = .None
+    pub output_tokens: Option<u64> = .None
+    pub cost_usd: Option<f64> = .None
+}
+
+pub fn Usage.is_empty(u: Usage) -> bool {
+    u.input_tokens.is_none() && u.output_tokens.is_none() && u.cost_usd.is_none()
+}
+
+/// Add another report to this one (agents report usage per turn).
+pub fn Usage.add(mut u: Usage, other: Usage) {
+    u.input_tokens = sum_u64(u.input_tokens, other.input_tokens)
+    u.output_tokens = sum_u64(u.output_tokens, other.output_tokens)
+    if other.cost_usd is .Some(more) { u.cost_usd = .Some((u.cost_usd ?? 0.0) + more) }
+}
+
+priv fn sum_u64(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    if b is .Some(more) { .Some((a ?? 0) + more) } else { a }
+}

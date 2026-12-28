@@ -1,0 +1,97 @@
+/// What builtin methods do with what they are given. They are known by name on
+/// any receiver: nothing here knows types.
+namespace javascript_facts
+
+/// Methods of arrays, maps and sets that change their receiver.
+fn changes_receiver(method: str) -> bool {
+    match method {
+        "push" | "pop" | "shift" | "unshift" | "splice" | "sort" | "reverse" | "fill" | "copyWithin" => true
+        "set" | "add" | "delete" | "clear" | "append" => true
+        _ => false
+    }
+}
+
+/// Builtin methods that leave their receiver alone.
+fn spares_receiver(method: str) -> bool {
+    match method {
+        "map" | "filter" | "slice" | "concat" | "includes" | "indexOf" | "lastIndexOf" | "join" | "toString" => true
+        "get" | "has" | "keys" | "values" | "entries" | "find" | "findIndex" | "findLast" | "some" | "every" => true
+        "reduce" | "reduceRight" | "at" | "flat" | "flatMap" | "startsWith" | "endsWith" | "trim" | "split" => true
+        "toSorted" | "toReversed" | "toSpliced" | "with" | "hasOwnProperty" | "forEach" => true
+        "then" | "catch" | "finally" => true
+        _ => false
+    }
+}
+
+/// What a method does with its callbacks.
+priv struct Model {
+    /// The parameters of the first argument that the receiver's value gets
+    /// to, and how.
+    given: Vec<u64> = []
+    how: language_core.FlowEdgeKind = .Element
+    /// Which arguments return what makes the result, and how.
+    results: Vec<u64> = []
+    result_is: language_core.FlowEdgeKind = .Derive
+    /// `reduce`: what the callback returns and the initial value, which is
+    /// the argument after it, get to its first parameter.
+    accumulates: bool = false
+}
+
+priv fn model_of(method: str) -> Option<Model> {
+    match method {
+        // What the callbacks return is what the new promise resolves to.
+        "then" => .Some(Model { given: [0], how: .Derive, results: [0, 1] })
+        "catch" => .Some(Model { results: [0] })
+        "map" | "flatMap" => .Some(Model { given: [0], results: [0], result_is: .Capture })
+        "forEach" | "filter" | "find" | "findLast" | "findIndex" | "findLastIndex" | "some" | "every" => .Some(Model { given: [0] })
+        "sort" | "toSorted" => .Some(Model { given: [0, 1] })
+        "reduce" | "reduceRight" => .Some(Model { given: [1], results: [0], result_is: .Alias, accumulates: true })
+        _ => .None
+    }
+}
+
+/// Edges of `receiver.method(arguments)` into and out of callbacks that are
+/// written there. The parameters of a function with a name belong to all of
+/// its callers.
+fn Builder.apply_model(mut b: Builder, method: str, receiver: u32, arguments: Vec<u64>, call: u32) {
+    let model = model_of(method) ?? return
+    b.is_modelling = true
+    if b.callback(arguments, 0) is .Some(function) {
+        let parameters = b.script.tree.parameters(function)
+        for at in model.given { if at < parameters.len() { b.bind_pattern(b.script.tree.after_decorators(parameters[at]), receiver, model.how) } }
+    }
+    for argument in model.results {
+        let function = b.node(b.callback(arguments, argument) ?? continue)
+        b.awaiting.push(Returned { function, target: call, via: model.result_is })
+    }
+    if model.accumulates { b.accumulate(arguments) }
+    b.is_modelling = false
+}
+
+priv fn Builder.accumulate(mut b: Builder, arguments: Vec<u64>) {
+    let callback = b.callback(arguments, 0) ?? return
+    let parameters = b.script.tree.parameters(callback)
+    if parameters.is_empty() { return }
+    let first = b.script.tree.after_decorators(parameters[0])
+    let function = b.node(callback)
+    if b.kind(first) is .BindingIdentifier && b.binding(first) is .Some(target) { b.awaiting.push(Returned { function, target, via: .Assign }) }
+    if arguments.len() < 2 || b.kind(arguments[1]) is .SpreadElement { return }
+    let initial = b.node(arguments[1])
+    b.bind_pattern(first, initial, .Assign)
+}
+
+/// The function that is written as an argument.
+priv fn Builder.callback(b: Builder, arguments: Vec<u64>, at: u64) -> Option<u64> {
+    if at >= arguments.len() { return .None }
+    let argument = b.inner(arguments[at])
+    if b.script.tree.is_function(argument) { .Some(argument) } else { .None }
+}
+
+/// Pass on what callbacks return, now that every return is known.
+fn Builder.link_callbacks(mut b: Builder) {
+    b.is_modelling = true
+    for awaited in std.mem.take(mut b.awaiting) {
+        for value in b.graph.sources(awaited.function, .Return) { b.edge(value, awaited.target, awaited.via) }
+    }
+    b.is_modelling = false
+}

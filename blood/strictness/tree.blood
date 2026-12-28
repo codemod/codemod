@@ -1,0 +1,61 @@
+/// Compares code by its syntax trees, so that a test passes when only the
+/// layout differs, or the order of things whose order means nothing.
+namespace strictness
+
+/// Syntax trees, which come from tree-sitter.
+pub shareable service Trees {
+    /// The tree of `text`; `language` is one of `Language.name`.
+    fn parse(language: str, text: str) -> Tree fails { NoTree };
+}
+
+@derive(Copy)
+pub enum NoTree {
+    /// There is no parser for the language, or it cannot be set up.
+    NoParser
+    /// The parser gave up. Mistakes in the code are no reason to: they are
+    /// nodes of the tree.
+    NotParsed
+}
+
+pub struct Tree {
+    /// The kinds that occur in it.
+    pub kinds: Vec<str>
+    /// Parents before their children, the root first.
+    pub nodes: Vec<TreeNode>
+}
+
+@derive(Copy, Eq)
+pub struct TreeNode {
+    /// Where in `kinds` its kind is.
+    pub kind: u64
+    /// Whether the grammar has a name for it; punctuation and keywords have
+    /// none.
+    pub named: bool
+    /// Its first byte in the text, and the byte after its last.
+    pub start: u64
+    pub end: u64
+    /// How many children it has, the ones without a name counted.
+    pub children: u64
+}
+
+/// The tree in an engine's answer: `kinds`, and in `nodes` five numbers for
+/// each node, in the order of `TreeNode`'s fields.
+pub fn Tree.from_json(answer: std.json.Value) -> Tree fails { NoTree } {
+    let (.Some(.List { items: kinds }), .Some(.List { items: numbers })) = (answer.get_view("kinds"), answer.get_view("nodes")) else {
+        if answer.get_view("error") is .Some(why) && why.as_str() == .Some("parse") { fail .NotParsed }
+        fail .NoParser
+    }
+    let tree = Tree { kinds: [kinds[i].as_str() ?? "" for i in 0..kinds.len()], nodes: [] }
+    for at in 0..numbers.len() / 5 {
+        let number = at * 5
+        tree.nodes.push(TreeNode {
+            kind: numbers[number].as_u64() ?? 0
+            named: numbers[number + 1].as_u64() == .Some(1)
+            start: numbers[number + 2].as_u64() ?? 0
+            end: numbers[number + 3].as_u64() ?? 0
+            children: numbers[number + 4].as_u64() ?? 0
+        })
+    }
+    if tree.nodes.is_empty() { fail .NotParsed }
+    tree
+}

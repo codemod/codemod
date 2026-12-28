@@ -1,0 +1,272 @@
+/// The types that a file declares, and those that it writes on names and on
+/// what functions return. What cannot be followed (`any`, a type parameter,
+/// a global, a conditional type, `ns.Type`) is left out, so that lookups
+/// answer nothing instead of guessing.
+namespace javascript_facts
+
+fn Builder.collect_types(mut b: Builder) {
+    // All names first: a member's type can be written further down.
+    for at in 0..b.count() {
+        if b.kind(at) is .TSInterfaceDeclaration | .TSTypeAliasDeclaration | .Class { b.declare_type(at) }
+    }
+    for at in 0..b.count() {
+        match b.kind(at) {
+            .TSInterfaceDeclaration => b.fill_interface(at)
+            .TSTypeAliasDeclaration => b.fill_alias(at)
+            .Class => {
+                let class_node = b.node(at)
+                if b.facts.class_types.lookup(class_node) is .Some(id) { b.fill_class(id, at) }
+            }
+            .Function => b.note_function_types(at)
+            .ArrowFunctionExpression => if b.annotated(at) is .Some(result) {
+                let node = b.node(at)
+                b.facts.return_types.insert(node, result)
+            }
+            .VariableDeclarator => b.note_binding_type(at, at + 1)
+            .FormalParameter => b.note_binding_type(at, b.script.tree.after_decorators(at))
+            _ => ()
+        }
+    }
+}
+
+priv fn empty_type(range: language_core.ByteRange) -> flow.TypeDeclaration {
+    flow.TypeDeclaration { name: .None, name_range: .None, range, class_node: .None, alias: .Not, members: [], calls: [], constructs: [], extends: [] }
+}
+
+priv fn Builder.add_type(mut b: Builder, move declaration: flow.TypeDeclaration) -> u32 {
+    b.facts.type_declarations.push(move declaration)
+    (b.facts.type_declarations.len() - 1).to_u32()
+}
+
+/// The range of its name is where an import of it leads.
+priv fn Builder.declare_type(mut b: Builder, at: u64) {
+    let declaration = empty_type(b.range(at))
+    let identifier = b.script.tree.declared_name(at)
+    if identifier is .Some(identifier) {
+        declaration.name = .Some(b.name_at(identifier))
+        declaration.name_range = .Some(b.range(identifier))
+    }
+    let class_node: Option<u32> = if b.kind(at) is .Class { .Some(b.node(at)) } else { .None }
+    declaration.class_node = class_node
+    let id = b.add_type(move declaration)
+    if identifier is .Some(identifier) && b.script.tree.nodes[identifier].symbol is .Some(symbol) {
+        b.declared.push_entry(symbol, Declaration { start: b.span(at).start, id })
+    }
+    if class_node is .Some(class_node) { b.facts.class_types.insert(class_node, id) }
+}
+
+/// An interface can be declared several times.
+priv fn Builder.declared_type(b: Builder, at: u64) -> Option<u32> {
+    let symbol = b.script.tree.nodes[b.script.tree.declared_name(at) ?? return .None].symbol ?? return .None
+    let start = b.span(at).start
+    let declared = b.declared.lookup(symbol) ?? return .None
+    for declaration in declared { if declaration.start == start { return .Some(declaration.id) } }
+    .None
+}
+
+priv fn Builder.fill_interface(mut b: Builder, at: u64) {
+    let id = b.declared_type(at) ?? return
+    let extends: Vec<flow.TypeName> = []
+    for heritage in b.script.tree.children(at) {
+        if !(b.kind(heritage) is .TSInterfaceHeritage) || !(b.kind(heritage + 1) is .IdentifierReference) { continue }
+        extends.append_move(b.type_names(heritage + 1) ?? continue)
+    }
+    b.facts.type_declarations[id].extends = extends
+    if b.script.tree.child(at, .TSInterfaceBody) is .Some(body) { b.fill_signatures(id, body) }
+}
+
+/// The members and signatures of `type A = { … }` and `type A = (t) => B`
+/// are those of A.
+priv fn Builder.fill_alias(mut b: Builder, at: u64) {
+    let id = b.declared_type(at) ?? return
+    let written = b.script.tree.last(at) ?? return
+    match b.kind(written) {
+        .TSTypeLiteral => b.fill_signatures(id, written)
+        .TSFunctionType => {
+            let result = b.annotated(written)
+            b.facts.type_declarations[id].calls.push(flow.Signature { range: b.range(written), result })
+        }
+        .TSConstructorType => {
+            let result = b.annotated(written)
+            b.facts.type_declarations[id].constructs.push(flow.Signature { range: b.range(written), result })
+        }
+        _ => {
+            let named = b.followed(written)
+            b.facts.type_declarations[id].alias = if move named is .Some(named) { .Of(named) } else { .Unknown }
+        }
+    }
+}
+
+/// The declarations that a type's name stands for: all of a merged interface,
+/// or an import.
+priv fn Builder.type_names(b: Builder, identifier: u64) -> Option<Vec<flow.TypeName>> {
+    let symbol = b.script.tree.nodes[identifier].symbol ?? return .None
+    let known: view engines.script.Symbol = b.script.tree.symbols[symbol]
+    if known.is(.Class) || known.is(.Interface) || known.is(.TypeAlias) {
+        let declared = b.declared.lookup(symbol) ?? return .None
+        return .Some([.Local(declaration.id) for declaration in declared])
+    }
+    let binding = b.binding(identifier) ?? return .None
+    let imported = b.facts.imports.lookup(binding) ?? return .None
+    if imported.is_namespace { .None } else { .Some([.Import(binding)]) }
+}
+
+/// A written type as names that lookups can follow.
+priv fn Builder.followed(mut b: Builder, written: u64) -> Option<flow.DeclaredType> {
+    let parts: Vec<flow.TypeName> = []
+    if b.add_parts(written, mut parts) && !parts.is_empty() { .Some(flow.DeclaredType { parts }) } else { .None }
+}
+
+/// False when a part cannot be followed.
+priv fn Builder.add_parts(mut b: Builder, written: u64, mut parts: Vec<flow.TypeName>) -> bool {
+    match b.kind(written) {
+        .TSTypeReference => {
+            if !(b.kind(written + 1) is .IdentifierReference) { return false }
+            parts.append_move(b.type_names(written + 1) ?? return false)
+        }
+        .TSUnionType => for part in b.script.tree.children(written) {
+            // These have no members to find.
+            if b.kind(part) is .TSNullKeyword | .TSUndefinedKeyword | .TSVoidKeyword { continue }
+            if !b.add_parts(part, mut parts) { return false }
+        }
+        .TSParenthesizedType => return b.add_parts(written + 1, mut parts)
+        .TSThisType => parts.push(.This)
+        .TSTypeLiteral => {
+            let id = b.add_type(empty_type(b.range(written)))
+            b.fill_signatures(id, written)
+            parts.push(.Local(id))
+        }
+        .TSFunctionType => {
+            let result = b.annotated(written)
+            let declaration = empty_type(b.range(written))
+            declaration.calls.push(flow.Signature { range: b.range(written), result })
+            parts.push(.Local(b.add_type(move declaration)))
+        }
+        .TSConstructorType => {
+            let result = b.annotated(written)
+            let declaration = empty_type(b.range(written))
+            declaration.constructs.push(flow.Signature { range: b.range(written), result })
+            parts.push(.Local(b.add_type(move declaration)))
+        }
+        _ => return false
+    }
+    true
+}
+
+/// The type that is written on a node.
+priv fn Builder.annotated(mut b: Builder, at: u64) -> Option<flow.DeclaredType> { b.followed(b.script.tree.annotation(at) ?? return .None) }
+
+/// The range of a signature without the `;` or `,` at its end, as other
+/// parsers see it.
+priv fn Builder.signature_range(b: Builder, at: u64) -> language_core.ByteRange {
+    let span = b.span(at)
+    let end = span.end
+    let bytes: [u8] = b.source
+    while end > span.start && (bytes[end - 1] == ';' || bytes[end - 1] == ',') { end -= 1 }
+    let written: view str = b.source[span.start..end]
+    range_of(engines.script.Span { start: span.start, end: span.start + std.text.trim_end_view(written).len() })
+}
+
+/// What an interface or type literal has.
+priv fn Builder.fill_signatures(mut b: Builder, id: u32, body: u64) {
+    for at in b.script.tree.children(body) {
+        let node = b.script.tree.nodes[at]
+        match node.kind {
+            .TSPropertySignature if !node.is_computed => {
+                let declared = b.annotated(at)
+                b.add_member(id, at, .Property, move declared)
+            }
+            .TSMethodSignature if !node.is_computed => {
+                let declared = b.annotated(at)
+                b.add_method(id, at, move declared)
+            }
+            .TSCallSignatureDeclaration => {
+                let result = b.annotated(at)
+                b.facts.type_declarations[id].calls.push(flow.Signature { range: b.signature_range(at), result })
+            }
+            .TSConstructSignatureDeclaration => {
+                let result = b.annotated(at)
+                b.facts.type_declarations[id].constructs.push(flow.Signature { range: b.signature_range(at), result })
+            }
+            _ => ()
+        }
+    }
+}
+
+/// The methods and fields of a class, also those without a body.
+priv fn Builder.fill_class(mut b: Builder, id: u32, class_at: u64) {
+    for at in b.script.tree.children(b.script.tree.child(class_at, .ClassBody) ?? return) {
+        let node = b.script.tree.nodes[at]
+        if node.is_computed { continue }
+        if node.kind is .MethodDefinition && !node.is_constructor() {
+            let declared: Option<flow.DeclaredType> = if node.is_setter() { .None } else { b.annotated(b.script.tree.last(at) ?? at) }
+            b.add_method(id, at, move declared)
+        }
+        if node.kind is .PropertyDefinition {
+            let declared = b.annotated(at)
+            b.add_member(id, at, .Property, move declared)
+        }
+    }
+}
+
+/// A getter or setter is a property. What a setter returns is not its type.
+priv fn Builder.add_method(mut b: Builder, id: u32, at: u64, move declared: Option<flow.DeclaredType>) {
+    let node = b.script.tree.nodes[at]
+    let is_property = node.is_getter() || node.is_setter()
+    if node.is_setter() { declared = .None }
+    b.add_member(id, at, if is_property { .Property } else { .Method }, move declared)
+}
+
+/// A second signature with the same name is an overload: the member stays one,
+/// and its type is known only if all agree.
+priv fn Builder.add_member(mut b: Builder, id: u32, at: u64, kind: language_core.SymbolKind, move declared: Option<flow.DeclaredType>) {
+    let key = b.script.tree.after_decorators(at)
+    let name = b.static_name(key) ?? return
+    let is_static = b.script.tree.nodes[at].is_static
+    let range = b.signature_range(at)
+    let name_range = b.range(key)
+    if b.facts.type_declarations[id].members.find_index({ member => member.name == name && member.is_static == is_static }) is .Some(known) {
+        if b.facts.type_declarations[id].members[known].declared != declared { b.facts.type_declarations[id].members[known].declared = .None }
+        return
+    }
+    b.facts.type_declarations[id].members.push(flow.TypeMember { name, name_range, range, kind, is_static, declared })
+}
+
+/// What a function says it returns. One without a body anywhere has no value:
+/// its binding gets a type that is made of its signatures.
+priv fn Builder.note_function_types(mut b: Builder, at: u64) {
+    let result = b.annotated(at)
+    if b.script.tree.function_body(at).is_some() {
+        let node = if result.is_some() { b.node(at) } else { return }
+        if move result is .Some(result) { b.facts.return_types.insert(node, result) }
+        return
+    }
+    let identifier = b.script.tree.declared_name(at) ?? return
+    let symbol = b.script.tree.nodes[identifier].symbol ?? return
+    if b.implementation(symbol).is_some() { return }
+    let binding = b.binding(identifier) ?? return
+    let signature = flow.Signature { range: b.signature_range(at), result }
+    if b.signatures_of(binding) is .Some(id) {
+        b.facts.type_declarations[id].calls.push(move signature)
+        return
+    }
+    let declaration = empty_type(b.range(at))
+    declaration.name = .Some(b.name_at(identifier))
+    declaration.calls.push(move signature)
+    let id = b.add_type(move declaration)
+    b.facts.value_types.insert(binding, flow.DeclaredType { parts: [.Local(id)] })
+}
+
+/// The type of a binding that signatures were added to before.
+priv fn Builder.signatures_of(b: Builder, binding: u32) -> Option<u32> {
+    let known = b.facts.value_types.lookup(binding) ?? return .None
+    if known.parts.len() != 1 { return .None }
+    let .Local(id) = known.parts[0] else { return .None }
+    if b.facts.type_declarations[id].class_node.is_none() { .Some(id) } else { .None }
+}
+
+/// `name: T`.
+priv fn Builder.note_binding_type(mut b: Builder, at: u64, pattern: u64) {
+    let binding = b.binding(b.script.tree.binding(pattern) ?? return) ?? return
+    if b.annotated(at) is .Some(declared) { b.facts.value_types.insert(binding, declared) }
+}

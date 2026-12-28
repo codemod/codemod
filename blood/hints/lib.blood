@@ -1,0 +1,26 @@
+/// Where the CLI's messages send people.
+///
+/// Hints pin the version that runs (`npx codemod@2.0.0 login`) instead of the
+/// `latest` tag: while 2.x is on `next`, `latest` is 1.x, a different CLI.
+namespace hints
+
+/// `codemod@<version>`, the npm package of this CLI.
+pub fn codemod_package(cli_version: str) -> str { "codemod@${cli_version}" }
+
+/// `npx codemod@<version> <arguments>`.
+pub fn npx_codemod(cli_version: str, arguments: str) -> str { "npx ${codemod_package(cli_version)} ${arguments}" }
+
+/// Where a package came from: `core.PackageOrigin`.
+pub struct Origin {
+    pub registry: str
+    pub path: str
+    pub access: Option<str> = .None
+}
+
+/// The registry page for the report of a run: of the package that ran, or the
+/// registry's home for one that did not come from a registry. `link` is
+/// `core.registry_link`.
+pub fn registry_page(default_registry: str, origin: Option<Origin>, link: |str, Option<str>, Option<str>| -> str) -> str {
+    let .Some(from) = origin else { return link(default_registry, .None, .None) }
+    link(if layout.trimmed(from.registry).is_empty() { default_registry } else { from.registry }, .Some(from.path.clone()), from.access)
+}

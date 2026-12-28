@@ -1,0 +1,15 @@
+Package {
+    name: "init"
+    deps: [
+        Dep { name: "console", source: .Path { path: "../console" } }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "semver", source: .Blood }
+        Dep { name: "templates", source: .Path { path: "../templates" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+    ]
+    test_deps: [
+        Dep { name: "behavior", source: .Path { path: "../behavior" } }
+        Dep { name: "manifest", source: .Path { path: "../manifest" } }
+        Dep { name: "models", source: .Path { path: "../models" } }
+    ]
+}

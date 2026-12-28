@@ -1,0 +1,63 @@
+/// Runs a codemod on test cases and compares what it makes of them with what
+/// is expected.
+namespace testing_utils
+
+/// The codemod under test.
+pub shareable service Subject {
+    /// What it makes of one file. The runner stops waiting after the time
+    /// limit by canceling the task that this runs in
+    /// (`std.tasks.scope_cancelled`).
+    fn run(file: ExecutionRequest) -> TransformationResult fails { NotRun };
+    /// A case has ended: check what its files built together, such as a
+    /// snapshot of the data they all returned. The check counts as the
+    /// case's own: a filter keeps it whenever the case runs, and
+    /// `fail_fast` stops at it.
+    fn case_ended(_case: CaseEnd) -> Option<Assertion> { .None }
+}
+
+pub struct ExecutionRequest {
+    pub input_code: str
+    /// The file: for a case with directories, in a temporary copy of
+    /// `input/`; `test_input` for a case that is not from files.
+    pub input_path: str
+    /// Where the file is among the fixtures.
+    pub logical_input_path: Option<str>
+    /// The temporary copy of `input/`.
+    pub workspace_root: Option<str>
+    /// The case's directory.
+    pub test_case_root: str
+    /// How many files of the case the codemod runs on.
+    pub entrypoint_count: u64
+}
+
+pub enum TransformationResult {
+    Changed { content: str, rename_to: Option<str> = .None }
+    Unchanged
+    /// The codemod threw this.
+    Threw(str)
+}
+
+/// The codemod could not be run.
+pub struct NotRun { pub message: str }
+
+/// A case whose files have all run, or that stopped at a failure.
+pub struct CaseEnd {
+    /// Its assertions' names start with it.
+    pub name: str
+    /// `ExecutionRequest.test_case_root` of its files.
+    pub root: str
+    /// Not all of its files ran.
+    pub stopped_early: bool
+}
+
+pub struct Assertion {
+    pub name: str
+    /// Why it failed.
+    pub error: Option<str> = .None
+}
+
+/// Where a run prints. The CLI writes to the terminal.
+pub service Output {
+    fn out(text: str);
+    fn err(text: str);
+}

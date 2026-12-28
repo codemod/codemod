@@ -1,0 +1,236 @@
+namespace yaml_value
+
+/// The document for `value`, with a line feed at its end.
+pub fn write(value: Value) -> str {
+    let out = Page {}
+    out.node(value, Place { indent: 0, fresh: true })
+    out.end_line()
+    out.text
+}
+
+priv struct Page { text: str = "" }
+
+/// Where a value goes.
+@derive(Copy)
+priv struct Place {
+    /// The column of the entries when it is a list or a map.
+    indent: u64
+    /// Whether the line is at that column, so that the first entry stays on
+    /// it.
+    fresh: bool
+}
+
+priv fn Page.end_line(mut page: Page) { if !page.text.is_empty() && !page.text.ends_with("\n") { page.text.push("\n") } }
+
+priv fn Page.spaces(mut page: Page, count: u64) { for _ in 0..count { page.text.push(" ") } }
+
+/// Start an entry of a list or a map.
+priv fn Page.entry(mut page: Page, at: Place, first: bool) {
+    if first && at.fresh { return }
+    page.end_line()
+    page.spaces(at.indent)
+}
+
+/// Write a value that starts at `at`: a scalar on this line, the entries of a
+/// list or a map from it on.
+priv fn Page.node(mut page: Page, value: Value, at: Place) {
+    match value {
+        .List(items) => {
+            if items.is_empty() {
+                page.text.push("[]")
+                return
+            }
+            for i in 0..items.len() {
+                page.entry(at, i == 0)
+                page.text.push("- ")
+                page.node(items[i], Place { indent: at.indent + 2, fresh: true })
+            }
+        }
+        .Map(entries) => {
+            if entries.is_empty() {
+                page.text.push("{}")
+                return
+            }
+            for i in 0..entries.len() {
+                page.entry(at, i == 0)
+                let Entry { key, value: inner } = entries[i]
+                if fits_a_key(key) {
+                    if key is .Text(name) { page.text.push(quote(name, .None)) } else { page.node(key, at) }
+                    page.text.push(":")
+                    page.after_key(inner, at.indent)
+                } else {
+                    page.text.push("? ")
+                    page.node(key, Place { indent: at.indent + 2, fresh: true })
+                    page.end_line()
+                    page.spaces(at.indent)
+                    page.text.push(": ")
+                    page.node(inner, Place { indent: at.indent + 2, fresh: true })
+                }
+            }
+        }
+        .Tagged { tag, value: inner } => {
+            page.text.push(if tag.starts_with("!") { tag.clone() } else { "!${tag}" })
+            let inner = inner.get()
+            if is_block(inner) {
+                page.node(inner, Place { indent: at.indent, fresh: false })
+            } else {
+                page.text.push(" ")
+                page.node(inner, at)
+            }
+        }
+        .Null => page.text.push("null")
+        .Bool(on) => page.text.push(if on { "true" } else { "false" })
+        .Number(number) => page.text.push(number)
+        .Text(raw) => page.text.push(quote(raw, .Some(if at.indent == 0 { 2 } else { at.indent })))
+    }
+}
+
+/// The value of a key at column `indent`. A list goes below its key without
+/// being indented.
+priv fn Page.after_key(mut page: Page, value: Value, indent: u64) {
+    let bare = value.clone()
+    if value is .Tagged { value: inner, .. } { bare = inner.get() }
+    let is_list = bare is .List(_)
+    let at = Place { indent: if is_list && is_block(bare) { indent } else { indent + 2 }, fresh: false }
+    if !is_block(value) { page.text.push(" ") }
+    page.node(value, at)
+}
+
+/// Whether a value takes lines of its own.
+priv fn is_block(value: Value) -> bool {
+    match value {
+        .List(items) => !items.is_empty()
+        .Map(entries) => !entries.is_empty()
+        _ => false
+    }
+}
+
+/// Whether a key can stand before a colon; others are written after `?`.
+priv fn fits_a_key(key: Value) -> bool {
+    match key {
+        .Text(name) => name.len() <= 128 && !Signs.of(name).lines
+        .Tagged { tag, value } => {
+            let inner = value.get()
+            if inner is .Text(name) { tag.len() + 1 + name.len() <= 128 && !Signs.of(name).lines } else { fits_a_key(inner) }
+        }
+        _ => !is_block(key)
+    }
+}
+
+/// What the text of a scalar has in it.
+@derive(Copy)
+priv struct Signs {
+    /// Something that means more to YAML when it is not in quotes.
+    marks: bool = false
+    lines: bool = false
+    /// What cannot be written as it is.
+    hidden: bool = false
+    /// White space or a line end at either end.
+    edges: bool = false
+    ends_with_space: bool = false
+    space_after_line: bool = false
+    space_before_line: bool = false
+}
+
+priv fn is_line_end(c: u32) -> bool { c == '\n' || c == '\r' || c == 0x85 || c == 0x2028 || c == 0x2029 }
+
+priv fn is_printable(c: u32) -> bool {
+    c == '\n' || (c >= 0x20 && c <= 0x7E) || (c >= 0xA0 && c <= 0xD7FF) || (c >= 0xE000 && c <= 0xFFFD && c != 0xFEFF) || c >= 0x10000
+}
+
+priv fn Signs.of(raw: str) -> Signs {
+    let signs = Signs {}
+    let marks = raw.starts_with("---") || raw.starts_with("...")
+    let chars: Vec<std.text.Char> = []
+    for c in raw.chars() { chars.push(c) }
+    for i in 0..chars.len() {
+        let c = chars[i]
+        let blank_before = i == 0 || is_blank(chars[i - 1])
+        let blank_after = i + 1 == chars.len() || is_blank(chars[i + 1])
+        if i == 0 && c < 128 && "#,[]{}&*!|>'\"%@`".contains(std.text.from_scalar(c)) { marks = true }
+        if i == 0 && (c == '?' || c == '-') && blank_after { marks = true }
+        if c == ':' && blank_after { marks = true }
+        if c == '#' && blank_before { marks = true }
+        if !is_printable(c) { signs.hidden = true }
+        if is_line_end(c) {
+            signs.lines = true
+            if i > 0 { if chars[i - 1] == ' ' { signs.space_before_line = true } }
+        }
+        if c == ' ' && i > 0 { if is_line_end(chars[i - 1]) { signs.space_after_line = true } }
+        if (i == 0 || i + 1 == chars.len()) && (c == ' ' || is_line_end(c)) { signs.edges = true }
+        if i + 1 == chars.len() && c == ' ' { signs.ends_with_space = true }
+    }
+    signs.marks = marks
+    signs
+}
+
+priv fn is_blank(c: u32) -> bool { c == ' ' || c == '\t' || c == 0 || is_line_end(c) }
+
+/// Text as YAML writes it: without quotes where it can be, else in quotes, and
+/// text of several lines as a block at column `indent`. Without an `indent`
+/// it stays on its line.
+priv fn quote(raw: str, indent: Option<u64>) -> str {
+    let signs = Signs.of(raw)
+    let double = signs.hidden || signs.space_before_line || signs.space_after_line
+    if raw.contains("\n") && indent is .Some(column) {
+        if !(signs.hidden || signs.space_before_line || signs.ends_with_space) { return block(raw, column) }
+        return double_quoted(raw)
+    }
+    if double || signs.lines { return double_quoted(raw) }
+    let digits = raw.strip_prefix("-") ?? raw.strip_prefix("+") ?? raw
+    let numeral = digits.len() > 1 && digits.starts_with("0") && all_digits(digits)
+    if signs.marks || signs.edges || numeral || !(resolve(raw) is .Text(_)) { return "'${raw.replace("'", "''")}'" }
+    raw.clone()
+}
+
+priv fn block(raw: str, column: u64) -> str {
+    let out = "|"
+    if raw.starts_with(" ") || raw.starts_with("\n") { out.push("2") }
+    if !raw.ends_with("\n") { out.push("-") } else if raw == "\n" || raw.ends_with("\n\n") { out.push("+") }
+    out.push("\n")
+    let lines = raw.split("\n")
+    for i in 0..lines.len() {
+        if !lines[i].is_empty() {
+            for _ in 0..column { out.push(" ") }
+            out.push(lines[i])
+        }
+        if i + 1 < lines.len() { out.push("\n") }
+    }
+    out
+}
+
+priv fn double_quoted(raw: str) -> str {
+    let out = "\""
+    for c in raw.chars() {
+        let short = match c {
+            0 => "0"
+            7 => "a"
+            8 => "b"
+            9 => "t"
+            10 => "n"
+            11 => "v"
+            12 => "f"
+            13 => "r"
+            27 => "e"
+            34 => "\""
+            92 => "\\"
+            0x85 => "N"
+            0x2028 => "L"
+            0x2029 => "P"
+            _ => ""
+        }
+        if !short.is_empty() {
+            out.push("\\${short}")
+        } else if is_printable(c) {
+            out.push_scalar(c)
+        } else if c <= 0xFF {
+            out.push("\\x")
+            std.text.push_hex_u64_upper(mut out, c.to_u64(), 2)
+        } else {
+            out.push("\\u")
+            std.text.push_hex_u64_upper(mut out, c.to_u64(), 4)
+        }
+    }
+    out.push("\"")
+    out
+}

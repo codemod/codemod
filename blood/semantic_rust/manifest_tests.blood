@@ -1,0 +1,55 @@
+/// What a `Cargo.toml` says when Cargo is not asked.
+namespace semantic_rust
+
+fn with_files(files: Vec<(str, str)>, look: (str) -> () fails E) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, E } {
+    std.r#test.with_temp_dir("semantic-rust", { dir =>
+        let root = layout.canonical(dir)?
+        for (path, text) in files { write(layout.join(root, path), text)? }
+        look(root)?
+    })?
+}
+
+test "members are found by patterns, without the excluded ones" {
+    provide { std.sys.Host } {
+        with_files([("a/x1/f", ""), ("a/y/f", ""), ("b/x2/f", ""), ("target/x3/f", ""), ("deep/er/x4/f", "")], { root =>
+            assert matching(root, ["a/x*", "b"]) == ["$root/a/x1", "$root/b"]
+            assert matching(root, ["a/x?", "a/[!x]"]).len() == 2
+            assert matching(root, ["**/x[0-9]"]).len() == 3
+            assert matching("$root/a", ["../*", "none"]) == ["$root/a"]
+        })?
+    }
+}
+
+test "targets come from files and from the manifest" {
+    provide { std.sys.Host } {
+        with_files([
+            ("Cargo.toml", "[package]\nname = \"my-shop\"\n[[bin]]\nname = \"named\"\npath = \"tools/named.rs\"\n[[bin]]\nname = \"other\"\nedition = \"2021\"\n[[test]]\nname = \"none\"\n"),
+            ("src/lib.rs", ""), ("src/main.rs", ""), ("src/bin/other.rs", ""), ("src/bin/folder/main.rs", ""), ("tests/it.rs", ""), ("benches/readme.md", ""),
+        ], { root =>
+            let package = there(there(manifest_in(root))?.package(.None))?
+            assert ["${target.kind} ${target.name} ${target.path} ${target.edition}" for target in package.targets] == [
+                "lib my_shop src/lib.rs 2015", "bin folder src/bin/folder/main.rs 2015", "bin my-shop src/main.rs 2015", "bin named tools/named.rs 2015",
+                "bin other src/bin/other.rs 2021", "test it tests/it.rs 2015",
+            ]
+        })?
+    }
+}
+
+test "a package without what it inherits is none" {
+    provide { std.sys.Host } {
+        with_files([
+            ("Cargo.toml", "[workspace]\nmembers = [\"*\"]\n[workspace.package]\nedition = \"2024\"\n[workspace.dependencies]\nb = { path = \"b\", optional = true }\n"),
+            ("a/Cargo.toml", "[package]\nname = \"a\"\nedition.workspace = true\n[dependencies]\nb.workspace = true\nc = { path = \"../c\", package = \"d\" }\n"),
+            ("b/Cargo.toml", "[package]\nname = \"b\"\nversion.workspace = true\n"),
+            ("c/Cargo.toml", "[package]\nname = \"c\"\n[dependencies]\nz.workspace = true\n"),
+            ("d/Cargo.toml", "[package]\nname = 4\n"),
+            ("a/src/lib.rs", ""),
+        ], { root =>
+            let a = there(there(manifest_in("$root/a"))?.package(.None))?
+            assert a.targets[0].edition == "2024"
+            assert ["${one.key} ${one.path} ${one.is_optional}" for one in a.dependencies] == ["b $root/b true", "c ../c false"]
+            for name in ["b", "c"] { assert there(manifest_in("$root/$name"))?.package(.None) is .None }
+            assert manifest_in("$root/d") is .None
+        })?
+    }
+}

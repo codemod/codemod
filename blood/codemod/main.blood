@@ -1,0 +1,47 @@
+/// The `codemod` program: reads the command line, and hands each command to
+/// the package that does it.
+namespace codemod
+
+/// Everything outside of the program that its commands use.
+bundle Machine = {
+    std.sys.Host, std.sys.ProcSys, std.os.Libc, std.tasks.PoolTasks,
+    engines.Http, engines.BuildInfo.Live, engines.Ed25519.Live, workflow_build.Builder.Live, step_code.LibraryLive, engines.Bundler.Live, engines.Syntax.Live, engines.TypeScript.Live, engines.Modules.Live,
+    workflow.Packages.Local, core.NestedRuns.Untold
+}
+
+fn main() -> u8 {
+    let printed = provide { std.sys.Host, command_line.Checked } { try args.read(command_line.program(workflow.VERSION), std.os.args()) }
+    let typed = match printed {
+        .Ok(typed) => typed
+        .Err(why) => {
+            provide { std.sys.Host } { show(why) }
+            return why.exit_code.to_u8()
+        }
+    }
+    // Quiet unless asked: runs own the terminal.
+    let filter = provide { std.sys.Host } { std.sys.Env.var("RUST_LOG") }
+    let environment = provide { std.sys.Host } { std.sys.Env.snapshot() }
+    let offline = provide { std.sys.Host } { agent_docs.is_offline() }
+    provide { Machine, Logged(level_of(typed.has("verbose"), filter)) } {
+        provide { deps.Registry.Http, state.RunStore.At(state.store_from_env()), behavior_live.Engine, compat.Scripts.Live } {
+            provide { mcp.Client.Parent, mcp.Feedback.Live(environment), agent_docs.Docs.Live(offline), Signatures, launcher_ui.Terminal.Live, syntax.NativeTrees, auth.Browser.System(environment), commands.Exec.Process, console.Typing.Forever, console.Prompts.Live, TerminalQuestions, Names, Yaml } { command(typed) }
+        }
+    }
+}
+
+/// Print help, or what is wrong with the command line.
+priv fn show(printed: args.Printed) needs { std.sys.Stdio, std.sys.Env } {
+    let is_help = printed.exit_code == 0
+    let text = if shows_colors(if is_help { 1 } else { 2 }) { printed.text.clone() } else { args.plain(printed.text) }
+    if is_help { console.put_text(text) } else { console.put_error(text) }
+}
+
+/// Whether help has colors on this output, by the usual variables.
+priv fn shows_colors(output: i32) -> bool needs { std.sys.Stdio, std.sys.Env } {
+    let clicolor = std.sys.Env.var("CLICOLOR")
+    if !(std.sys.Env.var("NO_COLOR") ?? "").is_empty() { return false }
+    if (std.sys.Env.var("CLICOLOR_FORCE") ?? "0") != "0" { return true }
+    if clicolor == .Some("0") || !std.sys.Stdio.is_tty(output) { return false }
+    let term = std.sys.Env.var("TERM") ?? "dumb"
+    term != "dumb" || clicolor.is_some() || std.sys.Env.var("CI").is_some()
+}

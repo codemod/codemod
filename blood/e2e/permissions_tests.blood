@@ -1,0 +1,246 @@
+/// What a run may do: with uncommitted changes, outside of its target, with
+/// a shell, and with a model.
+namespace e2e
+
+/// The target becomes a repository with one commit, and a file that is not
+/// committed.
+priv fn Place.commit_all_but_one(p: Place) needs { Bench } fails { std.sys.IoError } {
+    for args in ["init -q", "add .", "commit -qm init"] {
+        let command = std.sys.command("/usr/bin/git")
+        command.args = with(["-c", "user.email=t@t", "-c", "user.name=t"], args.split(" "))
+        command.cwd = p.path("target")
+        command.env = .Some(p.environment([]))
+        let ran = std.sys.run_bytes(command, 0)?
+        std.r#test.assert_msg(ran.status is .Code { code: 0 }, "git ${args}: ${std.text.from_utf8_lossy(ran.stderr.view_of())}")
+    }
+    p.put("target/src/c.ts", "const c = 3;\n")?
+}
+
+test "a run that only reads does not stop at uncommitted changes" {
+    provide { Machine } {
+        let p = place_with(CHECK)?
+        defer p.close()
+        p.commit_all_but_one()?
+        let ran = p.run_strict()?
+        // The check's own failure, not the uncommitted file's.
+        ran.expect_exit(2)
+        ran.expect_never_says("uncommitted changes")
+    }
+}
+
+test "a run that writes stops at uncommitted changes before it writes" {
+    provide { Machine } {
+        let p = place_with(r#"
+import { forEachFile, step } from "codemod/workflow";
+import replace from "./scripts/replace.ts";
+export default async function main() {
+  await step("Look", forEachFile("src/**/*.ts", (file) => file.path));
+  await step("Replace var", forEachFile("src/**/*.ts", replace));
+}
+"#)?
+        defer p.close()
+        p.commit_all_but_one()?
+        let refused = p.run_strict()?
+        refused.expect_exit(1)
+        refused.expect_says("--allow-dirty")
+        // Said on the step's line; the run's ending only names the step.
+        refused.expect_says_once("uncommitted changes")
+        refused.expect_says("The run failed: step 'Replace var' failed (see above)")
+        assert p.read("target/src/a.ts") == "var a = 1;\n"
+
+        p.run([])?.expect_exit(0)
+        assert p.read("target/src/a.ts") == "let a = 1;\n"
+    }
+}
+
+test "a run stopped at uncommitted changes checks again when it is resumed" {
+    provide { Machine } {
+        let p = place_with(r#"
+import { forEachFile, step } from "codemod/workflow";
+import replace from "./scripts/replace.ts";
+export default async function main() {
+  await step("Replace var", forEachFile("src/**/*.ts", replace));
+}
+"#)?
+        defer p.close()
+        p.commit_all_but_one()?
+        p.run_strict()?.expect_exit(1)
+
+        let id = p.latest_run()?
+        let refused = p.resume(id, [])?
+        refused.expect_exit(1)
+        refused.expect_says("uncommitted changes")
+        assert p.read("target/src/a.ts") == "var a = 1;\n"
+        p.resume(id, ["--allow-dirty"])?.expect_exit(0)
+        assert p.read("target/src/a.ts") == "let a = 1;\n"
+    }
+}
+
+test "a git step alone does not stop at uncommitted changes" {
+    provide { Machine } {
+        let p = place_with(r#"
+import { step } from "codemod/workflow";
+import { branch } from "codemod/git";
+export default async function main() {
+  await step(branch("codemod/x"));
+  return "ok";
+}
+"#)?
+        defer p.close()
+        p.commit_all_but_one()?
+        let ran = p.run_strict()?
+        ran.expect_exit(0)
+        ran.expect_says("Output: \"ok\"")
+    }
+}
+
+const TOUCH: str = r#"
+import { shell, step } from "codemod/workflow";
+export default async function main() {
+  await step("Touch", shell("echo hi > touched.txt"));
+}
+"#
+
+test "a shell step counts as a write" {
+    provide { Machine } {
+        let p = place_with(TOUCH)?
+        defer p.close()
+        p.commit_all_but_one()?
+        let ran = p.run_strict()?
+        ran.expect_exit(1)
+        ran.expect_says("uncommitted changes")
+        assert !p.has("target/touched.txt")
+    }
+}
+
+/// A workflow file or a folder that the person names is their own. (A package
+/// from the registry needs `--approve`: see `workflow/trust_tests.blood`.)
+test "one's own workflow runs its shell steps unattended" {
+    provide { Machine } {
+        let p = place_with(TOUCH)?
+        defer p.close()
+        p.run([])?.expect_exit(0)
+        assert p.has("target/touched.txt")
+
+        p.remove("target/touched.txt")?
+        p.put("package/codemod.yaml", manifest_for("workflow.ts"))?
+        p.run_package()?.expect_exit(0)
+        assert p.has("target/touched.txt")
+    }
+}
+
+test "--approve takes kinds of approval, and refuses unknown ones" {
+    provide { Machine } {
+        let p = place_with(TOUCH)?
+        defer p.close()
+        p.run(["--approve=shell,http"])?.expect_exit(0)
+        let ran = p.run(["--approve=everything"])?
+        ran.expect_failure()
+        ran.expect_says("--approve=everything: unknown kind of approval")
+    }
+}
+
+test "files stays in the target, and an fs import is pointed to codemod/files" {
+    provide { Machine } {
+        let p = place_with(r#"
+import { files } from "codemod/files";
+import { step } from "codemod/workflow";
+export default () => step(() => files.create("../escape.txt", "outside"));
+"#)?
+        defer p.close()
+        let escaped = p.run([])?
+        escaped.expect_failure()
+        escaped.expect_says("must stay inside the target")
+        assert !p.has("escape.txt")
+
+        p.put("package/workflow.ts", r#"
+import { readFileSync } from "node:fs";
+import { step } from "codemod/workflow";
+export default () => step(() => readFileSync("src/a.ts", "utf8"));
+"#)?
+        let read = p.run([])?
+        read.expect_failure()
+        read.expect_says("codemod/files")
+    }
+}
+
+/// Asks a model about every file, after a step that marks `src/a.ts`.
+priv const ASKS: str = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { ask, yesNo } from "codemod/ai";
+export default async function main() {
+  await step("Mark", forEachFile("src/a.ts", (file) => { file.write("marked\n"); }));
+  await step("Ask", forEachFile("src/*.ts", (file) => ask(file, { questions: { ok: yesNo("Fine?") } })));
+}
+"#
+
+/// Permission and a key are needed by the first `ask()` that runs, before it
+/// sends anything, and not before the run. (No key is in a test's environment.)
+test "ask() fails without permission, after the steps before it" {
+    provide { Machine } {
+        let p = place_with(ASKS)?
+        defer p.close()
+        let ran = p.run([])?
+        ran.expect_failure()
+        ran.expect_says("--allow-ai")
+        ran.expect_says("ask() from codemod/ai sends the contents of files to System One (api.typesafe.ai, model jev-latest)")
+        assert p.read("target/src/a.ts") == "marked\n"
+    }
+}
+
+test "ask() from a helper's namespace import needs permission, and then a key" {
+    provide { Machine } {
+        let p = place_of([
+            ("package/lib/classify.ts", "import * as ai from \"codemod/ai\";\nexport const classify = (file: any) => ai.ask(file, { questions: { ok: ai.yesNo(\"Fine?\") } });\n")
+            ("package/workflow.ts", r#"
+import { step, forEachFile } from "codemod/workflow";
+import { classify } from "./lib/classify.ts";
+export default async function main() {
+  await step("Mark", forEachFile("src/a.ts", (file) => { file.write("marked\n"); }));
+  await step("Ask", forEachFile("src/*.ts", (file) => classify(file)));
+}
+"#)
+        ])?
+        defer p.close()
+        let refused = p.run([])?
+        refused.expect_failure()
+        refused.expect_says("--allow-ai")
+        let keyless = p.run(["--allow-ai"])?
+        keyless.expect_failure()
+        keyless.expect_says("set TYPESAFE_API_KEY (or DECISION_API_KEY)")
+    }
+}
+
+test "a workflow that asks nothing needs neither permission nor a key" {
+    provide { Machine } {
+        for workflow in [
+            // An ask() that a parameter turns off.
+            r#"
+import { step, forEachFile } from "codemod/workflow";
+import { ask, yesNo } from "codemod/ai";
+export default async function main({ params }: { params: { ai?: boolean } }) {
+  await step("Mark", forEachFile("src/a.ts", (file) => { file.write("marked\n"); }));
+  if (params.ai) {
+    await step("Ask", forEachFile("src/*.ts", (file) => ask(file, { questions: { ok: yesNo("Fine?") } })));
+  }
+}
+"#
+            // agent() and the makers of questions send no files.
+            r#"
+import { step, forEachFile } from "codemod/workflow";
+import { agent, yesNo, choice } from "codemod/ai";
+const QUESTIONS = { ok: yesNo("Fine?"), kind: choice(["a", "b"]) };
+export default async function main({ params }: { params: { fix?: boolean } }) {
+  await step("Mark", forEachFile("src/a.ts", (file) => { file.write("marked\n"); }));
+  if (params.fix) await step("Fix", agent("Fix the rest"));
+  return QUESTIONS;
+}
+"#
+        ] {
+            let p = place_with(workflow)?
+            defer p.close()
+            p.run([])?.expect_exit(0)
+            assert p.read("target/src/a.ts") == "marked\n"
+        }
+    }
+}

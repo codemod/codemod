@@ -1,0 +1,232 @@
+/// JavaScript of a codemod: an isolate, what its code may import, and what it
+/// did so far. This package is everything that code can call which is not
+/// ast-grep or the runtime itself; the modules it sees are in `js/`.
+///
+/// Whoever runs code opens a `Sandbox` with a main module of its own, and goes
+/// on with `next` until it is over. Calls that only this main module makes come
+/// back from `next` to be answered.
+namespace sandbox
+
+pub struct Setting {
+    pub imports: Imports
+    pub target: str
+    /// Nothing is written.
+    pub dry_run: bool = false
+    /// 2.1 compatibility mode.
+    pub compat: bool = false
+    /// The code is a workflow's: what it changes goes through the commit of
+    /// its step, so roots cannot write or rename files.
+    pub workflow: bool = false
+    /// It is the workflow's body, which is not about any file.
+    pub body: bool = false
+    /// `parse(text)` without a language means this one.
+    pub language: Option<str> = .None
+    /// Whether roots have semantic analysis.
+    pub semantic: bool = false
+    /// For 2.1 compatibility mode: the step asked for analysis of all files.
+    pub workspace: bool = false
+    /// The person's own ignore file, for lookups that go through the target.
+    pub global_ignore: Option<str> = .None
+    /// `commitChanges()` keeps what it is given.
+    pub commits: bool = false
+    /// `jssgTransform` does nothing and gives null, as in tests.
+    pub transforms_nothing: bool = false
+    /// What `jssgTransform` hands to a transform.
+    pub params: std.json.Value = std.json.Value.Null
+    pub matrix: Option<std.json.Value> = .None
+    /// The file a one-shot transform runs on, without links.
+    pub current_file: Option<str> = .None
+}
+
+pub struct Sandbox {
+    pub isolate: js.Isolate
+    pub setting: Setting
+    /// The target without links.
+    pub root: str
+    /// Whose files `Staging` keeps.
+    pub me: u64
+    /// Why `jssgTransform` may not run now.
+    pub refuses_transforms: Option<str> = .None
+    /// What the code did since `effects` was asked.
+    priv effects: Effects = Effects {}
+    priv files: target_fs.Files
+    priv fs: target_fs.Curated
+    priv recent: edits.Recent = edits.Recent.new()
+    /// Of roots, by number: only those that something happened to.
+    priv renamed: Map<u32, str> = Map.new()
+    priv transformed: Set<u32> = Set.new()
+    /// The files that `jssgTransform` works on.
+    priv transforms: Map<u64, Transform> = Map.new()
+    priv last_transform: u64 = 0
+    priv known: Known = Known {}
+}
+
+/// What code did besides returning something.
+pub struct Effects {
+    /// It called `failFile` or `failStep`.
+    pub failure: Option<Failure> = .None
+    /// The files that `jssgTransform` went through.
+    pub transformed: Vec<Transformed> = []
+    pub committed: Vec<target.Committed> = []
+}
+
+/// What `failFile` or `failStep` said.
+pub fn Effects.failed(did: Effects) -> Option<str> {
+    let failure = did.failure.clone() ?? return .None
+    .Some(failure.message)
+}
+
+pub struct Failure { pub of_step: bool, pub message: str }
+
+/// As transforms that failed that way were always reported.
+pub fn Failure.told(f: Failure) -> str { "${if f.of_step { "step" } else { "file" }} failure: ${f.message}" }
+
+pub struct Transformed {
+    pub path: str
+    pub changed: bool
+    /// An absolute path.
+    pub rename_to: Option<str>
+}
+
+/// What running code says that needs no answer.
+pub enum Event {
+    Progress { message: str, meta: Option<str> }
+    Warn { message: str, meta: Option<str> }
+    Unit { message: str, meta: Option<str> }
+    /// It used an API that is not stable, or one that has a successor.
+    Experimental(str)
+    Deprecated(str)
+}
+
+pub enum Heard {
+    /// The code is over, with what went wrong if anything did.
+    Over(Option<str>)
+    /// It waits for a timer, or for the program to wake it.
+    Idle
+    /// A call for whoever runs it to `answer`.
+    Call { name: str, args: Vec<js.Value> }
+    Event(Event)
+}
+
+/// Whether whoever wanted the code to run still does.
+pub shareable service Wanted { fn is_canceled() -> bool; }
+
+/// What everything in here needs.
+pub bundle Machine = { Wanted, engines.Isolates, engines.Resolver, engines.Assets, language_core.SemanticProvider, staging.Staging, edits.StepStart, edits.Parser, std.sys.Fs }
+
+/// Open an isolate for `opening.main`; nothing runs yet. None when there is no
+/// memory for it. `me` is a worker of `Staging`.
+pub fn Sandbox.open(opening: engines.Opening, setting: Setting, me: u64, fs: target_fs.Curated) -> Option<Sandbox> needs { engines.Isolates, std.sys.Fs } {
+    let isolate = js.Isolate.open(opening) ?? return .None
+    .Some(Sandbox {
+        isolate
+        root: (try layout.canonical(setting.target)).ok() ?? setting.target.clone()
+        files: target_fs.Files.new(setting.target, me)
+        setting: setting.clone()
+        me
+        fs: fs.clone()
+    })
+}
+
+/// Go on with the code until it says something that is not answered here.
+pub fn Sandbox.next(mut s: Sandbox) -> Heard needs { Machine } {
+    loop {
+        match s.isolate.next() {
+            .Over(why) => return .Over(why)
+            .Idle => return .Idle
+            .Call { name, args } => {
+                let given = Args { all: args }
+                if event_of(name, given) is .Some(event) { return .Event(event) }
+                match (try s.reply(name, given)) {
+                    .Ok(.Some(value)) => s.isolate.answer(value)
+                    .Ok(.None) => return .Call { name, args: given.all }
+                    .Err(thrown) => s.isolate.throw(thrown)
+                }
+            }
+        }
+    }
+}
+
+pub fn Sandbox.answer(mut s: Sandbox, value: js.Value) { s.isolate.answer(value) }
+
+pub fn Sandbox.throw(mut s: Sandbox, why: str) { s.isolate.throw(js.Throw { message: why.clone() }) }
+
+/// What the code did since this was last asked.
+pub fn Sandbox.effects(mut s: Sandbox) -> Effects { std.mem.replace(mut s.effects, Effects {}) }
+
+/// Put back what transforms still hold, and free the isolate.
+pub fn Sandbox.close(mut s: Sandbox) needs { engines.Isolates, staging.Staging } {
+    for transform in s.transforms.values_view() { staging.Staging.give_back(transform.taken) }
+    s.transforms.clear()
+    s.isolate.close()
+}
+
+/// The arguments of a call. This package's own JavaScript makes the calls, so
+/// one that is not what it should be needs no message.
+struct Args { all: Vec<js.Value> }
+
+fn Args.at(a: Args, i: u64) -> js.Value { if i < a.all.len() { a.all[i].clone() } else { js.Value.Undefined } }
+
+fn Args.text(a: Args, i: u64) -> str { a.maybe(i) ?? "" }
+
+fn Args.maybe(a: Args, i: u64) -> Option<str> { if i < a.all.len() { a.all[i].as_text() } else { .None } }
+
+fn Args.flag(a: Args, i: u64) -> bool { a.at(i) is .Bool(on) && on }
+
+fn Args.number(a: Args, i: u64) -> u64 { if i < a.all.len() { a.all[i].as_index() ?? 0 } else { 0 } }
+
+fn Args.root(a: Args, i: u64) -> u32 { if a.at(i) is .Root(root) { root } else { 0 } }
+
+/// A value of the code's own that is there.
+fn Args.json(a: Args, i: u64) -> Option<std.json.Value> { if a.at(i) is .Undefined { .None } else { .Some(a.at(i).to_json()) } }
+
+fn error(why: str) -> js.Throw { js.Throw { message: why.clone() } }
+
+priv fn event_of(name: str, args: Args) -> Option<Event> {
+    match name {
+        "event" => .Some(match args.text(0) {
+            "warn" => .Warn { message: args.text(1), meta: args.maybe(2) }
+            "unit" => .Unit { message: args.text(1), meta: args.maybe(2) }
+            _ => .Progress { message: args.text(1), meta: args.maybe(2) }
+        })
+        "experimental" => .Some(.Experimental(args.text(0)))
+        "deprecated" => .Some(.Deprecated(args.text(0)))
+        _ => .None
+    }
+}
+
+/// The answer to a call, or none for one that is not known here.
+priv fn Sandbox.reply(mut s: Sandbox, name: str, args: Args) -> Option<js.Value> needs { Machine } fails { js.Throw } {
+    let group = name[..(try name.find(".")).ok() ?? name.len()].clone()
+    match group {
+        "module" => .Some(if name == "module.load" { s.setting.imports.load(args.text(0)) } else { s.setting.imports.resolve(args.text(0), args.text(1), args.maybe(2)) })
+        "failure" => {
+            s.effects.failure = .Some(Failure { of_step: args.text(0) == "step", message: args.text(1) })
+            .Some(.Undefined)
+        }
+        "debug" => .Some(.Undefined)
+        "process" => .Some(process_of())
+        "llm" => fail error(asked_model(args.text(0)))
+        "canceled" => .Some(.Bool(Wanted.is_canceled()))
+        // Why there is no parser of a language, or nothing when there is one.
+        "language" => .Some(js.maybe((try engines.Isolates.know(args.text(0))).err().map({ move why => why.message })))
+        "grammar" => .Some(js.maybe(grammar_data(args.text(0), args.text(1))))
+        "parse" | "root" => .Some(s.root_call(name, args)?)
+        "edits" | "commit" => .Some(s.edit_call(name, args)?)
+        "files" => .Some(s.files_call(name, args)?)
+        "fs" => .Some(s.fs_call(name, args)?)
+        "transform" => .Some(s.transform_call(name, args)?)
+        "semantic" => .Some(s.semantic_call(name, args)?)
+        _ => .None
+    }
+}
+
+/// What code reads of the process that is no secret; the environment is one.
+priv fn process_of() -> js.Value needs { engines.Assets, std.sys.Fs } {
+    let about = js.fields()
+    about.push("cwd", js.text((try std.sys.Fs.resolve(".")).ok() ?? ""))
+    about.push("argv", js.Value.List([js.text(arg) for arg in engines.Assets.arguments()]))
+    about.push("platform", js.text(match std.os.target() { .Windows => "win32", .MacOs => "darwin", _ => "linux" }))
+    about.push("arch", js.text(match engines.Assets.architecture() { "x86_64" => "x64", "aarch64" => "arm64", other => other }))
+    about.done()
+}

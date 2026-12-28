@@ -1,0 +1,5 @@
+Package {
+    name: "syntax",
+    deps: [Dep { name: "ai", caps: [.Clock, .Fs, .Stdio] }, Dep { name: "engines", allow_ffi: true }, Dep { name: "strictness" }],
+    ffi: Ffi { symbols: ["codemod_*"] },
+}

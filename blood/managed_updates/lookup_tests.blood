@@ -1,0 +1,117 @@
+namespace managed_updates
+
+priv const PLACE: str = "https://updates.test/manifest"
+
+priv fn answer(status: u16, body: str, move headers: Vec<(str, str)>) -> web.Response { web.Response { status, headers, body: std.bytes.of_str(body) } }
+
+priv fn use_folder(dir: str) needs { std.sys.Env.TestControl } {
+    for (name, value) in [("HOME", dir.clone()), ("XDG_DATA_HOME", ""), ("CODEMOD_REGISTRY_URL", "https://registry.test"), ("CODEMOD_AGENT_UPDATE_LOCK_PATH", "${dir}/auto-safe.lock"), ("DISABLE_ANALYTICS", "1")] {
+        std.sys.Env.Test.set(name, value)
+    }
+}
+
+/// Always this time, in seconds.
+priv layer At(seconds: i64): std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: seconds * 1_000_000_000 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+/// What the server's answer makes of a look for updates.
+priv fn answered(policy: harness.UpdatePolicy, source: str, url: str, move response: web.Response) -> Updates needs { std.sys.Host } fails { Problem, std.sys.IoError } {
+    provide { std.sys.Env.Test, Signatures.Std, web.Web.Canned([(url.clone(), response)]) } {
+        std.r#test.with_temp_dir("updates", { dir =>
+            use_folder(dir)
+            look_up(Wanted { policy, source: source.clone(), signed: .Some(true) })?
+        })?
+    }
+}
+
+test "a server that has had enough is a warning with the time to wait" {
+    provide { std.sys.Host } {
+        let updates = answered(.Notify, PLACE, PLACE, answer(429, "rate limited", [("retry-after", "60")]))?
+        assert updates.manifest.is_none()
+        assert updates.warnings.any({ warning => warning.contains("HTTP 429") && warning.contains("retry after 60s") })
+    }
+}
+
+test "a long answer is cut in the warning" {
+    provide { std.sys.Host } {
+        let long = "x".repeat(2048)
+        let updates = answered(.Notify, PLACE, PLACE, answer(429, long, [("retry-after", "60")]))?
+        assert updates.warnings.len() == 1
+        let warning = updates.warnings[0].clone()
+        assert warning.contains("HTTP 429") && warning.contains("retry after 60s") && warning.contains("...")
+        assert !warning.contains(long)
+    }
+}
+
+test "what a broken server says about itself is not shown" {
+    provide { std.sys.Host } {
+        let body = "{\"error\":\"Service Unavailable\",\"message\":\"Managed update manifest is not configured. Set MANAGED_UPDATE_MANIFEST_JSON.\"}"
+        let updates = answered(.Notify, PLACE, PLACE, answer(503, body, []))?
+        assert updates.warnings.len() == 1
+        assert updates.warnings[0].contains("HTTP 503") && updates.warnings[0].contains("remote manifest service unavailable")
+        assert !updates.warnings[0].contains("MANAGED_UPDATE_MANIFEST_JSON")
+    }
+}
+
+test "a registry without a manifest is not worth a warning" {
+    provide { std.sys.Host } {
+        let updates = answered(.AutoSafe, "registry", "https://registry.test/api/v1/ai/managed-components/manifest", answer(404, "not found", []))?
+        assert updates.manifest.is_none()
+        assert updates.warnings.is_empty()
+    }
+}
+
+test "the time to wait is in one of two headers" {
+    provide { At(1_700_000_000) } {
+        assert retry_after(answer(429, "", [("retry-after", "60")])) == .Some(60)
+        assert retry_after(answer(429, "", [("x-ratelimit-reset", "1700000030")])) == .Some(30)
+        assert retry_after(answer(429, "", [("x-ratelimit-reset", "1700000030000")])) == .Some(30)
+        assert retry_after(answer(429, "", [("x-ratelimit-reset", "1600000000")])) == .Some(1)
+        assert retry_after(answer(429, "", [])).is_none()
+    }
+}
+
+test "a body is summed up on one line" {
+    let summary = body_summary("  too\nmany    requests  ".repeat(60))
+    assert !summary.contains("\n")
+    assert summary.contains("too many requests")
+    assert summary.ends_with("...")
+    assert std.text.char_count(summary) == 243
+    assert body_summary("   ") == "<empty response body>"
+}
+
+test "a manifest is kept for an hour, and longer when the server is away" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test, Signatures.Std } {
+        std.r#test.with_temp_dir("updates", { dir =>
+            use_folder(dir)
+            let (source, found) = (Source.Registry { url: "https://app.codemod.com/" }, Found { address: "https://a.test/m", manifest: Manifest { components: [skill("codemod", "1.2.3")] }, verified: true })
+            provide { At(1_700_000_000) } { keep(source, found)? }
+            let proof = Proof { required: false, keys: .None }
+            // Nothing is reachable.
+            provide { At(1_700_003_600), web.Web.Canned([]) } {
+                let warnings: Vec<str> = []
+                assert find(source, proof, mut warnings)?.manifest.components[0].version == "1.2.3"
+                assert warnings.len() == 1 && warnings[0].starts_with("Using cached remote update manifest from https://a.test/m (age 3600s, ttl 3600s)")
+            }
+            provide { At(1_700_003_601), web.Web.Canned([]) } {
+                let warnings: Vec<str> = []
+                assert find(source, proof, mut warnings)?.address == "https://a.test/m"
+                assert warnings.is_empty()
+                assert kept_copy(source, false)?.get()?.age == 3601
+            }
+            // A newer one takes the place of a copy that is not fresh.
+            let newer = Manifest { components: [skill("codemod", "1.2.4")] }
+            provide { At(1_700_003_601), web.Web.Canned([(source.endpoint(), answer(200, wire.compact(newer.to_json()), []))]) } {
+                let warnings: Vec<str> = []
+                assert find(source, proof, mut warnings)?.manifest.components[0].version == "1.2.4"
+                assert kept_copy(source, false)?.get()?.age == 0
+                // It was not signed.
+                assert fault(try kept_copy(source, true)).contains("was not authenticity-verified")
+            }
+        })?
+    } }
+}

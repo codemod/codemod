@@ -1,0 +1,166 @@
+/// What a package does (it runs a workflow, installs a skill, or both), and
+/// whether its files are there for it.
+namespace behavior
+
+/// What this package needs of the workflow engine.
+pub service Workflows {
+    /// The workflow in a `workflow.yaml`.
+    fn parse(path: str) -> models.Workflow fails { models.Error }
+    /// Check a parsed workflow of the package in `directory`.
+    fn check(workflow: models.Workflow, directory: str) fails { models.Error }
+    /// The workflow file to run in the directory `source`.
+    fn locate(source: str) -> str fails { manifest.Problem }
+    /// Read a TypeScript workflow without running it.
+    fn inspect(file: str, source: str) -> Inspection fails { manifest.Problem }
+    /// Build and evaluate a TypeScript workflow; gives the number of
+    /// callbacks taken out of it.
+    fn load(path: str) -> u64 fails { manifest.Problem }
+    /// The TypeScript for a `workflow.yaml`.
+    fn translate(path: str) -> Translation fails { manifest.Problem }
+    fn build(file: str, source: str) fails { manifest.Problem }
+}
+
+pub struct Inspection {
+    /// The task functions it calls, by the names they are imported by.
+    pub calls: Vec<str> = []
+    pub skills: Vec<SkillStep> = []
+}
+
+/// A step that installs a package's skill.
+pub struct SkillStep {
+    pub package: str
+    pub path: Option<str> = .None
+}
+
+pub struct Translation {
+    pub source: str
+    /// What has no effect after translation.
+    pub warnings: Vec<str> = []
+}
+
+pub fn is_typescript(path: str) -> bool {
+    match layout.extension(path) ?? "" { "ts" | "mts" | "js" | "mjs" => true, _ => false }
+}
+
+@derive(Copy, Eq)
+pub enum Shape { WorkflowOnly, SkillOnly, WorkflowAndSkill, Missing }
+
+pub fn Shape.name(s: Shape) -> str {
+    match s {
+        .WorkflowOnly => "workflow-only"
+        .SkillOnly => "skill-only"
+        .WorkflowAndSkill => "workflow-and-skill"
+        .Missing => "missing-behavior"
+    }
+}
+
+pub fn Shape.includes_workflow(s: Shape) -> bool { s == .WorkflowOnly || s == .WorkflowAndSkill }
+
+pub fn Shape.includes_skill(s: Shape) -> bool { s == .SkillOnly || s == .WorkflowAndSkill }
+
+pub struct WorkflowFile {
+    pub name: str
+    pub path: str
+}
+
+/// The files of the workflows a package declares.
+pub fn workflow_files(directory: str, m: manifest.Manifest) -> Vec<WorkflowFile> {
+    [WorkflowFile { name: w.name.clone(), path: layout.join(directory, w.path) } for w in m.resolved_workflows()]
+}
+
+/// What a workflow does.
+struct Behavior {
+    /// Whether some step does more than install a skill or ask for approval.
+    runs: bool = false
+    installs_skill: bool = false
+    skills: Vec<SkillStep> = []
+}
+
+/// The tasks of a TypeScript workflow that change something.
+priv const EXECUTABLE: [str; 6] = ["forEachFile", "shell", "astGrep", "codemod", "agent", "shard"]
+
+priv fn behavior_of(path: str) -> Behavior needs { std.sys.Fs, Workflows } fails { console.Failure } {
+    if is_typescript(path) {
+        let source = try { layout.read_text(path)? } catch {
+            layout.Unreadable { why } => fail console.failure("Failed to read ${path}: ${why}")
+        }
+        let found = try { Workflows.inspect(path, source)? } catch {
+            manifest.Problem { message } => fail console.failure("Failed to parse workflow file ${path}: ${message}")
+        }
+        return Behavior {
+            runs: found.calls.any({ call => EXECUTABLE.any({ task => task == call }) })
+            installs_skill: found.calls.any({ call => call == "installSkill" })
+            skills: found.skills
+        }
+    }
+    let workflow = try { Workflows.parse(path)? } catch {
+        why => fail console.failure("Failed to parse workflow file ${path}: ${why.message()}")
+    }
+    let out = Behavior {}
+    for node in workflow.nodes { out.add(node.steps, workflow, []) }
+    out
+}
+
+/// Add what `steps` do, with the templates they use. `within` are the
+/// templates they are already in.
+fn Behavior.add(mut b: Behavior, steps: Vec<models.Step>, workflow: models.Workflow, within: Vec<str>) {
+    for step in steps {
+        match step.action {
+            .InstallSkill(skill) => {
+                b.installs_skill = true
+                b.skills.push(SkillStep { package: skill.package.clone(), path: skill.path.clone() })
+            }
+            .UseTemplate(use_of) => {
+                if within.contains(use_of.template) { continue }
+                let inner = within.clone()
+                inner.push(use_of.template.clone())
+                // Of templates with one id, the last counts.
+                let at = workflow.templates.len()
+                while at > 0 && workflow.templates[at - 1].id != use_of.template { at -= 1 }
+                if at > 0 { b.add(workflow.templates[at - 1].steps, workflow, inner) }
+            }
+            _ => { b.runs = true }
+        }
+    }
+}
+
+/// What a package does, as far as its workflows can be read. Without a
+/// manifest it is what `workflow.yaml` says.
+pub fn detect_shape(directory: str, m: Option<manifest.Manifest>) -> Shape needs { std.sys.Fs, Workflows } {
+    let files: Vec<str> = if m is .Some(found) {
+        [file.path.clone() for file in workflow_files(directory, found)]
+    } else {
+        [layout.join(directory, manifest.WORKFLOW_FILE)]
+    }
+    let (runs, installs) = (false, false)
+    for file in files {
+        if !layout.is_file(file) { continue }
+        let .Some(found) = (try behavior_of(file)).ok() else { return .Missing }
+        runs = runs || found.runs
+        installs = installs || found.installs_skill
+    }
+    if runs { if installs { .WorkflowAndSkill } else { .WorkflowOnly } } else if installs { .SkillOnly } else { .Missing }
+}
+
+/// Check that the workflows are there and do something, and that the package
+/// has a skill just when a workflow installs one.
+pub fn check_structure(directory: str, m: manifest.Manifest) needs { std.sys.Fs, Workflows } fails { console.Failure } {
+    let (runs, installs) = (false, false)
+    for file in workflow_files(directory, m) {
+        if !layout.is_file(file.path) { fail console.failure("Workflow file `${file.name}` is missing at ${file.path}.") }
+        let found = behavior_of(file.path)?
+        runs = runs || found.runs
+        installs = installs || found.installs_skill
+    }
+    let skill = skill_file(directory, .Some(m.clone()), m.name)?
+    let has_skill = is_skill_there(directory, m.name, skill)
+    if !runs && !installs && !has_skill {
+        fail console.failure("Invalid package structure: package does not define runnable behavior. Add executable workflow steps and/or `install-skill` steps with authored skill files.")
+    }
+    if installs && !has_skill {
+        fail console.failure("Workflow contains `install-skill` step(s), but authored skill files are missing at ${skill.path}.")
+    }
+    if has_skill && !installs {
+        fail console.failure("Authored skill files exist under `${layout.SKILL_FOLDER}`, but no workflow contains any `install-skill` steps (a workflow.yaml step: workflow.ts has none).")
+    }
+}

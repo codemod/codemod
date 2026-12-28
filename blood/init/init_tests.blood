@@ -1,0 +1,438 @@
+namespace init
+
+priv fn sample(kind: Kind, language: str) -> Project {
+    Project {
+        name: "sample", description: "A package", author: "Codemod Team <team@codemod.com>", license: "MIT", kind
+        language: language.clone(), private: false, package_manager: .Some("npm"), repository: .None, github_action: false
+        workspace: false, cli_version: "2.2.0"
+    }
+}
+
+priv fn sample_skill(workspace: bool) -> Project {
+    let p = sample(.Skill, "typescript")
+    p.name = "@codemod/sample-skill"
+    p.package_manager = if workspace { .Some("npm") } else { .None }
+    p.repository = .Some("https://github.com/codemod/sample-skill")
+    p.workspace = workspace
+    p
+}
+
+/// The files below `root`, with their text.
+struct Tree { root: str }
+
+fn Tree.has(t: Tree, path: str) -> bool needs { std.sys.Fs } { layout.is_file(layout.join(t.root, path)) }
+
+fn Tree.text(t: Tree, path: str) -> str needs { std.sys.Fs } fails { layout.Unreadable } { layout.read_text(layout.join(t.root, path))? }
+
+fn Tree.exists(t: Tree, path: str) -> bool needs { std.sys.Fs } { layout.exists(layout.join(t.root, path)) }
+
+/// Package managers in `dir` that say their version, and note in a file `ran`
+/// in the project what else they are to do. For `bun` that fails.
+priv fn write_managers(dir: str, names: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in names {
+        let path = "${dir}/${name}"
+        let fails = if name == "bun" { "echo no network >&2; exit 1" } else { ":" }
+        std.sys.write_text(path, "#!/bin/sh\n[ $$1 = --version ] && { echo 10.19.$$COREPACK_ENABLE_DOWNLOAD_PROMPT; exit; }\necho $$1 >> ran\n${fails}\n")?
+        layout.set_mode(std.path.OsPath.from_str(path), 0o755)?
+    }
+}
+
+priv fn path_of(dir: str) -> std.sys.EnvMap fails { std.Malformed } {
+    std.sys.EnvMap.from([("PATH", "${dir}:/usr/bin:/bin"), ("TMPDIR", dir.clone())])?
+}
+
+/// Only `parse` is needed to check a skill.
+layer Engine: behavior.Workflows needs { std.sys.Fs } {
+    fn parse(path: str) -> models.Workflow fails { models.Error } {
+        let text = try { layout.read_text(path)? } catch { layout.Unreadable { why } => fail models.Error.Io(why) }
+        try { models.parse_yaml(text)? } catch { why => fail models.Error.Other(why.text()) }
+    }
+    fn check(workflow: models.Workflow, directory: str) fails { models.Error } {}
+    fn locate(source: str) -> str fails { manifest.Problem } { source.clone() }
+    fn inspect(file: str, source: str) -> behavior.Inspection fails { manifest.Problem } { behavior.Inspection {} }
+    fn load(path: str) -> u64 fails { manifest.Problem } { 0 }
+    fn translate(path: str) -> behavior.Translation fails { manifest.Problem } { behavior.Translation { source: "" } }
+    fn build(file: str, source: str) fails { manifest.Problem } {}
+}
+
+/// The links in the skill of the package at `root`, which has to be good.
+priv fn links_of(root: str) -> u64 needs { std.sys.Fs, behavior.Workflows } fails { layout.Unreadable, models.Bad, console.Failure } {
+    let m = manifest.parse(layout.read_text(layout.join(root, "codemod.yaml"))?)?
+    behavior.check_structure(root, m)?
+    behavior.check_skill(root, m)?.links
+}
+
+test "package.json names an exact version of the package manager, or none" {
+    let p = sample(.Callback, "typescript")
+    p.package_manager = .Some("pnpm")
+    let with = std.json.Value.parse(p.package_json(.Some("10.19.0")))?
+    assert with.get("packageManager")?.as_str() == .Some("pnpm@10.19.0")
+    let without = std.json.Value.parse(p.package_json(.None))?
+    assert (try without.get("packageManager")).is_err() && without.get("name")?.as_str() == .Some("sample")
+    for good in ["10.19.0", "1.2.3-beta.1", "1.2.3+007"] { assert exact_version("${good}\n") == .Some(good.clone()) }
+    for bad in ["10.x", "", "v10.19.0", "1.2", "01.2.3", "1.2.3-01"] { assert exact_version(bad).is_none() }
+}
+
+test "a skill package has the skill, and a workflow that installs it" {
+    provide { std.sys.Host, Engine } {
+        std.r#test.with_temp_dir("init", { dir =>
+            sample_skill(false).write(dir)?
+            let t = Tree { root: dir.clone() }
+            let skill = "agents/skill/sample-skill"
+            for path in ["codemod.yaml", "${skill}/SKILL.md", "${skill}/references/index.md", "${skill}/references/usage.md", "README.md", "workflow.yaml"] {
+                assert t.has(path)
+            }
+            assert !t.exists("workflow.ts") && !t.exists("package.json")
+            assert links_of(dir)? == 1
+            let declared = t.text("codemod.yaml")?
+            assert declared.contains("capabilities:") && declared.contains("workflow: \"workflow.yaml\"")
+            let workflow = t.text("workflow.yaml")?
+            assert workflow.contains("install-skill:") && workflow.contains("package: \"@codemod/sample-skill\"")
+            assert workflow.contains("path: \"./agents/skill/sample-skill/SKILL.md\"")
+            assert t.text("README.md")?.contains("npx codemod@2.2.0 @codemod/sample-skill")
+        })?
+    }
+}
+
+test "a skill package in a workspace is in codemods, below a README for all" {
+    provide { std.sys.Host, Engine } {
+        std.r#test.with_temp_dir("init", { dir =>
+            let p = sample_skill(true)
+            p.write("${dir}/a")?
+            let t = Tree { root: "${dir}/a" }
+            let package = "codemods/sample-skill"
+            let paths = [
+                "package.json", ".gitignore", "README.md", "${package}/codemod.yaml", "${package}/workflow.yaml"
+                "${package}/agents/skill/sample-skill/SKILL.md", "${package}/agents/skill/sample-skill/references/index.md"
+            ]
+            for path in paths { assert t.has(path) }
+            assert links_of("${dir}/a/${package}")? == 1
+            let workflow = t.text("${package}/workflow.yaml")?
+            assert workflow.contains("install-skill:") && workflow.contains("path: \"./agents/skill/sample-skill/SKILL.md\"")
+            assert t.text("${package}/README.md")?.contains("npx codemod@2.2.0 @codemod/sample-skill")
+            let readme = t.text("README.md")?
+            for part in ["## One-time setup", "codemods/<slug>/", "`@codemod/*`", "## Running codemods"] { assert readme.contains(part) }
+
+            p.name = "sample-skill"
+            p.write("${dir}/b")?
+            let unscoped = layout.read_text("${dir}/b/README.md")?
+            for part in ["## Repository layout", "## One-time setup", "your organization", "Reserve an organization scope in Codemod"] {
+                assert unscoped.contains(part)
+            }
+        })?
+    }
+}
+
+test "a workspace of workflows has no README of its own" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("init", { dir =>
+            let p = sample(.Callback, "typescript")
+            p.workspace = true
+            p.write(dir)?
+            assert !Tree { root: dir.clone() }.exists("README.md")
+            assert Tree { root: dir.clone() }.text("package.json")?.contains("\"workspaces\"")
+        })?
+    }
+}
+
+test "the manifest declares the workflow under src" {
+    let p = sample(.Hybrid, "typescript")
+    let expected = [
+        "workflows:", "name: main", "path: src/workflow.ts", "default: true", "capabilities: []"
+        "Keep this aligned with the files matched in src/workflow.ts."
+    ]
+    for part in expected { assert p.manifest().contains(part) }
+    p.private = true
+    assert p.manifest().contains("private") && !p.manifest().contains("repository:")
+}
+
+test "a hybrid package for TOML has no ast-grep rules" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("init", { dir =>
+            sample(.Hybrid, "toml").write(dir)?
+            let t = Tree { root: dir.clone() }
+            let workflow = t.text("src/workflow.ts")?
+            assert workflow.contains("parse<Toml>(file, { language: \"toml\" })") && !workflow.contains("astGrep")
+            assert workflow.contains("export default async function main() {\n  await step(\"Setup\", shell`$${import.meta.dirname}/scripts/setup.sh`);\n  await step(\"Transform\", shell`$${import.meta.dirname}/scripts/transform.sh`);\n  await step(\"Pin the package manager\"")
+            for path in ["src/scripts/setup.sh", "tests/fixtures/basic/input.toml", "tests/fixtures/basic/expected.toml"] { assert t.has(path) }
+            for path in ["scripts", "workflow.ts", "src/rules/config.yml"] { assert !t.exists(path) }
+        })?
+    }
+}
+
+test "the chosen package manager is in what is generated" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("init", { dir =>
+            write_managers(dir, ["yarn"])?
+            provide { std.sys.Env.Fixed(path_of(dir)?) } {
+                let p = sample(.Callback, "typescript")
+                p.package_manager = .Some("yarn")
+                p.write("${dir}/a")?
+            }
+            let t = Tree { root: "${dir}/a" }
+            let package = t.text("package.json")?
+            // The last zero is what corepack is told.
+            assert package.contains("\"packageManager\": \"yarn@10.19.0\"")
+            assert package.contains("\"test\": \"node --test \\\"tests/**/*.test.ts\\\"\"")
+            let json = std.json.Value.parse(package)?
+            assert json.get("dependencies")?.get("codemod")?.as_str() == .Some("^2.2.0")
+            assert (try json.get("devDependencies")?.get("codemod")).is_err()
+            assert t.text("README.md")?.contains("yarn test") && !t.text("README.md")?.contains("npm test")
+        })?
+    }
+}
+
+test "commands go through the package manager" {
+    let cases = [
+        ("npm", "npx codemod", "npx codemod@2.2.0", "npm test"), ("pnpm", "pnpm codemod", "pnpm dlx codemod@2.2.0", "pnpm test")
+        ("yarn", "yarn codemod", "yarn dlx codemod@2.2.0", "yarn test"), ("bun", "bunx codemod", "bunx codemod@2.2.0", "bun run test")
+        ("unknown", "npx codemod", "npx codemod@2.2.0", "npm test")
+    ]
+    for (manager, installed, published, tests) in cases {
+        assert installed_command(manager) == installed && published_command(manager, "2.2.0") == published && test_command(manager) == tests
+    }
+}
+
+test "a package's defaults" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("init", { dir =>
+            let p = sample(.Callback, "typescript")
+            p.package_manager = .Some("pnpm")
+            p.write(dir)?
+            let t = Tree { root: dir.clone() }
+            let readme = t.text("README.md")?
+            for part in ["Document the exact migration this codemod performs before publishing.", "pnpm test", "codemod workflow validate -w src/workflow.ts"] {
+                assert readme.contains(part)
+            }
+            assert !readme.contains("Converting `var` declarations to `const`/`let`")
+            let workflow = t.text("src/workflow.ts")?
+            assert !workflow.contains("basePath")
+            for part in ["include: [", "\"**/*.{ts,tsx,mts,cts}\"", "\"**/node_modules/**\""] { assert workflow.contains(part) }
+            let ignored = t.text(".gitignore")?
+            assert ignored.contains("*.tgz\n") && !ignored.contains("*.tgz ")
+        })?
+    }
+}
+
+priv const HYBRID_ONLY: str = "typescript rust go java html css c yaml"
+
+/// Check the package for one language and kind.
+priv fn check_language(language: str, kind: Kind) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.test.Asserts } fails { std.sys.IoError, layout.Unreadable } {
+    std.r#test.with_temp_dir("init", { dir =>
+        sample(kind, language).write(dir)?
+        let t = Tree { root: dir.clone() }
+        for path in ["workflow.ts", "scripts", "rules"] { assert !t.exists(path) }
+        let workflow = t.text("src/workflow.ts")?
+        let quote = if language == "javascript" || language == "typescript" { "" } else { "\"" }
+        assert workflow.contains("(file, { language: \"${language}${quote}")
+        assert workflow.contains("forEachFile(files, (file) => {")
+        let rules = kind == .Hybrid && language != "toml"
+        assert t.has("src/rules/config.yml") == rules && workflow.contains("astGrep(") == rules
+        let extension = extension_of(language) ?? ""
+        let shared = if extension == "ts" { "js" } else { extension.clone() }
+        let own_result = kind == .Hybrid && HYBRID_ONLY.split(" ").any({ name => name == language })
+        let expected = if own_result { "hybrid/tests/fixtures/expected.${extension}" } else { "js-astgrep/tests/fixtures/expected.${shared}" }
+        assert t.text("tests/fixtures/basic/expected.${extension}")? == templates.text(expected)
+        if kind == .Hybrid {
+            let parts = ["await step(\"Setup\"", "forEachFile(files", "await step(\"Cleanup\""]
+            let at = 0
+            for part in parts {
+                let found = std.text.find_sub_in(workflow, at, workflow.len(), part)
+                assert found.is_some()
+                at = found ?? 0
+            }
+            assert workflow.contains("shell`$${import.meta.dirname}/scripts/setup.sh`")
+            assert workflow.contains("import { forEachFile, shell, step }") && (workflow.contains("import { astGrep, parse") == rules)
+            assert std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("${dir}/src/scripts/setup.sh"))?.mode & 0o111 == 0o111
+        }
+    })?
+}
+
+test "every language has a workflow of its own" {
+    provide { std.sys.Host } {
+        for (_, language) in LANGUAGES {
+            check_language(language, .Callback)?
+            check_language(language, .Hybrid)?
+        }
+        check_language("javascript", .Callback)?
+        check_language("javascript", .Hybrid)?
+    }
+}
+
+test "a package for XML looks at the files XML is in" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("init", { dir =>
+            sample(.Callback, "xml").write(dir)?
+            let t = Tree { root: dir.clone() }
+            assert !t.exists("scripts") && t.has("tests/fixtures/basic/input.xml") && t.has("tests/fixtures/basic/expected.xml")
+            assert t.text("src/workflow.ts")?.contains("\"**/*.{xml,csproj,props,targets,config,resx,xaml}\"")
+        })?
+    }
+}
+
+test "a package has a test file for node" {
+    provide { std.sys.Host } {
+        for kind in [Kind.Callback, Kind.Hybrid] {
+            std.r#test.with_temp_dir("init", { dir =>
+                sample(kind, "typescript").write(dir)?
+                let t = Tree { root: dir.clone() }
+                let text = t.text("tests/workflow.test.ts")?
+                for part in ["from \"node:test\"", "describe(\"sample\"", "new URL(\"../src/workflow.ts\""] { assert text.contains(part) }
+                assert t.has("tests/tsconfig.json") && t.has("tests/fixtures/basic/input.ts")
+                let json = std.json.Value.parse(t.text("package.json")?)?
+                assert json.get("scripts")?.get("test")?.as_str() == .Some("node --test \"tests/**/*.test.ts\"")
+                assert json.get("devDependencies")?.get("@types/node")?.as_str().is_some()
+            })?
+        }
+    }
+}
+
+test "the starting case has the extension of its language" {
+    provide { std.sys.Host } {
+        for (language, extension, other) in [("javascript", "js", "ts"), ("typescript", "ts", "js")] {
+            std.r#test.with_temp_dir("init", { dir =>
+                sample(.Callback, language).write(dir)?
+                let t = Tree { root: "${dir}/tests/fixtures/basic" }
+                assert t.has("input.${extension}") && t.has("expected.${extension}")
+                assert !t.exists("input.${other}") && !t.exists("expected.${other}")
+            })?
+        }
+    }
+}
+
+test "the help says when a package manager is needed" {
+    // The older project types become hybrid packages, which need one too.
+    assert AFTER_HELP.contains("for workflow packages (any --project-type, including legacy")
+    assert AFTER_HELP.starts_with("Non-interactive mode") && AFTER_HELP.ends_with("--license MIT")
+    assert AFTER_HELP.contains("shell/ast-grep-yaml), or with --workspace")
+    assert PACKAGE_MANAGER_HELP.contains("for workflow packages, i.e. any --project-type")
+}
+
+/// What `codemod init` prints in `dir`, where the package managers are, and
+/// how it ends; `@` is the directory. `attended` says whether someone is there.
+priv fn ran(dir: str, options: Options, attended: bool) -> str needs { console.Prompts, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.sys.IoError, std.Malformed } {
+    write_managers(dir, ["npm", "pnpm", "yarn", "bun"])?
+    provide { std.sys.Env.Fixed(path_of(dir)?) } {
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        std.sys.Stdio.Capture.set_tty(attended)
+        let end = try { run(options, "2.2.0")?; "ok" } catch { why => why.text() }
+        let out = std.text.from_utf8_lossy(std.sys.Stdio.Capture.stdout_bytes().view_of())
+        let err = std.text.from_utf8_lossy(std.sys.Stdio.Capture.stderr_bytes().view_of())
+        "${out}--\n${err}${end}".replace(std.sys.Fs.resolve(dir)?, "@").replace(dir, "@")
+    }
+}
+
+priv fn flags(dir: str) -> Options {
+    Options {
+        path: .Some("${dir}/new"), project_type: .Some(.AstGrepJs), package_manager: .Some("npm"), language: .Some("go"), description: .Some("d")
+        author: .Some("a"), license: .Some("MIT")
+    }
+}
+
+test "without someone to ask the flags have to say it all" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("init", { dir =>
+            provide { std.sys.Stdio.Capture, console.Prompts.Script([]) } {
+                let all = flags(dir)
+                assert ran(dir, Options {}, false)? == "--\nPath argument is required without a terminal to ask on (or with --no-interactive)"
+                assert ran(dir, Options { path: .Some("..") }, false)? == "--\nCould not determine project name from path .."
+                assert ran(dir, Options { path: .Some(dir.clone()) }, false)? == "--\nDirectory already exists: @. Use --force to overwrite."
+                all.skill = true
+                assert ran(dir, all, false)?.contains("--project-type cannot be used with --skill.")
+                all.project_type = .None
+                all.package_manager = .None
+                all.workspace = true
+                assert ran(dir, all, false)? == "--\n--package-manager is required when --workspace is enabled"
+                all.skill = false
+                assert ran(dir, all, false)? == "--\nProject type is required --project-type"
+                all.project_type = .Some(.Shell)
+                assert ran(dir, all, false)?.ends_with("package\n--\n--package-manager is required for workflow packages (any --project-type, including legacy shell/ast-grep-yaml)")
+                all.package_manager = .Some("npm")
+                all.project_type = .Some(.Hybrid)
+                all.language = .None
+                assert ran(dir, all, false)? == "--\nLanguage is required --language"
+                all.license = .None
+                assert ran(dir, all, false)? == "--\nLicense is required --license"
+                assert !layout.exists("${dir}/new")
+            }
+        })?
+    }
+}
+
+test "the next steps name the workflow that was written" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("init", { dir =>
+            provide { std.sys.Stdio.Capture, console.Prompts.Script([]) } {
+                assert ran(dir, flags(dir), false)? == """
+    ⏳ Installing dependencies...
+    ✓  Dependencies installed successfully
+
+    ✓  Created new project
+    ✓  Generated codemod.yaml manifest
+    ✓  Generated workflow.ts definition
+    ✓  Created project structure
+
+    Next steps:
+
+      Validate your workflow
+      npx codemod workflow validate -w @/new/src/workflow.ts
+
+      Run your codemod locally
+      Warning: Target path is where you are and please run it on git tracked path
+      npx codemod workflow run -w @/new/src/workflow.ts --target ./some/target/path
+
+      👉 Check out the docs to learn how to publish your codemod!
+      https://go.codemod.com/docs
+    --
+    ok
+    """
+                assert layout.is_file("${dir}/new/src/workflow.ts") && layout.read_text("${dir}/new/ran")? == "install\n"
+                let more = flags(dir)
+                more.path = .Some("${dir}/more")
+                more.workspace = true
+                more.project_type = .Some(.Shell)
+                more.package_manager = .Some("bun")
+                more.github_action = true
+                more.name = .Some("@a/b")
+                let said = ran(dir, more, false)?
+                assert said.contains("⚠ Failed to install dependencies: no network\n\n  You can run bun install manually later\n⏳ Making scripts executable...\n")
+                assert said.contains("✓  Made setup.sh executable\n")
+                assert said.contains("✓  Created initial codemod in codemods/b/\n✓  Created GitHub Actions workflow (triggers on b@v* tags)\n")
+                assert said.contains("  bunx codemod workflow validate -w @/more/codemods/b/src/workflow.ts\n")
+                assert said.contains("  git tag b@v1.0.0 && git push origin b@v1.0.0\n")
+                assert layout.is_file("${dir}/more/codemods/b/src/workflow.ts")
+            }
+        })?
+    }
+}
+
+test "someone at the terminal is asked for the rest" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("init", { dir =>
+            provide { std.sys.Stdio.Capture, console.Prompts.Script([]) } {
+                let answers: Vec<console.Answer> = [
+                    .Text("${dir}/asked"), .Pick("agent skill codemod"), .Pick("Other"), .Text("cobol"), .Text("@me/asked"), .Enter, .Text("What it does")
+                    .Enter, .Enter, .Yes(true), .Yes(false), .Yes(true)
+                ]
+                let said = provide { console.Prompts.Script(answers) } { ran(dir, Options {}, true)? }
+                assert said.starts_with("🚀  Creating a new codemod project\n\n\n✓  Created @me/asked project\n")
+                assert said.contains("  Run the package to install skill behavior\n  npx codemod@2.2.0 @me/asked\n")
+                assert said.contains("Experimental: package skills may change in a minor release.\nok")
+                let asked = [
+                    "? Project directory: (my-codemod)\n? What type of codemod would you like to create?\n", "? Enter language name:\n? Codemod name: (asked) [You can use"
+                    "? Git repository URL:\n? Description: (Transform legacy code patterns)\n? Author: (Author <author@example.com>)\n? License: (MIT)\n? Private package? (y/N)\n"
+                    "[This creates .github/workflows/publish.yml using codemod/publish-action]\n"
+                ]
+                for part in asked { assert said.contains(part) }
+                assert !said.contains("Which package manager")
+                assert layout.is_file("${dir}/asked/agents/skill/asked/SKILL.md")
+                assert layout.read_text("${dir}/asked/codemod.yaml")?.contains("\"What it does\"")
+
+                let ended = provide { console.Prompts.Script([.Cancel]) } { ran(dir, Options { path: .Some("${dir}/no") }, true)? }
+                assert ended.ends_with("Operation was canceled by the user")
+                assert !layout.exists("${dir}/no")
+            }
+        })?
+    }
+}

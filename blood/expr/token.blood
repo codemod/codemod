@@ -1,0 +1,231 @@
+/// Text into tokens.
+namespace expr
+
+/// What a node of an expression does.
+@derive(Copy, Eq)
+pub enum Op {
+    Root, Add, Sub, Neg, Mul, Div, Mod, Exp
+    Eq, Neq, Gt, Lt, Geq, Leq, And, Or, Not
+    Assign, AddAssign, SubAssign, MulAssign, DivAssign, ModAssign, ExpAssign, AndAssign, OrAssign
+    Tuple, Chain, Const, Write, Read, Call
+}
+
+pub enum Token {
+    Op(Op)
+    /// `-`, which negates or subtracts depending on what is before it.
+    Minus
+    Open
+    Close
+    Name(str)
+    Const(Value)
+}
+
+/// A character whose meaning can depend on the one after it.
+priv enum Piece {
+    /// One of `+-*/%^=!><&|`.
+    Mark(u8)
+    Space
+    Word(str)
+    Done(Token)
+}
+
+priv fn Piece.is(p: Piece, mark: u8) -> bool { if p is .Mark(c) { c == mark } else { false } }
+
+/// A piece as it was written, more or less: for the message about a lone `&`
+/// and for reading `1e-5`, which arrives in three pieces.
+priv fn Piece.shown(p: Piece) -> str {
+    match p {
+        .Mark(c) => std.text.from_scalar(c.to_u32()),
+        .Space => " ",
+        .Word(word) => word.clone(),
+        .Done(token) => match token {
+            .Open => "(",
+            .Close => ")",
+            .Op(op) => if op == .Tuple { "," } else { ";" },
+            .Const(value) => if value is .Text(s) { quoted(s) } else { value.text() },
+            _ => "",
+        },
+    }
+}
+
+priv fn pieces(text: str) -> Vec<Piece> fails { Error } {
+    let out: Vec<Piece> = []
+    let word = ""
+    let chars: Vec<u32> = []
+    for c in text.chars() {
+        let scalar: u32 = c
+        chars.push(scalar)
+    }
+    let i: u64 = 0
+    while i < chars.len() {
+        let c = chars[i]
+        i += 1
+        let piece: Option<Piece> = .None
+        if c == '"' {
+            let literal = ""
+            loop {
+                if i >= chars.len() { fail Error { message: "Found an unmatched double quote '\"'" } }
+                let inner = chars[i]
+                i += 1
+                if inner == '"' { break }
+                if inner == '\\' {
+                    let escaped = if i < chars.len() { std.text.from_scalar(chars[i]) } else { "" }
+                    if escaped != "\"" && escaped != "\\" {
+                        fail Error { message: "Illegal escape sequence: \\${escaped}" }
+                    }
+                    literal.push(escaped)
+                    i += 1
+                } else {
+                    literal.push_scalar(inner)
+                }
+            }
+            piece = .Some(Piece.Done(Token.Const(Value.Text(literal))))
+        } else if c == '/' && i < chars.len() && chars[i] == '/' {
+            while i < chars.len() && chars[i] != '\n' { i += 1 }
+            i += 1
+            continue
+        } else if c == '/' && i < chars.len() && chars[i] == '*' {
+            i += 1
+            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') { i += 1 }
+            if i + 1 >= chars.len() { fail Error { message: "Error: unmatched inline comment" } }
+            i += 2
+            continue
+        } else if c == '(' {
+            piece = .Some(Piece.Done(Token.Open))
+        } else if c == ')' {
+            piece = .Some(Piece.Done(Token.Close))
+        } else if c == ',' {
+            piece = .Some(Piece.Done(Token.Op(.Tuple)))
+        } else if c == ';' {
+            piece = .Some(Piece.Done(Token.Op(.Chain)))
+        } else if c < 128 && "+-*/%^=!><&|".contains(std.text.from_scalar(c)) {
+            piece = .Some(Piece.Mark(c.to_u8()))
+        } else if is_space(c) {
+            piece = .Some(Piece.Space)
+        } else {
+            word.push_scalar(c)
+        }
+        if move piece is .Some(found) {
+            if !word.is_empty() { out.push(Piece.Word(std.mem.replace(mut word, ""))) }
+            out.push(found)
+        }
+    }
+    if !word.is_empty() { out.push(Piece.Word(word)) }
+    out
+}
+
+/// Whether a character is white space, in any script.
+pub fn is_space(c: u32) -> bool {
+    std.text.from_scalar(c).trim().is_empty()
+}
+
+/// The operator a mark is by itself, before `=`, and doubled.
+priv fn single(mark: u8) -> Token {
+    if mark == '+' { return Token.Op(.Add) }
+    if mark == '-' { return Token.Minus }
+    if mark == '*' { return Token.Op(.Mul) }
+    if mark == '/' { return Token.Op(.Div) }
+    if mark == '%' { return Token.Op(.Mod) }
+    if mark == '^' { return Token.Op(.Exp) }
+    if mark == '=' { return Token.Op(.Assign) }
+    if mark == '!' { return Token.Op(.Not) }
+    if mark == '>' { return Token.Op(.Gt) }
+    Token.Op(.Lt)
+}
+
+priv fn with_equals(mark: u8) -> Op {
+    if mark == '+' { return .AddAssign }
+    if mark == '-' { return .SubAssign }
+    if mark == '*' { return .MulAssign }
+    if mark == '/' { return .DivAssign }
+    if mark == '%' { return .ModAssign }
+    if mark == '^' { return .ExpAssign }
+    if mark == '=' { return .Eq }
+    if mark == '!' { return .Neq }
+    if mark == '>' { return .Geq }
+    .Leq
+}
+
+pub fn tokens(text: str) -> Vec<Token> fails { Error } {
+    let parts = pieces(text)?
+    let out: Vec<Token> = []
+    let i: u64 = 0
+    while i < parts.len() {
+        let next_is_equals = i + 1 < parts.len() && parts[i + 1].is('=')
+        match parts[i] {
+            .Space => { i += 1 },
+            .Done(token) => {
+                out.push(token.clone())
+                i += 1
+            },
+            .Mark(mark) => {
+                if mark == '&' || mark == '|' {
+                    if i + 1 >= parts.len() {
+                        fail Error {
+                            message: "Found a partial token '${std.text.from_scalar(mark.to_u32())}' that should be followed by another partial token."
+                        }
+                    }
+                    if !parts[i + 1].is(mark) {
+                        fail Error {
+                            message: "Found a partial token '${std.text.from_scalar(mark.to_u32())}' that should not be followed by '${parts[i + 1].shown()}'."
+                        }
+                    }
+                    let assigns = i + 2 < parts.len() && parts[i + 2].is('=')
+                    out.push(Token.Op(if mark == '&' {
+                        if assigns { Op.AndAssign } else { Op.And }
+                    } else {
+                        if assigns { Op.OrAssign } else { Op.Or }
+                    }))
+                    i += if assigns { 3 } else { 2 }
+                } else if next_is_equals {
+                    out.push(Token.Op(with_equals(mark)))
+                    i += 2
+                } else {
+                    out.push(single(mark))
+                    i += 1
+                }
+            },
+            .Word(word) => {
+                if constant(word) is .Some(value) {
+                    out.push(Token.Const(value.clone()))
+                    i += 1
+                } else if exponent_at(parts, i) is .Some(number) {
+                    out.push(Token.Const(Value.Float(number)))
+                    i += 3
+                } else {
+                    out.push(Token.Name(word.clone()))
+                    i += 1
+                }
+            },
+        }
+    }
+    out
+}
+
+/// A word that is a number or a boolean.
+priv fn constant(word: str) -> Option<Value> {
+    let hex = word.starts_with("0x")
+    let digits = if hex { word[2..].clone() } else { word.clone() }
+    let all_digits = !digits.is_empty()
+    for i in 0..digits.len() {
+        let c = digits.byte(i)
+        let letter = (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+        if !(c >= '0' && c <= '9') && !(hex && letter) { all_digits = false }
+    }
+    if all_digits {
+        let radix: u8 = if hex { 16 } else { 10 }
+        if (try std.num.parse_i64_radix(digits, radix)).ok() is .Some(n) { return .Some(Value.Int(n)) }
+    }
+    if parse_float(word) is .Some(x) { return .Some(Value.Float(x)) }
+    if word == "true" { return .Some(Value.Bool(true)) }
+    if word == "false" { return .Some(Value.Bool(false)) }
+    .None
+}
+
+/// The number that a word, a sign and what follows it make together, as
+/// `1e`, `-` and `5` do.
+priv fn exponent_at(parts: Vec<Piece>, at: u64) -> Option<f64> {
+    if at + 2 >= parts.len() { return .None }
+    if !parts[at + 1].is('-') && !parts[at + 1].is('+') { return .None }
+    parse_float("${parts[at].shown()}${parts[at + 1].shown()}${parts[at + 2].shown()}")
+}

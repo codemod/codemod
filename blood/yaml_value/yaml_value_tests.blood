@@ -1,0 +1,57 @@
+namespace yaml_value
+
+/// What a document looks like after reading and writing it.
+priv fn again(source: str) -> str fails { models.Bad } { write(read(source)?) }
+
+test "a document is laid out as before" {
+    let cases = [
+        ("a: 1\nb: [x, y]\nc: {d: {}, e: []}\n", "a: 1\nb:\n- x\n- y\nc:\n  d: {}\n  e: []\n"),
+        ("- [a, [b]]\n- {k: v, l: [w]}\n", "- - a\n  - - b\n- k: v\n  l:\n  - w\n"),
+        ("a: null\nb: ~\nc:\nd: yes\ne: True\n", "a: null\nb: null\nc: null\nd: yes\ne: true\n"),
+        ("a: !x {b: 1}\nc: !y [1]\nd: !z text\n", "a: !x\n  b: 1\nc: !y\n- 1\nd: !z text\n"),
+        ("base: &b {x: 1}\nuse: *b\n", "base:\n  x: 1\nuse:\n  x: 1\n"),
+        ("? [a, b]\n: c\n", "? - a\n  - b\n: c\n"),
+        ("a: 1.0\nb: 1e3\nc: 0x10\nd: .inf\ne: 007\nf: -0\n", "a: 1.0\nb: 1000.0\nc: 16\nd: .inf\ne: '007'\nf: 0\n"),
+        ("just text", "just text\n")
+    ]
+    for (source, wanted) in cases { assert again(source)? == wanted }
+}
+
+test "text is in quotes only where it has to be" {
+    for raw in ["plain", "a:b", "a#b", "-x", "https://a.test/b", "2024-01-01", "é ü", "🦀"] {
+        assert write(text(raw)) == "${raw}\n"
+    }
+    for raw in ["", "true", "1.0", "12", "null", "~", "007", "@scope/x", "a: b", "a #b", " a", "a ", "- a", "# a", "*", ":", "---", "0x1F"] {
+        assert write(text(raw)) == "'${raw}'\n"
+    }
+    assert write(text("it's: x")) == "'it''s: x'\n"
+    assert write(text("a\tb\u{7}")) == "\"a\\tb\\a\"\n"
+}
+
+test "text of several lines is a block" {
+    assert write(.Map([entry("k", text("a\nb"))])) == "k: |-\n  a\n  b\n"
+    assert write(.Map([entry("k", text("a\nb\n")), entry("l", text("x"))])) == "k: |\n  a\n  b\nl: x\n"
+    assert write(.Map([entry("k", text("a\n\n"))])) == "k: |+\n  a\n\n"
+    assert write(.List([text(" a\nb")])) == "- |2-\n   a\n  b\n"
+    assert write(.Map([entry("k", text("a \nb"))])) == "k: \"a \\nb\"\n"
+}
+
+test "a key can be given only once" {
+    let why = try { let _ = read("x:\n  a: 1\n  a: 2\n")?; "" } catch { bad => bad.text() }
+    assert why == "x: duplicate entry with key \"a\" at line 2 column 3"
+}
+
+test "a key is set where it was, or at the end" {
+    let .Map(entries) = read("a: 1\nb: 2\n")? else { assert false; return }
+    assert write(.Map(with_key(entries, "a", text("x")))) == "a: x\nb: 2\n"
+    assert write(.Map(with_key(entries, "c", text("x")))) == "a: 1\nb: 2\nc: x\n"
+    assert read("{a: 1, b: 2}")?.same(read("{b: 2, a: 1}")?) && !read("a: 1")?.same(read("a: 1.0")?)
+}
+
+test "an error says where it is as Rust does" {
+    let big = "99999999999999999999"
+    for (source, path) in [("[[${big}]]", ".[0][0]: "), ("a: [{b: ${big}}]", "a[0].b: "), ("x: {'': ${big}}", "x.: "), ("${big}", "")] {
+        let why = try { let _ = read(source)?; "" } catch { bad => bad.text() }
+        assert why.starts_with("${path}invalid type: integer `${big}` as u128, expected any YAML value")
+    }
+}

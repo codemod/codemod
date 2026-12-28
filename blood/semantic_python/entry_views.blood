@@ -1,0 +1,80 @@
+/// Classes that answer HTTP requests, in Django and Flask.
+namespace semantic_python
+
+/// A method of such a class. None when it answers all HTTP methods.
+struct View { method: Option<str>, def: Def }
+
+/// The class of `Class.as_view(…)`.
+fn EntrySearch.view_class(mut search: EntrySearch, tree: Tree, file: u32, scope: u32, ex: u32) -> Option<Def> needs { std.sys.Fs, engines.Python } {
+    let .Call(call) = search.at(file).exprs[ex] else { return .None }
+    let (object, method) = search.at(file).split_method(call.callee)?
+    if method != "as_view" { return .None }
+    if search.resolve(tree, file, scope, object) is .Def(class) { .Some(class) } else { .None }
+}
+
+fn EntrySearch.view_handlers(mut search: EntrySearch, tree: Tree, class: Def) -> Vec<View> needs { std.sys.Fs, engines.Python } {
+    let found: Vec<View> = []
+    for Method { name, def } in search.methods(tree, class) {
+        match name {
+            "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "trace" => found.push(View { method: .Some(std.text.upper(name)), def })
+            "dispatch" | "dispatch_request" => found.push(View { method: .None, def })
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The actions of a REST viewset, under the path of all its objects and that
+/// of one of them.
+fn EntrySearch.mark_viewset(mut search: EntrySearch, tree: Tree, class: Def, all: str, one: str) needs { std.sys.Fs, engines.Python } {
+    for Method { name, def } in search.methods(tree, class) {
+        let (method, is_one) = match name {
+            "list" => ("GET", false)
+            "create" => ("POST", false)
+            "retrieve" => ("GET", true)
+            "update" => ("PUT", true)
+            "partial_update" => ("PATCH", true)
+            "destroy" => ("DELETE", true)
+            _ => {
+                search.mark_extra_action(tree, def, all, one)
+                continue
+            }
+        }
+        search.emit(def, "http", "$method ${shown_route(std.text.trim_end(if is_one { one } else { all }))}")
+    }
+}
+
+/// `@action(detail=True, methods=["post"], url_path="x")`
+priv fn EntrySearch.mark_extra_action(mut search: EntrySearch, tree: Tree, def: Def, all: str, one: str) needs { std.sys.Fs, engines.Python } {
+    let scope = search.def(def).scope
+    for decorator in search.def(def).decorators.clone() {
+        if search.external(tree, def.file, scope, search.at(def.file).callee(decorator)) != .Some("rest_framework.decorators.action") { continue }
+        let summary = search.at(def.file)
+        let is_one = if summary.named(decorator, "detail") is .Some(detail) && summary.exprs[detail] is .Other(value) { value == "True" } else { false }
+        let name = if summary.named(decorator, "url_path") is .Some(path) && summary.exprs[path] is .Str(path) { path.clone() } else { search.def(def).name.clone() }
+        let methods = listed_methods(summary, summary.named(decorator, "methods"))
+        for method in methods { search.emit(def, "http", "$method ${shown_route("${if is_one { one } else { all }}$name/")}") }
+    }
+}
+
+/// The HTTP methods of `@api_view(["GET"])`; none when it is no such view.
+fn EntrySearch.api_methods(mut search: EntrySearch, tree: Tree, def: Def) -> Vec<str> needs { std.sys.Fs, engines.Python } {
+    let scope = search.def(def).scope
+    for decorator in search.def(def).decorators.clone() {
+        if search.external(tree, def.file, scope, search.at(def.file).callee(decorator)) != .Some("rest_framework.decorators.api_view") { continue }
+        let summary = search.at(def.file)
+        return listed_methods(summary, summary.param(decorator, 0, "http_method_names"))
+    }
+    []
+}
+
+/// The strings in a list of methods. Without a list it is GET.
+priv fn listed_methods(s: python_facts.Summary, listed: Option<u32>) -> Vec<str> {
+    let .Some(ex) = listed else { return ["GET"] }
+    let .List(items) = s.exprs[ex] else { return ["GET"] }
+    let methods: Vec<str> = []
+    for item in items { if s.exprs[item] is .Str(method) { methods.push(std.text.upper(method)) } }
+    methods
+}
+
+fn shown_route(route: str) -> str { if route.is_empty() { "/" } else { route.clone() } }

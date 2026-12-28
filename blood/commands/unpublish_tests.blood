@@ -1,0 +1,79 @@
+namespace commands
+
+test "without a terminal unpublishing needs --yes" {
+    assert (try must_ask(false, false)).is_err()
+    assert must_ask(false, true)?
+    assert !must_ask(true, false)?
+    assert !must_ask(true, true)?
+}
+
+test "a package is named with its scope" {
+    assert UnpublishedPackage { name: "my-package", scope: .Some("@myorg"), versions: ["1.0.0"] }.text() == "@myorg/my-package"
+    assert UnpublishedPackage { name: "my-package", versions: ["1.0.0"] }.text() == "my-package"
+}
+
+layer Says(yes: bool): Questions { fn confirm(question: str) -> bool fails { NoAnswer } { yes } }
+
+priv fn signed_in() needs { std.sys.Env, std.sys.Fs, std.sys.Random } fails { auth.Error } {
+    let user = auth.User { id: "u", username: "ada", email: "ada@example.com" }
+    auth.open_store()?.save_account(auth.Account { tokens: auth.Tokens { access_token: "s3cret", scope: [] }, user, registry: REGISTRY })?
+}
+
+/// Answers only the request that is expected.
+layer Unpublishes(url: str, body: str): web.Web {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        let sent = "${request.method} ${request.url} ${std.text.join(["${header.0}=${header.1}" for header in request.headers], " ")}"
+        if sent != "DELETE ${url} user-agent=codemod-cli/2.2.0 authorization=Bearer s3cret" { fail web.Unreachable { url: "", reason: "sent ${sent}" } }
+        web.Response { status: 200, body: std.bytes.of_str(body) }
+    }
+}
+
+test "what is unpublished is said, and that it is for good" {
+    provide { std.sys.Host, std.Log.Null, Says(false), web.Web.Script([]) } { provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        at_home({ =>
+            let one = Unpublish { package: "@acme/a", version: .Some("1.0.0"), yes: true }
+            assert printed({ => try one.run() })? == "= Not authenticated with registry: https://app.codemod.com. Run 'npx codemod@2.2.0 login' first."
+            signed_in()?
+            provide { Unpublishes("https://app.codemod.com/api/v1/registry/packages/@acme/a?version=1.0.0", r#"{"success":true,"message":"Done","unpublished":{"name":"a","scope":"@acme","versions":["1.0.0"]}}"#) } {
+                assert printed({ => try one.run() })? == "✅ Package unpublished successfully!\n📦 @acme/a\n🏷️  Version: 1.0.0\n💬 Done\n\n⚠️  Note: Unpublished packages cannot be republished with the same version number.\n= 0"
+            }
+            let all = Unpublish { package: "a", force: true, yes: true }
+            provide { Unpublishes("https://app.codemod.com/api/v1/registry/packages/a?force=true", r#"{"success":true,"message":"Done","unpublished":{"name":"a","scope":null,"versions":["1.0.0","2.0.0"]}}"#) } {
+                assert printed({ => try all.run() })?.contains("📦 a\n🏷️  Versions: 2 versions removed\n     - 1.0.0\n     - 2.0.0\n💬 Done\n")
+            }
+            provide { Unpublishes("https://app.codemod.com/api/v1/registry/packages/a?force=true", r#"{"success":false,"message":"Not now","unpublished":{"name":"a","versions":[]}}"#) } {
+                assert printed({ => try all.run() })? == "= Failed to unpublish package: Not now"
+            }
+        })?
+    } }
+}
+
+test "nothing is sent for a dry run, or when the user says no" {
+    provide { std.sys.Host, std.Log.Null, Says(false), web.Web.Script([]) } { provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        at_home({ =>
+            signed_in()?
+            let args = Unpublish { package: "a", version: .Some("1.0.0") }
+            assert printed({ => try args.run() })? == "= Unpublishing can't be undone and there is no terminal to confirm it on: pass --yes to confirm."
+            std.sys.Stdio.Capture.set_tty(true)
+            assert printed({ => try args.run() })? == "⚠️  You are about to unpublish version 1.0.0 of package a.
+   This action is IRREVERSIBLE and will permanently remove the package from the registry.
+   Users who depend on this package may experience build failures.
+
+Unpublish operation cancelled.
+= 0"
+            args.dry_run = true
+            assert printed({ => try args.run() })? == "🔍 Dry run mode - showing what would be unpublished:\n📦 Package: a\n🏷️  Version: 1.0.0\n🌐 Registry: https://app.codemod.com\n\nRun without --dry-run to perform the actual unpublish operation.\n= 0"
+            assert printed({ => try Unpublish { package: "a" }.run() })? == "= To unpublish all versions of a package, you must use --force flag.\nUse --version to unpublish a specific version, or --force to unpublish all versions."
+        })?
+    } }
+}
+
+test "each refusal of the registry has its own words" {
+    let (one, all) = (Unpublish { package: "a", version: .Some("1") }, Unpublish { package: "a", force: true })
+    let refused = web.Response { status: 404, body: std.bytes.of_str("why") }
+    assert one.refusal(refused).starts_with("Package version not found.") && all.refusal(refused).starts_with("Package not found.")
+    refused.status = 400
+    assert all.refusal(refused) == "Bad request: why\nThis may happen if you're trying to unpublish all versions without the --force flag."
+    refused.status = 503
+    assert all.refusal(refused) == "Unpublish failed with status 503 Service Unavailable: why"
+}

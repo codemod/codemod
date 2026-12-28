@@ -1,0 +1,61 @@
+/// Finding executables on `PATH`.
+namespace agents
+
+/// The first `name` on `PATH` that is an executable file.
+pub fn which(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(path) = std.sys.Env.var("PATH") else { return .None }
+    which_in(name, path)
+}
+
+pub fn which_in(name: str, path: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let windows = std.os.target() is .Windows
+    let endings: Vec<str> = [""]
+    if windows {
+        for ending in (std.sys.Env.var("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";") {
+            if !ending.is_empty() { endings.push(std.text.ascii_lower_str(ending)) }
+        }
+    }
+    for dir in path.split(if windows { ";" } else { ":" }) {
+        // An empty entry means the current directory.
+        let base = if dir.is_empty() { "." } else { dir }
+        for ending in endings {
+            let candidate = "${base}/${name}${ending}"
+            if is_executable(candidate, windows) { return .Some(candidate) }
+        }
+    }
+    .None
+}
+
+priv fn is_executable(path: str, windows: bool) -> bool needs { std.sys.Fs } {
+    // Package managers link to what they install; `Fs.stat` is about the link.
+    let .Some(stat) = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok() else { return false }
+    stat.kind is .File && (windows || (stat.mode & 0o111) != 0)
+}
+
+/// Where the agent's executable is, when it is installed.
+pub fn Agent.installed(agent: Agent) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    for name in agent.executables {
+        if which(name) is .Some(path) { return .Some(path.clone()) }
+    }
+    .None
+}
+
+test "only executable files are found, also behind links" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("which", { dir =>
+            std.sys.Fs.write("${dir}/plain", std.bytes.of_str(""))?
+            std.sys.Fs.write("${dir}/tool", std.bytes.of_str(""))?
+            for script in ["chmod 755 '${dir}/tool'", "ln -s tool '${dir}/linked'", "ln -s gone '${dir}/dangling'"] {
+                let command = std.sys.command("/bin/sh")
+                command.args = ["-c", script.clone()]
+                let _ = std.sys.Process.run_status(command)?
+            }
+            assert which_in("tool", dir) == .Some("${dir}/tool")
+            assert which_in("linked", dir) == .Some("${dir}/linked")
+            assert which_in("plain", dir) == .None
+            assert which_in("dangling", dir) == .None
+            assert which_in("missing", dir) == .None
+        })?
+    }
+}

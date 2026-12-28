@@ -1,0 +1,155 @@
+/// Where an install reads and writes, and which coding agent it is for.
+namespace harness
+
+/// What an install depends on outside its arguments.
+pub struct Runtime {
+    /// The version of this CLI. The npm package `codemod` has the same one, so
+    /// launchers pin `codemod@<version>`.
+    pub version: str
+    pub cwd: str
+    pub home: Option<str>
+    /// Where Codex reads its user config: `$$CODEX_HOME`, else `~/.codex`.
+    pub codex_home: Option<str>
+    /// This program.
+    pub executable: Option<str>
+    /// `PATH`.
+    pub path: Option<str>
+}
+
+/// The runtime of this process, or of a workflow step that runs in
+/// `directory` with its own `environment`.
+pub fn runtime(version: str, directory: Option<str>, environment: Option<Map<str, str>>) -> Runtime needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { HarnessError } {
+    let cwd = match directory {
+        .Some(path) => path.clone(),
+        .None => try { std.sys.Fs.resolve(".")? } catch {
+            std.sys.IoError { kind, .. } => fail HarnessError.InstallFailed("Unable to read current working directory: ${wire.io_text(kind)}"),
+        },
+    }
+    Runtime {
+        version: version.clone(),
+        cwd,
+        home: layout.home_dir(environment),
+        codex_home: layout.codex_home(environment),
+        executable: (try std.sys.Process.self_path()).ok(),
+        path: std.sys.Env.var("PATH"),
+    }
+}
+
+/// The harness an install is for, and how it was chosen.
+pub struct Resolved {
+    pub harness: Harness
+    pub warnings: Vec<str>
+    /// Why `--harness auto` picked this harness, for the install summary.
+    pub detected_by: Option<str>
+}
+
+/// The harness to install into: `auto` is the agent this runs inside, then the
+/// one whose files are in the project, then Claude Code.
+pub fn resolve_harness(harness: Harness, runtime: Runtime) -> Resolved needs { std.sys.Env, std.sys.Fs } {
+    if harness == .Auto {
+        if harness_from_env({ name => std.sys.Env.var(name) }) is .Some(detected) {
+            return Resolved { harness: detected, warnings: [], detected_by: .Some("running inside ${detected.display_name()}") }
+        }
+    }
+    resolve_harness_in(harness, runtime)
+}
+
+/// Like `resolve_harness`, without looking at the environment.
+pub fn resolve_harness_in(harness: Harness, runtime: Runtime) -> Resolved needs { std.sys.Fs } {
+    if harness != .Auto { return Resolved { harness, warnings: [], detected_by: .None } }
+    match harness_from_files(runtime.cwd) {
+        .Some((detected, marker)) => Resolved { harness: detected, warnings: [], detected_by: .Some("found ${marker}") },
+        .None => Resolved { harness: .Claude, warnings: [no_agent_warning(runtime.version)], detected_by: .None },
+    }
+}
+
+/// The harness of the agent whose variables are in the environment. An
+/// editor's terminal variable counts last, so an agent running inside Cursor's
+/// terminal wins.
+pub fn harness_from_env(lookup: str -> Option<str>) -> Option<Harness> {
+    let found = agents.agents_in_env { name => !layout.trimmed(lookup(name) ?? "").is_empty() }
+    for agent in found {
+        match agent.id {
+            "claude-code" => return .Some(.Claude),
+            "codex" => return .Some(.Codex),
+            "cursor" => return .Some(.Cursor),
+            "opencode" => return .Some(.Opencode),
+            "goose" => return .Some(.Goose),
+            "antigravity" => return .Some(.Antigravity),
+            _ => {},
+        }
+    }
+    .None
+}
+
+/// The harness whose files are in `cwd`, and the file that says so. OpenCode
+/// projects often have only a config file at the root.
+priv fn harness_from_files(cwd: str) -> Option<(Harness, str)> needs { std.sys.Fs } {
+    let markers: Vec<(Harness, str)> = [
+        (.Claude, ".claude"),
+        (.Goose, ".goose"),
+        (.Opencode, ".opencode"),
+        (.Opencode, "opencode.json"),
+        (.Opencode, "opencode.jsonc"),
+        (.Cursor, ".cursor"),
+        (.Codex, ".codex"),
+        (.Antigravity, ".agents"),
+    ]
+    for (harness, marker) in markers {
+        if paths.is_there(std.path.join(cwd, marker)) { return .Some((harness, marker.clone())) }
+    }
+    .None
+}
+
+/// Names this version's `codemod ai`: a bare `npx codemod` is 1.x while 2.x is
+/// a prerelease.
+pub fn no_agent_warning(version: str) -> str {
+    "No coding agent detected here, so Codemod was set up for Claude Code. Using a different agent? Run `${hints.npx_codemod(version, "ai --harness <cursor|codex|opencode|goose>")}`."
+}
+
+/// The directory an install is relative to: the project's, or home.
+priv fn base_dir(scope: Scope, runtime: Runtime) -> str fails { HarnessError } {
+    match scope {
+        .Project => runtime.cwd.clone(),
+        .User => runtime.home.clone() ?? fail HarnessError.InstallFailed("Could not determine home directory for --user install"),
+    }
+}
+
+priv fn unsupported(reason: str) -> HarnessError { HarnessError.UnsupportedHarness(reason.clone()) }
+
+/// The harness's own directory, relative to `base_dir`.
+priv fn root_name(harness: Harness, scope: Scope) -> str fails { HarnessError } {
+    match harness {
+        .Claude => ".claude",
+        .Goose => if scope == .User { ".config/goose" } else { ".goose" },
+        .Opencode => ".opencode",
+        .Cursor => ".cursor",
+        .Codex => ".codex",
+        .Antigravity => if scope == .User { ".gemini/antigravity" } else { ".agents" },
+        .Auto => fail unsupported("auto"),
+    }
+}
+
+priv fn harness_root(harness: Harness, scope: Scope, runtime: Runtime) -> str fails { HarnessError } {
+    let base = base_dir(scope, runtime)?
+    std.path.join(base, root_name(harness, scope)?)
+}
+
+/// Where skills go, relative to `base_dir`. Codex shares `.agents/skills` with
+/// other agents.
+priv fn skills_name(harness: Harness, scope: Scope) -> str fails { HarnessError } {
+    if harness == .Codex { ".agents/skills" } else { "${root_name(harness, scope)?}/skills" }
+}
+
+priv fn skills_root(harness: Harness, scope: Scope, runtime: Runtime) -> str fails { HarnessError } {
+    let base = base_dir(scope, runtime)?
+    std.path.join(base, skills_name(harness, scope)?)
+}
+
+/// Where skills go, for people: `.claude/skills` or `~/.claude/skills`.
+pub fn skill_root_hint(harness: Harness, scope: Scope) -> str fails { HarnessError } {
+    let name = skills_name(harness, scope)?
+    if scope == .User { "~/${name}" } else { name }
+}
+
+priv fn supports_mcp(harness: Harness) -> bool { harness != .Antigravity }

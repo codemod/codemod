@@ -1,0 +1,633 @@
+/// Writes the files a tool is about to read below the mirror directory.
+namespace grep_proxy
+
+/// A directory laid out as `<host>/<owner>/<repository>/<path>`, filled on
+/// demand and read-only.
+pub struct Mirror {
+    pub root: str
+    /// What the mirror holds is recorded here, outside it, so that searches of
+    /// the mirror never read it.
+    pub state: str
+}
+
+/// Bounds on one invocation. Reaching one leaves the mirror incomplete and
+/// adds a note.
+@derive(Copy)
+pub struct Limits {
+    pub matched_files: u64 = 2_000
+    pub fetched_files: u64 = 500
+    pub listed_entries: u64 = 50_000
+    /// In nanoseconds.
+    pub search_time: u64 = 60_000_000_000
+}
+
+/// What a streamed fill hands over as soon as it is written, so that the tool
+/// can run on it while the rest is fetched.
+pub enum Handed {
+    /// Files found below a directory the tool searches: absolute paths below
+    /// the mirror.
+    Found { paths: Vec<str> }
+    /// A path for the tool to read as it would an operand: a file it was
+    /// given, perhaps missing, or a directory that it searches itself.
+    Operand { path: str }
+}
+
+pub struct Outcome {
+    /// Ways in which the mirror may not hold everything the tool expects, for
+    /// the user.
+    pub notes: Vec<str> = []
+}
+
+priv enum Target {
+    /// The mirror root.
+    Hosts
+    /// A host's directory, or one owner's directory below it.
+    Owners { host: str, owner: Option<str> }
+    Path { host: str, slug: str, sub: str }
+}
+
+/// Whether `operand`, as given to a tool that runs in `cwd`, is below the
+/// mirror.
+pub fn Mirror.contains(mirror: Mirror, cwd: str, operand: str) -> bool { mirror_target(mirror, cwd, operand).is_some() }
+
+/// Whether the tool is about to read anything below the mirror.
+pub fn Mirror.covers(mirror: Mirror, cwd: str, invocation: Invocation) -> bool {
+    !(invocation.need is .Nothing) && invocation.operands.any({ operand => mirror.contains(cwd, operand) })
+}
+
+priv fn mirror_target(mirror: Mirror, cwd: str, operand: str) -> Option<Target> {
+    // A variable the hook could not expand, or a command substitution, can
+    // name any path.
+    if operand.starts_with("$$") { return .None }
+    let .Some(relative) = below(normalize(join_path(cwd, operand)), mirror.root) else { return .None }
+    let parts = components(relative)
+    if parts.is_empty() { return .Some(Target.Hosts) }
+    let host = parts[0].clone()
+    .Some(match parts.len() {
+        1 => Target.Owners { host, owner: .None }
+        2 => Target.Owners { host, owner: .Some(parts[1].clone()) }
+        _ => Target.Path { host, slug: "${parts[1]}/${parts[2]}", sub: std.text.join(parts.slice(3, parts.len()), "/") }
+    })
+}
+
+/// `path` as Rust's `{:?}` prints it.
+priv fn quoted(path: str) -> str {
+    let out = "\""
+    for c in path.chars() {
+        match c {
+            '"' => out.push("\\\"")
+            '\\' => out.push("\\\\")
+            '\n' => out.push("\\n")
+            '\r' => out.push("\\r")
+            '\t' => out.push("\\t")
+            0 => out.push("\\0")
+            _ => out.push_scalar(c)
+        }
+    }
+    out.push("\"")
+    out
+}
+
+/// Joins a path that came from the backend, refusing any that would leave
+/// `base`, by its text or through a symbolic link below `base`.
+priv fn safe_join(base: str, relative: str) -> str needs { std.sys.Fs } fails { Error } {
+    let path = base.clone()
+    for part in relative.split("/") {
+        if part.is_empty() { continue }
+        if part == "." || part == ".." || part.contains("\\") || part.contains("\0") {
+            fail Error { message: "refusing path ${quoted(relative)} from the index" }
+        }
+        path = join_path(path, part)
+        if itself(path) is .Some(stat) && stat.kind is .Symlink {
+            fail Error { message: "${path} is a symbolic link; codemod proxy writes only to files and directories it made" }
+        }
+    }
+    path
+}
+
+/// Whether the proxy may replace or delete the file at `path`. Every file the
+/// proxy writes is a read-only regular file, so a writable file or a link is
+/// someone else's.
+priv fn ours(path: str) -> bool needs { std.sys.Fs } {
+    if itself(path) is .Some(stat) { stat.kind is .File && stat.mode & 0o222 == 0 } else { false }
+}
+
+/// Whether anything below `directory` was not written by the proxy.
+priv fn holds_foreign_file(directory: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let pending: Vec<str> = [directory.clone()]
+    while pending.try_pop() is .Some(next) {
+        let listing = std.sys.Fs.list_lossless(next)?
+        // The proxy writes no name that is not UTF-8.
+        if !listing.invalid.is_empty() { return true }
+        for entry in listing.entries {
+            let path = join_path(next, entry.name)
+            if std.sys.Fs.lstat(path)?.kind is .Dir { pending.push(path) } else if !ours(path) { return true }
+        }
+    }
+    false
+}
+
+priv fn foreign(directory: str, slug: str) -> Error {
+    Error { message: "${directory} holds files codemod proxy did not write; move it elsewhere to read ${slug} here" }
+}
+
+priv fn make_parent(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.path.parent_view(path) is .Some(directory) { std.sys.Fs.make_dir_all(directory)? }
+}
+
+/// Writes `path` anew, with the permissions `mode` leaves after the umask.
+priv fn write_new(path: str, bytes: [u8], mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, bytes)?
+}
+
+priv fn write_read_only(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    make_parent(path)?
+    if itself(path).is_some() { std.sys.Fs.remove(path)? }
+    try { write_new(path, bytes, 0o444)? } catch { std.sys.IoError { kind, .. } => fail io_context("cannot write ${path}", kind) }
+}
+
+/// How long to wait for another proxy that is filling the same repository.
+priv const LOCK_WAIT: u64 = 120_000_000_000
+
+/// A checkout's lock file. `None` when this process holds it already, further
+/// down the stack: locking it a second time would wait for itself.
+priv linear struct Held {
+    path: str
+    fd: Option<std.os.Fd>
+}
+
+/// The locks of the open checkouts, so that two proxies never write one
+/// checkout at once. A fill closes its checkouts in the reverse of the order
+/// it opened them in, so they are a stack.
+priv linear struct Locks { held: Vec<Held> }
+
+/// Waits with a timeout rather than blocking, so that two proxies that each
+/// hold one repository and want the other's cannot wait forever.
+priv fn Locks.take(mut locks: Locks, path: str) needs { std.sys.Fs, std.sys.Clock } fails { Error, std.sys.IoError } {
+    let shared = false
+    for one in locks.held.view_linear() { if one.path == path { shared = true } }
+    let fd: Option<std.os.Fd> = if shared { .None } else { .Some(acquire(path)?) }
+    locks.held.push_linear(Held { path: path.clone(), fd: move fd })
+}
+
+/// Lets go of the locks taken since there were `depth`.
+priv fn Locks.close_to(mut locks: Locks, depth: u64) needs { std.sys.Fs } {
+    while locks.held.len_linear() > depth {
+        match move (try locks.held.pop_linear()).ok() {
+            .Some(one) => {
+                let Held { path: _, fd } = move one
+                if move fd is .Some(open) { std.sys.Fs.close_quiet(move open) }
+            }
+            .None => {}
+        }
+    }
+}
+
+priv fn acquire(path: str) -> std.os.Fd from {} needs { std.sys.Fs, std.sys.Clock } fails { Error, std.sys.IoError } {
+    make_parent(path)?
+    let fd = try { std.sys.Fs.open(path, .ReadWriteCreate)? } catch { std.sys.IoError { kind, .. } => fail io_context("cannot open ${path}", kind) }
+    let started = std.sys.Clock.now()
+    loop {
+        let refused: Option<std.sys.IoKind> = try {
+            std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+            .None
+        } catch { std.sys.IoError { kind, .. } => .Some(kind) }
+        let .Some(kind) = refused else { return fd }
+        let waited = std.sys.Clock.now() - started
+        if kind is .WouldBlock && waited < LOCK_WAIT {
+            std.sys.Clock.sleep(std.time.millis(50))
+            continue
+        }
+        std.sys.Fs.close_quiet(move fd)
+        fail if kind is .WouldBlock { Error { message: "another codemod proxy is still filling this repository" } } else { io_context("cannot lock ${path}", kind) }
+    }
+}
+
+priv struct Manifest {
+    commit: str = ""
+    /// Directories whose entries are on disk, and whether everything below
+    /// them is too.
+    listed: Map<str, bool> = Map.new<str, bool>()
+    /// Files that hold their content. Every other file is an empty
+    /// placeholder.
+    real: Set<str> = Set.new<str>()
+}
+
+/// `None` when `value` is not a record this version writes.
+priv fn Manifest.read(value: std.json.Value) -> Option<Manifest> {
+    let .Some(commit) = json_str(value, "commit") else { return .None }
+    let manifest = Manifest { commit: commit.clone() }
+    if json_field(value, "listed") is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let .Some(deep) = values.get(i).as_bool() else { return .None }
+            manifest.listed.insert(keys.get(i).clone(), deep)
+        }
+    } else {
+        return .None
+    }
+    let real = json_field(value, "real")
+    let paths = json_strings(real)
+    if real is .List { items } && items.len() == paths.len() {
+        for path in paths { manifest.real.insert(path.clone()) }
+        return .Some(manifest)
+    }
+    .None
+}
+
+priv fn Manifest.encode(manifest: Manifest) -> str {
+    let directories = manifest.listed.keys()
+    directories.sort()
+    let listed = std.json.object()
+    for directory in directories { listed.push(directory, json_bool(manifest.listed.get(directory) ?? false)) }
+    let real: Vec<str> = []
+    manifest.real.for_each { path => real.push(path.clone()) }
+    real.sort()
+    json_object([("commit", json_text(manifest.commit)), ("listed", listed.finish()), ("real", json_texts(real))]).encode()
+}
+
+@derive(Copy)
+priv enum Kind {
+    File
+    Directory
+    Missing
+}
+
+priv struct Checkout {
+    repository: Repository
+    directory: str
+    /// Where the record is, without `.json`.
+    record: str
+    manifest: Manifest
+}
+
+/// Opens the repository's checkout; its lock is held until `locks` is closed
+/// to where it was.
+priv fn Checkout.open(mirror: Mirror, mut locks: Locks, repository: Repository) -> Checkout needs { Backend, std.sys.Fs, std.sys.Clock } fails { Error, std.sys.IoError } {
+    let relative = "${Backend.host()}/${repository.slug}"
+    let directory = safe_join(mirror.root, relative)?
+    let manifest_path = safe_join(mirror.state, "${relative}.json")?
+    let record = manifest_path.strip_suffix(".json") ?? manifest_path.clone()
+    locks.take("${record}.lock")?
+    // A missing or unreadable record counts as none.
+    let recorded: Option<Manifest> = if (try std.sys.Fs.read(manifest_path)).ok() is .Some(bytes) && (try std.json.Value.parse_bytes(bytes)).ok() is .Some(value) { Manifest.read(value) } else { .None }
+    // A directory the proxy has no record of, or a clone, may hold someone's
+    // work.
+    let occupied = false
+    if is_directory(directory) {
+        let listing = std.sys.Fs.list_lossless(directory)?
+        occupied = !listing.entries.is_empty() || !listing.invalid.is_empty()
+    }
+    if occupied && (recorded.is_none() || followed(join_path(directory, ".git")).is_some()) { fail foreign(directory, repository.slug) }
+    let manifest = recorded.clone() ?? Manifest {}
+    let fresh = manifest.commit != repository.commit || !is_directory(directory)
+    if fresh {
+        // Files of another commit would be searched as if they were current. A
+        // record does not prove that what is there now is the proxy's, so look
+        // before deleting.
+        if followed(directory).is_some() {
+            if holds_foreign_file(directory)? { fail foreign(directory, repository.slug) }
+            try { std.sys.Fs.remove_tree(directory)? } catch { std.sys.IoError { kind, .. } => fail io_context("cannot clear ${directory}", kind) }
+        }
+        manifest = Manifest { commit: repository.commit.clone() }
+    }
+    std.sys.Fs.make_dir_all(directory)?
+    // The record outlives the mirror, which anyone may delete from: trust only
+    // what is still on disk.
+    manifest.real.retain { path => is_file(join_path(directory, path)) }
+    manifest.listed.retain { listed, _ => is_directory(join_path(directory, listed)) }
+    let checkout = Checkout { repository: repository.clone(), directory, record, manifest }
+    // Recorded before anything is written, so that a fill that fails halfway
+    // leaves a directory the proxy still knows as its own.
+    if fresh { checkout.save()? }
+    checkout
+}
+
+priv fn Checkout.save(checkout: Checkout) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let temporary = "${checkout.record}.json.tmp"
+    make_parent(temporary)?
+    if itself(temporary).is_some() { std.sys.Fs.remove(temporary)? }
+    write_new(temporary, checkout.manifest.encode(), 0o666)?
+    std.sys.Fs.rename(temporary, "${checkout.record}.json")?
+}
+
+/// Whether `directory` is somewhere below `listed`.
+priv fn is_below(directory: str, listed: str) -> bool { listed.is_empty() || directory.starts_with("${listed}/") }
+
+/// Forgets the listings that cover `directory`. Returns whether there were
+/// any.
+priv fn Checkout.forget_listings(mut checkout: Checkout, directory: str) -> bool {
+    let before = checkout.manifest.listed.len()
+    for listed in checkout.manifest.listed.keys() {
+        let deep = checkout.manifest.listed.get(listed) ?? false
+        if listed == directory || (deep && is_below(directory, listed)) { let _ = checkout.manifest.listed.remove(listed) }
+    }
+    checkout.manifest.listed.len() != before
+}
+
+priv fn Checkout.is_listed(checkout: Checkout, directory: str, recursive: bool) -> bool {
+    for listed in checkout.manifest.listed.keys() {
+        let deep = checkout.manifest.listed.get(listed) ?? false
+        if (listed == directory && (deep || !recursive)) || (deep && is_below(directory, listed)) { return true }
+    }
+    false
+}
+
+/// Creates the entries of `directory`, files as empty placeholders. Returns
+/// false when `budget` ran out first.
+priv fn Checkout.list(mut checkout: Checkout, directory: str, recursive: bool, mut budget: u64) -> bool needs { Backend, std.sys.Fs } fails { Error, std.sys.IoError } {
+    if checkout.is_listed(directory, recursive) { return true }
+    let after: Option<str> = .None
+    loop {
+        let page = Backend.list(checkout.repository, directory, recursive, after)?
+        for entry in page.entries {
+            let path = safe_join(checkout.directory, entry.path)?
+            if entry.directory {
+                std.sys.Fs.make_dir_all(path)?
+            } else if followed(path).is_none() {
+                write_read_only(path, "")?
+            }
+        }
+        budget = budget.saturating_sub(page.entries.len())
+        after = page.after.clone()
+        if after.is_none() { break }
+        if budget == 0 { return false }
+    }
+    checkout.manifest.listed.insert(directory.clone(), recursive)
+    true
+}
+
+priv fn Checkout.write(mut checkout: Checkout, path: str, bytes: [u8]) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if checkout.manifest.real.contains(path) { return }
+    let target = safe_join(checkout.directory, path)?
+    if itself(target).is_some() && !ours(target) { fail foreign(checkout.directory, checkout.repository.slug) }
+    write_read_only(target, bytes)?
+    let _ = checkout.manifest.real.insert(path.clone())
+}
+
+priv fn Checkout.fetch(mut checkout: Checkout, paths: Vec<str>) needs { Backend, std.sys.Fs } fails { Error, std.sys.IoError } {
+    let wanted: Vec<str> = []
+    for path in paths { if !checkout.manifest.real.contains(path) { wanted.push(path.clone()) } }
+    if wanted.is_empty() { return }
+    for (path, bytes) in Backend.read(checkout.repository, wanted)? { checkout.write(path, bytes)? }
+}
+
+priv fn Checkout.kind(mut checkout: Checkout, sub: str, mut budget: u64) -> Kind needs { Backend, std.sys.Fs } fails { Error, std.sys.IoError } {
+    if sub.is_empty() { return .Directory }
+    let parent = directory_of(sub)
+    let _ = checkout.list(parent, false, mut budget)?
+    let path = safe_join(checkout.directory, sub)?
+    // Missing from a directory listed earlier: perhaps deleted since, so list
+    // it again.
+    if followed(path).is_none() && checkout.forget_listings(parent) { let _ = checkout.list(parent, false, mut budget)? }
+    if is_directory(path) { .Directory } else if is_file(path) { .File } else { .Missing }
+}
+
+/// The placeholders below `sub`, relative to the repository root.
+priv fn Checkout.placeholders(checkout: Checkout, sub: str) -> Vec<str> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let pending: Vec<str> = [sub.clone()]
+    let files: Vec<str> = []
+    while pending.try_pop() is .Some(directory) {
+        for entry in std.sys.Fs.list(safe_join(checkout.directory, directory)?)? {
+            let path = join_path(directory, entry.name)
+            if entry.kind is .Dir { pending.push(path) } else if !checkout.manifest.real.contains(path) { files.push(path) }
+        }
+    }
+    files.sort()
+    files
+}
+
+/// The state of one fill.
+priv linear struct Run {
+    mirror: Mirror
+    limits: Limits
+    locks: Locks
+    started: u64
+    listing_budget: u64
+    fetch_budget: u64
+    notes: Vec<str> = []
+    /// The receiver needs nothing more.
+    stopped: bool = false
+}
+
+priv fn Run.close(move run: Run) needs { std.sys.Fs } {
+    let Run { mirror: _, limits: _, locks, started: _, listing_budget: _, fetch_budget: _, notes: _, stopped: _ } = move run
+    locks.close_to(0)
+    let Locks { held } = move locks
+    std.Vec.drain_with(move held, { move one =>
+        let Held { path: _, fd } = move one
+        if move fd is .Some(open) { std.sys.Fs.close_quiet(move open) }
+    })
+}
+
+/// Puts on disk what `invocation` is about to read from the mirror. Operands
+/// outside the mirror are ignored, and the backend is not contacted when there
+/// are no others.
+pub fn prepare(mirror: Mirror, invocation: Invocation, cwd: str, limits: Limits) -> Outcome needs { Backend, std.sys.Fs, std.sys.Clock } fails { Error } {
+    prepare_streaming(mirror, invocation, cwd, limits, { move _handed => true })?
+}
+
+/// Like `prepare` for a search, but calls `hand` with each page of matching
+/// files as soon as it is written, and with every other operand below the
+/// mirror once it is ready. Stops when `hand` returns false: the tool needs no
+/// more.
+pub fn prepare_streaming(mirror: Mirror, invocation: Invocation, cwd: str, limits: Limits, hand: (move Handed) -> bool fails E) -> Outcome needs { Backend, std.sys.Fs, std.sys.Clock } fails { Error, E } {
+    let targets: Vec<Target> = []
+    for operand in invocation.operands { if mirror_target(mirror, cwd, operand) is .Some(target) { targets.push(target.clone()) } }
+    if targets.is_empty() || invocation.need is .Nothing { return Outcome {} }
+    try { std.sys.Fs.make_dir_all(mirror.root)? } catch { std.sys.IoError { kind, .. } => fail io_error(kind) }
+    let run = Run {
+        mirror: mirror.clone()
+        limits
+        locks: Locks { held: Vec.new_linear<Held>() }
+        started: std.sys.Clock.now()
+        listing_budget: limits.listed_entries
+        fetch_budget: limits.fetched_files
+    }
+    defer Run.close(move run)
+    for target in targets {
+        if run.stopped { break }
+        try { run.fill(target, invocation.need, hand)? } catch {
+            std.sys.IoError { kind, .. } => fail io_error(kind)
+            _ => ?
+        }
+    }
+    Outcome { notes: run.notes.clone() }
+}
+
+priv fn Run.open(mut run: Run, repository: Repository) -> Checkout needs { Backend, std.sys.Fs, std.sys.Clock } fails { Error, std.sys.IoError } {
+    Checkout.open(run.mirror, mut run.locks, repository)?
+}
+
+priv fn smaller(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
+/// Whether the index holds `host`'s repositories, noting it when it does not.
+priv fn Run.serves(mut run: Run, host: str) -> bool needs { Backend } {
+    let served = host == Backend.host()
+    if !served { run.notes.push("${host} is not indexed; only ${Backend.host()} is") }
+    served
+}
+
+priv fn Run.fill(mut run: Run, target: Target, need: Need, hand: (move Handed) -> bool fails E) needs { Backend, std.sys.Fs, std.sys.Clock } fails { Error, std.sys.IoError, E } {
+    match target {
+        .Hosts => {
+            let host = Backend.host()
+            std.sys.Fs.make_dir_all(safe_join(run.mirror.root, host)?)?
+            // Listing the mirror's root shows only the host.
+            if !(need is .Tree { recursive: false }) && !(need is .Operands) { run.fill_owners(host, .None, need, hand)? }
+        }
+        .Owners { host, owner } => run.fill_owners(host, owner, need, hand)?
+        .Path { host, slug, sub } => run.fill_path(host, slug, sub, need, hand)?
+    }
+}
+
+priv fn Run.fill_owners(mut run: Run, host: str, owner: Option<str>, need: Need, hand: (move Handed) -> bool fails E) needs { Backend, std.sys.Fs, std.sys.Clock } fails { Error, std.sys.IoError, E } {
+    if !run.serves(host) { return }
+    let named = Backend.repositories(owner)?
+    // Every named repository gets its directory, so listing the mirror shows
+    // them.
+    for slug in named.slugs { std.sys.Fs.make_dir_all(safe_join(run.mirror.root, "${host}/${slug}")?)? }
+    let count = named.slugs.len()
+    let unnamed = named.more && owner.is_none()
+    let partial = if owner is .Some(name) {
+        "only the ${count} highest-ranked repositories of ${name} are here; name a repository to reach another"
+    } else {
+        "${host} holds too many repositories to list; only the owners of the ${count} highest-ranked are here. Name an owner or a repository to reach any other, such as ${host}/<owner>/<repository>"
+    }
+    match need {
+        .Search(query) => {
+            if unnamed { return run.search(.None, query, "", hand)? }
+            if named.more { run.notes.push(partial) }
+            run.search(.Some(named.slugs.clone()), query, "", hand)?
+        }
+        .Everything | .Tree { recursive: true } => {
+            if unnamed {
+                run.notes.push("the index holds too many repositories to read them all; name a repository")
+                return
+            }
+            if named.more { run.notes.push(partial) }
+            for slug in named.slugs {
+                let .Some(repository) = Backend.repository(slug)? else { continue }
+                if need is .Everything { run.everything(repository, "")? } else { run.list(repository, "", true)? }
+            }
+        }
+        .Tree { recursive: false } | .Operands => if named.more { run.notes.push(partial) }
+        .Nothing => {}
+    }
+}
+
+priv fn Run.fill_path(mut run: Run, host: str, slug: str, sub: str, need: Need, hand: (move Handed) -> bool fails E) needs { Backend, std.sys.Fs, std.sys.Clock } fails { Error, std.sys.IoError, E } {
+    if !run.serves(host) { return }
+    let .Some(repository) = Backend.repository(slug)? else {
+        run.notes.push("${slug} is not an indexed repository")
+        return
+    }
+    let depth = run.locks.held.len_linear()
+    let checkout = run.open(repository)?
+    let kind = checkout.kind(sub, mut run.listing_budget)?
+    if kind is .File && !(need is .Tree { .. }) { checkout.fetch([sub.clone()])? }
+    checkout.save()?
+    if kind is .Directory {
+        match need {
+            .Search(query) => run.search(.Some([slug.clone()]), query, sub, hand)?
+            .Everything => run.everything(repository, sub)?
+            .Tree { recursive } => run.list(repository, sub, recursive)?
+            .Operands => run.list(repository, sub, false)?
+            .Nothing => {}
+        }
+    } else if !hand(Handed.Operand { path: safe_join(checkout.directory, sub)? })? {
+        run.stopped = true
+    }
+    run.locks.close_to(depth)
+}
+
+priv fn Run.list(mut run: Run, repository: Repository, sub: str, recursive: bool) needs { Backend, std.sys.Fs, std.sys.Clock } fails { Error, std.sys.IoError } {
+    let depth = run.locks.held.len_linear()
+    let checkout = run.open(repository)?
+    if !checkout.list(sub, recursive, mut run.listing_budget)? {
+        run.notes.push("${repository.slug} has more than ${run.limits.listed_entries} entries; the listing is incomplete")
+    }
+    checkout.save()?
+    run.locks.close_to(depth)
+}
+
+priv fn Run.everything(mut run: Run, repository: Repository, sub: str) needs { Backend, std.sys.Fs, std.sys.Clock } fails { Error, std.sys.IoError } {
+    run.list(repository, sub, true)?
+    let depth = run.locks.held.len_linear()
+    let checkout = run.open(repository)?
+    let placeholders = checkout.placeholders(sub)?
+    let fetched = smaller(placeholders.len(), run.fetch_budget)
+    checkout.fetch(placeholders.slice(0, fetched))?
+    run.fetch_budget -= fetched
+    if fetched < placeholders.len() {
+        run.notes.push("fetched ${fetched} of ${placeholders.len()} files in ${repository.slug}; the rest are empty, so results are incomplete")
+    }
+    checkout.save()?
+    run.locks.close_to(depth)
+}
+
+/// Writes the files below `sub` that the index says can match `query`, in the
+/// repositories `scope` names or in every indexed one.
+priv fn Run.search(mut run: Run, scope: Option<Vec<str>>, query: Query, sub: str, hand: (move Handed) -> bool fails E) needs { Backend, std.sys.Fs, std.sys.Clock } fails { Error, std.sys.IoError, E } {
+    let chunks: Vec<Option<Vec<str>>> = []
+    if scope is .Some(slugs) {
+        let limit = Backend.scope_limit()
+        let size = if limit == 0 { 1 } else { limit }
+        let from: u64 = 0
+        while from < slugs.len() {
+            let to = smaller(from + size, slugs.len())
+            chunks.push(.Some(slugs.slice(from, to)))
+            from = to
+        }
+    } else {
+        chunks.push(.None)
+    }
+    let written: u64 = 0
+    for chunk in chunks {
+        let depth = run.locks.held.len_linear()
+        let checkouts: Vec<Checkout> = []
+        let after: Option<std.json.Value> = .None
+        loop {
+            let .Some(page) = Backend.search(chunk, query, sub, after)? else { return run.without_index(scope, sub, hand)? }
+            let ready: Vec<str> = []
+            for file in page.files {
+                let slug = file.repository.slug.clone()
+                let at = checkouts.find_index({ one => one.repository.slug == slug }) ?? checkouts.len()
+                if at == checkouts.len() { checkouts.push(run.open(file.repository)?) }
+                if file.source is .Some(source) { checkouts[at].write(file.path, source)? } else { checkouts[at].fetch([file.path.clone()])? }
+                // A file the snapshot no longer has is not written.
+                if checkouts[at].manifest.real.contains(file.path) { ready.push(safe_join(checkouts[at].directory, file.path)?) }
+                written += 1
+            }
+            if !ready.is_empty() && !hand(Handed.Found { paths: ready })? { run.stopped = true }
+            after = page.after.clone()
+            if after.is_none() || run.stopped { break }
+            if written >= run.limits.matched_files || std.sys.Clock.now() - run.started > run.limits.search_time {
+                run.notes.push("stopped after ${written} matching files; results are incomplete")
+                break
+            }
+        }
+        for checkout in checkouts { checkout.save()? }
+        run.locks.close_to(depth)
+        if run.stopped { break }
+    }
+}
+
+/// Fetches every file in `scope`, for a query the index cannot run.
+priv fn Run.without_index(mut run: Run, scope: Option<Vec<str>>, sub: str, hand: (move Handed) -> bool fails E) needs { Backend, std.sys.Fs, std.sys.Clock } fails { Error, std.sys.IoError, E } {
+    let .Some(slugs) = scope else {
+        run.notes.push("the index cannot run this query, and holds too many repositories to fetch every file instead; name a repository")
+        return
+    }
+    run.notes.push("the index cannot run this query; fetching every file instead")
+    for slug in slugs {
+        if run.stopped { break }
+        let .Some(repository) = Backend.repository(slug)? else { continue }
+        run.everything(repository, sub)?
+        let depth = run.locks.held.len_linear()
+        let directory = run.open(repository)?.directory
+        run.locks.close_to(depth)
+        if !hand(Handed.Operand { path: safe_join(directory, sub)? })? { run.stopped = true }
+    }
+}

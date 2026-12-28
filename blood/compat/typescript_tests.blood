@@ -1,0 +1,21 @@
+namespace compat
+
+test "simple paths become template literals" {
+    assert template("plain") == "\"plain\""
+    assert template(r"migrate ${{ matrix.name }} for ${{ params.team.id }}") == r#"`migrate ${asText(matrix?.name, "matrix.name")} for ${asText(params.team?.id, "params.team.id")}`"#
+    assert template(r"${{ state.count }}`") == r#"`${asText(state.count, "state.count")}\``"#
+}
+
+test "other expressions fall back to the evaluator" {
+    assert template(r"n=${{ 1 + params.n }}") == r#"`n=${evaluate("string", "${{ 1 + params.n }}", { params, matrix, state })}`"#
+}
+
+test "conditions run through the evaluator" {
+    assert condition(r#"${{ params.mode == "fast" }}"#) == r#"evaluate("condition", "${{ params.mode == \"fast\" }}", { params, matrix, state })"#
+    assert condition("state.count > 0").starts_with(r#"evaluate("condition""#)
+}
+
+test "lists with expressions use the evaluator" {
+    assert string_list(["**/*.ts"]) == "[\"**/*.ts\"]"
+    assert string_list([r"${{ state.files }}"]).starts_with(r#"evaluate("list""#)
+}

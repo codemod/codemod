@@ -1,0 +1,205 @@
+/// What the step knows of its files, and who has which.
+namespace staging
+
+/// How long a transform waits for a file another one holds. Waits that could
+/// never end are found and refused without waiting.
+const WAIT_LIMIT: u64 = 60_000_000_000
+
+priv struct Pending {
+    /// `None` for a file the step created.
+    original: Option<str>
+    text: str
+    holder: Option<u64> = .None
+    /// A transform is running on the file now: the holder may not take it
+    /// again until it is done.
+    busy: bool = false
+    /// The text when the holder's transaction took the file.
+    before: Option<str> = .None
+    /// The take that has the file now; 0 when none has.
+    token: u64 = 0
+    /// The step deleted the file: `text` is unused.
+    deleted: bool = false
+    /// Whether it was deleted when the holder's transaction took it.
+    before_deleted: bool = false
+}
+
+/// The transaction another one gave way to, by how many its worker had ended.
+priv struct Winner { holder: u64, ended: u64 }
+
+priv linear struct State {
+    files: Map<str, Pending>
+    /// Workers with an open transaction.
+    open: Set<u64>
+    /// The file each worker is waiting for.
+    waiting: Map<u64, str>
+    /// Transactions that were refused a file to break a cycle of waits.
+    aborted: Map<u64, Winner>
+    /// How many transactions each worker has ended.
+    ended: Map<u64, u64>
+    /// The files each open transaction holds.
+    held: Map<u64, Vec<str>>
+    /// The last token given to a take.
+    tokens: u64
+    /// Rung when a file is given back.
+    bell: bell.Bell
+}
+
+priv fn new_state() -> State {
+    State {
+        files: Map.new(), open: Set.new(), waiting: Map.new(), aborted: Map.new(), ended: Map.new(), held: Map.new(), tokens: 0
+        bell: bell.Bell.new()
+    }
+}
+
+priv fn close(move state: State) {
+    let State { bell: rung, .. } = state
+    rung.close()
+}
+
+priv fn sees(file: Pending, me: u64) -> bool { file.holder.is_none() || file.holder == .Some(me) }
+
+priv fn is_there(file: Pending, me: u64) -> bool { if sees(file, me) { !file.deleted } else { file.before.is_some() && !file.before_deleted } }
+
+priv fn text_for(file: Pending, me: u64) -> Option<str> {
+    if !is_there(file, me) { .None } else if sees(file, me) { .Some(file.text.clone()) } else { file.before.clone() }
+}
+
+/// What `me` sees of a file the step knows: its text, or that it is gone.
+priv fn known_text(state: State, path: str, me: u64) -> Option<Option<str>> {
+    if state.files.get_view(path) is .Some(file) { .Some(text_for(file, me)) } else { .None }
+}
+
+priv fn known_presence(state: State, path: str, me: u64) -> Option<bool> {
+    if state.files.get_view(path) is .Some(file) { .Some(is_there(file, me)) } else { .None }
+}
+
+/// What to wait for until `other` is done; `None` when it is.
+priv fn not_done(state: State, other: Winner) -> Option<bell.Listener> {
+    if times_ended(state, other.holder) > other.ended { .None } else { .Some(state.bell.listen()) }
+}
+
+priv fn holder_of(state: State, path: str) -> Option<u64> {
+    if state.files.get_view(path) is .Some(file) { file.holder } else { .None }
+}
+
+/// Whether `me` waiting for `path` would wait forever: its holder waits,
+/// directly or through others, for a file `me` holds.
+priv fn would_deadlock(state: State, me: u64, path: str) -> bool {
+    let holder = holder_of(state, path)
+    for _ in 0..=state.waiting.len() {
+        let .Some(worker) = holder else { return false }
+        if worker == me { return true }
+        holder = if state.waiting.get_view(worker) is .Some(next) { holder_of(state, next) } else { .None }
+    }
+    false
+}
+
+priv fn times_ended(state: State, worker: u64) -> u64 { state.ended.get_cloned(worker) ?? 0 }
+
+/// Give back one file `worker` holds, putting back its text from when it was
+/// taken unless `keep`.
+priv fn release_one(mut state: State, path: str, worker: u64, keep: bool) {
+    let forget = false
+    let _ = state.files.modify(path) { mut file =>
+        if file.holder == .Some(worker) {
+            if keep {
+                forget = !file.deleted && file.original == .Some(file.text.clone())
+            } else if file.before is .Some(before) {
+                file.text = before.clone()
+                file.deleted = file.before_deleted
+                forget = !file.deleted && file.original == .Some(file.text.clone())
+            } else {
+                forget = true
+            }
+            file.holder = .None
+            file.busy = false
+            file.token = 0
+            file.before = .None
+            file.before_deleted = false
+        }
+    }
+    // A file left as it was needs no keeping: the next take reads it again.
+    if forget { let _ = state.files.remove(path) }
+}
+
+priv fn hold(mut state: State, path: str, me: u64) {
+    if state.open.contains(me) { state.held.push_entry(me, path.clone()) }
+}
+
+/// Stage a new file, in the transaction of `me` if it has one open.
+priv fn create_in(mut state: State, me: u64, path: str, text: str) -> bool {
+    let open = state.open.contains(me)
+    let known: Option<Pending> = state.files.get_cloned(path)
+    let .Some(file) = known else {
+        hold(mut state, path, me)
+        state.files.insert(path.clone(), Pending { original: .None, text: text.clone(), holder: if open { .Some(me) } else { .None } })
+        return true
+    }
+    if !sees(file, me) || !file.deleted { return false }
+    if open && file.holder.is_none() {
+        file.holder = .Some(me)
+        file.before = .Some(file.text.clone())
+        file.before_deleted = true
+        hold(mut state, path, me)
+    }
+    file.text = text.clone()
+    file.deleted = false
+    state.files.insert(path.clone(), file)
+    true
+}
+
+/// The files of the step that `pick` has something to say of, in path order.
+priv fn listed<T>(state: State, pick: |str, Pending| -> Option<T>) -> Vec<T> {
+    let names = state.files.keys()
+    names.sort_by { a, b => in_path_order(a, b) }
+    let out: Vec<T> = []
+    for name in names {
+        if state.files.get_view(name) is .Some(file) {
+            if pick(name, file) is .Some(found) { out.push(found) }
+        }
+    }
+    out
+}
+
+/// End the transaction of `me`, if it has one open.
+priv fn end(mut state: State, me: u64, keep: bool) {
+    if !state.open.remove(me) { return }
+    let _ = state.aborted.remove(me)
+    let ended = times_ended(state, me) + 1
+    state.ended.insert(me, ended)
+    for path in state.held.remove(me) ?? [] { release_one(mut state, path, me, keep) }
+    state.bell.ring()
+}
+
+priv fn has(state: State, taken: Taken) -> bool { if state.files.get_view(taken.path) is .Some(file) { file.token == taken.token } else { false } }
+
+/// Give back a take that still has its file. In a transaction the file is then
+/// free for the same worker to take again; the transaction gives it back.
+priv fn put_down(mut state: State, taken: Taken) {
+    if !has(state, taken) { return }
+    if state.open.contains(taken.me) {
+        let _ = state.files.modify(taken.path) { mut file =>
+            file.busy = false
+            file.token = 0
+        }
+    } else {
+        release_one(mut state, taken.path, taken.me, true)
+        state.bell.ring()
+    }
+}
+
+/// Whether the transaction of `me` holds a file that is `wanted`.
+priv fn holds(state: State, me: u64, wanted: |Pending| -> bool) -> bool {
+    for name in state.held.get_cloned(me) ?? [] {
+        if state.files.get_view(name) is .Some(file) {
+            if wanted(file) { return true }
+        }
+    }
+    false
+}
+
+priv fn change_of(path: str, file: Pending) -> Option<Changed> {
+    let .Some(before) = file.original else { return .None }
+    if file.deleted || before == file.text { return .None }
+    .Some(Changed { path: path.clone(), before: before.clone(), after: file.text.clone() })
+}

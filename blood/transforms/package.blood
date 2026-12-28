@@ -1,0 +1,17 @@
+Package {
+    name: "transforms"
+    deps: [
+        Dep { name: "edits", source: .Path { path: "../edits" } },
+        Dep { name: "engines", source: .Path { path: "../engines" }, allow_ffi: true },
+        Dep { name: "js", source: .Path { path: "../js" }, allow_ffi: true },
+        Dep { name: "language_core", source: .Path { path: "../language_core" } },
+        Dep { name: "layout", source: .Path { path: "../layout" } },
+        Dep { name: "sandbox", source: .Path { path: "../sandbox" }, caps: [.Env, .Fs], allow_ffi: true },
+        Dep { name: "semantics", source: .Path { path: "../semantics" }, allow_ffi: true },
+        Dep { name: "staging", source: .Path { path: "../staging" } },
+        Dep { name: "target_fs", source: .Path { path: "../target_fs" } },
+        Dep { name: "wire", source: .Path { path: "../wire" } },
+    ]
+    // The tests call the engine library.
+    ffi: Ffi { symbols: ["codemod_*"] }
+}

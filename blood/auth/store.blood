@@ -1,0 +1,206 @@
+/// The CLI's configuration directory: its settings, the accounts, and small
+/// files that remember one thing each.
+namespace auth
+
+pub struct Store { pub dir: str }
+
+/// The store in the user's configuration directory.
+pub fn open_store() -> Store needs { std.sys.Env, std.sys.Fs } fails { Error } {
+    let .Some(dir) = layout.config_folder() else { fail plain("Could not determine config directory") }
+    store_at(layout.join(dir, "codemod"))?
+}
+
+pub fn store_at(dir: str) -> Store needs { std.sys.Fs } fails { Error } {
+    if !is_there(dir) { make_dir(dir) catch { Failed { why, .. } => fail because("Failed to create config directory: ${dir}", why) } }
+    Store { dir: dir.clone() }
+}
+
+// Settings
+
+pub fn Store.config(s: Store) -> Config needs { std.sys.Env, std.sys.Fs } fails { Error } { s.config_for(preset_registry())? }
+
+/// The configuration, with the default registry for a file that names none.
+priv fn Store.config_for(s: Store, registry: str) -> Config needs { std.sys.Fs } fails { Error } {
+    let path = layout.join(s.dir, "config.json")
+    if !is_there(path) { return preset(registry) }
+    let text = read_text(path) catch { Failed { why, .. } => fail because("Failed to read config file: ${path}", why) }
+    let config = parse_config(text) catch { wire.BadJson { message } => fail because("Failed to parse config file", message) }
+    config.complete(registry)
+    config
+}
+
+pub fn Store.save_config(s: Store, config: Config) needs { std.sys.Fs } fails { Error } {
+    let path = layout.join(s.dir, "config.json")
+    write_text(path, wire.pretty(config.to_json())) catch { Failed { why, .. } => fail because("Failed to write config file: ${path}", why) }
+}
+
+/// Remember that the user agreed to send feedback, and when they first did.
+pub fn Store.enable_feedback(s: Store) -> Config needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Error } {
+    let named = layout.trimmed(preset_registry())
+    let config = s.config_for(if named.is_empty() { preset_registry() } else { named })?
+    let now = wire.time_text(std.sys.Clock.wall())
+    config.feedback = Feedback { enabled: true, consented_at: .Some(config.feedback.consented_at ?? "${now[..now.len() - 1]}+00:00") }
+    s.save_config(config)?
+    config
+}
+
+// Accounts
+
+/// A registry's file name. Two registries can have the same one, so the file
+/// also says whose it is.
+priv fn file_name(registry: str) -> str { registry.replace("://", "_").replace("/", "_").replace(":", "_") }
+
+fn Store.account_path(s: Store, registry: str) -> str { layout.join(layout.join(s.dir, "auth"), "${file_name(registry)}.json") }
+
+/// The account at `registry`, if the user is signed in there.
+pub fn Store.account(s: Store, registry: str) -> Option<Account> needs { std.sys.Fs } fails { Error } {
+    let path = s.account_path(registry)
+    if !is_there(path) { return .None }
+    let text = read_text(path) catch { Failed { why, .. } => fail because("Failed to read auth file: ${path}", why) }
+    let account = parse_account(text) catch { wire.BadJson { message } => fail because("Failed to parse auth file", message) }
+    if account.registry == registry { .Some(account) } else { .None }
+}
+
+pub fn Store.save_account(s: Store, account: Account) needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    let dir = layout.join(s.dir, "auth")
+    make_dir(dir) catch { Failed { why, .. } => fail because("Failed to create auth directory: ${dir}", why) }
+    let path = s.account_path(account.registry)
+    write_secret(path, account.to_text()) catch {
+        Failed { why, .. } => fail because("Failed to write auth file: ${path}", why)
+        Error { message, .. } => fail because("Failed to write auth file: ${path}", message)
+    }
+}
+
+/// Write a file that only the user may read: a new one with that permission
+/// takes the old one's place, so nobody who could read the old one gets to see
+/// the secret. A link is refused, so that the secret cannot be sent elsewhere,
+/// and so is anything but a file.
+priv fn write_secret(path: str, text: str) needs { std.sys.Fs, std.sys.Random } fails { Failed, Error } {
+    if (try std.sys.Fs.stat(path)) is .Ok(stat) {
+        match stat.kind {
+            .File => {}
+            .Dir => fail refused(EISDIR)
+            .Symlink => fail refused(if std.os.target() is .MacOs { 62 } else { 40 })
+            _ => fail Failed { why: "Auth path exists but is not a regular file: ${path}" }
+        }
+    }
+    let draft = "${path}.${random_letters(6)?}"
+    // Gone by then if all went well.
+    defer std.sys.Fs.remove(draft) ?? ()
+    write_draft(draft, text)?
+    try { std.sys.Fs.rename(draft, path)? } catch { e => fail failed(e) }
+}
+
+priv const EISDIR: i32 = 21
+
+/// As the system refuses to open a file.
+priv fn refused(code: i32) -> Failed { failed(std.sys.io_of(code, "")) }
+
+/// Make a new file that only the user may read.
+priv fn write_draft(path: str, text: str) needs { std.sys.Fs } fails { Failed } {
+    try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, text)?
+        std.sys.Fs.sync(fd, .Stable)?
+    } catch { e => fail failed(e) }
+}
+
+pub fn Store.remove_account(s: Store, registry: str) needs { std.sys.Fs } fails { Error } {
+    let path = s.account_path(registry)
+    if !is_there(path) { return }
+    try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { kind, .. } => fail because("Failed to remove auth file: ${path}", wire.io_text(kind)) }
+}
+
+/// Remove what was kept of private packages.
+pub fn Store.clear_cache(s: Store) needs { std.sys.Fs } fails { Error } {
+    let dir = layout.join(s.dir, "cache")
+    if !is_there(dir) { return }
+    try { std.sys.Fs.remove_tree(dir)? } catch { std.sys.IoError { kind, .. } => fail because("Failed to remove cache directory: ${dir}", wire.io_text(kind)) }
+}
+
+// Telemetry
+
+pub fn Store.telemetry_disabled(s: Store) -> bool needs { std.sys.Fs } fails { Error } {
+    try {
+        let _ = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(layout.join(s.dir, "telemetry_disabled")))?
+        true
+    } catch { std.sys.IoError { kind, .. } => if kind is .NotFound { false } else { fail plain(wire.io_text(kind)) } }
+}
+
+pub fn Store.set_telemetry(s: Store, enabled: bool) needs { std.sys.Fs } fails { Error } {
+    if !enabled {
+        let _ = s.mark("telemetry_disabled")?
+        return
+    }
+    try { std.sys.Fs.remove(layout.join(s.dir, "telemetry_disabled"))? } catch {
+        std.sys.IoError { kind, .. } => if !(kind is .NotFound) { fail plain(wire.io_text(kind)) }
+    }
+}
+
+/// Whether the notice about telemetry is still to be shown. Only one of
+/// several commands that ask at once is told so.
+pub fn Store.claim_notice(s: Store) -> bool needs { std.sys.Fs } fails { Error } { s.mark("telemetry_notice_shown")? }
+
+/// Make the empty file `name`; whether it was not there before.
+priv fn Store.mark(s: Store, name: str) -> bool needs { std.sys.Fs } fails { Error } {
+    let path = layout.join(s.dir, name)
+    try {
+        std.sys.Fs.close(std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o666)?)?
+        true
+    } catch { std.sys.IoError { kind, .. } => if kind is .Exists { false } else { fail because("Failed to create \"${path}\"", wire.io_text(kind)) } }
+}
+
+/// The identifier of this installation, made when it is first asked for. All
+/// commands that start at once get the same one.
+pub fn Store.telemetry_id(s: Store) -> str needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    let path = layout.join(s.dir, "telemetry_id")
+    try {
+        let id = layout.trimmed(read_text(path)?)
+        if id.is_empty() { fail plain("Stored telemetry id is empty: ${path}") }
+        return id
+    } catch {
+        Failed { missing, why } => if !missing { fail because("Failed to read telemetry id: ${path}", why) }
+        Error { message, causes } => fail Error { message, causes }
+    }
+    let id = random_uuid()?
+    if s.keep_new("telemetry_id", id)? { return id }
+    let kept = read_text(path) catch { Failed { why, .. } => fail because("Failed to read concurrently created telemetry id: ${path}", why) }
+    kept = layout.trimmed(kept)
+    if kept.is_empty() { fail plain("Concurrently created telemetry id is empty: ${path}") }
+    kept
+}
+
+/// Put `text` in the new file `name`, which is never there half written.
+/// Whether it was not there before.
+priv fn Store.keep_new(s: Store, name: str, text: str) -> bool needs { std.sys.Fs, std.sys.Random } fails { Error } {
+    let path = layout.join(s.dir, name)
+    let draft = "${path}.${random_letters(6)?}"
+    defer std.sys.Fs.remove(draft) ?? ()
+    write_draft(draft, text) catch { Failed { why, .. } => fail because("Failed to create temporary telemetry id file", why) }
+    try {
+        std.sys.Fs.link_os(std.path.OsPath.from_str(draft), std.path.OsPath.from_str(path))?
+        true
+    } catch { std.sys.IoError { kind, .. } => if kind is .Exists { false } else { fail because("Failed to persist telemetry id: ${path}", wire.io_text(kind)) } }
+}
+
+/// The email that was last sent as a property of the user `id`. A file that
+/// cannot be read counts as nothing sent.
+pub fn Store.sent_email(s: Store, id: str) -> Option<str> needs { std.sys.Fs, std.Log } {
+    let path = layout.join(layout.join(s.dir, "person_traits"), file_name(id))
+    let text = read_text(path) catch {
+        Failed { missing, why } => {
+            if !missing { std.Log.debug("Ignoring unreadable person traits file \"${path}\": ${why}") }
+            return .None
+        }
+    }
+    text = layout.trimmed(text)
+    if text.is_empty() { .None } else { .Some(text) }
+}
+
+pub fn Store.save_sent_email(s: Store, id: str, email: str) needs { std.sys.Fs } fails { Error } {
+    let dir = layout.join(s.dir, "person_traits")
+    make_dir(dir) catch { Failed { why, .. } => fail because("Failed to create person traits directory: ${dir}", why) }
+    let path = layout.join(dir, file_name(id))
+    write_text(path, email) catch { Failed { why, .. } => fail because("Failed to write person traits file: ${path}", why) }
+}

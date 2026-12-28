@@ -1,0 +1,246 @@
+/// Which modules refer to which: imports, `require`, `import()`, re-exports
+/// and the mocks of test frameworks.
+namespace semantic_js
+
+/// All of them, by the file that has them. Made once, so that a file still
+/// counts for what it imported when the step started.
+struct References {
+    files: Vec<ReferringFile>
+    /// The places in `files` that refer to a file.
+    by_target: Map<str, Vec<ReferringPlace>>
+    by_file: Map<str, u64>
+    unparsed: Vec<language_core.UnparsedFile>
+}
+
+struct ReferringFile { path: str, text: str, references: Vec<Reference> }
+
+struct Reference { target: str, importer: language_core.Importer }
+
+@derive(Copy)
+struct ReferringPlace { file: u64, reference: u64 }
+
+linear enum ReferencesSlot {
+    Unmade
+    /// Some task is at it.
+    Making
+    Made(Shared<References>)
+}
+
+/// Look at the references. `collect` finds the candidates for them when this is
+/// the first time.
+fn Workspace.with_references<R>(w: Workspace, collect: () -> Candidates, look: (References) -> R from { look }) -> R needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    loop {
+        match move w.found.with_mutex({ mut found => found.references.claim() }) {
+            .Made(references) => {
+                let answer = Shared.with(references, look)
+                Shared.release(move references)
+                return answer
+            }
+            .Making => {
+                std.sys.Clock.sleep(std.time.Duration { ns: 200_000 })
+                continue
+            }
+            .Unmade => {
+                let made = Shared.new(w.make_references(collect()))
+                w.found.with_mutex({ mut found => found.references.replace(.Made(made.share())) })
+                Shared.release(move made)
+                continue
+            }
+        }
+    }
+}
+
+/// What is there. The one who gets `Unmade` has to make it.
+priv fn ReferencesSlot.claim(mut slot: ReferencesSlot) -> ReferencesSlot {
+    match slot {
+        .Made(references) => ReferencesSlot.Made(references.share())
+        .Making => .Making
+        .Unmade => {
+            slot.replace(.Making)
+            .Unmade
+        }
+    }
+}
+
+priv fn ReferencesSlot.replace(mut slot: ReferencesSlot, move new: ReferencesSlot) {
+    match std.mem.replace(mut slot, move new) {
+        .Made(old) => Shared.release(move old)
+        .Unmade | .Making => {}
+    }
+}
+
+/// What files refer to by specifier.
+struct Candidates { files: Vec<CandidateFile> = [], unparsed: Vec<language_core.UnparsedFile> = [] }
+
+struct CandidateFile { path: str, text: str, importers: Vec<language_core.Importer> }
+
+/// The references of all scripts, as their value flow has them.
+fn candidates(mut p: flow.Program) -> Candidates needs { flow.Files, flow.Host } {
+    let paths = flow.Host.workspace_files()
+    paths.sort_by({ a, b => selection.path_order(a, b) })
+    let mocks = [p.name(call) for call in MOCK_CALLS]
+    let files: Vec<CandidateFile> = []
+    for path in paths {
+        let file = p.file(path)
+        if p.open(file) { files.push(candidate_file(p, file, mocks)) }
+    }
+    Candidates { files, unparsed: flow.Host.parse_failures() }
+}
+
+/// Calls that name a module for a mock.
+priv const MOCK_CALLS: [str; 10] = [
+    "jest.mock", "jest.doMock", "jest.unmock", "jest.requireActual", "jest.requireMock",
+    "vi.mock", "vi.doMock", "vi.unmock", "vi.importActual", "vi.importMock",
+]
+
+priv fn candidate_file(p: flow.Program, file: flow.File, mocks: Vec<flow.Name>) -> CandidateFile {
+    let facts = p.at(file)
+    let text = p.source(file).to_owned()
+    let found: Vec<language_core.Importer> = []
+    for node in facts.imports.keys_view() {
+        if facts.imports.lookup(node) is .Some(import) { found.push(importer(facts.node(node).range, .Import, p.text(import.module))) }
+    }
+    for node in facts.required.keys_view() {
+        if facts.required.lookup(node) is .Some(module) { found.push(importer(facts.node(node).range, .Require, p.text(module))) }
+    }
+    for node in facts.dynamic_imports.keys_view() {
+        if facts.dynamic_imports.lookup(node) is .Some(module) { found.push(importer(facts.node(node).range, .Dynamic, p.text(module))) }
+    }
+    for (range, module) in facts.type_imports { found.push(importer(range, .Import, p.text(module))) }
+    for call in facts.calls {
+        if !mocks.contains(call.callee_text) || call.args.is_empty() { continue }
+        let argument = facts.node(call.args[0]).range
+        if quoted(text[argument.start.to_u64()..argument.end.to_u64()].clone(), "\"'`") is .Some(module) { found.push(importer(call.range, .Mock, module)) }
+    }
+    CandidateFile { path: p.path(file).to_owned(), text, importers: found }
+}
+
+priv fn importer(range: language_core.ByteRange, kind: language_core.ImportKind, specifier: view str) -> language_core.Importer {
+    language_core.Importer { range, kind, specifier: specifier.to_owned() }
+}
+
+/// What is in the quotes.
+priv fn quoted(literal: str, quotes: str) -> Option<str> {
+    let size = literal.len()
+    if size < 2 || literal.byte(0) != literal.byte(size - 1) || !quotes.contains(literal[..1].clone()) { return .None }
+    .Some(literal[1..size - 1].clone())
+}
+
+priv fn Workspace.make_references(w: Workspace, found: Candidates) -> References needs { engines.JavaScript, std.sys.Fs, std.tasks.Tasks } {
+    let scripts = std.tasks.par_map_dynamic(found.files.view_of(), 8, { file => w.script_references(file) })
+    let pages = [source.clone() for source in selection.source_files(w.root, w.ignored) if source.path.ends_with(".md") || source.path.ends_with(".mdx")]
+    let texts = std.tasks.par_map_dynamic(pages.view_of(), 8, { page => w.page_references(page) })
+    let references = References { files: [], by_target: Map.new(), by_file: Map.new(), unparsed: found.unparsed.clone() }
+    for file in move scripts { references.add(move file) }
+    for page in move texts { if move page is .Some(file) { references.add(move file) } }
+    references
+}
+
+priv fn References.add(mut all: References, move file: ReferringFile) {
+    if file.references.is_empty() { return }
+    let at = all.files.len()
+    for i in 0..file.references.len() { all.by_target.push_entry(file.references[i].target.clone(), ReferringPlace { file: at, reference: i }) }
+    all.by_file.insert(file.path.clone(), at)
+    all.files.push(move file)
+}
+
+priv fn Workspace.script_references(w: Workspace, file: CandidateFile) -> ReferringFile needs { engines.JavaScript, std.sys.Fs } {
+    let importers = file.importers.clone()
+    let exported = see(w.files, file.path, { read => [export.clone() for export in read.symbols.exports] }) ?? []
+    for export in exported { if export.from is .Some(module) { importers.push(importer(export.range, .Export, module)) } }
+    // `import "./x"` binds nothing, so there is no value flow of it.
+    add_bare_imports(file.text, mut importers)
+    let found = w.resolved(file.path, importers)
+    found.sort_by({ a, b => a.importer.range.cmp(b.importer.range) })
+    found.dedup_by({ a, b => a.importer.range == b.importer.range && a.target == b.target })
+    ReferringFile { path: file.path.clone(), text: file.text.clone(), references: found }
+}
+
+priv fn Workspace.resolved(w: Workspace, path: str, importers: Vec<language_core.Importer>) -> Vec<Reference> needs { engines.JavaScript, std.sys.Fs } {
+    let found: Vec<Reference> = []
+    for importer in importers { if w.resolve_from(path, importer.specifier) is .Some(target) { found.push(Reference { target, importer: importer.clone() }) } }
+    found
+}
+
+/// Markdown can import components.
+priv fn Workspace.page_references(w: Workspace, page: selection.SourceFile) -> Option<ReferringFile> needs { engines.JavaScript, std.sys.Fs } {
+    let path = if page.is_link { w.canonical(page.path) } else { page.path.clone() }
+    let text = w.text_on_disk(path) ?? return .None
+    .Some(ReferringFile { references: w.resolved(path, page_imports(text)), path, text })
+}
+
+/// The `import` lines of a Markdown file.
+priv fn page_imports(text: str) -> Vec<language_core.Importer> {
+    let found: Vec<language_core.Importer> = []
+    let start: u64 = 0
+    for line in std.text.split(text, "\n") {
+        let end = start + line.len()
+        let statement = trimmed_end(line)
+        if statement.starts_with("import ") {
+            let from = (std.text.rfind(statement, " from ") ?? 1) + 6
+            let rest: view str = statement[from..]
+            while rest.ends_with(";") { rest = rest[..rest.len() - 1] }
+            let module = layout.trimmed(rest)
+            if quoted(module, "\"'") is .Some(specifier) {
+                found.push(importer(language_core.ByteRange { start: start.to_u32(), end: (start + statement.len()).to_u32() }, .Import, specifier))
+            }
+        }
+        start = end + 1
+    }
+    found
+}
+
+/// `import "m"` where it starts a line, which leaves out most comments and
+/// strings.
+priv fn add_bare_imports(text: str, mut found: Vec<language_core.Importer>) {
+    if !text.contains("import") { return }
+    let start: u64 = 0
+    for line in std.text.split(text, "\n") {
+        let end = start + line.len()
+        let statement = layout.trimmed(line)
+        if statement.starts_with("import") {
+            let rest = layout.trimmed(statement[6..].clone())
+            if rest.starts_with("\"") || rest.starts_with("'") {
+                if (try std.text.find(rest[1..], rest[..1])).ok() is .Some(close) {
+                    let at = start + (std.text.find(line, "import") ?? 0)
+                    found.push(importer(language_core.ByteRange { start: at.to_u32(), end: (at + statement.len()).to_u32() }, .Import, rest[1..close + 1]))
+                }
+            }
+        }
+        start = end + 1
+    }
+}
+
+priv fn trimmed_end(line: str) -> str {
+    let whole = layout.trimmed("|${line}")
+    whole[1..].clone()
+}
+
+/// The answer to who refers to a file.
+fn References.importers_of(all: References, target: str) -> language_core.ImportersResult {
+    let files: Vec<language_core.ImportersFile> = []
+    let last = std.u64.MAX
+    for place in all.by_target.lookup(target) ?? [] {
+        let file: view ReferringFile = all.files[place.file]
+        if place.file != last {
+            last = place.file
+            files.push(language_core.ImportersFile { file_path: file.path.clone(), content: file.text.clone(), importers: [] })
+        }
+        let end = files.len() - 1
+        files[end].importers.push(file.references[place.reference].importer.clone())
+    }
+    language_core.ImportersResult { files, unparsed: all.unparsed.clone() }
+}
+
+/// The files of the workspace that a file refers to, without installed
+/// packages.
+fn References.imports_of(all: References, file: str, root: str) -> Vec<language_core.Import> {
+    let at = all.by_file.lookup(file) ?? return []
+    let found: Vec<language_core.Import> = []
+    for reference in all.files[at].references {
+        if !is_below(reference.target, root) || reference.target[root.len()..].contains("/node_modules/") { continue }
+        let importer: view language_core.Importer = reference.importer
+        found.push(language_core.Import { range: importer.range, kind: importer.kind, specifier: importer.specifier.clone(), target: reference.target.clone() })
+    }
+    found
+}

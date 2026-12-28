@@ -1,0 +1,82 @@
+/// `codemod publish`: check a package, bundle its scripts, pack it and send
+/// it to the registry. And `codemod jssg bundle`, which only bundles.
+namespace publishing
+
+@derive(Copy, Eq)
+pub enum Format { Text, Json }
+
+pub struct Publish {
+    /// The package's directory; the current one without.
+    pub path: Option<str> = .None
+    /// The release channel to update.
+    pub tag: str = "latest"
+    pub format: Format = .Text
+}
+
+/// The variable whose token goes before the one `codemod login` keeps.
+priv const TOKEN: str = "CODEMOD_AUTH_TOKEN"
+
+pub fn Publish.run(args: Publish, usage: telemetry.Sender) -> u8
+    needs {
+        behavior.Workflows, workflow_build.Builder, engines.Bundler, web.Web
+        std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.Log
+    }
+    fails { console.Failure } {
+    let directory = layout.canonical(args.path ?? ".") catch {
+        why => fail console.failure("Failed to resolve package path: ${wire.io_text(why.kind)}")
+    }
+    let m = read_manifest(directory)?
+    let scripts = check_package(directory, m)?
+    let archive = pack(directory, m, scripts)?
+
+    let store = auth.open_store() catch { why => fail failure_of(why) }
+    let config = store.config() catch { why => fail failure_of(why) }
+    let registry = config.default_registry
+    let token = token_for(store, registry)?
+    let published = Upload { registry: registry.clone(), token, tag: args.tag.clone(), manifest: m.clone(), archive: move archive }.send()?
+
+    let event = telemetry.Event { kind: "codemodPublished" }
+    for (key, value) in [
+        ("codemodName", m.name.clone()), ("version", m.version.clone()), ("cliVersion", auth.VERSION.clone())
+        ("os", telemetry.os_name()), ("arch", telemetry.arch_name())
+    ] { event.properties.insert(key.clone(), value.clone()) }
+    usage.send(event) catch { why => std.Log.debug("Failed to deliver telemetry event: ${why.message()}") }
+
+    args.report(registry, published)
+    0
+}
+
+fn Publish.report(args: Publish, registry: str, published: Published) needs { std.sys.Stdio, std.sys.Env } {
+    if args.format == .Json {
+        let out = std.json.object()
+        out.push("success", std.json.Value.Bool(true))
+        out.push("registry", wire.text_value(registry))
+        out.push("tag", wire.text_value(args.tag))
+        out.push("package", published.json())
+        return console.say(wire.compact(out.finish()))
+    }
+    console.say("${console.paint("✓", console.Look { color: .Green, bold: true })} Package published successfully!")
+    for (label, value) in [("Package:", published.full_name()), ("Version:", published.version.clone()), ("Published:", published.published_at.clone())] {
+        console.say("  ${console.paint(label, console.Look { dim: true })} ${console.paint(value, console.Look { color: .Cyan })}")
+    }
+}
+
+priv fn failure_of(why: auth.Error) -> console.Failure { console.Failure { message: why.message.clone(), causes: why.causes.clone() } }
+
+priv fn read_manifest(directory: str) -> manifest.Manifest needs { std.sys.Fs } fails { console.Failure } {
+    let path = layout.join(directory, manifest.FILE)
+    if !layout.exists(path) { fail console.failure("codemod.yaml not found in ${directory}") }
+    let text = read(path)?
+    manifest.parse(text) catch { why => fail console.failure("Failed to parse codemod.yaml: ${why.text()}") }
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } fails { console.Failure } {
+    layout.read_text(path) catch { layout.Unreadable { why } => fail console.failure(why) }
+}
+
+priv fn token_for(store: auth.Store, registry: str) -> str needs { std.sys.Env, std.sys.Fs } fails { console.Failure } {
+    if std.sys.Env.var(TOKEN) is .Some(token) { if !layout.trimmed(token).is_empty() { return token } }
+    let account = store.account(registry) catch { why => fail failure_of(why) }
+    if account is .Some(found) { return found.tokens.access_token }
+    fail console.failure("Not authenticated with registry: ${registry}. Run '${hints.npx_codemod(auth.VERSION, "login")}' first, or set ${TOKEN} environment variable.")
+}

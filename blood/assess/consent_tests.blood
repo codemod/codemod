@@ -1,0 +1,95 @@
+namespace assess
+
+/// Answers whichever provider it is asked at.
+layer web.Web.Both(move sent: std.sync.Shared<std.sync.Mutex<Vec<web.Request>>>): web.Web {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        std.sync.Shared.with_mutex(sent, { mut s => s.push(request.clone()) })
+        reply(200, if request.url.contains("openai") {
+            r#"{"model":"gpt-1","answers":[{"type":"predicate","name":"ok","probability":0.9}],"usage":{"input_tokens":1,"output_tokens":1}}"#
+        } else { NOUL })
+    }
+}
+
+/// Where a request went, and with which key.
+priv fn sent_to(request: web.Request) -> str { "${request.url} ${request.headers[0].1}" }
+
+priv fn secret_file(provider: str) -> DecisionRequest {
+    let request = asking(provider, is_fine())
+    request.state = "File: a.ts\nSECRET-FILE-TEXT"
+    request
+}
+
+priv const BOTH_KEYS: [(str, str); 2] = [("TYPESAFE_API_KEY", "k1"), ("OPENAI_API_KEY", "k2")]
+priv const SYSTEM_ONE: str = "https://api.typesafe.ai/v1/systemone"
+priv const OPENAI: str = "https://api.openai.com/v1/decisions"
+
+test "the destination the person is asked about is the one that receives the files" {
+    let sent = std.sync.Shared.new_mutex<Vec<web.Request>>([])
+    defer std.sync.Shared.release_mutex(move sent)
+    let person = std.sync.Shared.new_mutex<Person>(Person { allows: [.SystemOne, .OpenAi] })
+    defer std.sync.Shared.release_mutex(move person)
+    let sources = quick_sources(BOTH_KEYS)?
+    provide { std.sys.Host, std.tasks.PoolTasks, web.Web.Both(sent.share()), ConsentPrompts.Scripted(person.share()), DecisionModel.Run(Models.Consenting { sources, allow_all: false }) } {
+        assert DecisionModel.decide(secret_file(""))?.provider == "systemone"
+        assert std.sync.Shared.with_mutex(person, { mut p => p.asked.clone() }) == ["System One (api.typesafe.ai, model jev-latest)"]
+        // The call names OpenAI: asked about OpenAI, then sent there.
+        assert DecisionModel.decide(secret_file("openai"))?.provider == "openai"
+        // Each destination is asked about once.
+        let _ = DecisionModel.decide(secret_file(""))?
+    }
+    assert std.sync.Shared.with_mutex(person, { mut p => p.asked.clone() }) == ["System One (api.typesafe.ai, model jev-latest)", "OpenAI Decisions (api.openai.com, model gpt-6-luna)"]
+    assert std.sync.Shared.with_mutex(sent, { mut s => [sent_to(r) for r in s] }) == ["${SYSTEM_ONE} Bearer k1", "${OPENAI} Bearer k2", "${SYSTEM_ONE} Bearer k1"]
+}
+
+test "a destination that was not allowed is never sent anything" {
+    let sent = std.sync.Shared.new_mutex<Vec<web.Request>>([])
+    defer std.sync.Shared.release_mutex(move sent)
+    let person = std.sync.Shared.new_mutex<Person>(Person { present: false, allows: [.SystemOne] })
+    defer std.sync.Shared.release_mutex(move person)
+    let sources = quick_sources(BOTH_KEYS)?
+    provide { std.sys.Host, std.tasks.PoolTasks, web.Web.Both(sent.share()), ConsentPrompts.Scripted(person.share()), DecisionModel.Run(Models.Consenting { sources, allow_all: false }) } {
+        // Nobody to ask: the message names the destination and the flag.
+        assert why_not(secret_file("openai")) == "ask() from codemod/ai sends the contents of files to OpenAI Decisions (api.openai.com, model gpt-6-luna), and this run was not allowed to: run it with --allow-ai to allow that. Nothing was sent"
+        std.sync.Shared.with_mutex(person, { mut p => p.present = true })
+        assert why_not(secret_file("")) == ""
+        // Refused, and not asked about again.
+        for _ in 0..2 { assert why_not(secret_file("openai")) == "ask() from codemod/ai was not allowed to send files to OpenAI Decisions (api.openai.com, model gpt-6-luna); nothing was sent" }
+    }
+    assert std.sync.Shared.with_mutex(person, { mut p => p.asked.len() }) == 2
+    assert std.sync.Shared.with_mutex(sent, { mut s => [sent_to(r) for r in s] }) == ["${SYSTEM_ONE} Bearer k1"]
+}
+
+test "--allow-ai allows every destination, and a key is needed for each" {
+    let sent = std.sync.Shared.new_mutex<Vec<web.Request>>([])
+    defer std.sync.Shared.release_mutex(move sent)
+    let person = std.sync.Shared.new_mutex<Person>(Person { present: false, key: .Some("given") })
+    defer std.sync.Shared.release_mutex(move person)
+    let sources = quick_sources([])?
+    provide { std.sys.Host, std.tasks.PoolTasks, web.Web.Both(sent.share()), ConsentPrompts.Scripted(person.share()), DecisionModel.Run(Models.Consenting { sources, allow_all: true }) } {
+        assert why_not(secret_file("")) == "ask() from codemod/ai asks System One (api.typesafe.ai, model jev-latest), and no API key is set: set TYPESAFE_API_KEY (or DECISION_API_KEY), or choose another provider with --model, DECISION_PROVIDER or \"decisionModel\" in /config.json. Nothing was sent"
+        std.sync.Shared.with_mutex(person, { mut p => p.present = true })
+        for provider in ["", "openai", ""] { assert why_not(secret_file(provider)) == "" }
+    }
+    // A key per provider, never permission.
+    assert std.sync.Shared.with_mutex(person, { mut p => p.asked.clone() }) == ["key for systemone", "key for openai"]
+    assert std.sync.Shared.with_mutex(sent, { mut s => [sent_to(r) for r in s] }) == ["${SYSTEM_ONE} Bearer given", "${OPENAI} Bearer given", "${SYSTEM_ONE} Bearer given"]
+}
+
+test "calls to one destination ask the person once, however many run" {
+    let sent = std.sync.Shared.new_mutex<Vec<web.Request>>([])
+    defer std.sync.Shared.release_mutex(move sent)
+    let person = std.sync.Shared.new_mutex<Person>(Person { allows: [.SystemOne] })
+    defer std.sync.Shared.release_mutex(move person)
+    let sources = quick_sources([])?
+    provide { std.sys.Host, std.tasks.PoolTasks, web.Web.Both(sent.share()), ConsentPrompts.Scripted(person.share()), DecisionModel.Run(Models.Consenting { sources, allow_all: false }) } {
+        let whys: Vec<str> = []
+        scope {
+            let calls = [fork { why_not(secret_file("")) } for _ in 0..8]
+            for call in move calls { whys.push(std.tasks.Task.join_ok(move call)) }
+        }
+        // Allowed, but without a key: none was given, and it is asked for once.
+        for why in whys { assert why.contains("no API key is set") }
+    }
+    assert std.sync.Shared.with_mutex(person, { mut p => p.asked.clone() }) == ["System One (api.typesafe.ai, model jev-latest)", "key for systemone"]
+    assert std.sync.Shared.with_mutex(sent, { mut s => s.len() }) == 0
+}

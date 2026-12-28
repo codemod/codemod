@@ -1,0 +1,163 @@
+/// Replacing the binary, and going back.
+namespace self_update
+
+priv const HEALTH_CHECK_TIMEOUT: u64 = 30 * SECOND
+
+pub enum Outcome {
+    UpToDate(semver.Version)
+    Updated { from: semver.Version, to: semver.Version }
+}
+
+/// Downloads, verifies and swaps in the release of `manifest` when it is newer
+/// than the running version, or, with `exact`, whenever it is another one. The
+/// caller has checked that this process runs from this install.
+pub fn install(i: ScriptInstall, manifest: Manifest, exact: bool, say: str -> ()) -> Outcome needs { std.sys.Fs, std.sys.Env, std.sys.Process, web.Web } fails { UpdateError } {
+    let wanted = manifest.version.to_str()
+    if wanted == i.version.to_str() || (is_older(manifest.version, i.version) && !exact) { return .UpToDate(i.version.clone()) }
+    let .Some(target) = current_target() else { fail failed("No codemod releases for this platform") }
+    let .Some(at) = manifest.targets.find_index({ entry => entry.0 == target }) else { fail failed("codemod ${wanted} has no build for ${target}") }
+
+    say("Downloading codemod ${wanted} (${target})")
+    make_bin_dir(i)?
+    let program = download(i.version, manifest.targets[at].1)?
+    let fresh = put_program(bin_dir(i), program.view_of())?
+    let done = try {
+        let reported = health_check(fresh)?.to_str()
+        if reported != wanted { fail failed("The downloaded binary reports version ${reported}, not ${wanted}") }
+        swap_in(fresh, i)?
+    }
+    if done is .Err(_) { drop_file(fresh) }
+    done?
+    .Updated { from: i.version.clone(), to: manifest.version.clone() }
+}
+
+/// Swaps the current binary and the one the last update replaced.
+pub fn rollback(i: ScriptInstall) -> semver.Version needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { UpdateError } {
+    let previous = i.previous_exe()
+    if !paths.is_file(previous) { fail failed("Nothing to roll back to: ${previous} does not exist") }
+    let version = health_check(previous)?
+    let restored = copy_program(previous, bin_dir(i))?
+    let done = try swap_in(restored, i)
+    if done is .Err(_) { drop_file(restored) }
+    done?
+    version
+}
+
+/// Whether `a` comes before `b`. Build metadata only counts when the other
+/// version has none.
+priv fn is_older(a: semver.Version, b: semver.Version) -> bool {
+    match a.cmp_precedence(b) {
+        .Less => true,
+        .Equal => a.build.is_empty() && !b.build.is_empty(),
+        .Greater => false,
+    }
+}
+
+priv fn make_bin_dir(i: ScriptInstall) needs { std.sys.Fs } fails { UpdateError } {
+    let dir = bin_dir(i)
+    try { std.sys.Fs.make_dir_all(dir)? } catch {
+        std.sys.IoError { kind, .. } => fail failed_by("Could not create ${dir}", wire.io_text(kind)),
+    }
+}
+
+/// Writes a program next to the one it will replace.
+priv fn put_program(dir: str, program: [u8]) -> str needs { std.sys.Fs, std.sys.Process } fails { UpdateError } {
+    try { write_beside(dir, program, 0o755)? } catch {
+        std.sys.IoError { kind, path } => fail failed_by("Could not write to ${dir}", "${wire.io_text(kind)} at path ${wire.compact(wire.text_value(path))}"),
+    }
+}
+
+priv fn copy_program(from: str, dir: str) -> str needs { std.sys.Fs, std.sys.Process } fails { UpdateError } {
+    let program = try { std.sys.Fs.read(from)? } catch { std.sys.IoError { kind, .. } => fail failed(wire.io_text(kind)) }
+    put_program(dir, program.view_of())?
+}
+
+/// Keeps the installed binary as `codemod.old` and moves `fresh` into its
+/// place, in one rename: there is a whole program at every moment.
+priv fn swap_in(fresh: str, i: ScriptInstall) needs { std.sys.Fs, std.sys.Process } fails { UpdateError } {
+    let (exe, previous) = (i.exe(), i.previous_exe())
+    if !paths.is_file(exe) { return replace_exe(fresh, exe)? }
+    if std.os.target() is .Windows { return swap_in_on_windows(fresh, exe, previous)? }
+    let kept = copy_program(exe, bin_dir(i))?
+    let replaced = try replace_exe(fresh, exe)
+    if replaced is .Err(_) { drop_file(kept) }
+    replaced?
+    try { std.sys.Fs.rename(kept, previous)? } catch {
+        std.sys.IoError { kind, .. } => {
+            drop_file(kept)
+            fail failed_by("Could not keep the previous binary for --rollback", wire.io_text(kind))
+        }
+    }
+}
+
+/// Windows cannot replace a program that runs, but it can move one away.
+priv fn swap_in_on_windows(fresh: str, exe: str, previous: str) needs { std.sys.Fs } fails { UpdateError } {
+    try { std.sys.Fs.rename(exe, previous)? } catch {
+        std.sys.IoError { kind, .. } => fail failed_by("Could not keep the previous binary for --rollback", wire.io_text(kind)),
+    }
+    let replaced = try replace_exe(fresh, exe)
+    if replaced is .Err(_) { std.sys.Fs.rename(previous, exe) ?? () }
+    replaced?
+}
+
+priv fn replace_exe(fresh: str, exe: str) needs { std.sys.Fs } fails { UpdateError } {
+    try { std.sys.Fs.rename(fresh, exe)? } catch {
+        std.sys.IoError { kind, .. } => fail failed_by("Could not replace ${exe}", wire.io_text(kind)),
+    }
+}
+
+/// Runs `program --version` and gives the version it prints, so that a binary
+/// that does not start on this machine never replaces one that does.
+priv fn health_check(program: str) -> semver.Version needs { std.sys.Env, std.sys.Process } fails { UpdateError } {
+    let command = std.sys.command(program)
+    command.args = ["--version"]
+    command.env = .Some(environment_without_updates().map { entry => "${entry.0}=${entry.1}" })
+    command.timeout_ns = HEALTH_CHECK_TIMEOUT
+    let output = try { std.sys.Process.run_status(command)? } catch {
+        std.sys.IoError { kind, .. } => fail failed_by("Could not run ${program}", wire.io_text(kind)),
+    }
+    if output.timed_out { fail failed("`${program} --version` did not finish") }
+    if !(output.status is .Code(0)) { fail failed("`${program} --version` failed (${exit_text(output.status)}): ${output.stderr.trim()}") }
+    version_in(output.stdout) ?? fail failed("`${program} --version` printed no version")
+}
+
+/// This program's environment for a codemod that must not update itself.
+priv fn environment_without_updates() -> Vec<(str, str)> needs { std.sys.Env } {
+    let entries = std.sys.Env.vars().filter { entry => entry.0 != "CODEMOD_NO_AUTO_UPDATE" }
+    entries.push(("CODEMOD_NO_AUTO_UPDATE", "1"))
+    entries
+}
+
+priv fn exit_text(status: std.sys.Exit) -> str {
+    let number = match status {
+        .Code { code } => return "exit status: ${code}",
+        .Signal { number } => number,
+        .Unknown => return "unknown",
+    }
+    let name = match number {
+        1 => "SIGHUP",
+        2 => "SIGINT",
+        3 => "SIGQUIT",
+        4 => "SIGILL",
+        5 => "SIGTRAP",
+        6 => "SIGABRT",
+        8 => "SIGFPE",
+        9 => "SIGKILL",
+        11 => "SIGSEGV",
+        13 => "SIGPIPE",
+        14 => "SIGALRM",
+        15 => "SIGTERM",
+        _ => return "signal: ${number}",
+    }
+    "signal: ${number} (${name})"
+}
+
+/// `codemod 2.1.0` has 2.1.0.
+priv fn version_in(output: str) -> Option<semver.Version> {
+    for word in std.text.split_whitespace(output) {
+        let name = word.clone()
+        while name.starts_with("v") { name = name[1..].clone() }
+        if (try semver.Version.parse(name)).ok() is .Some(version) { return .Some(version) }
+    }
+    .None
+}

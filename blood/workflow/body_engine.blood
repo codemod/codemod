@@ -1,0 +1,261 @@
+/// The body of a workflow in an isolate: one context for the whole run, with
+/// the modules that are deterministic and replay-safe globals
+/// (`js/body.ts`). It runs on the task that asks what it says next.
+namespace workflow
+
+/// Modules of the runtime that the body does not have: they read the clock,
+/// the environment or the machine, or schedule work. Steps have them.
+priv const LEFT_OUT: [str; 7] = ["console", "crypto", "os", "perf_hooks", "process", "timers", "tty"]
+
+/// The body's own modules, which the npm package has too.
+priv const BODY_MODULES: [(str, str); 11] = [
+    ("codemod-internal:workflow", "workflow.ts"),
+    ("codemod-internal:ast-grep", "ast_grep.ts"),
+    ("codemod-internal:deps", "deps.ts"),
+    ("codemod-internal:git", "git.ts"),
+    ("codemod-internal:ai", "ai.ts"),
+    ("codemod-internal:ask", "ask.ts"),
+    ("codemod-internal:orchestrator", "orchestrator.ts"),
+    ("codemod-internal:semver", "semver.ts"),
+    ("codemod-internal:path", "path.js"),
+    ("codemod-internal:body-globals", "body_globals.ts"),
+    // Steps of workflow.yaml that `workflow.ts` has no public function for.
+    ("codemod-internal:yaml-steps", "yaml_steps.ts"),
+]
+
+/// Tells one source of the orchestrator from another, for the npm package to
+/// check that it has the one that this engine was built with.
+pub fn orchestrator_version() -> str needs { engines.Assets } {
+    let source = engines.Assets.find(.SharedSource, "orchestrator.ts") ?? ""
+    std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(source.replace("\r", "")).view_of()))
+}
+
+/// A body that runs.
+priv struct Session {
+    code: sandbox.Sandbox
+    opening: Opening
+    resolver: u64
+    ending: Option<std.json.Value> = .None
+    /// It can only go on when a step ends or the run is canceled.
+    asleep: bool = false
+}
+
+/// What other tasks have for a body.
+priv struct Mail {
+    isolate: u64
+    /// Number, whether it worked, and the outcome or error, of steps that
+    /// ended.
+    settled: Vec<(u64, bool, str)> = []
+    canceled: bool = false
+    /// Recording what the remaining steps did must not be interrupted.
+    decided: bool = false
+}
+
+priv linear struct Bodies {
+    /// Those that no task runs right now.
+    sessions: Map<u64, Session>
+    mail: Map<u64, Mail>
+    last: u64
+    bell: bell.Bell
+}
+
+layer Body.Engine: Body needs { step_code.Library, std.sys.Fs, std.sys.Clock } {
+    let all: Shared<Mutex<Bodies>> = Shared.new_mutex(no_bodies())
+    defer release_bodies(move all)
+
+    fn host() -> str { QUICKJS_HOST.clone() }
+    fn open(_run: str, body: Opening) -> u64 {
+        let session = opened(body) ?? return 0
+        let isolate = session.code.isolate.id
+        all.with_mutex({ mut all =>
+            all.last += 1
+            let _ = all.mail.insert(all.last, Mail { isolate })
+            let _ = all.sessions.insert(all.last, session.clone())
+            all.last
+        })
+    }
+    fn next(session: u64, wait_ms: u64) -> Vec<BodySaid> {
+        let body = all.with_mutex({ mut all => all.sessions.remove(session) }) ?? return [.Ended(record([("how", wire.text_value("broken")), ("error", wire.text_value("there is no memory for it"))]))]
+        let said = provide { Awake, staging.InMemory(.Disk), language_core.SemanticProvider.Noop([]) } {
+            provide { sandbox.AtStepStart } { hear(mut body, session, all, wait_ms) }
+        }
+        all.with_mutex({ mut all => let _ = all.sessions.insert(session, body.clone()) })
+        said
+    }
+    fn reply(session: u64, _id: u64, value: Result<std.json.Value, str>) {
+        all.with_mutex({ mut all =>
+            let _ = all.sessions.modify(session) { mut body => match value {
+                .Ok(value) => body.code.answer(if value.as_str() is .Some(text) { js.text(text) } else { js.json(value) })
+                .Err(why) => body.code.throw(why)
+            } }
+        })
+    }
+    fn settle(session: u64, task: u64, ok: bool, payload: str) {
+        all.with_mutex({ mut all =>
+            let _ = all.mail.modify(session) { mut mail => mail.settled.push((task, ok, payload.clone())) }
+            all.bell.ring()
+        })
+    }
+    fn cancel(session: u64) {
+        all.with_mutex({ mut all =>
+            let mail = all.mail.lookup(session) ?? return
+            if mail.decided || mail.canceled { return }
+            // Before `canceled` can be seen: whoever does lets it run again.
+            engines.Isolates.cancel(mail.isolate, true)
+            mail.canceled = true
+            let _ = all.mail.insert(session, mail)
+            all.bell.ring()
+        })
+    }
+    fn close(session: u64) {
+        let body = all.with_mutex({ mut all =>
+            let _ = all.mail.remove(session)
+            all.sessions.remove(session)
+        }) ?? return
+        provide { staging.InMemory(.Disk) } { body.code.close() }
+        engines.Resolver.close(body.resolver)
+    }
+}
+
+priv fn no_bodies() -> Bodies { Bodies { sessions: Map.new(), mail: Map.new(), last: 0, bell: bell.Bell.new() } }
+
+priv fn release_bodies(move all: Shared<Mutex<Bodies>>) {
+    Shared.release_mutex_with(move all) { move all =>
+        let Bodies { bell: rung, .. } = all
+        bell.Bell.close(move rung)
+    }
+}
+
+/// The body's own code does not ask whether it is canceled: its steps do.
+priv layer Awake: sandbox.Wanted { fn is_canceled() -> bool { false } }
+
+priv fn opened(body: Opening) -> Option<Session> needs { engines.Isolates, engines.Resolver, std.sys.Fs } {
+    let resolver = engines.Resolver.open(.None)
+    let setting = sandbox.Setting { imports: body_imports(body, resolver), target: text_in(body.input, "target"), compat: body.compat, workflow: true, body: true }
+    let opening = engines.Opening { main: "codemod-internal:body", without: [name.clone() for name in LEFT_OUT] }
+    let code = sandbox.Sandbox.open(opening, setting, staging.new_worker(), target_fs.Curated.on_disk(setting.target, false))
+    if code is .Some(code) { return .Some(Session { code: code.clone(), opening: body.clone(), resolver }) }
+    engines.Resolver.close(resolver)
+    .None
+}
+
+priv fn text_in(value: std.json.Value, key: str) -> str { if value.get_view(key) is .Some(found) { found.as_str() ?? "" } else { "" } }
+
+priv fn body_imports(body: Opening, resolver: u64) -> sandbox.Imports needs { std.sys.Fs } {
+    let modules: Map<str, sandbox.Source> = Map.new()
+    let _ = modules.insert("codemod-internal:body", .Script("body.ts"))
+    for (name, file) in BODY_MODULES {
+        if body.yaml || file != "yaml_steps.ts" { let _ = modules.insert(name.clone(), .Shared(file.clone())) }
+    }
+    let _ = modules.insert("workflow.js", .Extracted { code: body.main.clone(), workflow: body.workflow.clone() })
+    let provided: Map<str, str> = Map.new()
+    for name in ["workflow", "ast-grep", "deps", "git", "ai"] { let _ = provided.insert(name.clone(), "codemod-internal:${name}") }
+    let wrapped: Map<str, str> = Map.new()
+    for name in ["path", "node:path"] { let _ = wrapped.insert(name.clone(), "codemod-internal:path") }
+    sandbox.Imports {
+        dir: body.dir.clone()
+        resolver
+        package: .Some((try layout.canonical(body.package)).ok() ?? body.package.clone())
+        fs: .Refused
+        offered: ["ast-grep", "semantic"]
+        provided
+        wrapped
+        modules
+    }
+}
+
+priv enum News { Canceled, Settled(u64, bool, str) }
+
+/// Go on with a body until it says something for the run, or it has waited
+/// this long for a step.
+priv fn hear(mut body: Session, session: u64, all: Shared<Mutex<Bodies>>, wait_ms: u64) -> Vec<BodySaid> needs { sandbox.Machine } {
+    let waited = false
+    loop {
+        match body.code.next() {
+            .Over(why) => return [.Ended(ending_of(body, why, mail_of(all, session)))]
+            .Event(event) => match event {
+                .Experimental(api) => return [notice("experimental", [wire.text_value(api)])]
+                .Deprecated(api) => return [notice("deprecated", [wire.text_value(api)])]
+                _ => {}
+            }
+            .Call { name, args } => {
+                let given = [arg.to_json() for arg in args]
+                match name {
+                    "body.opening" => body.code.answer(opening_of(body.opening))
+                    "body.asleep" => body.asleep = true
+                    "body.ended" => {
+                        body.ending = .Some(std.json.Value.parse(text_of(given, 0)) ?? .Null)
+                        all.with_mutex({ mut all => let _ = all.mail.modify(session) { mut mail => mail.decided = true } })
+                        engines.Isolates.cancel(body.code.isolate.id, false)
+                    }
+                    "start" | "log" => return [notice(name, given)]
+                    _ => return [.Call { id: 0, name: match name { "event-of-step" => "event", "step-canceled" => "canceled", _ => name.clone() }, args: given }]
+                }
+            }
+            .Idle => {
+                if news_for(all, session) is .Some(news) {
+                    body.asleep = false
+                    body.code.answer(match news {
+                        .Canceled => js.text("canceled")
+                        .Settled(task, ok, payload) => js.Value.List([js.number(task), js.Value.Bool(ok), js.text(payload)])
+                    })
+                } else if !body.asleep { body.code.answer(js.Value.Bool(true)) } else {
+                    if waited { return [] }
+                    wait_for_news(all, session, wait_ms)
+                    waited = true
+                }
+            }
+        }
+    }
+}
+
+priv fn notice(name: str, args: Vec<std.json.Value>) -> BodySaid { .Notice { name: name.clone(), args: args.clone() } }
+
+priv fn opening_of(body: Opening) -> js.Value {
+    let opening = js.fields()
+    opening.push("input", js.text(wire.compact(body.input)))
+    opening.push("history", js.text(if body.history.is_null() { "[]" } else { wire.compact(body.history) }))
+    opening.push("testPlan", js.text(wire.compact(body.test_plan)))
+    opening.push("startedAt", js.Value.Number(body.started_at.to_f64()))
+    opening.push("seed", js.number(body.seed.to_u64()))
+    opening.done()
+}
+
+priv fn mail_of(all: Shared<Mutex<Bodies>>, session: u64) -> Mail {
+    let mail: Option<Mail> = all.with_mutex({ mut all => all.mail.lookup(session) })
+    mail ?? Mail { isolate: 0 }
+}
+
+priv fn news_for(all: Shared<Mutex<Bodies>>, session: u64) -> Option<News> needs { engines.Isolates } {
+    all.with_mutex({ mut all =>
+        let mail: Mail = all.mail.lookup(session) ?? return Option<News>.None
+        if mail.canceled && !mail.decided {
+            mail.decided = true
+            engines.Isolates.cancel(mail.isolate, false)
+            let _ = all.mail.insert(session, mail)
+            return .Some(News.Canceled)
+        }
+        let (task, ok, payload) = mail.settled.remove(0) ?? return .None
+        let _ = all.mail.insert(session, mail)
+        .Some(News.Settled(task, ok, payload))
+    })
+}
+
+priv fn wait_for_news(all: Shared<Mutex<Bodies>>, session: u64, wait_ms: u64) {
+    let listener = all.with_mutex({ mut all =>
+        if all.mail.get_view(session) is .Some(mail) && (!mail.settled.is_empty() || (mail.canceled && !mail.decided)) { return Option<bell.Listener>.None }
+        .Some(all.bell.listen())
+    })
+    match move listener {
+        .Some(listener) => listener.wait(wait_ms * 1_000_000)
+        .None => {}
+    }
+}
+
+/// How the body ended, for `BodyEnding.read`.
+priv fn ending_of(body: Session, why: Option<str>, mail: Mail) -> std.json.Value {
+    if body.ending is .Some(ending) { return ending.clone() }
+    if mail.canceled { return record([("how", wire.text_value("canceled"))]) }
+    if why is .Some(why) { return record([("how", wire.text_value("failed")), ("error", wire.text_value(why))]) }
+    record([("how", wire.text_value("stalled"))])
+}

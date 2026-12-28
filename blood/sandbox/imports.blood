@@ -1,0 +1,291 @@
+/// Which modules an isolate's code may import: the program's own ones, those
+/// of `codemod/...` that where it runs offers, files and packages.
+namespace sandbox
+
+/// A module that is in no file of the user's.
+pub enum Source {
+    /// JavaScript of this package, by file name.
+    Script(str)
+    /// JavaScript that the npm package has too.
+    Shared(str)
+    Text(str)
+    /// Code that the build took out of a workflow. Its `import.meta` is the
+    /// workflow file's.
+    Extracted { code: str, workflow: str }
+    /// A file with another text than the disk's.
+    Planned(str)
+}
+
+/// The `fs` that code gets.
+@derive(Copy, Eq)
+pub enum FsModule {
+    /// The runtime's, where it was granted, or none.
+    Granted
+    /// `target_fs.Curated`.
+    Curated
+    /// The step's files, for 1.x transforms.
+    Staged
+    /// An error that says what to use in a workflow.
+    Refused
+}
+
+pub struct Imports {
+    /// Where the imports of modules in no file resolve from.
+    pub dir: str
+    /// One of `engines.Resolver`.
+    pub resolver: u64
+    /// Data files are only imported from in here, links followed: an import
+    /// of `/home/me/.config/tool/hosts.yml` would otherwise hand a workflow
+    /// any YAML file of the machine. Code may come from outside (a hoisted
+    /// `node_modules`, a helper of several packages): loading it tells nothing.
+    pub package: Option<str> = .None
+    pub fs: FsModule = .Granted
+    /// The names of `codemod/...` that every transform has.
+    pub offered: Vec<str> = ["ast-grep", "ast-edit", "semantic", "runtime", "files"]
+    /// Those that mean another module here. That module gets the usual one of
+    /// its own name, so it can wrap it.
+    pub provided: Map<str, str> = Map.new()
+    /// Modules of the runtime that another wraps here, which gets the usual one.
+    pub wrapped: Map<str, str> = Map.new()
+    pub modules: Map<str, Source> = Map.new()
+    /// 1.x transforms can be imported: see `transform_graph.blood`.
+    pub transforms: bool = false
+}
+
+/// The modules of the runtime that is written here. Only they get at the
+/// program, so no other code may import one that is not `codemod/...`.
+const OWN: [(str, str); 23] = [
+    ("codemod/ast-edit", "ast_edit.ts"),
+    ("codemod/ast-grep", "ast_grep.ts"),
+    ("codemod/files", "files.ts"),
+    ("codemod/llm", "llm.ts"),
+    ("codemod/ai", "llm.ts"),
+    ("codemod/runtime", "runtime.ts"),
+    ("codemod/semantic", "semantic.ts"),
+    ("codemod-internal:arguments", "arguments.ts"),
+    ("codemod-internal:compat-nodes", "compat_nodes.ts"),
+    ("codemod-internal:console", "console.ts"),
+    ("codemod-internal:crawl", "crawl.ts"),
+    ("codemod-internal:curated-fs", "curated_fs.ts"),
+    ("codemod-internal:curated-fs-promises", "curated_fs_promises.ts"),
+    ("codemod-internal:fs-compat", "fs_compat.js"),
+    ("codemod-internal:fs-compat-host", "fs_compat_host.ts"),
+    ("codemod-internal:fs-promises", "fs_promises.js"),
+    ("codemod-internal:join", "join.ts"),
+    ("codemod-internal:keys", "keys.ts"),
+    ("codemod-internal:later", "later.ts"),
+    ("codemod-internal:lookup", "lookup.ts"),
+    ("codemod-internal:nodes", "nodes.ts"),
+    ("codemod-internal:returned", "returned.ts"),
+    ("codemod-internal:step-globals", "step_globals.ts"),
+]
+
+const ENGINE: str = "codemod-internal:engine"
+
+/// Shared JavaScript that only modules of the program import.
+const HELPERS: [(str, str); 2] = [
+    ("codemod-internal:ast-edit", "ast_edit.ts"),
+    ("codemod-internal:builders", "builders.ts"),
+]
+
+/// Every codemod module, whether or not a runtime has it.
+const KNOWN: [str; 10] = ["files", "ast-grep", "ast-edit", "semantic", "workflow", "deps", "git", "ai", "runtime", "llm"]
+
+fn listed(names: [str], name: str) -> bool {
+    for one in names { if one == name { return true } }
+    false
+}
+
+/// Why a module cannot be had.
+priv struct NotHad { why: Option<str> }
+
+/// `codemod/<name>`, or `codemod:<name>` as it was spelled once.
+fn codemod_name(name: str) -> Option<str> {
+    if (try name.strip_prefix("codemod/")).ok() is .Some(rest) { return .Some(rest.clone()) }
+    if (try name.strip_prefix("codemod:")).ok() is .Some(rest) { .Some(rest.clone()) } else { .None }
+}
+
+/// The module that `name` means in the module `base`. The runtime has a module
+/// `known` for it, maybe.
+fn Imports.resolve(i: Imports, base: str, name: str, known: Option<str>) -> js.Value needs { engines.Resolver, engines.Assets, std.sys.Fs } {
+    match (try i.found(base, name, known)) {
+        .Ok(module) => js.text(module)
+        .Err(bad) => refusal(bad)
+    }
+}
+
+priv fn refusal(bad: NotHad) -> js.Value {
+    let .Some(why) = bad.why else { return js.Value.Undefined }
+    let answer = js.fields()
+    answer.push("why", js.text(why))
+    answer.done()
+}
+
+fn refused(why: str) -> NotHad { NotHad { why: .Some(why.clone()) } }
+
+const UNKNOWN: NotHad = NotHad { why: .None }
+
+/// What a module means, `transforms` aside.
+fn Imports.plain(i: Imports, base: str, name: str, known: Option<str>) -> str needs { engines.Resolver, std.sys.Fs } fails { NotHad } {
+    if i.is_own(base) {
+        if name == ENGINE || script_of(HELPERS, name).is_some() || script_of(OWN, name).is_some() { return name.clone() }
+    }
+    if name == ENGINE { fail UNKNOWN }
+    if target_fs.is_fs(name) {
+        match i.fs {
+            .Granted => {}
+            .Curated => return if name.ends_with("/promises") { "codemod-internal:curated-fs-promises" } else { "codemod-internal:curated-fs" }
+            .Staged | .Refused => return target_fs.fs_module(name, i.fs == .Staged) catch { bad => fail refused(bad.why) }
+        }
+    }
+    if codemod_name(name) is .Some(rest) { return i.codemod_module(base, name, rest)? }
+    if i.wrapped.get_view(name) is .Some(module) && module != base { return module.to_owned() }
+    if known is .Some(module) { return module.clone() }
+    if i.modules.contains(name) { return name.clone() }
+    if name.starts_with(".") {
+        let beside = lexical(layout.join(layout.directory_of(base) ?? "", name))
+        if i.modules.get_view(beside) is .Some(.Planned(_)) { return beside }
+    }
+    i.file(base, name)?
+}
+
+/// Whether a module is one of the program's, by its name.
+priv fn Imports.is_own(i: Imports, name: str) -> bool {
+    if script_of(OWN, name).is_some() || script_of(HELPERS, name).is_some() { return true }
+    name.starts_with("codemod-internal:") && i.modules.contains(name)
+}
+
+priv fn script_of(list: [(str, str)], name: str) -> Option<str> {
+    for (module, file) in list { if module == name { return .Some(file.clone()) } }
+    .None
+}
+
+/// Every `codemod/...` is answered here. One that there is not is an error,
+/// and never looked up in `node_modules`, where the files of the `codemod`
+/// package for Node.js would be found.
+priv fn Imports.codemod_module(i: Imports, base: str, name: str, rest: str) -> str fails { NotHad } {
+    if i.provided.get_view(rest) is .Some(module) && module != base { return module.to_owned() }
+    if i.offered.contains(rest) { return "codemod/${rest}" }
+    let why = if rest == "llm" || rest == "ai" {
+        "it needs the fetch capability: add `fetch` to `capabilities` in codemod.yaml, or pass --allow-fetch"
+    } else if rest == "workflow" {
+        "its state functions were removed: a transform reads values from `options.params` and returns what it found as `{ edit, data }`"
+    } else if listed(KNOWN, rest) {
+        "it is not available in this part of a workflow"
+    } else if rest == "assess" {
+        "it moved to codemod/ai, where assess is called ask: import { ask, yesNo } from \"codemod/ai\""
+    } else if rest == "metrics" {
+        "it was removed: a transform reports counts by returning `{ edit, data }`"
+    } else if rest.starts_with("ast-grep/langs/") || rest.starts_with("langs/") {
+        "it has types only: import it with `import type`"
+    } else {
+        "it is part of the codemod package for Node.js, not of the runtime the codemod CLI runs code in"
+    }
+    fail refused(why)
+}
+
+priv const SCRIPTS: [str; 8] = ["js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx"]
+
+pub fn is_script(path: str) -> bool { listed(SCRIPTS, std.text.lower(layout.extension(path) ?? "")) }
+
+/// The file that `name` means.
+priv fn Imports.file(i: Imports, base: str, name: str) -> str needs { engines.Resolver, std.sys.Fs } fails { NotHad } {
+    let from = layout.join(i.dir, layout.directory_of(base) ?? "")
+    let path = engines.Resolver.find(i.resolver, from, name) catch { _ => fail UNKNOWN }
+    if i.package is .Some(package) && !is_script(path) {
+        let real = (try layout.canonical(path)).ok() ?? fail UNKNOWN
+        if layout.below(real, package).is_none() { fail UNKNOWN }
+    }
+    path
+}
+
+/// `path` without `.` parts, and with `..` taking off the part before it.
+fn lexical(path: str) -> str {
+    let kept: Vec<str> = []
+    for part in layout.parts_of(path) { if part == ".." { let _ = try kept.pop() } else { kept.push(part.clone()) } }
+    let joined = std.text.join(kept, "/")
+    if path.starts_with("/") { "/${joined}" } else { joined }
+}
+
+/// What a module says, for the engine to declare it.
+fn Imports.load(i: Imports, name: str) -> js.Value needs { engines.Assets, std.sys.Fs } {
+    if i.source_of(name) is .Some(source) {
+        return match source {
+            .Script(file) => plain_source(engines.Assets.find(.Script, file) ?? "")
+            .Shared(file) => plain_source(engines.Assets.find(.Shared, file) ?? "")
+            .Text(text) => plain_source(text)
+            .Extracted { code, workflow } => extracted(code, workflow)
+            .Planned(text) => file_source(name, name, text)
+        }
+    }
+    let path = name.strip_suffix(capabilities.TRANSFORM_MARK) ?? name
+    if !layout.is_file(path) { return js.Value.Undefined }
+    let text = layout.read_text(path) catch { bad => return refusal(refused(bad.why)) }
+    file_source(path, name, text)
+}
+
+priv fn Imports.source_of(i: Imports, name: str) -> Option<Source> {
+    if i.modules.get_view(name) is .Some(source) { return .Some(source.to_owned()) }
+    if script_of(OWN, name) is .Some(file) { return .Some(.Script(file)) }
+    if script_of(HELPERS, name) is .Some(file) { return .Some(.Shared(file)) }
+    .None
+}
+
+priv fn plain_source(text: str) -> js.Value {
+    let answer = js.fields()
+    answer.push("source", js.text(text))
+    answer.done()
+}
+
+/// A YAML file is a module that has its content, others are code.
+priv fn file_source(path: str, name: str, text: str) -> js.Value {
+    let extension = layout.extension(path) ?? ""
+    if std.text.lower(extension) is "yaml" | "yml" {
+        let module = yaml_module(text) catch { bad => return refusal(refused("invalid YAML: ${bad.message}")) }
+        return plain_source(module)
+    }
+    let answer = js.fields()
+    answer.push("source", js.text(text))
+    answer.push("typescript", js.Value.Bool(extension is "ts" | "mts" | "cts"))
+    answer.push("file", js.text(path))
+    answer.done()
+}
+
+/// The content of a YAML file: its document, or a list of them when it has
+/// several. It goes through `JSON.parse`: in an object literal a key
+/// `__proto__` would set the prototype.
+fn yaml_module(text: str) -> str fails { models.Bad } {
+    let documents: Vec<std.json.Value> = []
+    for document in yaml_value.read_all(text)? { if !(document is .Null) { documents.push(document.to_json()) } }
+    let content = if documents.len() == 1 { documents[0].clone() } else if documents.is_empty() { std.json.Value.Null } else {
+        let Vec { items } = documents
+        std.json.Value.List(items)
+    }
+    "export default JSON.parse(${std.json.Value.Str(content.encode()).encode()});\n"
+}
+
+priv fn extracted(code: str, workflow: str) -> js.Value needs { std.sys.Fs } {
+    let file = (try layout.canonical(workflow)).ok() ?? workflow.clone()
+    let meta = js.fields()
+    meta.push("filename", js.text(file))
+    meta.push("dirname", js.text(layout.directory_of(file) ?? "."))
+    meta.push("url", js.text(file_url(file)))
+    let answer = js.fields()
+    answer.push("source", js.text(code))
+    answer.push("meta", meta.done())
+    answer.done()
+}
+
+/// A `file://` URL for an absolute path.
+fn file_url(path: str) -> str {
+    let plain = path.replace("\\", "/")
+    let url = std.bytes.of_str(if plain.starts_with("/") { "file://" } else { "file:///" })
+    for byte in std.bytes.of_str(plain) {
+        let kept = (byte >= 'A' && byte <= 'Z') || (byte >= 'a' && byte <= 'z') || (byte >= '0' && byte <= '9')
+        if kept || byte == '-' || byte == '.' || byte == '_' || byte == '~' || byte == '/' || byte == ':' { url.push(byte) } else {
+            url.push('%')
+            url.push_hex(byte.to_u64(), 2, .Upper)
+        }
+    }
+    std.text.from_utf8_lossy(url.view_of())
+}

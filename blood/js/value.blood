@@ -1,0 +1,247 @@
+/// What JavaScript and the program say to each other: values, as the bytes
+/// that `crates/engines/src/js/value.rs` describes.
+namespace js
+
+pub enum Value {
+    Undefined
+    Null
+    Bool(bool)
+    Number(f64)
+    Text(str)
+    List(Vec<Value>)
+    Object(Fields)
+    Node(Node)
+    /// A syntax tree, by its number.
+    Root(u32)
+    /// A function, or something else that means nothing outside JavaScript.
+    Opaque
+    /// JSON text: the code gets what it says.
+    Json(str)
+}
+
+pub struct Fields { pub keys: Vec<str>, pub values: Vec<Value> }
+
+/// A syntax node, by its place in its tree.
+pub struct Node {
+    pub root: u32
+    pub start: u32
+    pub end: u32
+    /// In an answer it may say `COVERING` or `INNERMOST` instead.
+    pub kind: str
+}
+
+/// The node that covers the range and no more than it must. Of several with
+/// the same range (`f()` and its expression statement) the outermost, or the
+/// innermost.
+pub const COVERING: str = ""
+pub const INNERMOST: str = "*"
+
+/// An error for the code to catch.
+pub struct Throw {
+    /// The name of a global class.
+    pub class: str = "Error"
+    pub message: str
+    /// What else it has, like `code`.
+    pub fields: Fields = Fields { keys: [], values: [] }
+}
+
+pub fn text(value: str) -> Value { Value.Text(value.clone()) }
+
+pub fn number(value: u64) -> Value { Value.Number(value.to_f64()) }
+
+pub fn maybe(value: Option<str>) -> Value { if value is .Some(given) { text(given) } else { Value.Null } }
+
+pub fn fields() -> Fields { Fields { keys: [], values: [] } }
+
+pub fn Fields.push(mut f: Fields, key: str, value: Value) {
+    f.keys.push(key.clone())
+    f.values.push(value.clone())
+}
+
+pub fn Fields.done(f: Fields) -> Value { Value.Object(f.clone()) }
+
+/// The value of a key, or nothing for undefined, as in JavaScript.
+pub fn Fields.get(f: Fields, key: str) -> Option<view Value> {
+    for i in 0..f.keys.len() {
+        if f.keys[i] == key { return .Some(f.values[i]) }
+    }
+    .None
+}
+
+pub fn Value.get(v: Value, key: str) -> Option<Value> {
+    let .Object(f) = v else { return .None }
+    if f.get(key) is .Some(found) { .Some(found.to_owned()) } else { .None }
+}
+
+pub fn Value.as_text(v: Value) -> Option<str> { if v is .Text(t) { .Some(t.clone()) } else { .None } }
+
+pub fn Value.as_number(v: Value) -> Option<f64> { if v is .Number(n) { .Some(n) } else { .None } }
+
+/// A whole number that is not negative.
+pub fn Value.as_index(v: Value) -> Option<u64> {
+    if v is .Number(n) {
+        if n >= 0.0 && n <= 9007199254740991.0 && n.trunc() == n { return .Some(n.to_u64()) }
+    }
+    .None
+}
+
+/// Neither undefined nor null.
+pub fn Value.is_there(v: Value) -> bool { !(v is .Undefined) && !(v is .Null) }
+
+priv const UNDEFINED: u8 = 0
+priv const NULL: u8 = 1
+priv const FALSE: u8 = 2
+priv const TRUE: u8 = 3
+priv const NUMBER: u8 = 4
+priv const STRING: u8 = 5
+priv const ARRAY: u8 = 6
+priv const OBJECT: u8 = 7
+priv const NODE: u8 = 8
+priv const ROOT: u8 = 9
+priv const OPAQUE: u8 = 10
+priv const JSON: u8 = 11
+priv const THROW: u8 = 12
+
+priv fn put_text(mut out: std.bytes.Bytes, value: str) {
+    out.push_u32_le(value.len().to_u32())
+    out.push_str(value)
+}
+
+pub fn Value.write(v: Value, mut out: std.bytes.Bytes) {
+    match v {
+        .Undefined => out.push_byte(UNDEFINED),
+        .Null => out.push_byte(NULL),
+        .Bool(on) => out.push_byte(if on { TRUE } else { FALSE }),
+        .Number(n) => {
+            out.push_byte(NUMBER)
+            out.push_u64_le(n.to_bits())
+        },
+        .Text(t) => {
+            out.push_byte(STRING)
+            put_text(mut out, t)
+        },
+        .List(items) => {
+            out.push_byte(ARRAY)
+            out.push_u32_le(items.len().to_u32())
+            for item in items { item.write(mut out) }
+        },
+        .Object(f) => {
+            out.push_byte(OBJECT)
+            f.write(mut out)
+        },
+        .Node(n) => {
+            out.push_byte(NODE)
+            out.push_u32_le(n.root)
+            out.push_u32_le(n.start)
+            out.push_u32_le(n.end)
+            put_text(mut out, n.kind)
+        },
+        .Root(root) => {
+            out.push_byte(ROOT)
+            out.push_u32_le(root)
+        },
+        .Opaque => out.push_byte(UNDEFINED),
+        .Json(t) => {
+            out.push_byte(JSON)
+            put_text(mut out, t)
+        },
+    }
+}
+
+priv fn Fields.write(f: Fields, mut out: std.bytes.Bytes) {
+    out.push_u32_le(f.keys.len().to_u32())
+    for i in 0..f.keys.len() {
+        put_text(mut out, f.keys[i])
+        f.values[i].write(mut out)
+    }
+}
+
+pub fn Throw.write(t: Throw, mut out: std.bytes.Bytes) {
+    out.push_byte(THROW)
+    put_text(mut out, t.class)
+    put_text(mut out, t.message)
+    t.fields.write(mut out)
+}
+
+/// Reads what an isolate said. The library wrote it, so there is nothing to
+/// say about bytes that are not a value: they are undefined.
+struct Said { bytes: std.bytes.Bytes, at: u64 = 0 }
+
+priv fn Said.count(mut s: Said) -> u32 {
+    if s.at + 4 > s.bytes.len() { return 0 }
+    let n = std.bytes.load_u32_le(s.bytes.view_of(), s.at)
+    s.at += 4
+    n
+}
+
+fn Said.text(mut s: Said) -> str {
+    let from = s.at + 4
+    let end = from + s.count().to_u64()
+    if end > s.bytes.len() { return "" }
+    s.at = end
+    std.text.from_utf8_lossy(s.bytes.view_range(from, end))
+}
+
+fn Said.value(mut s: Said) -> Value {
+    if s.at >= s.bytes.len() { return Value.Undefined }
+    let tag = s.bytes.byte(s.at)
+    s.at += 1
+    if tag == NULL { return Value.Null }
+    if tag == FALSE || tag == TRUE { return Value.Bool(tag == TRUE) }
+    if tag == NUMBER && s.at + 8 <= s.bytes.len() {
+        s.at += 8
+        return Value.Number(f64.from_bits(std.bytes.load_u64_le(s.bytes.view_of(), s.at - 8)))
+    }
+    if tag == STRING { return Value.Text(s.text()) }
+    if tag == ARRAY {
+        let count = s.count()
+        let items: Vec<Value> = []
+        for _ in 0..count { items.push(s.value()) }
+        return Value.List(items)
+    }
+    if tag == OBJECT {
+        let count = s.count()
+        let read = fields()
+        for _ in 0..count {
+            read.keys.push(s.text())
+            read.values.push(s.value())
+        }
+        return Value.Object(read)
+    }
+    if tag == NODE { return Value.Node(Node { root: s.count(), start: s.count(), end: s.count(), kind: s.text() }) }
+    if tag == ROOT { return Value.Root(s.count()) }
+    if tag == OPAQUE { return Value.Opaque }
+    Value.Undefined
+}
+
+/// As `JSON.stringify` has it: undefined and functions are left out of
+/// objects, and null in lists.
+pub fn Value.to_json(v: Value) -> std.json.Value {
+    match v {
+        .Undefined | .Null | .Opaque | .Node(_) | .Root(_) => std.json.Value.Null,
+        .Bool(on) => std.json.Value.Bool(on),
+        .Number(n) => number_json(n),
+        .Text(t) => std.json.Value.Str(t.clone()),
+        .List(items) => {
+            let Vec { items: found } = [item.to_json() for item in items]
+            std.json.Value.List(found)
+        },
+        .Object(f) => {
+            let out = std.json.object()
+            for i in 0..f.keys.len() {
+                if !(f.values[i] is .Undefined) && !(f.values[i] is .Opaque) { out.push(f.keys[i], f.values[i].to_json()) }
+            }
+            out.finish()
+        },
+        .Json(t) => std.json.Value.parse(t) ?? std.json.Value.Null,
+    }
+}
+
+priv fn number_json(n: f64) -> std.json.Value {
+    if n.is_nan() || n.is_infinite() { return std.json.Value.Null }
+    if n.trunc() == n && n.abs() <= 9007199254740991.0 { return std.json.Value.from_i64(n.to_i64()) }
+    std.json.Value.from_f64(n)
+}
+
+/// JSON, for the code to get as a value.
+pub fn json(value: std.json.Value) -> Value { Value.Json(value.encode()) }

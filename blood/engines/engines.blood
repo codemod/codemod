@@ -1,0 +1,109 @@
+/// The Rust engines that have no version in Blood, through the C library of
+/// `crates/engines`. Build that first:
+/// `engines/build.sh`.
+///
+/// Every call sends a message and gets one back: a line of JSON, and after
+/// its line break whatever bytes the call is about.
+namespace engines
+
+shareable extern service C {
+    fn answer_size(handle: u64, wait_ms: u64) -> u64 = "codemod_answer_size";
+    fn answer_take(handle: u64, mut out: [u8]) -> u64 = "codemod_answer_take";
+    fn answer_forget(handle: u64) = "codemod_answer_forget";
+    fn telemetry_keys() -> u64 = "codemod_telemetry_keys";
+    fn http_send(message: [u8]) -> u64 = "codemod_http_send";
+    fn script_tree(message: [u8]) -> u64 = "codemod_script_tree";
+    fn script_strip(message: [u8]) -> u64 = "codemod_script_strip";
+    fn signature(message: [u8]) -> u64 = "codemod_signature";
+    fn bundle(message: [u8]) -> u64 = "codemod_bundle";
+    fn syntax(message: [u8]) -> u64 = "codemod_syntax";
+    fn language(name: [u8]) -> u64 = "codemod_language";
+    fn language_add(message: [u8]) -> u64 = "codemod_language_add";
+    fn modules(message: [u8]) -> u64 = "codemod_modules";
+    fn js_open(message: [u8]) -> u64 = "codemod_js_open";
+    fn js_resume(isolate: u64, answer: [u8]) -> u64 = "codemod_js_resume";
+    fn js_said(isolate: u64, mut out: [u8]) -> u64 = "codemod_js_said";
+    fn js_cancel(isolate: u64, canceled: u64) = "codemod_js_cancel";
+    fn js_wait(isolate: u64, wait_ms: u64) -> u64 = "codemod_js_wait";
+    fn js_parse(isolate: u64, message: [u8]) -> u64 = "codemod_js_parse";
+    fn js_tree(isolate: u64, tree: u64) -> u64 = "codemod_js_tree";
+    fn js_keep(isolate: u64, tree: u64) = "codemod_js_keep";
+    fn js_let_go(isolate: u64) = "codemod_js_let_go";
+    fn js_close(isolate: u64) = "codemod_js_close";
+    fn resolver_open(tsconfig: [u8]) -> u64 = "codemod_resolver_open";
+    fn resolver_find(resolver: u64, message: [u8]) -> u64 = "codemod_resolver_find";
+    fn resolver_close(resolver: u64) = "codemod_resolver_close";
+    fn javascript_resolver_open(message: [u8]) -> u64 = "codemod_javascript_resolver_open";
+    fn javascript_resolver_ask(resolver: u64, message: [u8]) -> u64 = "codemod_javascript_resolver_ask";
+    fn javascript_resolver_close(resolver: u64) = "codemod_javascript_resolver_close";
+    fn javascript_types_open(workspace: [u8]) -> u64 = "codemod_javascript_types_open";
+    fn javascript_types_text(checker: u64, message: [u8]) -> u64 = "codemod_javascript_types_text";
+    fn javascript_types_ask(checker: u64, message: [u8]) -> u64 = "codemod_javascript_types_ask";
+    fn javascript_types_close(checker: u64) = "codemod_javascript_types_close";
+    fn javascript_library(path: [u8]) -> u64 = "codemod_javascript_library";
+    fn python_tree(text: [u8]) -> u64 = "codemod_python_tree";
+    fn ty(message: [u8]) -> u64 = "codemod_ty";
+    fn ty_open(root: [u8]) -> u64 = "codemod_ty_open";
+    fn ty_ask(workspace: u64, message: [u8]) -> u64 = "codemod_ty_ask";
+    fn ty_close(workspace: u64) = "codemod_ty_close";
+    fn rust_project_open() -> u64 = "codemod_rust_project_open";
+    fn rust_project_step(project: u64, message: [u8]) -> u64 = "codemod_rust_project_step";
+    fn rust_project_ask(project: u64, message: [u8]) -> u64 = "codemod_rust_project_ask";
+    fn rust_project_ask_later(project: u64, message: [u8]) -> u64 = "codemod_rust_project_ask_later";
+    fn rust_project_close(project: u64) = "codemod_rust_project_close";
+    fn rules_open(message: [u8]) -> u64 = "codemod_rules_open";
+    fn rules_scan(rules: u64, message: [u8]) -> u64 = "codemod_rules_scan";
+    fn rules_close(rules: u64) = "codemod_rules_close";
+    fn data(message: [u8]) -> u64 = "codemod_data";
+}
+
+struct Message { head: std.json.Value, body: Vec<u8> }
+
+fn message(head: std.json.Value, body: [u8]) -> Vec<u8> {
+    let out = std.bytes.of_str(head.encode())
+    out.push('\n')
+    out.append_copy(body.to_vec())
+    out
+}
+
+/// Take the answer that a call gave a handle for, which is there already.
+fn answer(handle: u64) -> Message needs { C } { take(handle, C.answer_size(handle, 0)) }
+
+const PENDING: u64 = 18446744073709551615
+
+/// Wait for an answer that comes later. `None` when the task that waits is
+/// canceled: then nobody wants the answer any more.
+fn awaited(handle: u64) -> Option<Message> needs { C, std.sys.Clock } {
+    let pause = Pause {}
+    loop {
+        let size = C.answer_size(handle, 1)
+        if size != PENDING { return .Some(take(handle, size)) }
+        if std.tasks.scope_cancelled() {
+            C.answer_forget(handle)
+            return .None
+        }
+        pause.sleep()
+    }
+}
+
+/// The time between two looks at something slow. A call into C keeps the
+/// thread that other tasks could run on, and Blood's own sleep does not; so
+/// C waits a millisecond, which is enough for what is fast.
+@derive(Copy)
+struct Pause { ns: i64 = 250_000 }
+
+priv const LONGEST_PAUSE: i64 = 8_000_000
+
+fn Pause.sleep(mut p: Pause) needs { std.sys.Clock } {
+    std.sys.Clock.sleep(std.time.Duration { ns: p.ns })
+    if p.ns < LONGEST_PAUSE { p.ns = p.ns * 2 }
+}
+
+priv fn take(handle: u64, size: u64) -> Message needs { C } {
+    let bytes: Vec<u8> = Vec.filled(size, 0)
+    let _ = C.answer_take(handle, mut bytes)
+    let end = std.bytes.find_byte(bytes.view_of(), 0, bytes.len(), '\n')
+    let head = std.json.Value.parse(std.text.from_utf8_lossy(bytes[..end])) ?? std.json.Value.Null
+    let from = if end < bytes.len() { end + 1 } else { end }
+    Message { head, body: bytes[from..].to_vec() }
+}

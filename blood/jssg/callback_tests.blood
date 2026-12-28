@@ -1,0 +1,125 @@
+/// `codemod jssg test --callback`: fixture tests for the file of a
+/// `forEachFile` callback.
+namespace jssg
+
+priv const MIGRATE: str = r#"
+import { parse } from "codemod/ast-grep";
+
+export default function migrate(file: any) {
+  const root = parse(file).root();
+  const found = root.findAll({ rule: { pattern: "var $A = $B" } });
+  if (!found.length) return;
+  file.write(root.commitEdits(found.map((node: any) => node.replace(node.text().replace(/^var/, "let")))));
+  return { path: file.path, count: found.length };
+}
+"#
+
+/// The callback, and one case of one file, `tests/basic`.
+priv fn with_basic(callback: str, more: Vec<(str, str)>) -> Vec<(str, str)> {
+    let out = [("migrate.ts", callback.clone()), ("tests/basic/input.ts", "var a = 1;\nvar b = 2;\n"), ("tests/basic/expected.ts", "let a = 1;\nlet b = 2;\n")]
+    out.append_cloned(more)
+    out
+}
+
+priv fn callback_test(f: Folder) -> Test { Test { script: f.path("migrate.ts"), tests: f.path("tests"), language: .Some("typescript"), callback: true } }
+
+priv fn check(args: Test) -> Ran needs { step_code.Library, workflow_build.Builder, strictness.Trees, web.Web, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Clock, std.sys.Random, std.Log, std.tasks.Tasks } { ran({ => try args.run(nobody()) }) }
+
+test "a callback passes its fixtures, and what it returns is kept" {
+    provide { Machine } {
+        in_folder(with_basic(MIGRATE, [("tests/untouched/input.ts", "const c = 3;\n"), ("tests/untouched/expected.ts", "const c = 3;\n")]), { f =>
+            assert check(callback_test(f)).code == 0
+            assert f.json("tests/basic/data.json")? == std.json.Value.parse(r#"[{ "data": { "count": 2, "path": "input.ts" }, "file": "input.ts" }]"#)?
+            // Returning nothing leaves no data.json.
+            assert !f.has("tests/untouched/data.json")
+        })?
+    }
+}
+
+test "another return value fails until it is updated" {
+    provide { Machine } {
+        in_folder(with_basic(MIGRATE, [("tests/basic/data.json", r#"[{ "file": "input.ts", "data": { "path": "input.ts", "count": 3 } }]"#)]), { f =>
+            let end = check(callback_test(f))
+            assert end.code != 0 && end.text().contains("Data mismatch")
+            let args = callback_test(f)
+            args.update_snapshots = true
+            assert check(args).code == 0
+            assert f.json("tests/basic/data.json")? == std.json.Value.parse(r#"[{ "data": { "count": 2, "path": "input.ts" }, "file": "input.ts" }]"#)?
+        })?
+    }
+}
+
+test "a wrong output fails with a diff" {
+    provide { Machine } {
+        in_folder(with_basic(MIGRATE, []), { f =>
+            f.put("tests/basic/expected.ts", "const a = 1;\n")?
+            let end = check(callback_test(f))
+            assert end.code != 0 && end.text().contains("let a = 1;")
+        })?
+    }
+}
+
+test "a directory case runs the callback on each file" {
+    provide { Machine } {
+        let tree: Vec<(str, str)> = []
+        for (side, word) in [("input", "var"), ("expected", "let")] {
+            tree.push(("tests/tree/${side}/a.ts", "${word} a = 1;\n"))
+            tree.push(("tests/tree/${side}/b.ts", "const b = 2;\n"))
+            tree.push(("tests/tree/${side}/src/c.ts", "${word} c = 3;\n"))
+        }
+        in_folder(with_basic(MIGRATE, tree), { f =>
+            assert check(callback_test(f)).code == 0
+            assert f.json("tests/tree/data.json")? == std.json.Value.parse(r#"[{ "data": { "count": 1, "path": "a.ts" }, "file": "a.ts" }, { "data": { "count": 1, "path": "src/c.ts" }, "file": "src/c.ts" }]"#)?
+            for stray in ["input/data.json", "input/src/data.json"] { assert !f.has("tests/tree/${stray}") }
+        })?
+    }
+}
+
+test "a callback looks up definitions" {
+    provide { Machine } {
+        let text = "const a = 1;\nconsole.log(a);\n"
+        in_folder([("migrate.ts", r#"
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+export default (file: any) => {
+  const root = parse(file).root();
+  const use = root.find({ rule: { pattern: "console.log($X)" } }).getMatch("X");
+  const [def] = symbols("typescript").definition.get(use) ?? [];
+  return { definedOnLine: def?.node.range().start.line ?? null };
+};
+"#), ("tests/def/input.ts", text.clone()), ("tests/def/expected.ts", text.clone())], { f =>
+            assert check(callback_test(f)).code == 0
+            assert f.json("tests/def/data.json")? == std.json.Value.parse(r#"[{ "data": { "definedOnLine": 0 }, "file": "input.ts" }]"#)?
+        })?
+    }
+}
+
+/// How the test of a callback fails.
+priv fn callback_failure(callback: str, more: Vec<(str, str)>) -> str needs { step_code.Library, workflow_build.Builder, strictness.Trees, web.Web, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Clock, std.sys.Random, std.Log, std.tasks.Tasks } fails { std.sys.IoError } {
+    let out = ""
+    in_folder(with_basic(callback, more), { f =>
+        let end = check(callback_test(f))
+        out = if end.code == 0 { "it did not fail" } else { end.text() }
+    })?
+    out
+}
+
+test "a callback that cannot be tested fails its case" {
+    provide { Machine } {
+        assert callback_failure("export default () => { throw new Error('nope'); };\n", [])?.contains("nope")
+        assert callback_failure("export default 42;\n", [])?.contains("must default-export a forEachFile callback")
+        assert callback_failure(MIGRATE, [("tests/test.config.json", r#"{ "params": { "strict": true } }"#)])?.contains("params are not given to a forEachFile callback")
+        assert callback_failure("export default (file: any) => file.delete();", [])?.contains("the callback deleted input.ts: jssg test cannot check deleted files; test it with codemod/testing")
+    }
+}
+
+test "a callback that is run as a transform is told of the flag" {
+    provide { Machine } {
+        in_folder(with_basic(MIGRATE, []), { f =>
+            let args = callback_test(f)
+            args.callback = false
+            let end = check(args)
+            assert end.code != 0 && end.text().contains("run it with --callback")
+        })?
+    }
+}

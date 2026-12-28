@@ -1,0 +1,209 @@
+/// The flow of values through expressions.
+namespace python_facts
+
+fn Builder.expr(mut b: Builder, c: Code, node: u32) -> u32 {
+    match c.kind(node) {
+        .ExprName => b.name(c, node)
+        .ExprAttribute => {
+            let object = b.expr(c, node + 1)
+            b.member(c, node, object)
+        }
+        .ExprCall => b.call(c, node)
+        .ExprStringLiteral | .ExprBytesLiteral | .ExprNumberLiteral | .ExprBooleanLiteral | .ExprNoneLiteral | .ExprEllipsisLiteral => b.describe(c.range(node), .Literal, .None)
+        .ExprSubscript => b.subscript(c, node)
+        .ExprList | .ExprTuple | .ExprSet => b.sequence(c, node)
+        .ExprDict => b.dict(c, node)
+        .ExprBinOp | .ExprUnaryOp | .ExprCompare | .ExprAwait => b.combined(c, node, .Derive)
+        .ExprBoolOp | .ExprStarred => b.combined(c, node, .Alias)
+        .ExprIf => b.conditional(c, node)
+        .ExprFString => b.f_string(c, node)
+        .ExprYield | .ExprYieldFrom => b.yielded(c, node)
+        .ExprNamed => b.walrus(c, node)
+        .ExprLambda => b.lambda(c, node)
+        .ExprListComp | .ExprSetComp => b.comprehension(c, node, .Array)
+        .ExprGenerator => b.comprehension(c, node, .Expression)
+        .ExprDictComp => b.comprehension(c, node, .Object)
+        .ExprSlice => {
+            for part in c.tree.children(node) { let _ = b.expr(c, part) }
+            b.describe(c.range(node), .Expression, .None)
+        }
+        _ => b.describe(c.range(node), .Expression, .None)
+    }
+}
+
+priv fn Builder.name(mut b: Builder, c: Code, node: u32) -> u32 {
+    let name = c.flow_name(node)
+    let read = b.node(c.range(node))
+    let .Some(binding) = b.resolve(name) else { return b.describe(c.range(node), .Global, .Some(name)) }
+    if binding == read { return binding }
+    b.edge(binding, read, .Read)
+    b.describe(c.range(node), if b.self_bindings.contains(binding) { .This } else { .Reference }, .Some(name))
+}
+
+/// `object.name`, read or written, whose `object` was visited already.
+fn Builder.member(mut b: Builder, c: Code, node: u32, object: u32) -> u32 {
+    let attribute = c.after(node + 1)
+    let name = c.flow_name(attribute)
+    let member = b.describe(c.range(node), .Member, .Some(name))
+    b.edge(object, member, .Property)
+    b.facts.member_accesses.push(flow.MemberAccess { name, name_range: c.range(attribute), range: c.range(node), receiver: object })
+    member
+}
+
+priv fn Builder.subscript(mut b: Builder, c: Code, node: u32) -> u32 {
+    let object = b.expr(c, node + 1)
+    let key = c.after(node + 1)
+    let _ = b.expr(c, key)
+    let member = b.describe(c.range(node), .Member, c.string_key(key))
+    b.edge(object, member, .Element)
+    member
+}
+
+/// An expression whose value is made of those of its parts.
+priv fn Builder.combined(mut b: Builder, c: Code, node: u32, kind: language_core.FlowEdgeKind) -> u32 {
+    let values = [b.expr(c, part) for part in c.tree.children(node)]
+    b.gathered(c, node, .Expression, values, kind)
+}
+
+/// Describe a node, and link the values that go into it.
+priv fn Builder.gathered(mut b: Builder, c: Code, node: u32, what: language_core.FlowNodeKind, values: Vec<u32>, kind: language_core.FlowEdgeKind) -> u32 {
+    let whole = b.describe(c.range(node), what, .None)
+    for value in values { b.edge(value, whole, kind) }
+    whole
+}
+
+/// `body if test else orelse`.
+priv fn Builder.conditional(mut b: Builder, c: Code, node: u32) -> u32 {
+    let body = node + 1
+    let condition = c.after(body)
+    let _ = b.expr(c, condition)
+    let values: Vec<u32> = [b.expr(c, body), b.expr(c, c.after(condition))]
+    b.gathered(c, node, .Expression, values, .Alias)
+}
+
+priv fn Builder.sequence(mut b: Builder, c: Code, node: u32) -> u32 {
+    let elements = c.tree.children(node)
+    let values = [b.expr(c, element) for element in elements]
+    let whole = b.gathered(c, node, .Array, values, .Capture)
+    // Positions are known up to the first starred element.
+    let known: Vec<Option<u32>> = []
+    for at in 0..elements.len() {
+        if c.kind(elements[at]) is .ExprStarred { break }
+        known.push(.Some(values[at]))
+    }
+    if !known.is_empty() { b.array_elements.insert(whole, known) }
+    whole
+}
+
+priv fn Builder.dict(mut b: Builder, c: Code, node: u32) -> u32 {
+    let members: Vec<flow.Named> = []
+    let values: Vec<u32> = []
+    for item in c.tree.children(node) {
+        let key = item + 1
+        let value = c.after(key)
+        // `**value`.
+        if c.is_end(item, value) {
+            values.push(b.expr(c, key))
+            continue
+        }
+        let _ = b.expr(c, key)
+        let at = b.expr(c, value)
+        values.push(at)
+        if c.string_key(key) is .Some(name) { members.push(flow.Named { name, at }) }
+    }
+    let whole = b.gathered(c, node, .Object, values, .Capture)
+    for member in members { b.object_members.push_entry(whole, member) }
+    whole
+}
+
+priv fn Builder.f_string(mut b: Builder, c: Code, node: u32) -> u32 {
+    let parts: Vec<u32> = []
+    for piece in c.tree.children(node) {
+        if !(c.kind(piece) is .FString) { continue }
+        for element in c.tree.children(piece) { if c.kind(element) is .InterpolatedElement { parts.push(element + 1) } }
+    }
+    let whole = b.describe(c.range(node), if parts.is_empty() { .Literal } else { .Expression }, .None)
+    for part in parts {
+        let value = b.expr(c, part)
+        b.edge(value, whole, .Derive)
+    }
+    whole
+}
+
+priv fn Builder.yielded(mut b: Builder, c: Code, node: u32) -> u32 {
+    let is_plain = c.kind(node) is .ExprYield
+    let whole = 0u32
+    if is_plain { whole = b.describe(c.range(node), .Expression, .None) }
+    for value in c.tree.children(node) {
+        let value = b.expr(c, value)
+        if !is_plain { whole = b.describe(c.range(node), .Expression, .None) }
+        b.edge(value, whole, .Derive)
+        b.returned(value)
+    }
+    whole
+}
+
+/// `(target := value)`.
+priv fn Builder.walrus(mut b: Builder, c: Code, node: u32) -> u32 {
+    let target = node + 1
+    let value = b.expr(c, c.after(target))
+    let whole = b.describe(c.range(node), .Expression, .None)
+    b.edge(value, whole, .Alias)
+    if c.kind(target) is .ExprName {
+        let binding = b.walrus_binding(c, target)
+        b.edge(value, binding, .Assign)
+    }
+    whole
+}
+
+/// What `(x := v)` binds: `x` in the enclosing function (or class or module),
+/// also from inside a comprehension, whose own names it skips.
+priv fn Builder.walrus_binding(mut b: Builder, c: Code, target: u32) -> u32 {
+    let comprehensions: Vec<Scope> = []
+    while b.scopes[b.scopes.len() - 1].kind is .Comprehension { if (try b.scopes.pop()).ok() is .Some(scope) { comprehensions.push(scope) } }
+    let binding = b.bind_at_home(c, target)
+    while (try comprehensions.pop()).ok() is .Some(scope) { b.scopes.push(scope) }
+    binding
+}
+
+priv fn Builder.bind_at_home(mut b: Builder, c: Code, target: u32) -> u32 {
+    let name = c.flow_name(target)
+    let home = b.scopes.len() - 1
+    if b.scopes[home].names.lookup(name) is .Some(binding) { return binding }
+    if b.scopes[home].globals.contains(name) || b.scopes[home].nonlocals.contains(name) {
+        return b.resolve(name) ?? b.describe(c.range(target), .Global, .Some(name))
+    }
+    b.declare(Declaration { name, range: c.range(target) })
+}
+
+/// Comprehensions and generators: what they make comes first, one expression
+/// or a key and a value, and then each `for`.
+priv fn Builder.comprehension(mut b: Builder, c: Code, node: u32, kind: language_core.FlowNodeKind) -> u32 {
+    let whole = b.describe(c.range(node), kind, .None)
+    b.facts.loops.push(c.range(node))
+    b.push_scope(.Comprehension, b.function(), .None)
+    let parts = c.tree.children(node)
+    for part in parts { if c.kind(part) is .Comprehension { b.comprehension_loop(c, part) } }
+    for part in parts {
+        if c.kind(part) is .Comprehension { break }
+        let value = b.expr(c, part)
+        b.edge(value, whole, .Capture)
+    }
+    b.pop_scope()
+    whole
+}
+
+priv fn Builder.comprehension_loop(mut b: Builder, c: Code, node: u32) {
+    let target = node + 1
+    let items = c.after(target)
+    let value = b.expr(c, items)
+    let found = Declarations { in_class: false }
+    found.target(c, target)
+    for declaration in found.all { let _ = b.declare(declaration) }
+    b.bind_target(c, target, value, .Element, c.range(target))
+    let condition = c.after(items)
+    while !c.is_end(node, condition) {
+        let _ = b.expr(c, condition)
+        condition = c.after(condition)
+    }
+}

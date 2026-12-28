@@ -1,0 +1,81 @@
+/// Reading the files of a workspace, each once, as questions need them.
+namespace semantic_js
+
+/// Read a file, unless that was done, and all that it imports. With `values`,
+/// its value flow comes from the same parse.
+fn Workspace.index(w: Workspace, path: str, values: bool) needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    let open: Vec<str> = w.read_once(w.canonical(path), values)
+    while open.try_pop() is .Some(next) { open.append_move(w.read_once(next, false)) }
+}
+
+/// The files that a file imports, if this read it.
+priv fn Workspace.read_once(w: Workspace, path: str, values: bool) -> Vec<str> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    loop {
+        match w.files.with_mutex({ mut files => files.claim(path) }) {
+            .Yours => break
+            .Done => return []
+            .Busy => std.sys.Clock.sleep(std.time.Duration { ns: 20_000 })
+        }
+    }
+    let .Some(text) = w.text_on_disk(path) else {
+        w.files.with_mutex({ mut files => files.settle(path, .Unreadable) })
+        return []
+    }
+    let wanted: javascript_facts.Wanted = if values || w.files.with_mutex({ files => files.wants_values }) { .Both } else { .Symbols }
+    let read = try javascript_facts.read(path, text, wanted)
+    if read is .Err(unparsed) { w.files.with_mutex({ mut files => files.fail_with(path, unparsed.message) }) }
+    let .Ok(facts) = move read else { return [] }
+    let javascript_facts.Facts { symbols, flow: values_found } = move facts
+    let modules: Set<str> = Set.new()
+    for import in symbols.imports { modules.insert(import.module.clone()) }
+    let file: Option<Parsed> = .Some(Parsed { path: path.clone(), text, symbols })
+    w.files.with_mutex({ mut files => if std.mem.take(mut file) is .Some(file) { files.finish(move file, std.mem.take(mut values_found)) } })
+    let directory = w.directory_of(path)
+    let found: Vec<str> = []
+    for module in modules.items_view() { if w.resolve(directory, module) is .Some(file) { found.push(file) } }
+    found
+}
+
+/// Take a text for what a file says, from now on. The answer is as in
+/// `put_text`.
+fn Workspace.process(w: Workspace, file: str, path: str, text: str, values: bool) -> Option<flow.Source> needs { engines.JavaScript } fails { language_core.SemanticError } {
+    if see(w.files, file, { known => known.text == text }) == .Some(true) { return .None }
+    let new_values = put_text(w.files, file, path, text, values)?
+    w.found.with_mutex({ mut found => found.imports.clear() })
+    new_values
+}
+
+/// Read a text and put it in the place of what is known of `file`. The path as
+/// it was given says which syntax it has. The answer is the value flow, when
+/// somebody has asked for the file's before.
+fn put_text(files: Shared<Mutex<Files>>, file: str, path: str, text: str, values: bool) -> Option<flow.Source> needs { engines.JavaScript } fails { language_core.SemanticError } {
+    let asked_before = files.with_mutex({ files => files.slots.contains(file) })
+    let facts = javascript_facts.read(path, text, if values || asked_before { .Both } else { .Symbols }) catch {
+        engines.Unparsed { message } => fail language_core.SemanticError.Parse { path: path.clone(), message }
+    }
+    let javascript_facts.Facts { symbols, flow: found } = move facts
+    let asked: Option<flow.Source> = if asked_before { std.mem.take(mut found) } else { .None }
+    let read: Option<Parsed> = .Some(Parsed { path: file.clone(), text: text.clone(), symbols })
+    files.with_mutex({ mut files => if std.mem.take(mut read) is .Some(read) { files.put(move read, std.mem.take(mut found)) } })
+    asked
+}
+
+/// Read all files of the workspace.
+fn Workspace.index_all(w: Workspace) needs { engines.JavaScript, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let sources = selection.source_files(w.root, w.ignored)
+    let wanted: Vec<str> = []
+    for source in sources { if is_script(source.path) { wanted.push(if source.is_link { w.canonical(source.path) } else { source.path.clone() }) } }
+    let new = w.files.with_mutex({ files => [path.clone() for path in wanted if !files.slots.contains(path)] })
+    if new.is_empty() { return }
+    // The walk spells paths as the disk does.
+    for path in new { w.memo.parts.view_linear()[part_of(path)].with_mutex({ mut part => part.paths.insert(path.clone(), path.clone()) }) }
+    let _ = std.tasks.par_map_dynamic(new.view_of(), 4, { path => w.index(path, false) })
+}
+
+priv const SCRIPTS: [str; 6] = ["ts", "tsx", "js", "jsx", "mjs", "cjs"]
+
+priv fn is_script(path: str) -> bool {
+    let extension = layout.extension(path) ?? return false
+    for known in SCRIPTS { if extension == known { return true } }
+    false
+}

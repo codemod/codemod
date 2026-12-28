@@ -97,7 +97,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.97.1
+          toolchain: 1.100.1
           components: rustfmt, clippy
           targets: ${{ matrix.target }}
 

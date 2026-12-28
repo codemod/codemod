@@ -1,0 +1,106 @@
+namespace command_line
+
+fn jssg_command() -> args.Command {
+    args.Command {
+        name: "jssg",
+        about: "JavaScript ast-grep execution",
+        needs_command: true,
+        commands: [jssg_bundle_command(), jssg_run_command(), jssg_test_command(), jssg_list_applicable_command(), jssg_exec_command()],
+    }
+}
+
+priv fn jssg_bundle_command() -> args.Command {
+    args.Command {
+        name: "bundle",
+        about: "Bundle JavaScript/TypeScript files and dependencies",
+        args: [
+            args.Arg { required: true, check: args.PATH, ..args.place("entry-path", "ENTRY_PATH", "Path to the entry JavaScript/TypeScript file to bundle") },
+            args.Arg { short: "o", check: args.PATH, ..args.option("output", "OUTPUT", "Output file path for the bundle (optional, defaults to stdout)") },
+            args.Arg { check: args.PATH, ..args.option("base-dir", "BASE_DIR", "Base directory for module resolution (defaults to entry file's directory)") },
+            args.flag("source-maps", "Enable source maps"),
+            args.Arg { short: "v", ..args.flag("verbose", "Verbose output") },
+        ],
+    }
+}
+
+priv fn jssg_run_command() -> args.Command {
+    args.Command {
+        name: "run",
+        about: "Run JavaScript code transformation",
+        args: [
+            args.Arg { required: true, ..args.place("js-file", "JS_FILE", "Path to the JavaScript file to execute") },
+            args.Arg { short: "t", check: args.PATH, ..args.option("target", "TARGET_PATH", "Optional target path to run the codemod on (default: current directory)") },
+            args.Arg { check: "u64", ..args.option("max-threads", "MAX_THREADS", "Set maximum number of concurrent threads (default: CPU cores)") },
+            args.flag("dry-run", "Perform a dry run without making changes"),
+            args.Arg { required: true, ..args.option("language", "LANGUAGE", "Language to process") },
+            args.flag("allow-dirty", "Allow dirty git status"),
+            args.flag("no-interactive", "No interaction mode"),
+            args.Arg { takes: .Many, ..args.option("param", "KEY=VALUE", "Parameters to pass to the codemod") },
+            args.flag("allow-fs", "Allow fs access"),
+            args.flag("allow-fetch", "Allow fetch access"),
+            args.flag("allow-child-process", "Allow child process access"),
+            args.Arg { check: args.PATH, ..args.option("semantic-workspace", "SEMANTIC_WORKSPACE", "Enable workspace-wide semantic analysis for cross-file references. Uses the provided path as workspace root") },
+            args.Arg { choices: names(["2.1", "off"]), ..args.option("compat", "MODE", "Run the transform in 2.1 compatibility mode (`2.1`) or not (`off`). By default a transform whose package doesn't declare `engine: \"2.2\"` in codemod.yaml, or has none, runs in it") },
+            args.flag("no-color", "Disable colored diff output in dry-run mode"),
+            args.flag("report", "Open a web-based execution report after the run completes"),
+            args.Arg { short: "v", ..args.flag("verbose", "Has no effect: workflows no longer keep state to print. Kept so existing commands still parse") },
+        ],
+    }
+}
+
+priv fn jssg_test_command() -> args.Command {
+    args.Command {
+        name: "test",
+        about: "Test JavaScript code transformations",
+        args: [
+            args.Arg { required: true, ..args.place("codemod-file", "CODEMOD_FILE", "Path to the codemod file to test") },
+            args.place("test-directory", "TEST_DIRECTORY", "Test directory containing test fixtures (default: tests)"),
+            args.Arg { short: "l", ..args.option("language", "LANGUAGE", "Language to process (can be specified in config file)") },
+            args.option("filter", "FILTER", "Run only tests matching the pattern"),
+            args.Arg { short: "u", ..args.flag("update-snapshots", "Update expected outputs with actual results") },
+            args.Arg { short: "v", ..args.flag("verbose", "Show detailed output for each test") },
+            args.flag("sequential", "Run tests sequentially instead of in parallel"),
+            args.Arg { check: "u64", ..args.option("max-threads", "MAX_THREADS", "Maximum number of concurrent test threads") },
+            args.flag("fail-fast", "Stop on first test failure"),
+            args.flag("watch", "Watch for file changes and re-run tests"),
+            args.Arg { default: .Some("console"), ..args.option("reporter", "REPORTER", "Output format (console, json, terse)") },
+            args.Arg { default: .Some("30"), check: "u64", ..args.option("timeout", "TIMEOUT", "Test timeout in seconds (default: 30)") },
+            args.flag("ignore-whitespace", "Ignore whitespace differences in comparisons"),
+            args.Arg { default: .Some("3"), check: "u64", ..args.option("context-lines", "CONTEXT_LINES", "Number of context lines in diff output (default: 3)") },
+            args.option("expect-errors", "EXPECT_ERRORS", "Test patterns that are expected to produce errors (comma-separated)"),
+            args.Arg { default: .Some("strict"), ..args.option("strictness", "LEVEL", "Comparison strictness level: strict (string equality), cst (compare CSTs), ast (compare ASTs, ignores formatting), loose (compare AST, ignores ordering)") },
+            args.flag("semantic-workspace", "Enable workspace-wide semantic analysis for cross-file references. For directory snapshot tests, the workspace root is automatically set to the test fixture's temporary directory"),
+            args.flag("allow-fs", "Allow fs access"),
+            args.flag("allow-fetch", "Allow fetch access"),
+            args.flag("allow-child-process", "Allow child process access"),
+            args.flag("callback", "The file is a forEachFile callback (its default export is `(file) => ...`) rather than a jssg transform. It runs on each input as a forEachFile step runs it; what it returns is checked against the case's data.json"),
+            args.Arg { choices: names(["2.1", "off"]), ..args.option("compat", "MODE", "Run the transform in 2.1 compatibility mode (`2.1`) or not (`off`). By default a transform whose package doesn't declare `engine: \"2.2\"` in codemod.yaml, or has none, runs in it") },
+        ],
+    }
+}
+
+priv fn jssg_list_applicable_command() -> args.Command {
+    args.Command {
+        name: "list-applicable",
+        about: "List applicable JavaScript code transformations",
+        args: [
+            args.Arg { required: true, ..args.place("js-file", "JS_FILE", "Path to the JavaScript file to execute") },
+            args.Arg { short: "t", check: args.PATH, ..args.option("target", "TARGET_PATH", "Optional target path to run the codemod on (default: current directory)") },
+            args.Arg { check: "u64", ..args.option("max-threads", "MAX_THREADS", "Set maximum number of concurrent threads (default: CPU cores)") },
+            args.Arg { required: true, ..args.option("language", "LANGUAGE", "Language to process") },
+            args.flag("allow-fs", "Allow fs access"),
+            args.flag("allow-fetch", "Allow fetch access"),
+            args.flag("allow-child-process", "Allow child process access"),
+        ],
+    }
+}
+
+priv fn jssg_exec_command() -> args.Command {
+    args.Command {
+        name: "exec",
+        about: "Execute a JavaScript file directly",
+        args: [
+            args.Arg { required: true, ..args.place("js-file", "JS_FILE", "Path to the JavaScript file to execute") },
+        ],
+    }
+}

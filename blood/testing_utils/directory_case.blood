@@ -1,0 +1,157 @@
+/// Cases with `input/` and `expected/`: the codemod runs on a copy of
+/// `input/`, which then has to be like `expected/`, file by file.
+namespace testing_utils
+
+struct Ran { assertions: Vec<Assertion>, stopped_early: bool = false }
+
+fn DirectoryCase.assertion(c: DirectoryCase, path: str) -> str { "${c.name}_$path" }
+
+/// The files in `input/` and `expected/` that are compared, in order.
+fn DirectoryCase.known_paths(c: DirectoryCase) -> Vec<str> {
+    let paths = c.input.keys()
+    for path in c.expected.keys() { if !c.input.contains(path) { paths.push(path.clone()) } }
+    paths.retain({ path => !is_data(path) })
+    sort_paths(mut paths)
+    paths
+}
+
+/// The snapshot of a codemod's data (`metrics.json` before) is not output.
+priv fn is_data(path: str) -> bool { path is "data.json" | "metrics.json" }
+
+fn run_directory_case(case: DirectoryCase, options: TestOptions) -> Ran needs { Subject, Output, strictness.Trees, std.sys.Fs, std.sys.Env, std.sys.Random, std.tasks.Tasks } fails { CannotRun } {
+    let root = new_directory() ?? fail CannotRun { message: "Failed to create temp test workspace" }
+    defer remove_directory(root)
+    try { copy_tree(below(case.path, "input"), root)? } catch { std.sys.IoError { .. } => fail CannotRun { message: "Failed to copy fixture input into temp workspace" } }
+    run_in(case, root, options)?
+}
+
+/// Makes a directory with a new name among the temporary files.
+priv fn new_directory() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Random } fails { std.sys.IoError } {
+    loop {
+        let name = std.text.Builder.new()
+        let random = std.sys.Random.bytes(3) ?? fail std.sys.IoError { kind: .Invalid, path: "" }
+        for byte in random { name.push_hex(byte.to_u64(), 2, .Lower) }
+        let path = below(std.sys.temp_dir(), ".tmp${name.finish()}")
+        match (try std.sys.Fs.create_dir(path)) {
+            .Ok(_) => return path
+            .Err(std.sys.IoError { kind: .Exists, .. }) => ()
+            .Err(why) => fail why
+        }
+    }
+}
+
+priv fn remove_directory(path: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree(path) ?? () }
+
+priv fn copy_tree(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for found in everything_below(from)? {
+        if found.path.is_empty() { continue }
+        let (source, target) = (below(from, found.path), below(to, found.path))
+        if found.is_directory {
+            std.sys.Fs.make_dir_all(target)?
+        } else {
+            // A link becomes the file it leads to.
+            let _ = std.sys.Fs.copy_file(std.sys.Fs.resolve(source)?, target)?
+        }
+    }
+}
+
+priv fn run_in(case: DirectoryCase, root: str, options: TestOptions) -> Ran needs { Subject, Output, strictness.Trees, std.sys.Fs, std.tasks.Tasks } fails { CannotRun } {
+    // What is decided without looking at the output: the error, or none for a
+    // codemod that threw as it had to.
+    let decided: Map<str, Option<str>> = Map.new()
+    // Renamed files stay until the codemod has seen all files, for imports
+    // that lead through them.
+    let renamed: Vec<str> = []
+    let stopped: Option<Assertion> = .None
+    for path in case.entrypoints {
+        let file = below(root, path)
+        if !is_there(file) { continue }
+        let input = std.sys.Fs.read_text(file) ?? fail CannotRun { message: "Failed to read test input '$file'" }
+        let name = case.assertion(path)
+        let request = ExecutionRequest {
+            input_code: input.clone()
+            input_path: file.clone()
+            logical_input_path: .Some(below(below(case.path, "input"), path))
+            workspace_root: .Some(root.clone())
+            test_case_root: case.path.clone()
+            entrypoint_count: case.entrypoints.len()
+        }
+        match (try transformed(name, request, case.should_error || is_named(options.expect_errors, name), options)) {
+            .Ok(.Changed { content, rename_to }) => { if put_output(file, content, rename_to)? { renamed.push(file) } }
+            .Ok(.Unchanged) => { let _ = put_output(file, input, .None)? }
+            .Ok(.Threw(_)) => decided.insert(path.clone(), .None)
+            .Err(why) => {
+                if options.fail_fast {
+                    stopped = .Some(Assertion { name, error: .Some(why.message.clone()) })
+                    break
+                }
+                decided.insert(path.clone(), .Some(why.message.clone()))
+            }
+        }
+    }
+    for file in renamed { std.sys.Fs.remove(file) ?? () }
+    if stopped is .Some(assertion) { return Ran { assertions: [assertion], stopped_early: true } }
+
+    let actual = try { texts_below(root)? } catch {
+        std.sys.IoError { kind, path } => fail CannotRun { message: "IO error for operation on $path: ${wire.io_text(kind)}" }
+    }
+    let paths = case.known_paths()
+    for path in actual.keys() {
+        if !is_data(path) && !case.input.contains(path) && !case.expected.contains(path) { paths.push(path.clone()) }
+    }
+    sort_paths(mut paths)
+    let out = Ran { assertions: [] }
+    for path in paths {
+        let error = decided.lookup(path) ?? check_file(case, path, actual.lookup(path), below(root, path), options)?
+        let failed = error.is_some()
+        out.assertions.push(Assertion { name: case.assertion(path), error })
+        if options.fail_fast && failed { break }
+    }
+    out
+}
+
+/// Whether the file moved, so that the old one has to go.
+priv fn put_output(file: str, content: str, rename_to: Option<str>) -> bool needs { std.sys.Fs } fails { CannotRun } {
+    let to = rename_to.clone() ?? file.clone()
+    try { write_text(to, content)? } catch { std.sys.IoError { kind, .. } => fail CannotRun { message: wire.io_text(kind) } }
+    !same_path(to, file) && is_there(file)
+}
+
+/// Why the file is not as expected; with `update_snapshots`, `expected/`
+/// becomes like the output instead.
+priv fn check_file(case: DirectoryCase, path: str, actual: Option<str>, file: str, options: TestOptions) -> Option<str> needs { Output, strictness.Trees, std.sys.Fs } fails { CannotRun } {
+    let name = case.assertion(path)
+    let root = below(case.path, "expected")
+    let snapshot = below(root, path)
+    let is_input = case.input.contains(path)
+    match (case.expected.lookup(path), actual) {
+        (.Some(expected), .Some(made)) => {
+            if matches(expected, made, .Some(file.clone()), options) { return .None }
+            if !options.update_snapshots { return .Some(mismatch(name, expected, made, options)) }
+            (try write_text(snapshot, made)).err().map({ move why => wire.io_text(why.kind) })
+        }
+        (.Some(_), .None) => {
+            if !options.update_snapshots { return .Some(if is_input { "Expected file '$path' is missing from actual output" } else { "Expected created file '$path' was not produced" }) }
+            remove_snapshot(snapshot, root) ?? fail CannotRun { message: "Failed to remove snapshot for test '$name'" }
+            .None
+        }
+        (.None, .Some(made)) => {
+            if !options.update_snapshots { return .Some(if is_input { "Expected file '$path' to be deleted but it still exists" } else { "Unexpected output file '$path'" }) }
+            write_text(snapshot, made) ?? fail CannotRun { message: "Failed to create snapshot for test '$name'" }
+            .None
+        }
+        (.None, .None) => .None
+    }
+}
+
+/// Removes the file, and the directories below `root` that this leaves empty.
+priv fn remove_snapshot(file: str, root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if is_there(file) { std.sys.Fs.remove(file)? }
+    let directory = directory_of(file)
+    while !same_path(directory, root) {
+        let left = std.sys.Fs.list_lossless(directory)?
+        if !left.entries.is_empty() || !left.invalid.is_empty() { return }
+        std.sys.Fs.remove(directory)?
+        directory = directory_of(directory)
+    }
+}

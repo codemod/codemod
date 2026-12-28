@@ -1,0 +1,8 @@
+Package {
+    name: "agent_docs"
+    deps: [
+        Dep { name: "auth", source: .Path { path: "../auth" } }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "web", source: .Path { path: "../web" } }
+    ]
+}

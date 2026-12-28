@@ -1,0 +1,40 @@
+namespace run_guards
+
+/// What makes a run a dry run only.
+pub enum Pro {
+    /// The codemod itself.
+    Codemod
+    /// One that it brings along, from this source.
+    Bundled(str)
+}
+
+/// Say that a run can only be a preview, and wait for a key where someone can
+/// press one.
+pub fn Pro.notify(pro: Pro, no_interactive: bool) needs { std.sys.Stdio, std.sys.Env, std.sys.Tty } {
+    if no_interactive { return }
+    let what = match pro {
+        .Codemod => "This is a Pro codemod"
+        .Bundled(source) => "This bundle includes a Pro codemod (${source})"
+    }
+    let terms = "Preview changes and insights for free with no login or code sharing. Applying changes and advanced insights requires a Pro plan and signing in. Learn more: codemod.com/contact."
+    let notice = console.paint("${what}. ${terms}", console.Look { color: .Yellow })
+    // Waiting for a key that nobody was asked for would look like a hang.
+    if !(console.is_interactive(false) && std.sys.Stdio.is_tty(1)) { return console.warn(notice) }
+    console.say(notice)
+    console.say(console.paint("Press any key to proceed.", console.Look { dim: true }))
+    wait_for_key()
+}
+
+priv fn wait_for_key() needs { std.sys.Stdio, std.sys.Tty } {
+    let input = std.os.from_raw(0)
+    defer { let _ = std.os.into_raw(move input) }
+    // It is only a pause: a terminal that cannot do it goes on at once.
+    read_key(input) ?? ()
+}
+
+priv fn read_key(input: std.os.Fd) needs { std.sys.Stdio, std.sys.Tty } fails { std.sys.IoError } {
+    let mode = std.sys.Tty.raw_mode(input)?
+    let pressed = std.bytes.Bytes.new()
+    let _ = std.sys.Stdio.read_in(mut pressed) ?? 0
+    std.sys.Tty.restore(input, mode)?
+}

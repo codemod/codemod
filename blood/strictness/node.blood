@@ -1,0 +1,79 @@
+/// Trees as they are compared: without the parts of the text that a level of
+/// strictness ignores.
+namespace strictness
+
+struct Node {
+    kind: str
+    /// The text of a node without children.
+    text: Option<str> = .None
+    children: Vec<Node> = []
+}
+
+fn leaf(kind: str, text: str) -> Node { Node { kind: kind.clone(), text: .Some(text.clone()) } }
+
+fn parent(kind: str, move children: Vec<Node>) -> Node { Node { kind: kind.clone(), children: move children } }
+
+/// The tree of `text` with every token for `Cst`, else only with the nodes
+/// that have a name; for `Loose` also put in order.
+fn nodes_of(tree: Tree, text: str, level: Strictness, language: Language) -> Node {
+    let reader = Reader { at: 0 }
+    reader.node(tree, text, level, language)
+}
+
+@derive(Copy)
+priv struct Reader { at: u64 }
+
+priv fn Reader.node(mut r: Reader, tree: Tree, text: str, level: Strictness, language: Language) -> Node {
+    let here = tree.nodes[r.at]
+    r.at += 1
+    let children: Vec<Node> = []
+    for _ in 0..here.children {
+        if level == .Cst || tree.nodes[r.at].named { children.push(r.node(tree, text, level, language)) } else { r.skip(tree) }
+    }
+    let kind = tree.kinds[here.kind].clone()
+    if children.is_empty() {
+        let own = std.text.from_utf8_slice(std.bytes.of_str(text)[here.start..here.end]) ?? ""
+        if level == .Loose && is_comment(kind) && !language.indentation_matters() { own = without_indentation(own) }
+        return leaf(kind, own)
+    }
+    parent(kind, if level == .Loose { ordered(language, kind, move children) } else { children })
+}
+
+/// Pass over the next node and everything in it.
+priv fn Reader.skip(mut r: Reader, tree: Tree) {
+    let left: u64 = 1
+    while left > 0 {
+        left = left - 1 + tree.nodes[r.at].children
+        r.at += 1
+    }
+}
+
+fn is_comment(kind: str) -> bool { kind is "comment" | "line_comment" | "block_comment" }
+
+/// `text` without the white space that its lines start with.
+fn without_indentation(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    while from < text.len() {
+        let end = std.text.find_byte_from(text, from, { b => b == '\n' }) ?? text.len()
+        let at = from
+        while at < end {
+            let next = std.text.decode_char(text, at)
+            if !std.text.is_whitespace(next.c) { break }
+            at += next.len
+        }
+        out.push(text[at..end])
+        if end < text.len() { out.push("\n") }
+        from = end + 1
+    }
+    out
+}
+
+fn same(a: Node, b: Node) -> bool {
+    if a.kind != b.kind || a.children.len() != b.children.len() { return false }
+    if a.children.is_empty() { return a.text == b.text }
+    for i in 0..a.children.len() {
+        if !same(a.children[i], b.children[i]) { return false }
+    }
+    true
+}

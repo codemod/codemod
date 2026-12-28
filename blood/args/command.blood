@@ -1,0 +1,159 @@
+/// Command lines: what a program's commands accept, reading what was typed,
+/// help, and messages about mistakes. Help and messages read as those of
+/// Rust's clap 4, which the CLI had before.
+namespace args
+
+pub struct Command {
+    pub name: str
+    pub about: str = ""
+    /// What `--help` says instead of `about`, when there is more to say.
+    pub long_about: str = ""
+    pub after_help: str = ""
+    pub version: str = ""
+    pub hidden: bool = false
+    /// Options, and arguments without a name, in the order that help has them.
+    pub args: Vec<Arg> = []
+    pub commands: Vec<Command> = []
+    /// One of `commands` has to be given.
+    pub needs_command: bool = false
+    /// Either `args` or one of `commands`.
+    pub args_or_command: bool = false
+}
+
+pub enum Takes {
+    /// Given or not.
+    Nothing
+    One
+    /// A value each time it is given; an argument without a name takes all.
+    Many
+    Help
+    Version
+}
+
+/// One of the values that an option may have.
+pub struct Choice {
+    pub name: str
+    pub help: str = ""
+    /// Accepted too, and not shown.
+    pub alias: str = ""
+    pub hidden: bool = false
+}
+
+pub struct Arg {
+    pub id: str
+    /// Without `--`. An argument with neither this nor `short` goes by its place.
+    pub long: str = ""
+    pub short: str = ""
+    /// What help calls the value.
+    pub value: str = ""
+    pub help: str = ""
+    /// What `--help` says instead, when there is more to say.
+    pub more: str = ""
+    pub takes: Takes = .Nothing
+    pub default: Option<str> = .None
+    /// The value when it is given without one.
+    pub alone: Option<str> = .None
+    pub choices: Vec<Choice> = []
+    /// What `Checks` checks its values as.
+    pub check: str = ""
+    pub required: bool = false
+    /// Needed unless the argument with this id is given.
+    pub unless: str = ""
+    pub not_with: Vec<str> = []
+    pub hidden: bool = false
+    /// Belongs to the commands below, too.
+    pub global: bool = false
+    /// A value has to follow `=`.
+    pub needs_equals: bool = false
+    /// Splits a value into several.
+    pub separator: str = ""
+    /// Takes all that follows, whatever it looks like.
+    pub rest: bool = false
+    /// Its place in help.
+    order: u64 = 0
+}
+
+/// Whether text is a value of a kind that `Arg.check` names. Fails with what
+/// is wrong.
+pub service Checks { fn check(kind: str, text: str) fails { Refused }; }
+
+pub struct Refused { pub why: str }
+
+pub fn flag(name: str, help: str) -> Arg { Arg { id: name.clone(), long: name.clone(), help: help.clone() } }
+
+pub fn option(name: str, value: str, help: str) -> Arg {
+    Arg { id: name.clone(), long: name.clone(), value: value.clone(), help: help.clone(), takes: .One }
+}
+
+/// An argument that goes by its place.
+pub fn place(name: str, value: str, help: str) -> Arg { Arg { id: name.clone(), value: value.clone(), help: help.clone(), takes: .One } }
+
+fn Arg.named(arg: Arg) -> bool { !(arg.long.is_empty() && arg.short.is_empty()) }
+
+fn Arg.has_value(arg: Arg) -> bool { arg.takes is .One || arg.takes is .Many }
+
+/// The names of the values that it may have, as messages list them.
+fn Arg.shown_choices(arg: Arg) -> Vec<str> { [choice.name.clone() for choice in arg.choices if !choice.hidden] }
+
+/// A command as it was reached: with its whole name, and what it gets from
+/// the commands above and what every command has.
+struct Level {
+    command: Command
+    /// `codemod workflow run`
+    path: str
+    args: Vec<Arg>
+}
+
+fn root(command: Command) -> Level { level(command, command.name, []) }
+
+/// `inherited`: the global arguments of the commands above.
+fn level(command: Command, path: str, inherited: [Arg]) -> Level {
+    let args: Vec<Arg> = []
+    let order = command.commands.len()
+    for given in command.args {
+        let arg = given.clone()
+        if arg.named() {
+            arg.order = order
+            order += 1
+        }
+        args.push(arg)
+    }
+    for arg in inherited { if !args.any({ own => own.id == arg.id }) { args.push(arg.clone()) } }
+    let more = has_more_help(command, args.view_of())
+    let help = if !more { "Print help" } else { "Print help (see more with '--help')" }
+    let long_help = if more { "Print help (see a summary with '-h')" } else { "" }
+    args.push(Arg { id: "help", long: "help", short: "h", help, more: long_help, takes: .Help, order: LAST })
+    if !command.version.is_empty() { args.push(Arg { id: "version", long: "version", short: "V", help: "Print version", takes: .Version, order: LAST }) }
+    Level { command: command.clone(), path: path.clone(), args }
+}
+
+priv const LAST: u64 = 999
+
+/// Whether `--help` says more than `-h`.
+fn has_more_help(command: Command, args: [Arg]) -> bool {
+    !command.long_about.is_empty() || args.any({ arg => !arg.hidden && (!arg.more.is_empty() || arg.explains_choices()) })
+}
+
+fn Arg.explains_choices(arg: Arg) -> bool { arg.choices.any({ choice => !choice.hidden && !choice.help.is_empty() }) }
+
+/// The level of the command below called `name`.
+fn Level.below(l: Level, name: str) -> Option<Level> {
+    for command in l.command.commands {
+        if command.name == name { return .Some(level(command, "${l.path} ${name}", [arg.clone() for arg in l.args if arg.global].view_of())) }
+    }
+    .None
+}
+
+fn Level.find(l: Level, id: str) -> Option<Arg> {
+    for arg in l.args { if arg.id == id { return .Some(arg.clone()) } }
+    .None
+}
+
+fn Level.places(l: Level) -> Vec<Arg> { [arg.clone() for arg in l.args if !arg.named()] }
+
+/// The names of the commands below, with `help`.
+fn Level.command_names(l: Level) -> Vec<str> {
+    let names: Vec<str> = [command.name.clone() for command in l.command.commands]
+    if !names.is_empty() { names.push("help") }
+    names
+}

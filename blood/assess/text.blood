@@ -1,0 +1,104 @@
+/// Text and JSON values as Rust and serde read and name them.
+namespace assess
+
+/// Why an `ask()` call failed. Never holds a key.
+pub struct Failed { pub message: str }
+
+/// `text` without white space around it; `std.text.trim` knows only ASCII's.
+priv fn trimmed(text: str) -> str {
+    let (from, to) = (text.len(), 0u64)
+    for (at, c) in text.char_indices() {
+        if std.text.is_whitespace(c) { continue }
+        if from > at { from = at }
+        to = at + std.text.scalar_len(text.byte(at))
+    }
+    if from >= to { "" } else { text[from..to].clone() }
+}
+
+priv fn is_blank(text: str) -> bool { trimmed(text).is_empty() }
+
+/// Digits as a number, with a `+` if there is one, as Rust's `parse` has it.
+priv fn whole_number(text: str) -> Option<u64> {
+    let digits = text.strip_prefix("+") ?? text.clone()
+    if digits.is_empty() { return .None }
+    for i in 0..digits.len() { if digits.byte(i) < '0' || digits.byte(i) > '9' { return .None } }
+    (try std.num.parse_u64(digits)).ok()
+}
+
+priv fn number_value(x: f64) -> std.json.Value {
+    if x.is_finite() { .Number(std.json.Number { text: wire.float_text(x) }) } else { .Null }
+}
+
+priv fn list_of(move values: Vec<std.json.Value>) -> std.json.Value {
+    let Vec { items } = values
+    .List { items: move items }
+}
+
+priv fn object_of(fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let out = std.json.object()
+    for (key, value) in fields { out.push(key, value) }
+    out.finish()
+}
+
+/// What a value is, as serde's messages call it.
+priv fn kind_of(value: std.json.Value) -> str {
+    match value {
+        .Null => "null"
+        .Bool(on) => "boolean `${on}`"
+        .Number(n) => if n.text.contains(".") || n.text.contains("e") { "floating point `${n.text}`" } else { "integer `${n.text}`" }
+        .Str(text) => "string ${expr.quoted(text)}"
+        .List { .. } => "sequence"
+        .Object { .. } => "map"
+    }
+}
+
+priv fn mistyped(value: std.json.Value, expected: str) -> Failed {
+    Failed { message: "invalid type: ${kind_of(value)}, expected ${expected}" }
+}
+
+priv fn text_in(value: std.json.Value) -> str fails { Failed } {
+    if value is .Str(text) { text.clone() } else { fail mistyped(value, "a string") }
+}
+
+priv fn opt_text_in(value: std.json.Value) -> Option<str> fails { Failed } {
+    if value is .Null { .None } else { .Some(text_in(value)?) }
+}
+
+priv fn number_in(value: std.json.Value) -> f64 fails { Failed } {
+    if value is .Number(n) { std.num.parse_f64(n.text) ?? 0.0 } else { fail mistyped(value, "f64") }
+}
+
+priv fn unknown_field(name: str, keys: [wire.Key]) -> str {
+    let known: Vec<str> = []
+    for key in keys { known.push("`${key.name}`") }
+    let expected = if known.len() == 2 { "${known[0]} or ${known[1]}" } else { "one of ${std.text.join(known, ", ")}" }
+    "unknown field `${name}`, expected ${expected}"
+}
+
+/// The fields of the record `name` in `value`: `each` reads the one with that
+/// index. Other fields are refused. A list gives the fields in order; `at_most`
+/// is what serde says it expected when the list has more.
+priv fn record_in(value: std.json.Value, name: str, keys: [wire.Key], at_most: str, each: (u64, std.json.Value) -> () fails E) fails { Failed, E } {
+    match value {
+        .Object { keys: names, values } => {
+            let seen: Vec<str> = []
+            for i in 0..names.len() {
+                let index = keys.len()
+                for k in 0..keys.len() { if keys[k].name == names[i] { index = k } }
+                if index == keys.len() { fail Failed { message: unknown_field(names[i], keys) } }
+                each(index, values[i])?
+                seen.push(names[i].clone())
+            }
+            for key in keys { if key.required && !seen.contains(key.name) { fail Failed { message: "missing field `${key.name}`" } } }
+        }
+        .List { items } => {
+            for i in 0..keys.len() {
+                if i < items.len() { each(i, items[i])? } else if keys[i].required {
+                    fail Failed { message: "invalid length ${i}, expected ${name} with ${keys.len()} elements" }
+                }
+            }
+            if items.len() > keys.len() { fail Failed { message: "invalid length ${items.len()}, expected ${at_most}" } }
+        }
+        _ => fail mistyped(value, name)
+    }
+}

@@ -1,0 +1,84 @@
+/// Runs a step of a workflow's source as a run would, for tests.
+namespace step_code
+
+/// What the run and its files heard.
+shareable service Heard {
+    fn line(text: str);
+    fn all() -> Vec<str>;
+}
+
+layer Heard.New: Heard {
+    let lines: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
+    defer release_lines(move lines)
+    fn line(text: str) { lines.with_mutex({ mut all => all.push(text.clone()) }) }
+    fn all() -> Vec<str> { lines.with_mutex({ mut all => all.clone() }) }
+}
+
+priv fn release_lines(move lines: Shared<Mutex<Vec<str>>>) { Shared.release_mutex(move lines) }
+
+/// A run that knows the `answers` to calls by their names.
+layer Answers(answers: Map<str, str>): Host needs { Heard } {
+    fn answer(name: str, args: Vec<std.json.Value>) -> Result<str, str> {
+        let Vec { items } = args.clone()
+        Heard.line("${name} ${std.json.Value.List(items).encode()}")
+        if answers.lookup(name) is .Some(answer) { .Ok(answer) } else { .Err("no ${name}") }
+    }
+    fn log(line: str) { Heard.line("log ${line}") }
+    fn experimental(api: str) { Heard.line("experimental ${api}") }
+    fn deprecated(api: str) { Heard.line("deprecated ${api}") }
+}
+
+layer FilesHeard: each_file.Report needs { Heard } {
+    fn file(index: u64, done: each_file.Done) {
+        Heard.line(match done {
+            .Skipped => "${index} skipped"
+            .NotText => "${index} not text"
+            .Failed(why) => "${index} failed: ${why.split("\n")[0]}"
+            .Ran { outcome, original } => {
+                let effects = [match effect { .Write { text } => " write ${text}", .Rename { to } => " rename ${to}", .Delete => " delete" } for effect in outcome.effects]
+                let committed = [" commit ${one.path()}" for one in outcome.committed]
+                "${index} ran${std.text.join(effects, "")}${std.text.join(committed, "")}${if outcome.output is .Some(output) { " -> ${output.encode()}" } else { "" }}${if original is .Some(text) { " of ${text}" } else { "" }}"
+            }
+        })
+    }
+}
+
+/// Wanted until this much time has passed.
+layer Until(limit: u64): sandbox.Wanted needs { std.sys.Clock } { fn is_canceled() -> bool { std.sys.Clock.now() > limit } }
+
+layer Everything = { std.sys.Host, std.tasks.PoolTasks, engines.C, LibraryLive, engines.Syntax.Live, workflow_build.Builder.Live, Heard.New, FilesHeard }
+
+/// The machine and the library.
+bundle Machine = {
+    workflow_build.Builder, step_code.Library, Heard, each_file.Report,
+    std.sys.Env, std.sys.Fs, std.sys.Clock, std.tasks.Tasks,
+}
+
+struct Played { heard: Vec<str>, done: Result<Done, str> }
+
+fn Played.text(p: Played) -> str { "${std.text.join(p.heard, "\n")}${if p.done is .Err(why) { "\n! ${why}" } else { "" }}" }
+
+/// The functions of a workflow's source, in the order of their ids.
+fn codes_of(dir: str, source: str) -> Vec<Code> needs { workflow_build.Builder } fails { workflow_build.BuildError } {
+    let built = workflow_build.Builder.build("${dir}/workflow.ts", source)?
+    let ids = built.callbacks.keys()
+    ids.sort()
+    [Code { id: id.clone(), source: built.callbacks.lookup(id) ?? "", captures: std.json.object().finish() } for id in ids]
+}
+
+fn step_in(dir: str, work: Work, code: Code) -> Step {
+    Step { work: work.clone(), code: code.clone(), workflow: "${dir}/workflow.ts", dir: dir.clone(), package: dir.clone(), target: dir.clone() }
+}
+
+fn play(step: Step, answers: Map<str, str>, seconds: u64) -> Played needs { Machine } {
+    provide { Answers(answers), Until(std.sys.Clock.now() + seconds * 1_000_000_000) } {
+        let done = (try run(step)).map_err({ move bad => bad.why })
+        Played { heard: Heard.all(), done }
+    }
+}
+
+/// Make a file of the target, and select it.
+fn put(dir: str, name: str, content: str) -> each_file.File needs { std.sys.Fs } fails { std.sys.IoError } {
+    layout.write_text("${dir}/${name}", content)?
+    each_file.File { path: name.clone(), file: "${dir}/${name}" }
+}

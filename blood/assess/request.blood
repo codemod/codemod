@@ -1,0 +1,99 @@
+/// An `ask()` call, as the isolate or the Node.js host sends it.
+namespace assess
+
+priv struct AskRequest {
+    /// Relative to the target, with `/`.
+    path: str = ""
+    /// The file's text, when the caller has it (a `forEachFile` file);
+    /// otherwise it is read.
+    text: Option<str> = .None
+    questions: std.json.Value = std.json.Value.Null
+    context: ContextOptions = ContextOptions {}
+    model: ModelPreference = ModelPreference {}
+    allow_more_context: Option<u32> = .None
+    timeout_ms: Option<u64> = .None
+}
+
+priv fn read_request(mut r: wire.Reader) -> AskRequest fails { wire.BadJson } {
+    let request = AskRequest {}
+    let keys = [
+        wire.required("path"), wire.optional("text"), wire.required("questions"), wire.optional("context"), wire.optional("provider")
+        wire.optional("model"), wire.optional("allowMoreContext"), wire.optional("timeoutMs")
+    ]
+    known_fields(mut r, "AskRequest", keys, { mut r, field =>
+        match field {
+            0 => { request.path = r.text()? }
+            1 => { request.text = r.opt_text()? }
+            2 => { request.questions = r.value()? }
+            3 => { request.context = read_context(mut r)? }
+            4 => { request.model.provider = r.opt_text()? }
+            5 => { request.model.model = r.opt_text()? }
+            6 => { request.allow_more_context = r.opt_u32()? }
+            _ => { request.timeout_ms = r.opt_u64()? }
+        }
+    })?
+    request
+}
+
+priv fn read_context(mut r: wire.Reader) -> ContextOptions fails { wire.BadJson } {
+    let context = ContextOptions {}
+    let keys = [wire.optional("imports"), wire.optional("dependents"), wire.optional("extra"), wire.optional("limit")]
+    known_fields(mut r, "ContextOptions", keys, { mut r, field =>
+        match field {
+            0 => { context.imports = r.opt_value()? }
+            1 => { context.dependents = r.opt_value()? }
+            2 => { context.extra = r.texts()? }
+            _ => { context.limit = if r.null()? { .None } else { .Some(r.unsigned("usize", wire.MAX_U64)?) } }
+        }
+    })?
+    context
+}
+
+/// `wire.Reader.fields`, refusing fields that are not among `keys` (serde's
+/// `deny_unknown_fields`).
+priv fn known_fields(mut r: wire.Reader, name: str, keys: [wire.Key], each: (mut wire.Reader, u64) -> () fails E) fails { wire.BadJson, E } {
+    if next_byte(mut r) != '{' { return r.fields(name, keys, each)? }
+    r.at += 1
+    r.depth -= 1
+    let seen: Vec<str> = []
+    loop {
+        let next = next_byte(mut r)
+        if next == '}' { break }
+        if next == 0 { fail r.peek_fault("EOF while parsing an object") }
+        if !seen.is_empty() {
+            if next != ',' { fail r.peek_fault("expected `,` or `}`") }
+            r.at += 1
+            next = next_byte(mut r)
+            if next == 0 { fail r.peek_fault("EOF while parsing a value") }
+            if next == '}' { fail r.peek_fault("trailing comma") }
+        }
+        if next != '"' { fail r.peek_fault("key must be a string") }
+        let key = r.text()?
+        let after = next_byte(mut r)
+        let index = keys.len()
+        for i in 0..keys.len() { if keys[i].name == key { index = i } }
+        let why = if index == keys.len() { unknown_field(key, keys) } else if seen.contains(key) { "duplicate field `${key}`" } else { "" }
+        if !why.is_empty() {
+            // serde looks for the object's end before it says where it is.
+            if after == '}' { r.at += 1 }
+            fail r.fault(why)
+        }
+        if after != ':' { fail r.peek_fault(if after == 0 { "EOF while parsing an object" } else { "expected `:`" }) }
+        r.at += 1
+        each(mut r, index)?
+        seen.push(key)
+    }
+    r.at += 1
+    r.depth += 1
+    for key in keys { if key.required && !seen.contains(key.name) { fail r.fault("missing field `${key.name}`") } }
+}
+
+/// The next byte that is not white space; 0 at the end.
+priv fn next_byte(mut r: wire.Reader) -> u8 {
+    while r.at < r.src.len() {
+        let c = r.src[r.at]
+        if c != ' ' && c != '\n' && c != '\t' && c != '\r' { return c }
+        r.at += 1
+    }
+    0
+}

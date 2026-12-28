@@ -1,0 +1,46 @@
+/// Asking an installed agent what its version supports.
+namespace agents
+
+priv const HELP_TIMEOUT: u64 = 10 * SECOND
+
+/// Runs the agent, once per command line: answers are kept.
+pub layer Help.Live: Help needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.ProcSys } {
+    let answers: std.sync.Shared<std.sync.Mutex<Map<str, str>>> = std.sync.Shared.new_mutex<Map<str, str>>(Map.new())
+    fn text(executable: str, args: Vec<str>) -> str {
+        let key = "${executable}\n${std.text.join(args, "\n")}"
+        let known = std.sync.Shared.with_mutex(answers, { mut map => map.lookup_str(key) })
+        if known is .Some(answer) { return answer.clone() }
+        let answer = run_help(executable, args, HELP_TIMEOUT) ?? ""
+        std.sync.Shared.with_mutex(answers, { mut map => map.insert(key.clone(), answer.clone()) })
+        answer
+    }
+}
+
+/// What `executable <args>` prints (stdout, then stderr), or nothing when it
+/// has not exited and closed its output within `timeout` nanoseconds.
+pub fn run_help(executable: str, args: Vec<str>, timeout: u64) -> Option<str> needs { std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.ProcSys } {
+    let command = std.sys.command(executable)
+    command.args = args.clone()
+    let env: Vec<str> = ["NO_COLOR=1"]
+    for (key, value) in std.sys.Env.vars() { if key != "NO_COLOR" { env.push("${key}=${value}") } }
+    command.env = .Some(env)
+    let .Some(group) = (try Group.spawn(command, false)).ok() else { return .None }
+    let deadline = std.sys.Clock.now() + timeout
+    let out = Pipe.new(.Stdout)
+    let err = Pipe.new(.Stderr)
+    let finished = false
+    while !finished && std.sys.Clock.now() < deadline {
+        if out.open {
+            out.fill(mut group.child, 50 * MS)
+            err.fill(mut group.child, 0)
+        } else if err.open {
+            err.fill(mut group.child, 50 * MS)
+        } else {
+            finished = try { group.child.wait_within(50 * MS)?.is_some() } catch { std.sys.IoError { .. } => false }
+        }
+    }
+    // The child may have exited while a descendant still owns a pipe.
+    Group.stop(move group)
+    if !finished { return .None }
+    .Some("${std.text.from_utf8_lossy(out.pending.view_of())}\n${std.text.from_utf8_lossy(err.pending.view_of())}")
+}

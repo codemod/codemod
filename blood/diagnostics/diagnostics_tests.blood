@@ -1,0 +1,133 @@
+namespace diagnostics
+
+priv fn has(text: str, parts: Vec<str>) -> bool { parts.all({ part => text.contains(part) }) }
+
+test "a stack trace says where a script failed" {
+    let place = stack_place("Error: Test error\n    at codemod (/tmp/scripts/codemod.ts:16:13)\n") ?? Place { path: "", line: 0, column: 0 }
+    assert place.path == "/tmp/scripts/codemod.ts" && place.line == 16 && place.column == 13
+    let bare = stack_place("Failed to declare module: Error: invalid first character of private name\n    at /tmp/scripts/codemod.ts:19:40\n")
+        ?? Place { path: "", line: 0, column: 0 }
+    assert bare.path == "/tmp/scripts/codemod.ts" && bare.line == 19 && bare.column == 40
+}
+
+test "a line and column are a place in the source" {
+    let source = "one\nthrow new Error('x')\n"
+    let at = offset_of(source, 2, 7) ?? 0
+    assert source[at..at + 3] == "new"
+}
+
+test "an error is found inside what wrapped it" {
+    let wrapped = "Runtime error JavaScript execution failed: Error: Test error\n    at codemod (/tmp/codemod.ts:16:13)"
+    assert error_line(wrapped) == .Some("Error: Test error")
+    let step = "Step ast-grep failed: Failed to process input.ts: Config error: invalid pattern"
+    assert first_from(step, AST_GREP.to_vec()) == .Some("Config error: invalid pattern")
+}
+
+/// What an error looks like when `here` is the current directory.
+priv fn shown(message: str, here: str) -> str needs { std.sys.Fs } {
+    let report = report_of(console.failure(message), .Some(here.clone()))
+    Diagnosis.text(report, Ink { on: false })
+}
+
+test "an error of a script shows the script, if it is one below here" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("diagnostics", { dir =>
+            let here = std.sys.Fs.resolve(dir)?
+            layout.write_text("${here}/bad.ts", "export default function codemod() {\n  return #bad;\n}\n")?
+            let thrown = "Failed to declare module: Error: invalid first character of private name\n    at ${here}/bad.ts:2:10"
+            assert shown(thrown, here) == """
+                codemod::runtime::javascript
+
+                  × Error: invalid first character of private name
+                   ╭─[${here}/bad.ts:2:10]
+                 1 │ export default function codemod() {
+                 2 │   return #bad;
+                   ·          ┬
+                   ·          ╰── error originated here
+                 3 │ }
+                   ╰────
+                  help: Fix the thrown JavaScript/TypeScript error and rerun the codemod.
+
+                """
+
+            layout.write_text("${here}/open.ts", "export default function (\n")?
+            let unread = shown("Failed to process src/app.ts: Runtime error Runtime initialization failed: Failed to declare module: Error: Error loading module '${here}/open.ts': Transpilation failed:\n[InvalidSyntax] Syntax error", here)
+            assert has(unread, ["codemod::runtime::javascript", "Failed to load codemod script", "${here}/open.ts", "codemod script failed to load"])
+            assert has(unread, ["Transpilation failed:", "[InvalidSyntax] Syntax error"]) && !unread.contains("codemod::cli::error")
+
+            // Neither a script elsewhere nor another file here is shown.
+            layout.write_text("${here}/.env", "SECRET_TOKEN=hidden\n")?
+            layout.make_dirs("${here}/work")?
+            for (path, from) in [("${here}/bad.ts", "${here}/work"), ("${here}/.env", here)] {
+                let leaked = shown("Error: leaked\n    at codemod (${path}:1:1)", from)
+                assert has(leaked, ["codemod::cli::error"])
+                assert !leaked.contains("export default") && !leaked.contains("SECRET_TOKEN") && !leaked.contains("error originated here")
+            }
+        })?
+    }
+}
+
+test "a workflow that cannot be parsed shows the field, not an ast-grep error" {
+    provide { std.sys.Host } {
+        let yaml = "YAML error: nodes[0].trigger: invalid type: string \"manual\", expected struct Trigger at line 4 column 14, JSON error: expected value at line 1 column 1"
+        let advice = "Check `nodes[0].trigger` in the workflow YAML: expected struct Trigger, but got string \"manual\"."
+        let nameless = shown("Failed to parse workflow file. ${yaml}", "/")
+        assert has(nameless, ["codemod::workflow::config", "nodes[0].trigger", advice.clone()])
+        assert !nameless.contains("codemod::runtime::ast_grep") && !nameless.contains("Fix the ast-grep rule")
+        std.r#test.with_temp_dir("diagnostics", { dir =>
+            let path = "${dir}/workflow.yaml"
+            layout.write_text(path, "nodes:\n  - id: apply-transforms\n    name: Apply AST Transformations\n    trigger: manual\n    type: automatic\n")?
+            for text in ["Failed to parse workflow file: ${path}\nFailed to parse workflow file. ${yaml}", "Failed to parse workflow file: ${path}. ${yaml}"] {
+                assert has(shown(text, "/"), ["codemod::workflow::config", "manual", "invalid workflow field", ":4:14", advice.clone()])
+            }
+        })?
+    }
+}
+
+test "a failed command is shown with its output" {
+    provide { std.sys.Host } {
+        assert shown("Shell command failed with exit code 1\n\nCommand:\necho 'hello'\nfalse\n\nOutput:\nhello", "/") == """
+            codemod::runtime::shell
+
+              × Shell command failed with exit code 1
+               ╭─[shell command:1:1]
+             1 │ ╭─▶ echo 'hello'
+             2 │ ├─▶ false
+               · ╰──── command failed here
+               ╰────
+              help: Process output:
+                    hello
+
+            """
+    }
+}
+
+test "any other error lists its causes" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        assert render(console.because("cannot publish", "no network")) == """
+            codemod::cli::error
+
+              × cannot publish
+              help: Caused by:
+                      - no network
+
+            """
+    } }
+}
+
+test "text is broken where the Rust CLI breaks it" {
+    // `❌` stays with what is before it, a wide letter does not.
+    assert !breaks(kind_of('a'), false, kind_of(std.text.Char(0x274C)))
+    assert breaks(kind_of('a'), false, kind_of(std.text.Char(0x65E5)))
+    // One column too many is cheaper than a line that is half empty.
+    let (half, long) = (std.text.repeat("a", 40), std.text.repeat("b", 60))
+    assert wrapped("${half} ${long} ${long}", 100, "", "") == "${half} ${long}\n${long}"
+}
+
+test "white space after a command is dropped, and a lone return ends no line" {
+    provide { std.sys.Host } {
+        assert shown("Shell command failed with exit code 1\n\nCommand:\nls\u{a0} \n\nOutput:\nno", "/").contains(" ls\n")
+    }
+    let lines = drawn_lines("a\rb\r\nc\r", 0, 0)
+    assert [line.number for line in lines] == [1, 1] && lines[0].text == "a\rb" && lines[1].text == "c\r"
+}

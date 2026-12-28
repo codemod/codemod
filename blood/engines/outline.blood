@@ -1,0 +1,91 @@
+/// Making the outline of a TypeScript file from its tree.
+namespace engines
+
+/// How far a type is described: a function's context, the type its `params`
+/// has, and that type's members.
+priv const DEPTH: u64 = 2
+
+fn outline_of(found: script.Detailed) -> Outline {
+    // The library failed. An empty outline would say that the file declares
+    // no secrets.
+    assert !found.tree.nodes.is_empty()
+    let items: Vec<Item> = []
+    for statement in found.tree.body() { add_items(found.tree, statement, mut items) }
+    Outline { broken: !found.unparsed.is_empty(), comments: [Span { from: comment.start, to: comment.end } for comment in found.comments], items }
+}
+
+priv fn add_items(t: script.Tree, statement: u64, mut items: Vec<Item>) {
+    match t.kind(statement) {
+        .ImportDeclaration | .ExportAllDeclaration | .ExportNamedDeclaration => {
+            if t.module(statement) is .Some(module) { items.push(.Module { module: t.name(module), names: names_from(t, statement) }) }
+            if t.kind(statement) is .ExportNamedDeclaration && t.declaration(statement) is .Some(declared) { add_type(t, declared, mut items) }
+        }
+        .ExportDefaultDeclaration => items.push(default_of(t, statement + 1))
+        .Function => if t.declared_name(statement) is .Some(name) { items.push(.Function { name: t.name(name), context: context_of(t, statement) }) }
+        .VariableDeclaration => for declarator in t.children(statement) {
+            let function = t.init(declarator) ?? continue
+            if !(t.kind(declarator + 1) is .BindingIdentifier) || !t.is_function(function) { continue }
+            items.push(.Function { name: t.name(declarator + 1), context: context_of(t, function) })
+        }
+        _ => add_type(t, statement, mut items)
+    }
+}
+
+/// What a file imports or exports again by name.
+priv fn names_from(t: script.Tree, statement: u64) -> Vec<Imported> {
+    let names: Vec<Imported> = []
+    for specifier in t.children(statement) {
+        if t.kind(specifier) is .ImportSpecifier | .ExportSpecifier { names.push(Imported { there: t.name(specifier + 1), here: t.name(t.after(specifier + 1)) }) }
+    }
+    names
+}
+
+priv fn default_of(t: script.Tree, exported: u64) -> Item {
+    if t.kind(exported) is .IdentifierReference { return .Default { name: t.text(exported), context: .None } }
+    .Default { name: .None, context: if t.is_function(exported) { context_of(t, exported) } else { .None } }
+}
+
+/// The interface, or the alias of an object type, that a declaration is.
+priv fn add_type(t: script.Tree, declaration: u64, mut items: Vec<Item>) {
+    let body = match t.kind(declaration) {
+        .TSInterfaceDeclaration => t.child(declaration, .TSInterfaceBody)
+        .TSTypeAliasDeclaration => t.last(declaration)
+        _ => return
+    }
+    let body = body ?? return
+    if !(t.kind(body) is .TSInterfaceBody | .TSTypeLiteral) { return }
+    items.push(.Type { name: t.name(t.declared_name(declaration) ?? return), members: members_of(t, body, 0) })
+}
+
+/// The type of a function's first parameter.
+priv fn context_of(t: script.Tree, function: u64) -> Option<Shape> {
+    let parameters = t.parameters(function)
+    if parameters.is_empty() { return .None }
+    shape_of(t, t.annotation(parameters[0]) ?? return .None, DEPTH)
+}
+
+/// A named type with its first argument, or an object type with its members.
+priv fn shape_of(t: script.Tree, written: u64, depth: u64) -> Option<Shape> {
+    if t.kind(written) is .TSTypeLiteral { return .Some(.Object { members: members_of(t, written, depth) }) }
+    if !(t.kind(written) is .TSTypeReference) || !(t.kind(written + 1) is .IdentifierReference) { return .None }
+    let argument: Option<Box<Shape>> = .None
+    if depth > 0 && t.child(written, .TSTypeParameterInstantiation) is .Some(given) && t.first(given) is .Some(first) && shape_of(t, first, depth - 1) is .Some(shape) {
+        argument = .Some(Box.new(shape))
+    }
+    .Some(.Named { name: t.name(written + 1), argument })
+}
+
+/// The properties with a plain name.
+priv fn members_of(t: script.Tree, body: u64, depth: u64) -> Vec<Member> {
+    let members: Vec<Member> = []
+    for property in t.children(body) {
+        if !(t.kind(property) is .TSPropertySignature) || !(t.kind(property + 1) is .IdentifierName | .StringLiteral) { continue }
+        let written = t.annotation(property)
+        members.push(Member {
+            name: t.name(property + 1), start: t.span(property).start, optional: t.nodes[property].is_optional
+            written: if written is .Some(at) { .Some(Span { from: t.span(at).start, to: t.span(at).end }) } else { .None }
+            shape: if depth > 0 && written is .Some(at) { shape_of(t, at, depth - 1) } else { .None }
+        })
+    }
+    members
+}

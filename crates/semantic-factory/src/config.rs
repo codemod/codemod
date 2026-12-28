@@ -62,9 +62,8 @@ pub enum SemanticTypes {
     /// No types (the default).
     #[default]
     Off,
-    /// On: the TypeScript 7 checker for JavaScript and TypeScript (the
-    /// binary `CODEMOD_TS_API` names, else the workspace's own
-    /// `typescript@7.0` install), and ty, Ruff's checker, for Python.
+    /// On: the TypeScript 7 checker for JavaScript and TypeScript, and ty,
+    /// Ruff's checker, for Python. Both are built in.
     Ts7,
 }
 

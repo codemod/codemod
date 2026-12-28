@@ -1,0 +1,107 @@
+/// How to call the default export of a jssg transform.
+namespace compat
+
+/// None when it is not a function that can be read, nor a variable that holds
+/// one.
+fn transform_module(move tree: engines.script.Tree, source: str) -> Option<TransformModule> {
+    let reader = Exports { tree, source: source.clone() }
+    let module = reader.default_export()?
+    let tree = reader.tree
+    // An object with `edit` or `data` is a `{ edit, data }` result.
+    for node in 0..tree.nodes.len() {
+        if !(tree.kind(node) is .ObjectProperty) || !(tree.kind(node + 1) is .IdentifierName) { continue }
+        let key = tree.name(node + 1)
+        if key == "edit" || key == "data" { module.returns_result = true }
+    }
+    module.get_selector = tree.exports("getSelector")
+    .Some(module)
+}
+
+priv struct Exports { tree: engines.script.Tree, source: str }
+
+priv fn Exports.default_export(e: Exports) -> Option<TransformModule> {
+    let tree = e.tree
+    for statement in tree.body() {
+        if tree.kind(statement) is .ExportDefaultDeclaration {
+            let exported = statement + 1
+            if tree.reference(exported) is .Some(name) { return e.named(name, 0) }
+            let expression = tree.without_parentheses(exported)
+            return if tree.is_function(expression) { .Some(e.function(expression)) } else { computed(tree.kind(expression)) }
+        }
+        if !(tree.kind(statement) is .ExportNamedDeclaration) || tree.module(statement).is_some() { continue }
+        for specifier in tree.specifiers(statement) {
+            if tree.name(tree.local(specifier)) == "default" { return e.named(tree.name(specifier + 1), 0) }
+        }
+    }
+    .None
+}
+
+/// The function or variable of this name at the top level, through aliases:
+/// bundlers write `var codemod_default = transform`.
+priv fn Exports.named(e: Exports, name: str, depth: u64) -> Option<TransformModule> {
+    if depth > 8 { return .None }
+    let tree = e.tree
+    for statement in tree.body() {
+        let declaration = if tree.kind(statement) is .ExportNamedDeclaration { tree.declaration(statement) ?? continue } else { statement }
+        if tree.kind(declaration) is .Function {
+            // An overload has no body.
+            let is_it = tree.child(declaration, .BindingIdentifier) is .Some(id) && tree.name(id) == name && tree.child(declaration, .FunctionBody).is_some()
+            if is_it { return .Some(e.function(declaration)) }
+        }
+        if !(tree.kind(declaration) is .VariableDeclaration) { continue }
+        for declarator in tree.children(declaration) {
+            if tree.name(tree.binding(declarator + 1) ?? continue) != name { continue }
+            if e.typed(declarator) is .Some(module) { return .Some(module) }
+            let value = tree.without_parentheses(tree.init(declarator)?)
+            if tree.reference(value) is .Some(alias) { return e.named(alias, depth + 1) }
+            return if tree.is_function(value) { .Some(e.function(value)) } else { .None }
+        }
+    }
+    .None
+}
+
+/// `const transform: Transform<Js> = ...`: the type says how it is called.
+priv fn Exports.typed(e: Exports, declarator: u64) -> Option<TransformModule> {
+    let annotation = e.tree.child(declarator, .TSTypeAnnotation)?
+    if !(e.tree.kind(annotation + 1) is .TSTypeReference) { return .None }
+    .Some(TransformModule { takes_options: true, is_async: true, returns_result: e.text(annotation).contains("TransformResult") })
+}
+
+priv fn Exports.function(e: Exports, function: u64) -> TransformModule {
+    let tree = e.tree
+    let parameters = if tree.child(function, .FormalParameters) is .Some(all) { tree.children(all) } else { [] }
+    let returns: Option<str> = if tree.child(function, .TSTypeAnnotation) is .Some(annotation) { .Some(e.text(annotation)) } else { .None }
+    TransformModule {
+        takes_options: parameters.len() >= 2 || parameters.any({ parameter => !(tree.kind(parameter) is .FormalParameter) })
+        // One that is not async, and does not say what it returns, may return
+        // a promise that it got elsewhere.
+        is_async: tree.nodes[function].is_async || (returns ?? "Promise").contains("Promise")
+        returns_result: (returns ?? "").contains("TransformResult") || (returns ?? "").contains("edit")
+    }
+}
+
+priv fn Exports.text(e: Exports, node: u64) -> str {
+    let at = e.tree.span(node)
+    e.source[at.start..at.end].clone()
+}
+
+/// An export that is computed when the module loads, as bundlers write for
+/// CommonJS (`export default __entry.default || __entry.transform`): there is
+/// no telling which function it is, so it is called in every way that a
+/// transform may be.
+priv fn computed(kind: engines.script.Kind) -> Option<TransformModule> {
+    if !(kind is .LogicalExpression | .ConditionalExpression | .StaticMemberExpression | .ComputedMemberExpression | .CallExpression) { return .None }
+    .Some(TransformModule { takes_options: true, is_async: true, returns_result: true })
+}
+
+priv fn engines.script.Tree.exports(tree: engines.script.Tree, name: str) -> bool {
+    for statement in tree.body() {
+        if !(tree.kind(statement) is .ExportNamedDeclaration) { continue }
+        if tree.specifiers(statement).any({ specifier => tree.name(tree.local(specifier)) == name }) { return true }
+        let declaration = tree.declaration(statement) ?? continue
+        if tree.kind(declaration) is .Function && tree.child(declaration, .BindingIdentifier) is .Some(id) && tree.name(id) == name { return true }
+        if !(tree.kind(declaration) is .VariableDeclaration) { continue }
+        if tree.children(declaration).any({ declarator => tree.name(tree.binding(declarator + 1) ?? return false) == name }) { return true }
+    }
+    false
+}

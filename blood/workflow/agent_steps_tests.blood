@@ -1,0 +1,170 @@
+/// `agent(...)` steps, with stand-ins for coding agents on the PATH.
+namespace workflow
+
+priv const CODEX_OUTPUT: str = r#"{"type":"thread.started","thread_id":"thread-1"}
+{"type":"item.started","item":{"id":"i1","type":"command_execution","command":"touch done","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"touch done","aggregated_output":"","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"i2","type":"agent_message","text":"All done."}}
+{"type":"turn.completed","usage":{"input_tokens":100,"output_tokens":5}}"#
+
+priv fn script(bin: str, name: str, body: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let path = std.path.join(bin, name)
+    std.sys.Fs.write(path, std.bytes.of_str("#!/bin/sh\n${body}\n"))?
+    let chmod = std.sys.command("/bin/chmod")
+    chmod.args = ["755", path]
+    let _ = std.sys.Process.run_status(chmod)?
+}
+
+/// A workflow whose one step is `task`.
+priv fn one_step(task: str) -> str {
+    "import { step } from \"codemod/workflow\";\nimport { agent } from \"codemod/ai\";\nexport default async function main() { return step(\"Migrate\", ${task}); }\n"
+}
+
+/// An empty directory for stand-ins.
+priv fn with_bin(h: Harness) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bin = std.path.join(h.bundle, "bin")
+    std.sys.Fs.make_dir_all(bin)?
+    bin
+}
+
+priv fn path_with(bin: str) -> std.sys.EnvMap needs { std.sys.Env } fails { std.Malformed } {
+    env_with([("PATH", "${bin}:${std.sys.Env.var("PATH") ?? ""}")])?
+}
+
+test "an agent step runs the named coding agent" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            // A `codex` that records its stdin and replays recorded output.
+            let bin = with_bin(h)?
+            std.sys.Fs.write(std.path.join(bin, "output.jsonl"), std.bytes.of_str(CODEX_OUTPUT))?
+            script(bin, "codex", "cat > '${bin}/stdin'\ncat '${bin}/output.jsonl'")?
+            provide { std.sys.Env.Fixed(path_with(bin)?) } {
+                let report = h.start(one_step(r#"agent("Migrate the tests", { agent: "codex", systemPrompt: "Be careful." })"#), .Null)?
+                assert output(report)? == json(r#"{
+                    "agent": "codex", "result": "All done.", "sessionId": "thread-1", "model": null, "usage": { "inputTokens": 100, "outputTokens": 5 }
+                }"#)
+                let prompt = std.sys.Fs.read_text(std.path.join(bin, "stdin"))?
+                assert prompt.contains("Be careful.") && prompt.contains("Migrate the tests")
+                let activity: Vec<str> = []
+                for event in Said.take() {
+                    if event is .StepAgent { agent, activity: done, .. } { activity.push("${agent}: ${at(done.to_json(), "event").as_str() ?? ""}") }
+                }
+                assert activity == ["codex: started", "codex: tool_call", "codex: tool_result", "codex: text"]
+            }
+        })?
+    }
+}
+
+test "an unknown agent fails the step" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            let error = error_of(h.start(one_step(r#"agent("x", { agent: "nope" })"#), .Null)?)
+            assert error.contains("unknown coding agent 'nope'")
+            assert error.contains("claude-code, codex")
+        })?
+    }
+}
+
+test "an agent that cannot be kept read only is not started for a read only step" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            let bin = with_bin(h)?
+            script(bin, "amp", "touch '${bin}/launched'")?
+            provide { std.sys.Env.Fixed(path_with(bin)?) } {
+                let report = h.start(one_step(r#"agent("x", { agent: "amp", autonomy: "read-only" })"#), .Null)?
+                assert error_of(report).contains("Amp cannot be kept read-only")
+                assert !is_there(std.path.join(bin, "launched"))
+            }
+        })?
+    }
+}
+
+test "what an agent reported before it failed is logged with the failure" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(true) } {
+        in_harness({ h =>
+            let bin = with_bin(h)?
+            script(bin, "claude", "cat > /dev/null\necho '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s-9\",\"model\":\"m\"}'\nexit 3")?
+            provide { std.sys.Env.Fixed(path_with(bin)?) } {
+                let report = h.start(one_step(r#"agent("x", { agent: "claude" })"#), .Null)?
+                assert error_of(report).contains("exited with code 3")
+                assert logs().contains("Claude Code session: s-9")
+            }
+        })?
+    }
+}
+
+/// The prompt is the package's, and an agent with full autonomy runs what it
+/// is told to.
+test "no agent is started unattended without approval" {
+    provide { Engine, state.RunStore.At(.Memory), Events.Kept, Interaction.Unattended(false) } {
+        in_harness({ h =>
+            let bin = with_bin(h)?
+            script(bin, "claude", "touch '${bin}/launched'")?
+            provide { std.sys.Env.Fixed(path_with(bin)?) } {
+                let error = error_of(h.start(one_step(r#"agent("Run this", { agent: "claude" })"#), .Null)?)
+                assert error.contains("running Claude Code was not approved") && error.contains("--approve")
+                assert !is_there(std.path.join(bin, "launched"))
+            }
+        })?
+    }
+}
+
+/// `built_in` as the only step of a run: a workflow's would go to the coding
+/// agent that these tests may themselves run in.
+priv fn built_in_step(options: str) -> str needs { System, Interaction, Events, Secrets, Halt } {
+    let run = Run {
+        id: "r", target: "/", workflow: "/workflow.ts", dir: "/", package: "/", params: .Null, started_at: 0, callbacks: Map.new(), chain: []
+    }
+    let step = Step { position: 0, at: StepAt.top(0), label: "Ask" }
+    match (try built_in(run, step, Options { kind: "agent", value: json(options) })) {
+        .Ok(done) => wire.compact(done.result)
+        .Err(.Failed(why)) => why.clone()
+        .Err(.Canceled) => "canceled"
+        .Err(_) => "something else"
+    }
+}
+
+/// Its endpoint and key are the step's to choose: nothing connects to it.
+test "the built in agent is not started unattended without approval" {
+    provide { Engine, Events.Kept, Interaction.Unattended(false) } { provide { Halt.New, Secrets.Of(Shared.new_mutex(redact.Secrets.of_env())) } {
+        with_server({ server => scope {
+            let serving = fork { server.serve(.Headers) }
+            defer server.close(move serving)
+            let said = built_in_step(r#"{ "prompt": "Run this", "apiKey": "k", "endpoint": "URL/v1", "tools": ["bash"] }"#.replace("URL", server.url))
+            assert said.contains("running the built-in agent was not approved")
+            assert server.requests().is_empty()
+        } })?
+    } }
+}
+
+/// The server takes the request and never answers.
+test "the built in agent stops on cancel and timeout" {
+    provide { Engine, Events.Kept, Interaction.Unattended(true) } { provide { Halt.New, Secrets.Of(Shared.new_mutex(redact.Secrets.of_env())) } {
+        with_server({ server =>
+            let options = r#"{ "prompt": "Hello", "apiKey": "k", "endpoint": "URL/v1", "timeoutSeconds": 1 }"#.replace("URL", server.url)
+            let began = std.sys.Clock.now()
+            assert built_in_step(options) == "the built-in agent did not finish within 1s"
+
+            provide { std.sys.Env.Fixed(std.sys.Env.snapshot()) } {
+                let said = scope {
+                    let token = std.tasks.scope_token()
+                    let asking = fork { built_in_step(options.replace("\"timeoutSeconds\": 1", "\"model\": \"m\"")) }
+                    std.sys.Clock.sleep(std.time.millis(300))
+                    token.cancel()
+                    std.tasks.Task.join_ok(move asking)
+                }
+                assert said == "canceled"
+            }
+            assert std.sys.Clock.now() - began < 5_000_000_000
+        })?
+    } }
+}
+
+test "a read only step runs only agents that can be kept read only" {
+    for (name, autonomy, can) in [
+        ("claude-code", agents.Autonomy.ReadOnly, true), ("gemini", agents.Autonomy.ReadOnly, true),
+        ("kimi", agents.Autonomy.ReadOnly, false), ("kimi", agents.Autonomy.Full, true),
+    ] {
+        assert can_run(found(agents.find(name))?, autonomy) == can
+    }
+}

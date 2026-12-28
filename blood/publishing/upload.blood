@@ -1,0 +1,104 @@
+/// Sending a package to the registry.
+namespace publishing
+
+struct Upload {
+    registry: str
+    token: str
+    tag: str
+    manifest: manifest.Manifest
+    archive: Vec<u8>
+}
+
+/// What the registry says of a package it has published.
+struct Published {
+    id: str = ""
+    name: str = ""
+    version: str = ""
+    scope: Option<str> = .None
+    published_at: str = ""
+}
+
+fn Published.full_name(p: Published) -> str { scoped(p.scope, p.name) }
+
+fn Published.json(p: Published) -> std.json.Value {
+    let out = std.json.object()
+    out.push("id", wire.text_value(p.id))
+    out.push("name", wire.text_value(p.name))
+    out.push("version", wire.text_value(p.version))
+    out.push("scope", wire.opt_value(p.scope))
+    out.push("published_at", wire.text_value(p.published_at))
+    out.finish()
+}
+
+priv fn scoped(scope: Option<str>, name: str) -> str { if scope is .Some(owner) { "${owner}/${name}" } else { name.clone() } }
+
+fn Upload.send(u: Upload) -> Published needs { web.Web, std.sys.Random } fails { console.Failure } {
+    let scope: Option<str> = if u.manifest.registry is .Some(registry) { registry.scope.clone() } else { .None }
+    let boundary = auth.random_uuid() catch { why => fail failure_of(why) }
+    let request = web.Request {
+        method: "POST"
+        url: "${u.registry}/api/v1/registry/packages/${scoped(scope, u.manifest.name)}"
+        headers: [("content-type", "multipart/form-data; boundary=${boundary}")]
+        body: u.form(boundary)
+    }
+    let response = web.Web.send(auth.authorized(move request, u.token)) catch {
+        why => fail console.Failure { message: why.reason.clone(), causes: why.causes.clone() }
+    }
+    if !response.ok() { fail console.failure(u.refusal(response)) }
+    let answer = wire.parse<Answer>(response.body, { mut r => read_answer(mut r)? }) catch {
+        wire.BadJson { message } => fail console.because(auth.BAD_BODY, message)
+    }
+    if !answer.success { fail console.failure("Failed to publish package") }
+    answer.package
+}
+
+/// The parts of the form the registry takes.
+priv fn Upload.form(u: Upload, boundary: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let file = "form-data; name=\"packageFile\"; filename=\"${u.manifest.name}-${u.manifest.version}.tar.gz\"\r\nContent-Type: application/gzip"
+    for (head, body) in [
+        (file, u.archive.clone())
+        ("form-data; name=\"manifest\"", std.bytes.of_str(wire.compact(u.manifest.json())))
+        ("form-data; name=\"tag\"", std.bytes.of_str(u.tag))
+    ] {
+        out.append_move(std.bytes.of_str("--${boundary}\r\nContent-Disposition: ${head}\r\n\r\n"))
+        out.append_move(body.clone())
+        out.append_move(std.bytes.of_str("\r\n"))
+    }
+    out.append_move(std.bytes.of_str("--${boundary}--\r\n"))
+    out
+}
+
+priv fn Upload.refusal(u: Upload, response: web.Response) -> str {
+    match response.status {
+        409 => "Version ${u.manifest.version} already exists."
+        403 => "Access denied. You may not have permission to publish to this package."
+        401 => "Authentication failed. Please run '${hints.npx_codemod(auth.VERSION, "login")}' again."
+        status => "Upload failed (${web.status_text(status)}): ${response.text()}"
+    }
+}
+
+priv struct Answer { success: bool = false, package: Published = Published {} }
+
+priv fn read_answer(mut r: wire.Reader) -> Answer fails { wire.BadJson } {
+    let answer = Answer {}
+    r.fields("PublishResponse", [wire.required("success"), wire.required("package")], { mut r, field =>
+        if field == 0 { answer.success = r.boolean()? } else { answer.package = read_published(mut r)? }
+    })?
+    answer
+}
+
+priv fn read_published(mut r: wire.Reader) -> Published fails { wire.BadJson } {
+    let p = Published {}
+    let keys = [wire.required("id"), wire.required("name"), wire.required("version"), wire.optional("scope"), wire.required("published_at")]
+    r.fields("PublishedPackage", keys, { mut r, field =>
+        match field {
+            0 => p.id = r.text()?
+            1 => p.name = r.text()?
+            2 => p.version = r.text()?
+            3 => p.scope = r.opt_text()?
+            _ => p.published_at = r.text()?
+        }
+    })?
+    p
+}

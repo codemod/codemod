@@ -1,0 +1,10 @@
+Package {
+    name: "playground"
+    deps: [Dep { name: "edits", source: .Path { path: "../edits" } }]
+    ffi: Ffi {
+        symbols: ["codemod_web_*", "playground_*"]
+        // For the tests. The module itself is linked by `ld.sh`.
+        macos: Link { lib_dirs: ["lib"], libs: ["codemod_engines_web"] }
+        linux: Link { lib_dirs: ["lib"], libs: ["codemod_engines_web", "m", "dl", "pthread"] }
+    }
+}

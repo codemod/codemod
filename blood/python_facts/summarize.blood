@@ -1,0 +1,293 @@
+/// Reading the summary of a file off its syntax tree.
+namespace python_facts
+
+/// None when the text does not parse.
+pub fn summary_of(code: Code) -> Option<Summary> {
+    if code.broken.is_some() { return .None }
+    let s = Summarizer {}
+    let module = s.new_scope(.None, false)
+    s.block(code, engines.python.BODY, module, true)
+    .Some(s.out)
+}
+
+priv struct Summarizer {
+    out: Summary = Summary {}
+    /// The class whose body is read, for its methods.
+    class: Option<u32> = .None
+    /// The definitions around the code that is read.
+    qualname: Vec<str> = []
+    /// The function that marked calls belong to.
+    function: Option<str> = .None
+}
+
+/// Functions whose calls are kept wherever they are.
+priv fn is_marked(name: view str) -> bool { name == "Depends" || name == "Security" }
+
+priv fn Summarizer.new_scope(mut s: Summarizer, parent: Option<u32>, is_class: bool) -> u32 {
+    s.out.scopes.push(NameScope { parent, is_class, names: Map.new() })
+    (s.out.scopes.len() - 1).to_u32()
+}
+
+priv fn Summarizer.add(mut s: Summarizer, move ex: Ex) -> u32 {
+    s.out.exprs.push(ex)
+    (s.out.exprs.len() - 1).to_u32()
+}
+
+priv fn Summarizer.ex(mut s: Summarizer, c: Code, node: u32) -> u32 {
+    let ex: Ex = match c.kind(node) {
+        .ExprStringLiteral => .Str(c.name(node).to_owned())
+        .ExprName => .Name(c.name(node).to_owned())
+        .ExprAttribute => .Attr { of: s.ex(c, node + 1), name: c.name(c.after(node + 1)).to_owned() }
+        .ExprCall => {
+            let given = c.arguments(c.after(node + 1))
+            let callee = s.ex(c, node + 1)
+            let args = [s.ex(c, argument) for argument in given.positional if !(c.kind(argument) is .ExprStarred)]
+            .Call(Call { callee, args, named: s.named_arguments(c, given) })
+        }
+        .ExprList | .ExprTuple => .List([s.ex(c, element) for element in c.tree.children(node)])
+        .ExprDict => .Dict([(s.ex(c, item + 1), s.ex(c, c.after(item + 1))) for item in c.tree.children(node) if !c.is_end(item, c.after(item + 1))])
+        .ExprBinOp if c.name(node) == "+" => .Add(s.ex(c, node + 1), s.ex(c, c.after(node + 1)))
+        _ => .Other(c.source(node).to_owned())
+    }
+    s.add(ex)
+}
+
+priv fn Summarizer.named_arguments(mut s: Summarizer, c: Code, given: Arguments) -> Vec<(str, u32)> {
+    let named: Vec<(str, u32)> = []
+    for keyword in given.keywords { if c.keyword_name(keyword) is .Some(name) { named.push((c.name(name).to_owned(), s.ex(c, c.keyword_value(keyword)))) } }
+    named
+}
+
+priv fn Summarizer.bind(mut s: Summarizer, scope: u32, name: str, move meaning: Meaning) { s.out.scopes[scope].names.insert(name.clone(), meaning) }
+
+/// The value that a name has so far.
+priv fn Summarizer.value(s: Summarizer, scope: u32, name: str) -> Option<u32> {
+    if s.out.scopes[scope].names.lookup(name) is .Some(.Value(value)) { .Some(value) } else { .None }
+}
+
+/// `name = value`. The value can have the one before in it, as in
+/// `x = x + [...]`.
+priv fn Summarizer.assign(mut s: Summarizer, scope: u32, name: str, value: u32) {
+    let whole = if s.value(scope, name) is .Some(old) { s.substitute(value, name, old) } else { value }
+    s.bind(scope, name, .Value(whole))
+}
+
+/// `ex` with `value` for a name, in sums and lists.
+priv fn Summarizer.substitute(mut s: Summarizer, ex: u32, name: str, value: u32) -> u32 {
+    match s.out.exprs[ex].clone() {
+        .Name(own) if own == name => value
+        .Add(left, right) => {
+            let sum: Ex = .Add(s.substitute(left, name, value), s.substitute(right, name, value))
+            s.add(sum)
+        }
+        .List(items) => {
+            let list: Ex = .List([s.substitute(item, name, value) for item in items])
+            s.add(list)
+        }
+        _ => ex
+    }
+}
+
+priv fn Summarizer.block(mut s: Summarizer, c: Code, block: u32, scope: u32, is_module: bool) {
+    let statement = block + 1
+    while !c.is_end(block, statement) {
+        s.statement(c, statement, scope, is_module)
+        statement = c.after(statement)
+    }
+}
+
+/// `is_module` says that the module itself runs it.
+priv fn Summarizer.statement(mut s: Summarizer, c: Code, node: u32, scope: u32, is_module: bool) {
+    match c.kind(node) {
+        .StmtFunctionDef => s.function_def(c, node, scope)
+        .StmtClassDef => s.class_def(c, node, scope)
+        .StmtImport => for alias in c.aliases(node) {
+            let whole = c.name(alias + 1)
+            let first = first_part(whole)
+            if c.as_name(alias) is .Some(name) { s.bind(scope, c.name(name).to_owned(), .Import { module: whole.to_owned(), name: .None }) } else { s.bind(scope, first.to_owned(), .Import { module: first.to_owned(), name: .None }) }
+        }
+        .StmtImportFrom => {
+            let module = c.from_module(node)
+            for alias in c.aliases(node) {
+                let name = c.name(alias + 1).to_owned()
+                if name != "*" { s.bind(scope, c.name(c.as_name(alias) ?? alias + 1).to_owned(), .Import { module: module.clone(), name: .Some(name) }) }
+            }
+        }
+        .StmtAssign => {
+            let parts = c.tree.children(node)
+            let target: Option<str> = if parts.len() == 2 { c.name_of(parts[0]) } else { .None }
+            s.assigned(c, parts[parts.len() - 1], scope, target, is_module)
+        }
+        .StmtAnnAssign => {
+            let target = c.name_of(node + 1)
+            let annotation = c.after(node + 1)
+            s.marked_in(c, annotation, scope, target)
+            let value = c.after(annotation)
+            if !c.is_end(node, value) { s.assigned(c, value, scope, target, is_module) }
+        }
+        .StmtAugAssign => s.added(c, node, scope, is_module)
+        .StmtExpr => {
+            s.marked_in(c, node + 1, scope, .None)
+            if c.kind(node + 1) is .ExprCall {
+                let call = s.ex(c, node + 1)
+                s.out.statement_calls.push(ScopedCall { scope, call })
+            }
+            s.run_calls(c, node + 1, is_module)
+        }
+        .StmtIf => {
+            s.marked_in(c, node + 1, scope, .None)
+            if is_module && c.is_main_guard(node + 1) {
+                for call in c.calls_inside(c.after(node + 1), true) {
+                    let called = s.ex(c, call + 1)
+                    s.out.main_guard_calls.push(called)
+                }
+            }
+            s.blocks(c, node, scope, is_module)
+        }
+        .StmtFor | .StmtWhile | .StmtTry => s.blocks(c, node, scope, is_module)
+        .StmtWith => {
+            for item in c.tree.children(node) { if c.kind(item) is .WithItem { s.run_calls(c, item + 1, is_module) } }
+            s.blocks(c, node, scope, is_module)
+        }
+        .StmtReturn => for value in c.tree.children(node) { s.marked_in(c, value, scope, .None) }
+        _ => {}
+    }
+}
+
+/// The blocks of a compound statement.
+priv fn Summarizer.blocks(mut s: Summarizer, c: Code, node: u32, scope: u32, is_module: bool) {
+    for child in c.tree.children(node) {
+        match c.kind(child) {
+            .Suite => s.block(c, child, scope, is_module)
+            .ElifElseClause | .ExceptHandlerExceptHandler => s.blocks(c, child, scope, is_module)
+            _ => {}
+        }
+    }
+}
+
+priv fn Code.name_of(c: Code, node: u32) -> Option<str> { if c.kind(node) is .ExprName { .Some(c.name(node).to_owned()) } else { .None } }
+
+/// `target = value`; none for a target that is not just one name.
+priv fn Summarizer.assigned(mut s: Summarizer, c: Code, value: u32, scope: u32, target: Option<str>, is_module: bool) {
+    s.marked_in(c, value, scope, target)
+    if target is .Some(name) {
+        let ex = s.ex(c, value)
+        s.assign(scope, name, ex)
+    }
+    s.run_calls(c, value, is_module)
+}
+
+/// `target += value`.
+priv fn Summarizer.added(mut s: Summarizer, c: Code, node: u32, scope: u32, is_module: bool) {
+    let value = c.after(node + 1)
+    s.marked_in(c, value, scope, .None)
+    if c.name(node) == "+" && c.name_of(node + 1) is .Some(name) {
+        let old = s.value(scope, name) ?? s.add(.Name(name.clone()))
+        let sum: Ex = .Add(old, s.ex(c, value))
+        let whole = s.add(sum)
+        s.bind(scope, name, .Value(whole))
+    }
+    s.run_calls(c, value, is_module)
+}
+
+/// Keep what the module itself calls.
+priv fn Summarizer.run_calls(mut s: Summarizer, c: Code, node: u32, is_module: bool) {
+    if !is_module { return }
+    for call in c.calls_in(node, true) {
+        let called = s.ex(c, call + 1)
+        s.out.module_calls.push(called)
+    }
+}
+
+priv fn Code.marked_calls(c: Code, node: u32) -> Vec<u32> {
+    [call for call in c.calls_in(node, false) if is_marked(match c.kind(call + 1) {
+        .ExprName => c.name(call + 1)
+        .ExprAttribute => c.name(c.after(call + 2))
+        _ => ""
+    })]
+}
+
+priv fn Summarizer.marked_in(mut s: Summarizer, c: Code, node: u32, scope: u32, target: Option<str>) {
+    for call in c.marked_calls(node) { s.mark(c, call, scope, target) }
+}
+
+priv fn Summarizer.mark(mut s: Summarizer, c: Code, node: u32, scope: u32, target: Option<str>) {
+    let around = if s.qualname.is_empty() { "<module>" } else { std.text.join(s.qualname, ".") }
+    let context = s.function.clone() ?? target.clone() ?? around
+    let call = s.ex(c, node)
+    s.out.marked_calls.push(MarkedCall { scope, call, context })
+}
+
+priv fn Summarizer.function_def(mut s: Summarizer, c: Code, node: u32, scope: u32) {
+    let parts = c.definition(node)
+    let name = c.name(parts.name).to_owned()
+    let decorators = [s.ex(c, decorator + 1) for decorator in parts.decorators]
+    s.qualname.push(name.clone())
+    let qualname = std.text.join(s.qualname, ".")
+    let function = std.mem.replace(mut s.function, .Some(qualname.clone()))
+    s.marked_around(c, parts, scope)
+    let body = s.new_scope(.Some(scope), false)
+    let at = s.out.defs.len().to_u32()
+    s.out.defs.push(Definition { name: name.clone(), qualname, name_start: c.range(parts.name).start, is_class: false, scope, body, decorators, bases: [], methods: [] })
+    if s.class is .Some(class) { s.out.defs[class].methods.push(at) }
+    s.bind(scope, name, .Def(at))
+    let class = std.mem.replace(mut s.class, .None)
+    s.block(c, parts.body, body, false)
+    s.class = class
+    s.function = function
+    s.qualname.truncate(s.qualname.len() - 1)
+}
+
+/// The marked calls in the decorators, defaults and annotations of a
+/// function: `dependencies=[Depends(auth)]`, `user = Depends(current_user)`.
+priv fn Summarizer.marked_around(mut s: Summarizer, c: Code, parts: Parts, scope: u32) {
+    let around = parts.decorators.clone()
+    if parts.given is .Some(given) { around.push(given) }
+    if parts.returns is .Some(returns) { around.push(returns) }
+    let calls: Vec<u32> = []
+    for node in around { calls.append_move(c.marked_calls(node)) }
+    // `common: Params = Depends()` depends on the annotation.
+    let bare = if parts.given is .Some(given) { [parameter for parameter in c.parameters(given) if c.is_bare_mark(parameter, calls)] } else { [] }
+    for call in calls { if !bare.any({ parameter => parameter.default == .Some(call) }) { s.mark(c, call, scope, .None) } }
+    for parameter in bare {
+        let (.Some(call), .Some(annotation)) = (parameter.default, parameter.annotation) else { continue }
+        let callee = s.ex(c, call + 1)
+        let argument = s.ex(c, annotation)
+        let marked = s.add(.Call(Call { callee, args: [argument], named: [] }))
+        s.out.marked_calls.push(MarkedCall { scope, call: marked, context: std.text.join(s.qualname, ".") })
+    }
+}
+
+priv fn Code.is_bare_mark(c: Code, parameter: Parameter, marked: Vec<u32>) -> bool {
+    let .Some(call) = parameter.default else { return false }
+    if parameter.annotation.is_none() || !marked.contains(call) { return false }
+    let arguments = c.after(call + 1)
+    c.is_end(arguments, arguments + 1)
+}
+
+priv fn Summarizer.class_def(mut s: Summarizer, c: Code, node: u32, scope: u32) {
+    let parts = c.definition(node)
+    let name = c.name(parts.name).to_owned()
+    let decorators = [s.ex(c, decorator + 1) for decorator in parts.decorators]
+    let bases: Vec<u32> = []
+    if parts.given is .Some(given) { for base in c.arguments(given).positional { bases.push(s.ex(c, base)) } }
+    s.qualname.push(name.clone())
+    let body = s.new_scope(.Some(scope), true)
+    let at = s.out.defs.len().to_u32()
+    s.out.defs.push(Definition { name: name.clone(), qualname: std.text.join(s.qualname, "."), name_start: c.range(parts.name).start, is_class: true, scope, body, decorators, bases, methods: [] })
+    s.bind(scope, name, .Def(at))
+    let class = std.mem.replace(mut s.class, .Some(at))
+    s.block(c, parts.body, body, false)
+    s.class = class
+    s.qualname.truncate(s.qualname.len() - 1)
+}
+
+/// `__name__ == "__main__"`, either way round.
+priv fn Code.is_main_guard(c: Code, node: u32) -> bool {
+    if !(c.kind(node) is .ExprCompare) || c.name(node) != "==" { return false }
+    let left = node + 1
+    let right = c.after(left)
+    c.is_name(left, "__name__") && c.is_main(right) || c.is_main(left) && c.is_name(right, "__name__")
+}
+
+priv fn Code.is_main(c: Code, node: u32) -> bool { c.kind(node) is .ExprStringLiteral && c.name(node) == "__main__" }

@@ -1,0 +1,23 @@
+namespace codemod
+
+test "without a command it says what to do next, for this version" {
+    let message = no_command_message()
+    for part in ["No command provided.", "npx codemod@${workflow.VERSION} ai", "npx codemod@${workflow.VERSION} init", "npx codemod@${workflow.VERSION} <package>", "--help"] { assert message.contains(part) }
+    let names = [action.0.clone() for action in actions()]
+    assert names == ["ai", "init", "run"]
+    for (_, label) in actions() { assert label.contains("npx codemod@${workflow.VERSION} ") }
+}
+
+test "RUST_LOG and --verbose choose what is logged" {
+    let levels: Vec<(bool, Option<str>, Option<std.log.Level>)> = [
+        (false, .None, .Some(.Error)), (true, .None, .Some(.Debug)), (true, .Some("warn"), .Some(.Warn)), (false, .Some("off"), .None)
+        (false, .Some("codemod=debug,hyper=warn"), .Some(.Debug)), (false, .Some("nonsense"), .Some(.Error))
+    ]
+    for (verbose, filter, least) in levels { assert level_of(verbose, filter) == least }
+}
+
+test "a command's data is written as YAML" {
+    let value = std.json.Value.parse(r#"{"a":[1,"x",null],"b":{"c":true}}"#)?
+    let yaml = yaml_value.write(yaml_of(value))
+    assert yaml == "a:\n- 1\n- x\n- null\nb:\n  c: true\n"
+}

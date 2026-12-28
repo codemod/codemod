@@ -1,0 +1,95 @@
+/// Paths as text, as Rust's `Path` sees them, and what is on the disk.
+namespace testing_utils
+
+fn below(directory: str, name: str) -> str {
+    if directory.is_empty() || directory.ends_with("/") { "$directory$name" } else { "$directory/$name" }
+}
+
+/// The directory a file is in, as written.
+fn directory_of(path: str) -> str {
+    let end = (try path.rfind("/")).ok() ?? return ""
+    while end > 0 && path.byte(end - 1) == '/' { end -= 1 }
+    if end == 0 { "/" } else { path[..end].clone() }
+}
+
+fn name_of(path: str) -> str { if (try path.rfind("/")) is .Ok(at) { path[at + 1..].clone() } else { path.clone() } }
+
+/// A file's name without its extension, and that without its dot.
+fn name_parts(path: str) -> (str, Option<str>) {
+    let name = name_of(path)
+    let dot = name.rfind(".") ?? 0
+    if dot == 0 { return (name, .None) }
+    let extension = name[dot + 1..].clone()
+    (name[..dot].clone(), .Some(extension))
+}
+
+/// Whether two paths are written differently for the same place.
+fn same_path(a: str, b: str) -> bool { a.starts_with("/") == b.starts_with("/") && parts(a) == parts(b) }
+
+priv fn parts(path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in path.split("/") {
+        if !part.is_empty() && part != "." { out.push(part.clone()) }
+    }
+    out
+}
+
+/// Sorts paths by one part after the other: `a/b` comes before `a-b`.
+fn sort_paths(mut paths: Vec<str>) {
+    paths.sort_by { a, b => std.text.cmp(a.replace("/", "\0"), b.replace("/", "\0")) }
+}
+
+/// The kind of what is at a path, links followed.
+priv fn kind_at(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok().map({ move found => found.kind })
+}
+
+fn is_there(path: str) -> bool needs { std.sys.Fs } { kind_at(path).is_some() }
+
+fn is_file(path: str) -> bool needs { std.sys.Fs } { kind_at(path) == .Some(.File) }
+
+fn is_directory(path: str) -> bool needs { std.sys.Fs } { kind_at(path) == .Some(.Dir) }
+
+/// Everything below a directory by its path from there, directories before
+/// what is in them. Links are not followed. For a file instead of a
+/// directory, that is the file, by an empty path.
+fn everything_below(root: str) -> Vec<Found> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !is_directory(root) { return [Found { path: "", is_directory: false }] }
+    let out: Vec<Found> = []
+    let open: Vec<str> = [""]
+    while (try open.pop()).ok() is .Some(at) {
+        for entry in std.sys.Fs.list(below(root, at))? {
+            let path = below(at, entry.name)
+            if entry.kind is .Dir { open.push(path.clone()) }
+            out.push(Found { path, is_directory: entry.kind is .Dir })
+        }
+    }
+    out
+}
+
+struct Found { path: str, is_directory: bool }
+
+priv fn Found.under(f: Found, root: str) -> str { if f.path.is_empty() { root.clone() } else { below(root, f.path) } }
+
+/// The files below a directory that hold text, by their path from there.
+fn texts_below(root: str) -> Map<str, str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Map<str, str> = Map.new()
+    for found in move everything_below(root)? {
+        let path = found.under(root)
+        if found.is_directory || !is_file(path) { continue }
+        let text: Option<str> = try std.sys.Fs.read_text(path)
+        if text is .Some(held) { out.insert(move found.path, held) }
+    }
+    out
+}
+
+/// Writes a file, and the directories it is in when they are missing. Unlike
+/// `Fs.write`, which puts a new file in the place of the old one, this writes
+/// through a link and refuses a file that is read-only.
+fn write_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let directory = directory_of(path)
+    if !directory.is_empty() { std.sys.Fs.make_dir_all(directory)? }
+    let file = std.sys.Fs.open(path, .Truncate)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, text)?
+}

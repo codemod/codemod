@@ -1,0 +1,92 @@
+/// Text the way Rust reads it: white space is Unicode's, and a line ends
+/// before `\n` or `\r\n`.
+namespace compat
+
+priv fn trim_start(text: str) -> str {
+    for (at, c) in std.text.char_indices(text) {
+        if !std.text.is_whitespace(c) { return text[at..].clone() }
+    }
+    ""
+}
+
+priv fn trim(text: str) -> str {
+    let end: u64 = 0
+    for (at, c) in std.text.char_indices(text) {
+        if !std.text.is_whitespace(c) { end = std.text.decode_char(text, at).len + at }
+    }
+    trim_start(text[..end])
+}
+
+/// The words of a text.
+priv fn words(text: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let start: u64 = 0
+    for (at, c) in std.text.char_indices(text) {
+        if std.text.is_whitespace(c) {
+            if at > start { found.push(text[start..at].clone()) }
+            start = at + std.text.decode_char(text, at).len
+        }
+    }
+    if start < text.len() { found.push(text[start..].clone()) }
+    found
+}
+
+priv fn lines(text: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let start: u64 = 0
+    while start < text.len() {
+        let end = std.text.find_byte_in(text, start, text.len(), '\n')
+        let ended = end < text.len()
+        found.push(if ended && text[start..end].ends_with("\r") { text[start..end - 1].clone() } else { text[start..end].clone() })
+        start = end + 1
+    }
+    found
+}
+
+/// The text without this at its start, however often it is there.
+priv fn without_leading(text: str, prefix: str) -> str {
+    let from: u64 = 0
+    while std.text.matches_at(text, from, prefix) { from += prefix.len() }
+    text[from..].clone()
+}
+
+priv fn without_trailing(text: str, suffix: str) -> str {
+    let end = text.len()
+    while end >= suffix.len() && std.text.matches_at(text, end - suffix.len(), suffix) { end -= suffix.len() }
+    text[..end].clone()
+}
+
+/// Where a text has this in it, from left to right.
+priv fn places(text: str, needle: str) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let from: u64 = 0
+    while (try std.text.find_from(text, needle, from)).ok() is .Some(at) {
+        found.push(at)
+        from = at + needle.len()
+    }
+    found
+}
+
+priv fn is_name_byte(c: u8) -> bool { std.text.is_ascii_alnum(c) || c == '_' || c == '$' }
+
+/// Where a text has this word, with nothing before or after it that would
+/// make it a longer name.
+priv fn word_places(text: str, word: str) -> Vec<u64> {
+    places(text, word).filter { at =>
+        let end = at + word.len()
+        (at == 0 || !is_name_byte(text.byte(at - 1))) && (end == text.len() || !is_name_byte(text.byte(end)))
+    }
+}
+
+/// The name, or the name with the first number from 2 on that makes it new;
+/// it is taken from then on.
+priv fn unique(mut taken: Set<str>, name: str) -> str {
+    let candidate = name.clone()
+    let n: u64 = 2
+    while taken.contains(candidate) {
+        candidate = "${name}${n}"
+        n += 1
+    }
+    taken.insert(candidate.clone())
+    candidate
+}

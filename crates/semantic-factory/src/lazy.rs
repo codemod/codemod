@@ -67,7 +67,7 @@ impl LazySemanticProvider {
     ///
     /// This is useful for:
     /// - Testing with in-memory filesystems
-    /// - Running in environments without real filesystem access (e.g., pg_ast_grep)
+    /// - Running in environments without real filesystem access (e.g., Grepkon)
     ///
     /// # Arguments
     ///
@@ -399,6 +399,11 @@ impl SemanticProvider for LazySemanticProvider {
     fn snapshot_content(&self, file_path: &Path) -> Option<std::sync::Arc<str>> {
         self.get_or_init(Self::detect_language(file_path))?
             .snapshot_content(file_path)
+    }
+
+    fn library_text(&self, path: &Path) -> Option<&'static str> {
+        self.get_or_init(Self::detect_language(path))?
+            .library_text(path)
     }
 
     fn supports_language(&self, lang: &str) -> bool {

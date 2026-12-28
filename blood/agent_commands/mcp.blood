@@ -1,0 +1,49 @@
+/// `codemod mcp`: the server that coding agents start.
+namespace agent_commands
+
+pub struct Mcp {
+    /// A file to note the use of tools in.
+    pub usage_log: Option<str> = .None
+    pub allow_feedback: bool = false
+}
+
+pub fn Mcp.run(args: Mcp) -> u8
+    needs { mcp.Client, mcp.Feedback, workflow_build.Builder, engines.Syntax, sandbox.Library, strictness.Trees, agent_docs.Docs, mcp.System, std.sys.Stdio, std.sys.ProcSys, std.tasks.Tasks }
+    fails { auth.Error } {
+    if args.allow_feedback { mcp.Feedback.allow()? }
+    // Answers come from several tasks, which can read only a copy of the
+    // environment.
+    let served = provide { std.sys.Env.Fixed(std.sys.Env.snapshot()) } { try mcp.serve(args.usage_log) }
+    if served is .Err(why) {
+        log_error("codemod::commands::mcp: serving error: ${why.detail}")
+        fail auth.plain(why.message)
+    }
+    0
+}
+
+/// Standard output is for the client, so what goes wrong is told here.
+priv fn log_error(text: str) needs { std.sys.Stdio, std.sys.Clock } { console.warn("${wire.time_text(std.sys.Clock.wall())} ERROR ${text}") }
+
+/// The client on the other end of standard input and output.
+pub layer mcp.Client.Parent: mcp.Client needs { std.sys.Stdio, std.sys.Clock } {
+    let input: Shared<Mutex<std.io.StdinLineReader>> = Shared.new_mutex(std.io.StdinLineReader.new(std.io.Options.bounded(LONGEST_LINE)))
+    // Answers come from several tasks.
+    let output: Shared<Mutex<()>> = Shared.new_mutex(())
+
+    fn next() -> Option<Vec<u8>> { input.with_mutex({ mut input => input.next_line_bytes() ?? .None }) }
+
+    fn send(line: str) { output.with_mutex({ mut _output => console.say(line) }) }
+
+    fn misunderstood(why: str) { log_error("rmcp::transport::async_rw: Error reading from stream: serde error ${why}") }
+
+    fn remark(text: str) { console.put_error(text) }
+}
+
+/// A gigabyte: a file that is sent whole has to fit.
+priv const LONGEST_LINE: u64 = 1 << 30
+
+/// Tells the registry which tools are used, once the user agreed to that.
+pub layer mcp.Feedback.Live(environment: std.sys.EnvMap): mcp.Feedback needs { web.Web, std.sys.Fs, std.sys.Clock } {
+    fn allow() fails { auth.Error } { provide { std.sys.Env.Fixed(environment.clone()) } { let _ = feedback.allow()? } }
+    fn used(event: str) { provide { std.sys.Env.Fixed(environment.clone()) } { feedback.send_event("mcp", event, []) } }
+}

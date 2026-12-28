@@ -1,0 +1,92 @@
+/// A workspace: its files as far as they were read, and what was found out
+/// about them.
+namespace semantic_js
+
+/// `share` makes another one of the same files, for a layer to hold.
+struct Workspace {
+    /// Its directory, without links. In file scope the current directory, and
+    /// only for messages.
+    root: str
+    resolvers: Resolvers = Resolvers {}
+    /// The number of TypeScript's checker. None when types are off.
+    checker: Option<u64> = .None
+    /// What git ignores in every repository of this user.
+    ignored: selection.Rules = selection.Rules {}
+    memo: Memo
+    files: Shared<Mutex<Files>>
+    found: Shared<Mutex<Found>>
+    types: Shared<Mutex<Checker>>
+}
+
+fn Workspace.new(root: str, checker: Option<u64>) -> Workspace {
+    Workspace { root: root.clone(), checker, memo: Memo.new(), files: Files.new(), found: Found.new(), types: Shared.new_mutex(Checker { number: checker }) }
+}
+
+fn Workspace.share(w: Workspace) -> Workspace {
+    Workspace { root: w.root.clone(), resolvers: w.resolvers, checker: w.checker, ignored: w.ignored.clone(), memo: w.memo.share(), files: w.files.share(), found: w.found.share(), types: w.types.share() }
+}
+
+fn Workspace.release(move w: Workspace) {
+    let Workspace { memo, files, found, types, .. } = move w
+    Memo.release(move memo)
+    release_files(move files)
+    release_found(move found)
+    Shared.release_mutex(move types)
+}
+
+/// What was found out about modules, to say it again. Keys of several texts
+/// have a zero between them.
+linear struct Found {
+    names: layout.RealNames
+    /// Where imported names are declared, by directory, specifier and name.
+    /// Exports can move when a file gets another text, which empties it.
+    imports: Map<str, Option<Declared>> = Map.new()
+    packages: Option<Vec<WorkspacePackage>> = .None
+    /// What the packages in these directories export.
+    exported: Map<str, Vec<PublicName>> = Map.new()
+    references: ReferencesSlot = .Unmade
+    rules: Vec<language_core.EntryPointRule> = []
+}
+
+/// Where a name is declared.
+@derive(Eq)
+struct Declared { path: str, range: language_core.ByteRange }
+
+fn Found.new() -> Shared<Mutex<Found>> { Shared.new_mutex(Found { names: layout.RealNames.new() }) }
+
+fn release_found(move found: Shared<Mutex<Found>>) { Shared.release_mutex_with(move found, { move found => drop_found(move found) }) }
+
+priv fn drop_found(move found: Found) {
+    let Found { references, .. } = move found
+    match move references {
+        .Made(references) => Shared.release(move references)
+        .Unmade | .Making => {}
+    }
+}
+
+/// A path without links and as the disk spells it, or as it is given when
+/// there is nothing.
+fn Workspace.canonical(w: Workspace, path: str) -> str needs { std.sys.Fs } {
+    let known: Option<str> = w.memo.parts.view_linear()[part_of(path)].with_mutex({ part => part.paths.lookup(path) })
+    if known is .Some(real) { return real }
+    let .Ok(real) = (w.found.with_mutex({ mut found => try found.names.canonical(path) })) else { return path.clone() }
+    w.memo.parts.view_linear()[part_of(path)].with_mutex({ mut part => part.paths.insert(path.clone(), real.clone()) })
+    real
+}
+
+/// The directory of a file.
+fn Workspace.directory_of(w: Workspace, path: str) -> str { layout.directory_of(path) ?? w.root.clone() }
+
+/// Whether a path is in the workspace, or is the workspace.
+fn Workspace.contains(w: Workspace, path: str) -> bool { is_below(path, w.root) }
+
+fn is_below(path: str, directory: str) -> bool {
+    path.starts_with(directory) && (path.len() == directory.len() || directory.ends_with("/") || path.byte(directory.len()) == '/')
+}
+
+/// The text a file has on the disk now. Only the files of the workspace are
+/// read.
+fn Workspace.text_on_disk(w: Workspace, path: str) -> Option<str> needs { std.sys.Fs } {
+    if !w.contains(path) { return .None }
+    (try std.sys.Fs.read_text(path)).ok()
+}

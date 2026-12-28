@@ -1,0 +1,63 @@
+/// Reading JSON manifests and lockfiles.
+namespace deps.json
+
+pub fn document(text: str) -> std.json.Value fails { deps.Failed } {
+    match (try std.json.Value.parse(text)) {
+        .Ok(value) => value.clone(),
+        .Err(e) => fail deps.Failed { message: e.format() },
+    }
+}
+
+/// A text's value, `null` when it cannot be read.
+pub fn lenient(text: str) -> std.json.Value { (try document(text)).ok() ?? .Null }
+
+pub fn str_at(value: std.json.Value, key: str) -> Option<str> {
+    let .Some(found) = value.get_view(key) else { return .None }
+    found.as_str()
+}
+
+pub fn is_true(value: std.json.Value, key: str) -> bool {
+    let .Some(found) = value.get_view(key) else { return false }
+    found.as_bool() == .Some(true)
+}
+
+/// An object's members, in order; nothing for any other value. A key
+/// written twice keeps its first place and its last value.
+pub fn members(value: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let out: Vec<(str, std.json.Value)> = []
+    let places: Map<str, u64> = Map.new()
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if places.lookup(keys[i]) is .Some(place) {
+                out[place].1 = values[i].clone()
+            } else {
+                places.insert(keys[i].clone(), out.len())
+                out.push((keys[i].clone(), values[i].clone()))
+            }
+        }
+    }
+    out
+}
+
+/// An array's items; nothing for any other value.
+pub fn items(value: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if value is .List { items } { for i in 0..items.len() { out.push(items[i].clone()) } }
+    out
+}
+
+/// The items of an array member.
+pub fn items_at(value: std.json.Value, key: str) -> Vec<std.json.Value> {
+    if value.get_view(key) is .Some(found) { items(found) } else { [] }
+}
+
+pub fn list(values: Vec<std.json.Value>) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for value in values { items.push(value.clone()) }
+    .List { items: move items }
+}
+
+pub fn text(value: str) -> std.json.Value { .Str { value: value.clone() } }
+
+/// A string, or `null` for none.
+pub fn maybe(value: Option<str>) -> std.json.Value { if value is .Some(known) { text(known) } else { .Null } }

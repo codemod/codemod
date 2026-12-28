@@ -1,0 +1,9 @@
+Package {
+    name: "yaml_value"
+    deps: [
+        Dep { name: "expr", source: .Path { path: "../expr" } }
+        Dep { name: "models", source: .Path { path: "../models" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+        Dep { name: "yaml", source: .Blood }
+    ]
+}

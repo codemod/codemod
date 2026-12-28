@@ -1,0 +1,170 @@
+namespace launcher_ui
+
+/// How often the marks of the steps that run turn.
+priv const TURN_NS: u64 = 120_000_000
+
+/// Runs the workflow, in a task of its own. A layer calls `workflow.start` or
+/// `workflow.resume` with `EventsOnScreen` (under `run_events.Recorder`),
+/// `AskOnScreen` and `ConsentOnScreen`, over the `Desk` and `workflow.Stop`
+/// that [[show_run]] uses.
+pub shareable service Engine {
+    fn run() -> workflow.Report fails { workflow.EngineError };
+}
+
+/// What else the task that shows the run has to do, as only it has the
+/// services that other tasks cannot use. Done between two looks at the
+/// keyboard.
+pub service Chores { fn look(); }
+
+pub layer Chores.None: Chores { fn look() {} }
+
+/// A run to show.
+pub struct Shown {
+    pub title: str
+    pub dry_run: bool = false
+    /// The run must be a dry run (a pro codemod), or is one that is resumed:
+    /// the screen does not offer to apply it.
+    pub dry_run_locked: bool = false
+    /// The workflow is the person's own, not a package from a registry.
+    pub own_workflow: bool = false
+    /// The coding agent's name and the decision model.
+    pub agent: Option<str> = .None
+    pub model: Option<settings.DecisionModel> = .None
+}
+
+pub struct Closed {
+    pub report: workflow.Report
+    /// The person wants a dry run made again, for real: as a new run, with a
+    /// screen of its own.
+    pub apply: bool
+}
+
+/// Run the engine and show the run on the run screen until the person leaves
+/// it. What the run did is then printed below what was in the terminal
+/// before, for its ending to follow.
+pub fn show_run(shown: Shown) -> Closed
+    needs { Engine, Chores, Desk, Terminal, workflow.Stop, std.sys.Tty, std.sys.Stdio, std.sys.Signals, std.sys.Env, std.sys.Clock, std.tasks.Tasks } fails { console.Failure, workflow.EngineError } {
+    let v = RunView.new(shown.title, shown.dry_run)
+    v.can_apply = shown.dry_run && !shown.dry_run_locked
+    v.own_workflow = shown.own_workflow
+    if shown.agent is .Some(name) { v.agent = .Some(if agents.find(name) is .Some(agent) { agent.label.clone() } else { name.clone() }) }
+    if shown.model is .Some(model) { v.model = .Some(model.id()) }
+    let (ended, action) = run_on_screen(mut v)?
+    for notice in v.notices { console.warn(notice) }
+    let report = ended?
+    console.warn(v.record())
+    Closed { report, apply: action == .Apply }
+}
+
+priv fn run_on_screen(mut v: RunView) -> (Result<workflow.Report, workflow.EngineError>, Action)
+    needs { Engine, Chores, Desk, Terminal, workflow.Stop, std.sys.Tty, std.sys.Signals, std.sys.Env, std.sys.Clock, std.tasks.Tasks } fails { console.Failure } {
+    let colors = shows_colors()
+    let signals = (try std.sys.Signals.open([.Int, .Term, .Hup])).ok()
+    defer unwatch(move signals)
+    let mode = enter()?
+    defer leave(mode)
+    scope {
+        // The keyboard and the signals belong to this task.
+        let running = fork { run_and_tell()? }
+        let action = watch(mut v, signals, colors)
+        (std.tasks.Task.join(move running), action)
+    }
+}
+
+priv fn unwatch(move watcher: Option<std.sys.SignalWatcher>) needs { std.sys.Signals } {
+    if move watcher is .Some(open) { std.sys.Signals.close(move open) ?? () }
+}
+
+priv fn run_and_tell() -> workflow.Report needs { Engine, Desk } fails { workflow.EngineError } {
+    let result = try Engine.run()
+    Desk.tell(.Ended(match result {
+        .Ok(report) => Ended { diffs: report.changed.diffs.clone() }
+        .Err(why) => Ended { error: .Some(why.message()) }
+    }))
+    result?
+}
+
+/// Draw the run and follow the keys, until the person leaves.
+priv fn watch(mut v: RunView, signals: Option<std.sys.SignalWatcher>, colors: bool) -> Action needs { Chores, Desk, Terminal, workflow.Stop, std.sys.Signals, std.sys.Clock } {
+    let painter = Painter.new(colors)
+    let keys = screen.Keys.new()
+    let ended = false
+    let gone = false
+    let turned = std.sys.Clock.now()
+    // Whether what is on the screen is old.
+    let stale = true
+    loop {
+        Chores.look()
+        for news in Desk.news() {
+            ended = v.hear(news) || ended
+            stale = true
+        }
+        if !v.stopping && is_signaled(signals) { v.stop_now() }
+        if ended && v.stopping { return .Exit }
+        let now = std.sys.Clock.now()
+        if now - turned >= TURN_NS {
+            turned = now
+            v.tick += 1
+            stale = true
+        }
+        if stale || !painter.fits() {
+            let frame = painter.frame()
+            v.draw(mut frame)
+            painter.show(move frame)
+            stale = false
+        }
+        if gone {
+            std.sys.Clock.sleep(std.time.millis(LOOK_MS.to_i64()))
+            continue
+        }
+        match Terminal.read(LOOK_MS) {
+            .Nothing => {}
+            // Stop, and wait for the end.
+            .Gone { .. } => {
+                gone = true
+                v.stop_now()
+            }
+            .Bytes { bytes, more } => for key in keys.feed(bytes.view_of(), more) {
+                stale = true
+                match v.key(key) {
+                    .Stop => v.stop_now()
+                    .Exit => if ended { return .Exit }
+                    .Apply => if ended { return .Apply }
+                    .Answer { number, answer } => Desk.answer(number, answer)
+                    .None => {}
+                }
+            }
+        }
+    }
+}
+
+priv fn is_signaled(signals: Option<std.sys.SignalWatcher>) -> bool needs { std.sys.Signals } {
+    if signals is .Some(open) { (std.sys.Signals.try_recv(open) ?? .None).is_some() } else { false }
+}
+
+/// Pause the run: it can be resumed. A question on the screen is left
+/// unanswered.
+priv fn RunView.stop_now(mut v: RunView) needs { Desk, workflow.Stop } {
+    workflow.Stop.stop(.Pause)
+    v.stopping = true
+    if v.abandon() is .Answer { number, answer } { Desk.answer(number, answer) }
+}
+
+/// Follow the run; whether this was its end.
+priv fn RunView.hear(mut v: RunView, news: News) -> bool needs { Desk } {
+    match news {
+        .Event(event) => v.apply(event)
+        .Asked { number, question } => if v.stopping { Desk.answer(number, question.unanswered()) } else { v.ask(number, question) }
+        .Withdrawn(number) => v.withdraw(number)
+        .Ended(how) => {
+            v.end(how)
+            return true
+        }
+    }
+    false
+}
+
+fn RunView.end(mut v: RunView, ended: Ended) {
+    if ended.error is .Some(why) { v.finish(.Failed, .Some(why.clone())) }
+    if !v.dry_run { v.add_recorded(ended.diffs) }
+}

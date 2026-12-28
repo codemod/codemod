@@ -1,0 +1,35 @@
+namespace manifest
+
+/// What a command's flags let a codemod do.
+@derive(Copy)
+pub struct Allowed {
+    pub fs: bool = false
+    pub fetch: bool = false
+    pub child_process: bool = false
+}
+
+/// The modules a codemod may use: what the flags allow, and what its manifest
+/// and the `codemod.yaml` at or above `directory` ask for. Names nobody knows
+/// are left out.
+pub fn resolve_capabilities(allowed: Allowed, manifest: Option<Manifest>, directory: Option<str>) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if directory is .Some(start) { if manifest_above(start) is .Some(found) { add(mut out, found) } }
+    if manifest is .Some(given) { add(mut out, given) }
+    for (on, name) in [(allowed.fs, "fs"), (allowed.fetch, "fetch"), (allowed.child_process, "child_process")] {
+        if on && !out.contains(name) { out.push(name.clone()) }
+    }
+    out
+}
+
+priv fn add(mut out: Vec<str>, manifest: Manifest) {
+    for name in manifest.capabilities.clone() ?? [] {
+        let .Some(module) = (try capabilities.module(name)).ok() else { continue }
+        if !out.contains(module) { out.push(module.clone()) }
+    }
+}
+
+priv fn manifest_above(directory: str) -> Option<Manifest> needs { std.sys.Fs } {
+    let .Some(path) = layout.find_above(directory, FILE) else { return .None }
+    let .Some(text) = (try layout.read_text(path)).ok() else { return .None }
+    (try parse(text)).ok()
+}

@@ -1,0 +1,330 @@
+/// Resolving modules and exports, naming modules, and who imports them.
+namespace semantic_python
+
+fn in_workspace(files: Vec<(str, str)>, ask: |Workspace, Provider| -> () fails E) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, engines.Python } fails { std.sys.IoError, E } { on_disk(files, whole(), ask)? }
+
+fn Provider.resolved(p: Provider, w: Workspace, from: str, specifier: str) -> str needs { std.sys.Fs } fails { language_core.SemanticError } {
+    if p.resolve_module(w.path(from), specifier)? is .Some(path) { w.shown(path) } else { "-" }
+}
+
+/// Where a name lands, as `file#name`. The range has the name, or the whole
+/// file when it is a module.
+fn Provider.exported(p: Provider, w: Workspace, module: str, name: str) -> str needs { std.sys.Fs, engines.Python } fails { language_core.SemanticError } {
+    let .Some(found) = p.resolve_export(w.path(module), name)? else { return "-" }
+    let at = found.location
+    let text = found.content[at.range.start.to_u64()..at.range.end.to_u64()].clone()
+    assert text == if at.kind == .Namespace { found.content } else { at.name }
+    "${w.shown(at.file_path)}#${at.name}"
+}
+
+fn Provider.named(p: Provider, w: Workspace, from: str, target: str, options: language_core.SpecifierOptions) -> str needs { std.sys.Fs } fails { language_core.SemanticError } {
+    p.specifier_for(w.path(from), w.path(target), options)? ?? "-"
+}
+
+/// `file kind: text` for each importer; the text is that of its range.
+fn Provider.importing(p: Provider, w: Workspace, target: str) -> Vec<str> needs { std.sys.Fs, engines.Python } fails { language_core.SemanticError } {
+    let found: Vec<str> = []
+    for file in p.importers(w.path(target))?.files {
+        for one in file.importers { found.push("${w.shown(file.file_path)} ${one.kind.as_str()}: ${file.content[one.range.start.to_u64()..one.range.end.to_u64()]}") }
+    }
+    found
+}
+
+fn preferring(style: language_core.SpecifierStyle) -> language_core.SpecifierOptions { language_core.SpecifierOptions { prefer: .Some(style) } }
+
+fn like(specifier: str) -> language_core.SpecifierOptions { language_core.SpecifierOptions { like: .Some(specifier.clone()) } }
+
+fn shop() -> Vec<(str, str)> {
+    [
+        ("shop/__init__.py", "")
+        ("shop/core/__init__.py", "")
+        ("shop/core/db.py", "def connect(): ...\n")
+        ("shop/orders/__init__.py", "")
+        ("shop/orders/models.py", "class Order: ...\n")
+        ("shop/orders/views.py", "from .models import Order\n")
+    ]
+}
+
+test "an absolute dotted import resolves from the workspace root" {
+    provide { Machine } { in_workspace(shop(), { w, p => assert p.resolved(w, "shop/orders/views.py", "shop.core.db")? == "shop/core/db.py" })? }
+}
+
+test "an absolute import resolves under a src layout" {
+    provide { Machine } {
+        in_workspace([("src/app/__init__.py", ""), ("src/app/db.py", ""), ("tests/test_db.py", "")], { w, p =>
+            assert p.resolved(w, "tests/test_db.py", "app.db")? == "src/app/db.py"
+        })?
+    }
+}
+
+test "a module inside a package does not shadow a library of the same name" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [("shop/__init__.py", ""), ("shop/celery.py", ""), ("shop/orders/__init__.py", ""), ("shop/orders/tasks.py", "from celery import shared_task\n")]
+        in_workspace(files, { w, p => assert p.resolved(w, "shop/orders/tasks.py", "celery")? == "-" })?
+    }
+}
+
+test "a relative import resolves against the importing package" {
+    provide { Machine } { in_workspace(shop(), { w, p => assert p.resolved(w, "shop/orders/views.py", ".models")? == "shop/orders/models.py" })? }
+}
+
+test "each extra leading dot climbs one package" {
+    provide { Machine } { in_workspace(shop(), { w, p => assert p.resolved(w, "shop/orders/views.py", "..core.db")? == "shop/core/db.py" })? }
+}
+
+test "a bare dot resolves to the package init" {
+    provide { Machine } { in_workspace(shop(), { w, p => assert p.resolved(w, "shop/orders/views.py", ".")? == "shop/orders/__init__.py" })? }
+}
+
+test "a stub resolves when there is no source file" {
+    provide { Machine } { in_workspace([("typed.pyi", ""), ("main.py", "")], { w, p => assert p.resolved(w, "main.py", "typed")? == "typed.pyi" })? }
+}
+
+test "an installed package resolves from the workspace virtualenv" {
+    provide { Machine } {
+        in_workspace([(".venv/lib/python3.12/site-packages/requests/__init__.py", ""), ("main.py", "")], { w, p =>
+            assert p.resolved(w, "main.py", "requests")? == ".venv/lib/python3.12/site-packages/requests/__init__.py"
+        })?
+    }
+}
+
+test "files and installed packages come in the order of their directories, not of the text" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("m.py", ""), ("a-b/x.py", "import m\n"), ("a/x.py", "import m\n")
+            (".venv/lib/python3.1-debug/site-packages/lib.py", ""), (".venv/lib/python3.1/site-packages/lib.py", "")
+        ]
+        in_workspace(files, { w, p =>
+            assert p.importing(w, "m.py")? == ["a/x.py import: import m", "a-b/x.py import: import m"]
+            assert p.resolved(w, "m.py", "lib")? == ".venv/lib/python3.1/site-packages/lib.py"
+        })?
+    }
+}
+
+test "an unknown module resolves to none" {
+    provide { Machine } { in_workspace(shop(), { w, p => assert p.resolved(w, "shop/orders/views.py", "shop.missing")? == "-" })? }
+}
+
+test "module queries need workspace scope" {
+    provide { Machine } {
+        on_disk(shop(), Scope {}, { w, p =>
+            let refused = try p.resolve_module(w.path("shop/orders/views.py"), ".models")
+            assert refused is .Err(refused) && refused.message().contains("workspace")
+        })?
+    }
+}
+
+test "a defined name lands on its definition" {
+    provide { Machine } { in_workspace(shop(), { w, p => assert p.exported(w, "shop/orders/models.py", "Order")? == "shop/orders/models.py#Order" })? }
+}
+
+test "a reexport through init files lands where the name is defined" {
+    provide { Machine } {
+        in_workspace([("shop/__init__.py", "from shop.orders import Order\n"), ("shop/orders/__init__.py", "from .models import Order\n"), ("shop/orders/models.py", "class Order: ...\n")], { w, p =>
+            assert p.exported(w, "shop/__init__.py", "Order")? == "shop/orders/models.py#Order"
+        })?
+    }
+}
+
+test "an aliased reexport follows the original name" {
+    provide { Machine } {
+        in_workspace([("api.py", "from impl import make as build\n"), ("impl.py", "def make(): ...\n")], { w, p => assert p.exported(w, "api.py", "build")? == "impl.py#make" })?
+    }
+}
+
+test "a submodule name lands on the module file" {
+    provide { Machine } { in_workspace(shop(), { w, p => assert p.exported(w, "shop/orders/__init__.py", "models")? == "shop/orders/models.py#shop.orders.models" })? }
+}
+
+test "a star import reexports the public names it brings in" {
+    provide { Machine } {
+        in_workspace([("api.py", "from impl import *\n"), ("impl.py", "def make(): ...\ndef _hidden(): ...\n")], { w, p =>
+            assert p.exported(w, "api.py", "make")? == "impl.py#make"
+            assert p.exported(w, "api.py", "_hidden")? == "-"
+        })?
+    }
+}
+
+test "a reexport from an unresolved module stops at the import" {
+    provide { Machine } { in_workspace([("api.py", "from elsewhere import thing\n")], { w, p => assert p.exported(w, "api.py", "thing")? == "api.py#thing" })? }
+}
+
+test "of a dotted name only the module counts" {
+    provide { Machine } {
+        in_workspace(shop(), { w, p =>
+            assert p.exported(w, "shop/orders/__init__.py", "models.Order")? == "shop/orders/models.py#shop.orders.models"
+            assert p.exported(w, "shop/orders/__init__.py", "missing.Order")? == "-"
+        })?
+    }
+}
+
+test "an absent name resolves to none" {
+    provide { Machine } { in_workspace(shop(), { w, p => assert p.exported(w, "shop/orders/models.py", "Missing")? == "-" })? }
+}
+
+test "a file in an importable package gets an absolute specifier by default" {
+    provide { Machine } { in_workspace(shop(), { w, p => assert p.named(w, "shop/orders/views.py", "shop/core/db.py", language_core.SpecifierOptions {})? == "shop.core.db" })? }
+}
+
+test "prefer relative climbs to the common package" {
+    provide { Machine } { in_workspace(shop(), { w, p => assert p.named(w, "shop/orders/views.py", "shop/core/db.py", preferring(.Relative))? == "..core.db" })? }
+}
+
+test "like keeps the style of the replaced specifier" {
+    provide { Machine } {
+        in_workspace(shop(), { w, p =>
+            assert p.named(w, "shop/orders/views.py", "shop/orders/models.py", like(".models"))? == ".models"
+            assert p.named(w, "shop/orders/views.py", "shop/orders/models.py", like("shop.orders.models"))? == "shop.orders.models"
+        })?
+    }
+}
+
+test "a package is named without its init" {
+    provide { Machine } { in_workspace(shop(), { w, p => assert p.named(w, "shop/orders/views.py", "shop/core/__init__.py", language_core.SpecifierOptions {})? == "shop.core" })? }
+}
+
+test "a file outside the search roots gets a relative specifier by default" {
+    provide { Machine } {
+        in_workspace([("my-tools/kit/__init__.py", ""), ("my-tools/kit/a.py", ""), ("my-tools/kit/b.py", "")], { w, p =>
+            assert p.named(w, "my-tools/kit/a.py", "my-tools/kit/b.py", language_core.SpecifierOptions {})? == ".b"
+        })?
+    }
+}
+
+test "a relative specifier never climbs above the top level package" {
+    provide { Machine } {
+        in_workspace([("shop/__init__.py", ""), ("shop/a.py", ""), ("other/__init__.py", ""), ("other/b.py", "")], { w, p =>
+            assert p.named(w, "shop/a.py", "other/b.py", preferring(.Relative))? == "other.b"
+        })?
+    }
+}
+
+test "import statements naming the module are importers" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("shop/__init__.py", "")
+            ("shop/models.py", "")
+            ("a.py", "import shop.models\nimport shop.models as m\n")
+            ("b.py", "from shop.models import Order\n")
+            ("shop/c.py", "from .models import Order\n")
+        ]
+        in_workspace(files, { w, p =>
+            assert p.importing(w, "shop/models.py")? == [
+                "a.py import: import shop.models", "a.py import: import shop.models as m", "b.py import: from shop.models import Order", "shop/c.py import: from .models import Order"
+            ]
+        })?
+    }
+}
+
+test "importing a submodule by name from its package is an importer" {
+    provide { Machine } {
+        in_workspace([("shop/__init__.py", ""), ("shop/models.py", ""), ("a.py", "from shop import models\n"), ("shop/c.py", "from . import models\n")], { w, p =>
+            assert p.importing(w, "shop/models.py")? == ["a.py import: from shop import models", "shop/c.py import: from . import models"]
+        })?
+    }
+}
+
+test "literal import module and dunder import calls are dynamic importers" {
+    provide { Machine } {
+        let calls = "import importlib\nimportlib.import_module('shop.models')\n__import__('shop.models')\nimportlib.import_module('.models', package='shop')\n"
+        in_workspace([("shop/__init__.py", ""), ("shop/models.py", ""), ("a.py", calls)], { w, p =>
+            assert p.importing(w, "shop/models.py")? == [
+                "a.py dynamic: importlib.import_module('shop.models')", "a.py dynamic: __import__('shop.models')", "a.py dynamic: importlib.import_module('.models', package='shop')"
+            ]
+        })?
+    }
+}
+
+test "patch and monkeypatch targets are mock importers" {
+    provide { Machine } {
+        let tests = "from unittest.mock import patch\n\n@patch('shop.models.save')\ndef test_a(monkeypatch, mocker):\n    mocker.patch('shop.models.save')\n    monkeypatch.setattr('shop.models.save', None)\n"
+        in_workspace([("shop/__init__.py", ""), ("shop/models.py", "def save(): ...\n"), ("test_a.py", tests)], { w, p =>
+            assert p.importing(w, "shop/models.py")? == [
+                "test_a.py mock: patch('shop.models.save')", "test_a.py mock: mocker.patch('shop.models.save')", "test_a.py mock: monkeypatch.setattr('shop.models.save', None)"
+            ]
+        })?
+    }
+}
+
+test "a mock target refers only to its longest module prefix" {
+    provide { Machine } {
+        in_workspace([("shop/__init__.py", ""), ("shop/models.py", "class Order: ...\n"), ("test_a.py", "from unittest import mock\nmock.patch('shop.models.Order.save')\n")], { w, p =>
+            assert p.importing(w, "shop/models.py")?.len() == 1
+            assert p.importing(w, "shop/__init__.py")?.is_empty()
+        })?
+    }
+}
+
+test "an import of a same named module elsewhere is not an importer" {
+    provide { Machine } {
+        let files: Vec<(str, str)> = [
+            ("shop/__init__.py", "")
+            ("shop/models.py", "")
+            ("blog/__init__.py", "")
+            ("blog/models.py", "")
+            ("blog/views.py", "from .models import Post\nfrom blog.models import Tag\n")
+        ]
+        in_workspace(files, { w, p => assert p.importing(w, "shop/models.py")?.is_empty() })?
+    }
+}
+
+test "files that do not parse are reported as unparsed" {
+    provide { Machine } {
+        in_workspace([("shop.py", ""), ("broken.py", "def (:\n")], { w, p =>
+            assert [w.shown(file.file_path) for file in p.importers(w.path("shop.py"))?.unparsed] == ["broken.py"]
+        })?
+    }
+}
+
+test "importers read files as pinned when the step started" {
+    provide { Machine } {
+        in_workspace([("shop.py", ""), ("a.py", "")], { w, p =>
+            p.notify_file_processed(w.path("a.py"), "import shop\n")?
+            assert p.importing(w, "shop.py")? == ["a.py import: import shop"]
+        })?
+    }
+}
+
+test "importers keep the text that they were found in" {
+    provide { Machine } {
+        in_workspace([("shop.py", ""), ("a.py", "import shop\n")], { w, p =>
+            assert p.importing(w, "shop.py")? == ["a.py import: import shop"]
+            p.notify_file_processed(w.path("a.py"), "\n\n\n")?
+            assert p.importing(w, "shop.py")? == ["a.py import: import shop"]
+        })?
+    }
+}
+
+test "a module is public under its dotted name" {
+    provide { Machine } {
+        in_workspace(shop(), { w, p =>
+            assert p.public_specifiers(w.path("shop/orders/views.py"))? == ["shop.orders.views"]
+            assert p.public_specifiers(w.path("shop/orders/__init__.py"))? == ["shop.orders"]
+        })?
+    }
+}
+
+test "a src layout module is named from src" {
+    provide { Machine } { in_workspace([("src/app/__init__.py", ""), ("src/app/db.py", "")], { w, p => assert p.public_specifiers(w.path("src/app/db.py"))? == ["app.db"] })? }
+}
+
+test "a file with no importable name has no public specifiers" {
+    provide { Machine } { in_workspace([("my-tools/run.py", "")], { w, p => assert p.public_specifiers(w.path("my-tools/run.py"))?.is_empty() })? }
+}
+
+test "a test imports helpers from a directory pytest puts on the path" {
+    provide { Machine } {
+        let settings = "[tool.pytest.ini_options]\npythonpath = [\"src\", \"tests\"]\n"
+        in_workspace([("pyproject.toml", settings), ("tests/factories.py", ""), ("tests/orders/test_orders.py", "from factories import make_order\n")], { w, p =>
+            assert p.resolved(w, "tests/orders/test_orders.py", "factories")? == "tests/factories.py"
+        })?
+    }
+}
+
+test "a test imports helpers next to a conftest outside a package" {
+    provide { Machine } {
+        in_workspace([("tests/conftest.py", ""), ("tests/factories.py", ""), ("tests/orders/test_orders.py", "from factories import make_order\n")], { w, p =>
+            assert p.resolved(w, "tests/orders/test_orders.py", "factories")? == "tests/factories.py"
+        })?
+    }
+}

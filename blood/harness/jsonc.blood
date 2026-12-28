@@ -1,0 +1,410 @@
+/// JSON with comments, as the `jsonc-parser` crate reads it: into a tree that
+/// keeps every byte. Trailing and missing commas, single quotes and names
+/// without quotes are fine.
+namespace harness
+
+@derive(Copy, Eq)
+priv enum JsoncKind {
+    Root,
+    Object,
+    Array,
+    /// A name, a colon and a value.
+    Prop,
+    /// A string, number, word, `true`, `false` or `null`.
+    Literal,
+    /// One of `{}[],:`.
+    Mark,
+    Space,
+    Newline,
+    Comment,
+    /// White space that an edit put in. `jsonc-parser` does not see it as such
+    /// in the next edit, and neither do we.
+    Indent,
+}
+
+/// A leaf has text, anything else has children.
+priv struct JsoncNode {
+    kind: JsoncKind
+    text: str
+    parent: u64
+    children: Vec<u64>
+}
+
+/// Nodes by number; the root is 0.
+priv struct JsoncTree { nodes: Vec<JsoncNode> }
+
+@derive(Copy, Eq)
+priv enum TokenKind {
+    Mark,
+    String,
+    Number,
+    /// `true`, `false` or `null`.
+    Constant,
+    Word,
+    End,
+}
+
+@derive(Copy)
+priv struct Token {
+    kind: TokenKind
+    from: u64
+    to: u64
+}
+
+priv struct JsoncReader {
+    text: str
+    tree: JsoncTree
+    token: Token
+    /// Up to where the text is in the tree.
+    kept: u64 = 0
+    at: u64 = 0
+}
+
+priv enum JsoncError { Syntax { message: str } }
+
+priv fn read_jsonc(text: str) -> JsoncTree fails { JsoncError } {
+    let root = JsoncNode { kind: .Root, text: "", parent: 0, children: [] }
+    let reader = JsoncReader { text: text.clone(), tree: JsoncTree { nodes: [root] }, token: Token { kind: .End, from: 0, to: 0 } }
+    next_token(mut reader, 0)?
+    if reader.token.kind != .End {
+        read_jsonc_value(mut reader, 0)?
+        next_token(mut reader, 0)?
+        if reader.token.kind != .End { return jsonc_failure(reader, reader.token.from, "Text cannot contain more than one JSON value")? }
+    }
+    reader.tree
+}
+
+priv fn jsonc_failure<T>(reader: JsoncReader, at: u64, reason: str) -> T fails { JsoncError } {
+    let line: u64 = 1
+    let column: u64 = 1
+    for (i, c) in reader.text.char_indices() {
+        if i >= at { break }
+        if c == '\n' {
+            line += 1
+            column = 1
+        } else {
+            column += 1
+        }
+    }
+    fail JsoncError.Syntax("${reason} on line ${line} column ${column}")
+}
+
+priv fn add_node(mut tree: JsoncTree, parent: u64, kind: JsoncKind, text: str) -> u64 {
+    tree.nodes.push(JsoncNode { kind, text: text.clone(), parent, children: [] })
+    let id = tree.nodes.len() - 1
+    tree.nodes[parent].children.push(id)
+    id
+}
+
+/// Goes to the next token. White space and comments on the way go into `parent`.
+priv fn next_token(mut reader: JsoncReader, parent: u64) fails { JsoncError } {
+    loop {
+        while reader.at < reader.text.len() {
+            if !std.text.is_whitespace(char_at(reader.text, reader.at)) { break }
+            reader.at += std.text.scalar_len(reader.text.byte(reader.at))
+        }
+        keep_space(mut reader, parent)
+        reader.token = read_token(mut reader)?
+        let token = reader.token
+        if token.kind != .End { return }
+        if token.from == token.to { return }
+        let _ = add_node(mut reader.tree, parent, .Comment, reader.text[token.from..token.to].clone())
+        reader.kept = token.to
+    }
+}
+
+priv fn char_at(text: str, at: u64) -> std.text.Char { std.text.Char(std.text.scalar_at(text, at)) }
+
+/// Puts the white space up to here in the tree, one node per line break.
+priv fn keep_space(mut reader: JsoncReader, parent: u64) {
+    let from = reader.kept
+    let i = from
+    while i < reader.at {
+        let size: u64 = if reader.text.byte(i) == '\n' { 1 } else if reader.text.byte(i) == '\r' && i + 1 < reader.at && reader.text.byte(i + 1) == '\n' { 2 } else { 0 }
+        if size > 0 {
+            if from < i { let _ = add_node(mut reader.tree, parent, .Space, reader.text[from..i].clone()) }
+            let _ = add_node(mut reader.tree, parent, .Newline, reader.text[i..i + size].clone())
+            from = i + size
+            i = from
+        } else {
+            i += 1
+        }
+    }
+    if from < reader.at { let _ = add_node(mut reader.tree, parent, .Space, reader.text[from..reader.at].clone()) }
+    reader.kept = reader.at
+}
+
+/// Puts the current token in the tree.
+priv fn keep_token(mut reader: JsoncReader, parent: u64, kind: JsoncKind) {
+    let _ = add_node(mut reader.tree, parent, kind, reader.text[reader.token.from..reader.token.to].clone())
+    reader.kept = reader.token.to
+}
+
+priv fn token_is(reader: JsoncReader, mark: u8) -> bool { reader.token.kind == .Mark && reader.text.byte(reader.token.from) == mark }
+
+/// The token that starts here. A comment is an `End` with a length.
+priv fn read_token(mut reader: JsoncReader) -> Token fails { JsoncError } {
+    let from = reader.at
+    let kind = if from == reader.text.len() { TokenKind.End } else {
+        match reader.text.byte(from) {
+            '{' | '}' | '[' | ']' | ',' | ':' => {
+                reader.at += 1
+                TokenKind.Mark
+            },
+            '\'' | '"' => {
+                let _ = jsonc_string(mut reader)?
+                TokenKind.String
+            },
+            '/' => {
+                skip_comment(mut reader)?
+                TokenKind.End
+            },
+            '-' | '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' => {
+                skip_jsonc_number(mut reader)?
+                TokenKind.Number
+            },
+            _ => skip_jsonc_word(mut reader)?,
+        }
+    }
+    Token { kind, from, to: reader.at }
+}
+
+priv fn byte_here(reader: JsoncReader) -> u8 { if reader.at < reader.text.len() { reader.text.byte(reader.at) } else { 0 } }
+
+priv fn skip_comment(mut reader: JsoncReader) fails { JsoncError } {
+    let from = reader.at
+    reader.at += 1
+    match byte_here(reader) {
+        '/' => {
+            while reader.at < reader.text.len() {
+                if byte_here(reader) == '\n' || (byte_here(reader) == '\r' && reader.text[reader.at..].starts_with("\r\n")) { break }
+                reader.at += 1
+            }
+        },
+        '*' => {
+            let .Some(length) = position(reader.text[from + 2..], "*/") else { return jsonc_failure(reader, from, "Unterminated comment block")? }
+            reader.at = from + 2 + length + 2
+        },
+        _ => return jsonc_failure(reader, from, "Unexpected token")?,
+    }
+}
+
+priv fn skip_number_digits(mut reader: JsoncReader) -> bool {
+    let from = reader.at
+    while is_digit(byte_here(reader)) { reader.at += 1 }
+    reader.at > from
+}
+
+priv fn skip_jsonc_number(mut reader: JsoncReader) fails { JsoncError } {
+    if byte_here(reader) == '-' { reader.at += 1 }
+    if byte_here(reader) == '0' { reader.at += 1 } else if !skip_number_digits(mut reader) {
+        return jsonc_failure(reader, reader.at, "Expected digit following negative sign")?
+    }
+    if byte_here(reader) == '.' {
+        reader.at += 1
+        if !skip_number_digits(mut reader) { return jsonc_failure(reader, reader.at, "Expected digit")? }
+    }
+    if byte_here(reader) == 'e' || byte_here(reader) == 'E' {
+        reader.at += 1
+        let signed = byte_here(reader) == '-' || byte_here(reader) == '+'
+        if signed { reader.at += 1 }
+        if !skip_number_digits(mut reader) {
+            return jsonc_failure(reader, reader.at, if signed { "Expected digit" } else { "Expected plus, minus, or digit in number literal" })?
+        }
+    }
+}
+
+priv fn skip_jsonc_word(mut reader: JsoncReader) -> TokenKind fails { JsoncError } {
+    let from = reader.at
+    let constants: Vec<str> = ["true", "false", "null"]
+    for word in constants {
+        let end = from + word.len()
+        if reader.text[from..].starts_with(word) {
+            if end == reader.text.len() || !std.text.is_alphanumeric(char_at(reader.text, end)) {
+                reader.at = end
+                return .Constant
+            }
+        }
+    }
+    while reader.at < reader.text.len() {
+        let c = char_at(reader.text, reader.at)
+        if std.text.is_whitespace(c) || c == ':' { break }
+        if !std.text.is_alphanumeric(c) && c != '-' { return jsonc_failure(reader, from, "Unexpected token")? }
+        reader.at += std.text.scalar_len(byte_here(reader))
+    }
+    .Word
+}
+
+/// Goes over the string that starts here and gives what it says.
+priv fn jsonc_string(mut reader: JsoncReader) -> str fails { JsoncError } {
+    let start = reader.at
+    let quote = byte_here(reader)
+    let out = ""
+    reader.at += 1
+    let from = reader.at
+    while reader.at < reader.text.len() {
+        let byte = byte_here(reader)
+        if byte == quote {
+            out.push(reader.text[from..reader.at])
+            reader.at += 1
+            return out
+        }
+        if byte == '\\' {
+            out.push(reader.text[from..reader.at])
+            read_jsonc_escape(mut reader, start, mut out)?
+            from = reader.at
+        } else {
+            reader.at += 1
+        }
+    }
+    jsonc_failure(reader, start, "Unterminated string literal")?
+}
+
+priv fn read_jsonc_escape(mut reader: JsoncReader, start: u64, mut out: str) fails { JsoncError } {
+    let from = reader.at
+    reader.at += 1
+    if reader.at == reader.text.len() { return jsonc_failure(reader, start, "Unterminated string literal")? }
+    let quote = reader.text.byte(start)
+    let byte = byte_here(reader)
+    reader.at += 1
+    match byte {
+        '"' | '\'' => {
+            if byte != quote { return jsonc_failure(reader, from, if quote == '"' { "Invalid escape in double quote string" } else { "Invalid escape in single quote string" })? }
+            out.push(if byte == '"' { "\"" } else { "'" })
+        },
+        '\\' => out.push("\\"),
+        '/' => out.push("/"),
+        'b' => out.push("\u{8}"),
+        'f' => out.push("\u{c}"),
+        'n' => out.push("\n"),
+        'r' => out.push("\r"),
+        't' => out.push("\t"),
+        'u' => {
+            let scalar: u32 = 0
+            for _ in 0..4 {
+                let .Some(digit) = hex_digit(byte_here(reader)) else { return jsonc_failure(reader, from, "Expected four hex digits")? }
+                scalar = scalar * 16 + digit
+                reader.at += 1
+            }
+            if scalar >= 0xD800 && scalar <= 0xDFFF {
+                return jsonc_failure(reader, from, "Invalid unicode escape sequence. '${reader.text[reader.at - 4..reader.at]}' is not a valid UTF8 character")?
+            }
+            out.push_char(std.text.Char(scalar))
+        },
+        _ => return jsonc_failure(reader, from, "Invalid escape")?,
+    }
+}
+
+/// Reads the value that starts with the current token.
+priv fn read_jsonc_value(mut reader: JsoncReader, parent: u64) fails { JsoncError } {
+    match reader.token.kind {
+        .Mark => {
+            let wrong = match reader.text.byte(reader.token.from) {
+                '{' => return read_jsonc_items(mut reader, parent, .Object)?,
+                '[' => return read_jsonc_items(mut reader, parent, .Array)?,
+                ']' => "Unexpected close bracket"
+                '}' => "Unexpected close brace"
+                ',' => "Unexpected comma"
+                _ => "Unexpected colon"
+            }
+            jsonc_failure(reader, reader.token.from, wrong)?
+        },
+        .Word => jsonc_failure(reader, reader.token.from, "Unexpected word")?,
+        _ => keep_token(mut reader, parent, .Literal),
+    }
+}
+
+priv fn read_jsonc_items(mut reader: JsoncReader, parent: u64, kind: JsoncKind) fails { JsoncError } {
+    let start = reader.token.from
+    let close: u8 = if kind == .Object { '}' } else { ']' }
+    let node = add_node(mut reader.tree, parent, kind, "")
+    keep_token(mut reader, node, .Mark)
+    next_token(mut reader, node)?
+    while !token_is(reader, close) {
+        if reader.token.kind == .End { return jsonc_failure(reader, start, if kind == .Object { "Unterminated object" } else { "Unterminated array" })? }
+        if kind == .Object { read_jsonc_prop(mut reader, node)? } else { read_jsonc_value(mut reader, node)? }
+        next_token(mut reader, node)?
+        if token_is(reader, ',') {
+            keep_token(mut reader, node, .Mark)
+            next_token(mut reader, node)?
+        }
+    }
+    keep_token(mut reader, node, .Mark)
+}
+
+priv fn read_jsonc_prop(mut reader: JsoncReader, parent: u64) fails { JsoncError } {
+    if reader.token.kind == .Mark || reader.token.kind == .Constant { return jsonc_failure(reader, reader.token.from, "Unexpected token in object")? }
+    let node = add_node(mut reader.tree, parent, .Prop, "")
+    keep_token(mut reader, node, .Literal)
+    next_token(mut reader, node)?
+    if !token_is(reader, ':') { return jsonc_failure(reader, reader.token.from, "Expected colon after the string or word in object property")? }
+    keep_token(mut reader, node, .Mark)
+    next_token(mut reader, node)?
+    if reader.token.kind == .End { return jsonc_failure(reader, reader.token.from, "Expected value after colon in object property")? }
+    read_jsonc_value(mut reader, node)?
+}
+
+/// The value at the root, if the file has one.
+priv fn root_value(tree: JsoncTree) -> Option<u64> { first_value(tree, 0, 0) }
+
+/// The first child from `from` on that is neither space nor comment.
+priv fn first_value(tree: JsoncTree, parent: u64, from: u64) -> Option<u64> {
+    let children = tree.nodes[parent].children
+    for i in from..children.len() {
+        if is_item(tree.nodes[children[i]].kind) { return .Some(children[i]) }
+    }
+    .None
+}
+
+priv fn is_trivia(kind: JsoncKind) -> bool { kind == .Space || kind == .Newline || kind == .Comment }
+
+priv fn is_item(kind: JsoncKind) -> bool { kind != .Mark && kind != .Indent && !is_trivia(kind) }
+
+/// The value of a property.
+priv fn prop_value(tree: JsoncTree, prop: u64) -> u64 { first_value(tree, prop, 1) ?? prop }
+
+priv fn prop_name(tree: JsoncTree, prop: u64) -> str { literal_text(tree.nodes[tree.nodes[prop].children[0]].text) }
+
+/// What a string says; other literals as they are.
+priv fn literal_text(literal: str) -> str {
+    if !literal.starts_with("\"") && !literal.starts_with("'") { return literal.clone() }
+    let reader = JsoncReader { text: literal.clone(), tree: JsoncTree { nodes: [] }, token: Token { kind: .End, from: 0, to: 0 } }
+    (try jsonc_string(mut reader)).ok() ?? literal.clone()
+}
+
+/// The first property of an object with that name.
+priv fn find_prop(tree: JsoncTree, object: u64, name: str) -> Option<u64> {
+    for prop in items_of(tree, object) { if prop_name(tree, prop) == name { return .Some(prop) } }
+    .None
+}
+
+/// The properties or elements of an object or array.
+priv fn items_of(tree: JsoncTree, node: u64) -> Vec<u64> {
+    tree.nodes[node].children.filter { child => is_item(tree.nodes[child].kind) }
+}
+
+/// The value as plain JSON; of properties with the same name the last counts.
+priv fn jsonc_to_json(tree: JsoncTree, node: u64) -> std.json.Value {
+    let text = tree.nodes[node].text
+    match tree.nodes[node].kind {
+        .Object => {
+            let out = std.json.object().finish()
+            for prop in items_of(tree, node) { out = with_member(out, prop_name(tree, prop), jsonc_to_json(tree, prop_value(tree, prop))) }
+            out
+        },
+        .Array => {
+            let out: Vec<std.json.Value> = []
+            for item in items_of(tree, node) { out.push(jsonc_to_json(tree, item)) }
+            json_list(move out)
+        },
+        _ => if text.starts_with("\"") || text.starts_with("'") { std.json.Value.Str(literal_text(text)) } else {
+            (try parse_json(text)).ok() ?? std.json.Value.Str(text.clone())
+        },
+    }
+}
+
+priv fn jsonc_text(tree: JsoncTree, node: u64) -> str {
+    let out = tree.nodes[node].text.clone()
+    for child in tree.nodes[node].children { out.push(jsonc_text(tree, child)) }
+    out
+}

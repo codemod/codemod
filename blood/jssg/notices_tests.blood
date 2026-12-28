@@ -1,0 +1,48 @@
+namespace jssg
+
+test "what a transform logs has no prefix, its warnings do" {
+    assert logged(.Progress { message: "hello from transform", meta: .Some("console") }) == .Some("hello from transform")
+    assert logged(.Progress { message: "half", meta: .Some("done") }) == .Some("[progress] half done")
+    assert logged(.Warn { message: "missing optional data", meta: .None }) == .Some("[warn] missing optional data")
+    assert logged(.Experimental("symbols")) is .None
+}
+
+test "what files logged is printed below their names, and once" {
+    provide { std.sys.Stdio.Capture } {
+        let notices = Notices {}
+        notices.print("fixtures/a.js", [.Progress { message: "a1", meta: .Some("console") }, .Progress { message: "a2\r\na3", meta: .Some("console") }, .Progress { message: " \n", meta: .Some("console") }], false)
+        notices.print("fixtures/b.js", [.Warn { message: "b1", meta: .None }], false)
+        notices.print("fixtures/c.js", [], false)
+        assert std.sys.Stdio.Capture.stdout_text()? == "\nfixtures/a.js\n  a1\n  a2\n  a3\n\nfixtures/b.js\n  [warn] b1\n"
+        notices.print("fixtures/a.js", [.Progress { message: "a4", meta: .Some("console") }], true)
+        assert std.sys.Stdio.Capture.stderr_text()? == "\nfixtures/a.js\n  a4\n"
+    }
+}
+
+test "a notice is given once in a run" {
+    provide { std.sys.Stdio.Capture } {
+        let notices = Notices {}
+        for file in ["a.ts", "b.ts"] {
+            notices.print(file, [.Deprecated("codemod/main"), .Deprecated("gone()"), .Experimental("symbols"), .Experimental("symbols")], false)
+        }
+        assert std.sys.Stdio.Capture.stderr_text()? == "Experimental: symbols may change in a minor release.\nDeprecated: codemod/main — use codemod/ast-grep\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+    }
+}
+
+priv fn title(path: str) -> str { layout.below(path, "/tmp/project") ?? path.clone() }
+
+test "a file is named by its path from the base it is in" {
+    assert title("/tmp/project/src/a.js") == "src/a.js"
+    assert title("/tmp/other/a.js") == "/tmp/other/a.js"
+}
+
+priv fn unresolved(module: str) -> str { "Runtime error: Failed to declare module: Error: Error resolving module '${module}' from '/x/t.ts'" }
+
+test "the flag for a missing capability is named" {
+    assert missing_capability_flag(unresolved("child_process")) == .Some("--allow-child-process")
+    assert missing_capability_flag(unresolved("node:fs/promises")) == .Some("--allow-fs")
+    assert missing_capability_flag("ReferenceError: fetch is not defined") == .Some("--allow-fetch")
+    assert missing_capability_flag(unresolved("lodash")) is .None
+    assert missing_capability_flag("Error: boom") is .None
+}

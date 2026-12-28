@@ -1,0 +1,199 @@
+/// Evaluating a tree.
+namespace expr
+
+priv fn expected(what: str, actual: Value) -> Error {
+    Error { message: "Expected a Value::${what}, but got ${actual.debug()}." }
+}
+
+pub fn Value.as_text(v: Value) -> str fails { Error } {
+    if v is .Text(s) { s.clone() } else { fail expected("String", v) }
+}
+
+pub fn Value.as_int(v: Value) -> i64 fails { Error } {
+    if v is .Int(i) { i } else { fail expected("Int", v) }
+}
+
+pub fn Value.as_bool(v: Value) -> bool fails { Error } {
+    if v is .Bool(b) { b } else { fail expected("Boolean", v) }
+}
+
+pub fn Value.as_number(v: Value) -> f64 fails { Error } {
+    match v {
+        .Float(f) => f,
+        .Int(i) => i.to_f64(),
+        _ => fail Error { message: "Expected a Value::Float or Value::Int, but got ${v.debug()}." },
+    }
+}
+
+pub fn Value.as_tuple(v: Value) -> Vec<Value> fails { Error } {
+    if v is .Tuple(items) { items.clone() } else { fail expected("Tuple", v) }
+}
+
+/// The elements of a tuple of a length between two bounds.
+pub fn Value.as_tuple_of(v: Value, least: u64, most: u64) -> Vec<Value> fails { Error } {
+    let items = v.as_tuple()?
+    if items.len() < least || items.len() > most {
+        let length = if least == most { "${least}" } else { "${least} to ${most}" }
+        fail Error { message: "Expected a Value::Tuple of length ${length}, but got ${v.debug()}." }
+    }
+    items
+}
+
+priv fn number_or_text(v: Value) fails { Error } {
+    if !(v is .Text(_) | .Float(_) | .Int(_)) {
+        fail Error { message: "Expected a Value::Number or a Value::String, but got ${v.debug()}." }
+    }
+}
+
+priv fn arguments(actual: u64, wanted: u64) fails { Error } {
+    if actual != wanted {
+        fail Error { message: "An operator expected ${wanted} arguments, but got ${actual}." }
+    }
+}
+
+/// Evaluate an expression, asking `lookup` for its variables.
+pub fn eval(text: str, lookup: (str) -> Option<Value>) -> Value fails { Error } {
+    let tree = parse(text)?
+    run(tree, lookup)?
+}
+
+priv fn run(node: Node, lookup: (str) -> Option<Value>) -> Value fails { Error } {
+    let values: Vec<Value> = []
+    for child in node.children { values.push(run(child, lookup)?) }
+    match node.op {
+        .Root => if values.is_empty() { Value.Empty } else { values[0].clone() },
+        .Const => {
+            arguments(values.len(), 0)?
+            node.value.clone()
+        },
+        .Write => {
+            arguments(values.len(), 0)?
+            Value.Text(node.name.clone())
+        },
+        .Read => {
+            arguments(values.len(), 0)?
+            let .Some(found) = lookup(node.name) else {
+                fail Error { message: "Variable identifier is not bound to anything by context: ${quoted(node.name)}." }
+            }
+            found
+        },
+        .Call => {
+            arguments(values.len(), 1)?
+            call(node.name, values[0])?
+        },
+        .Tuple => Value.Tuple(values),
+        .Chain => {
+            if values.is_empty() { arguments(1, 0)? }
+            values[values.len() - 1].clone()
+        },
+        .Neg => {
+            arguments(values.len(), 1)?
+            let x = values[0].as_number()?
+            if values[0] is .Int(i) {
+                let .Some(negated) = (try i.checked_neg()).ok() else {
+                    fail Error { message: "Error negating -${i}" }
+                }
+                Value.Int(negated)
+            } else {
+                Value.Float(-x)
+            }
+        },
+        .Not => {
+            arguments(values.len(), 1)?
+            Value.Bool(!values[0].as_bool()?)
+        },
+        .And | .Or => {
+            arguments(values.len(), 2)?
+            let a = values[0].as_bool()?
+            let b = values[1].as_bool()?
+            Value.Bool(if node.op == .And { a && b } else { a || b })
+        },
+        .Eq => {
+            arguments(values.len(), 2)?
+            Value.Bool(same(values[0], values[1]))
+        },
+        .Neq => {
+            arguments(values.len(), 2)?
+            Value.Bool(!same(values[0], values[1]))
+        },
+        .Gt | .Lt | .Geq | .Leq => {
+            arguments(values.len(), 2)?
+            Value.Bool(compare(node.op, values[0], values[1])?)
+        },
+        .Add | .Sub | .Mul | .Div | .Mod | .Exp => {
+            arguments(values.len(), 2)?
+            arithmetic(node.op, values[0], values[1])?
+        },
+        _ => fail Error { message: "Cannot manipulate context" },
+    }
+}
+
+priv fn holds<T: std.Ord>(op: Op, a: T, b: T) -> bool {
+    match op {
+        .Gt => a > b,
+        .Lt => a < b,
+        .Geq => a >= b,
+        _ => a <= b,
+    }
+}
+
+priv fn compare(op: Op, a: Value, b: Value) -> bool fails { Error } {
+    number_or_text(a)?
+    number_or_text(b)?
+    if a is .Text(x) { if b is .Text(y) { return holds(op, x, y) } }
+    if a is .Int(x) { if b is .Int(y) { return holds(op, x, y) } }
+    let x = a.as_number()?
+    let y = b.as_number()?
+    // Written out: a comparison with NaN is false, whichever it is.
+    match op {
+        .Gt => x > y,
+        .Lt => x < y,
+        .Geq => x >= y,
+        _ => x <= y,
+    }
+}
+
+priv fn arithmetic(op: Op, a: Value, b: Value) -> Value fails { Error } {
+    if op == .Add {
+        number_or_text(a)?
+        number_or_text(b)?
+        if a is .Text(x) {
+            if b is .Text(y) { return Value.Text("${x}${y}") }
+        }
+        if a is .Text(_) || b is .Text(_) {
+            fail Error {
+                message: "The operator Add was called with a wrong combination of types: [${a.kind()}, ${b.kind()}]"
+            }
+        }
+    }
+    let x = a.as_number()?
+    let y = b.as_number()?
+    if op == .Exp { return Value.Float(x.pow(y)) }
+    if a is .Int(i) {
+        if b is .Int(j) {
+            let result = match op {
+                .Add => (try i.checked_add(j)).ok(),
+                .Sub => (try i.checked_sub(j)).ok(),
+                .Mul => (try i.checked_mul(j)).ok(),
+                .Div => (try i.checked_div(j)).ok(),
+                _ => (try i.checked_rem(j)).ok(),
+            }
+            if result is .Some(n) { return Value.Int(n) }
+            let (doing, sign) = match op {
+                .Add => ("adding", "+"),
+                .Sub => ("subtracting", "-"),
+                .Mul => ("multiplying", "*"),
+                .Div => ("dividing", "/"),
+                _ => ("modulating", "%"),
+            }
+            fail Error { message: "Error ${doing} ${i} ${sign} ${j}" }
+        }
+    }
+    Value.Float(match op {
+        .Add => x + y,
+        .Sub => x - y,
+        .Mul => x * y,
+        .Div => x / y,
+        _ => x % y,
+    })
+}

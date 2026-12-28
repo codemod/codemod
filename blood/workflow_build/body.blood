@@ -1,0 +1,129 @@
+/// The code of a workflow that can run in its body: what runs when the module
+/// loads, its main function, and the declarations that such code refers to. A
+/// function that only steps call is not part of it, so what it imports need
+/// not be fit for the body.
+namespace workflow_build
+
+/// The parts of the source. The extracted functions, wherever they stand, are
+/// not to be counted.
+fn Scope.body_code(scope: Scope, extracted: Vec<Site>) -> Vec<engines.script.Span> {
+    let tree = scope.source.tree
+    let deferring = scope.deferring_functions()
+    let parts: Vec<engines.script.Span> = []
+    for statement in tree.body() {
+        let is_export = tree.kind(statement) is .ExportNamedDeclaration
+        let declaration = if is_export { tree.declaration(statement) ?? statement } else { statement }
+        match tree.kind(declaration) {
+            .ImportDeclaration | .Function => ()
+            .Class if tree.is_inert(declaration) => ()
+            .VariableDeclaration => for declarator in tree.children(declaration) { parts.append_move(scope.run_by(declarator, deferring)) }
+            // The main function alone, without `export default`.
+            .ExportDefaultDeclaration if tree.kind(declaration + 1) is .Function => parts.push(tree.span(declaration + 1))
+            _ => parts.push(tree.span(statement))
+        }
+    }
+    let reached: Set<u64> = Set.new()
+    let next: u64 = 0
+    while next < parts.len() {
+        for reference in scope.values_in(parts[next]) {
+            if is_extracted(extracted, reference.at) { continue }
+            let symbol = reference.symbol ?? continue
+            if scope.names.declared.get_view(symbol) is .Some(declared) && reached.insert(symbol) { parts.push(declared.at) }
+        }
+        next += 1
+    }
+    parts
+}
+
+fn is_extracted(extracted: Vec<Site>, part: engines.script.Span) -> bool { extracted.any { site => site.at.holds(part) } }
+
+/// Whether declaring a class runs none of its code, decorators aside: it
+/// extends nothing and has no computed keys, static fields or static blocks.
+priv fn engines.script.Tree.is_inert(tree: engines.script.Tree, class: u64) -> bool {
+    for child in tree.children(class) {
+        match tree.kind(child) {
+            .Decorator | .BindingIdentifier | .TSTypeParameterDeclaration | .TSTypeParameterInstantiation | .TSClassImplements => ()
+            .ClassBody => return tree.children(child).all { member =>
+                match tree.kind(member) {
+                    .StaticBlock => false
+                    .MethodDefinition => !tree.nodes[member].is_computed
+                    .PropertyDefinition | .AccessorProperty => !tree.nodes[member].is_computed && !(tree.nodes[member].is_static && tree.has_value(member))
+                    _ => true
+                }
+            }
+            // What it extends.
+            _ => return false
+        }
+    }
+    true
+}
+
+/// Whether a field has a value, besides its key.
+priv fn engines.script.Tree.has_value(tree: engines.script.Tree, field: u64) -> bool {
+    tree.children(field).filter({ child => !(tree.kind(child) is .Decorator | .TSTypeAnnotation) }).len() > 1
+}
+
+/// What a declarator runs when the module loads: nothing for a function, and
+/// for `const x = f(fn, ...)`, where `f` keeps its functions for later, the
+/// call without them.
+priv fn Scope.run_by(scope: Scope, declarator: u64, deferring: Map<u64, Vec<bool>>) -> Vec<engines.script.Span> {
+    let tree = scope.source.tree
+    if tree.init(declarator) is .Some(init) {
+        let value = tree.inner(init)
+        if tree.is_function(value) || (tree.kind(value) is .Class && tree.is_inert(value)) { return [] }
+        // The defaults of a pattern run too, so one is kept whole.
+        if tree.binding(declarator + 1).is_some() && scope.deferred_call(value, deferring) is .Some(parts) { return parts }
+    }
+    [tree.span(declarator)]
+}
+
+priv fn Scope.deferred_call(scope: Scope, call: u64, deferring: Map<u64, Vec<bool>>) -> Option<Vec<engines.script.Span>> {
+    let tree = scope.source.tree
+    if !(tree.kind(call) is .CallExpression) { return .None }
+    let callee = tree.inner(call + 1)
+    if !(tree.kind(callee) is .IdentifierReference) { return .None }
+    let kept = deferring.get_view(tree.nodes[callee].symbol ?? return .None) ?? return .None
+    let parts: Vec<engines.script.Span> = [tree.span(callee)]
+    let given = tree.arguments(call)
+    for i in 0..given.len() {
+        if !tree.is_function(tree.inner(given[i])) {
+            parts.push(tree.span(given[i]))
+        } else if i >= kept.len() || !kept[i] {
+            return .None
+        }
+    }
+    if parts.len() > given.len() { .None } else { .Some(parts) }
+}
+
+/// The functions at the top level that keep a parameter for later: it is only
+/// used inside of a function that they return, as `compute` is in
+/// `perFile(compute)` returning `(node) => ... compute(...)`. For each, which
+/// of the parameters.
+priv fn Scope.deferring_functions(scope: Scope) -> Map<u64, Vec<bool>> {
+    let tree = scope.source.tree
+    let found: Map<u64, Vec<bool>> = Map.new()
+    for statement in tree.body() {
+        let function = if tree.kind(statement) is .ExportNamedDeclaration { tree.declaration(statement) ?? continue } else { statement }
+        if !(tree.kind(function) is .Function) { continue }
+        let name = tree.child(function, .BindingIdentifier) ?? continue
+        let body = tree.child(function, .FunctionBody) ?? continue
+        let returned: Vec<engines.script.Span> = []
+        for inner in tree.statements(body) {
+            if !(tree.kind(inner) is .ReturnStatement) || tree.first(inner).is_none() { continue }
+            if scope.source.function_in(inner + 1) is .Some(at) { returned.push(at) }
+        }
+        let kept: Vec<bool> = []
+        for parameter in tree.children(tree.child(function, .FormalParameters) ?? continue) {
+            if tree.kind(parameter) is .FormalParameter { kept.push(scope.is_kept(parameter, returned)) }
+        }
+        if kept.contains(true) && tree.nodes[name].symbol is .Some(symbol) { let _ = found.insert(symbol, kept) }
+    }
+    found
+}
+
+priv fn Scope.is_kept(scope: Scope, parameter: u64, returned: Vec<engines.script.Span>) -> bool {
+    let tree = scope.source.tree
+    let pattern = tree.children(parameter).find({ child => !(tree.kind(child) is .Decorator) }) ?? return false
+    let symbol = tree.nodes[tree.binding(pattern) ?? return false].symbol
+    scope.references.all { reference => reference.symbol != symbol || (!reference.is_write && returned.any({ function => function.holds(reference.at) })) }
+}

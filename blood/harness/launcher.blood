@@ -1,0 +1,88 @@
+/// How generated files start this CLI.
+namespace harness
+
+/// A command that is this CLI, for the arguments that follow.
+priv struct Launcher {
+    command: str
+    args: Vec<str>
+}
+
+/// `npx -y codemod@<version>`: pinned, so that every checkout starts the
+/// version that wrote the file instead of whatever `latest` is.
+priv fn npx_launcher(runtime: Runtime) -> Launcher { Launcher { command: "npx", args: ["-y", hints.codemod_package(runtime.version)] } }
+
+/// The launchers to try, the best first.
+///
+/// The user's files stay on this machine, so they may name this executable,
+/// unless it is in the npx cache, which npm prunes. A project's files are
+/// shared and never name one.
+priv fn launchers(scope: Scope, runtime: Runtime) -> Vec<Launcher> {
+    let out: Vec<Launcher> = []
+    if scope == .User {
+        if runtime.executable is .Some(path) {
+            if !in_npx_cache(path) { out.push(Launcher { command: path.clone(), args: [] }) }
+        }
+        out.push(Launcher { command: "codemod", args: [] })
+    }
+    out.push(npx_launcher(runtime))
+    out
+}
+
+/// The one launcher for an MCP configuration, which cannot hold a list of them.
+priv fn mcp_launcher(scope: Scope, runtime: Runtime) -> Launcher needs { std.sys.Fs } {
+    for launcher in launchers(scope, runtime) {
+        let found = if is_path(launcher.command) { paths.is_there(launcher.command) } else { on_path(launcher.command, runtime.path) }
+        if found { return launcher.clone() }
+    }
+    npx_launcher(runtime)
+}
+
+/// The arguments that start the MCP server.
+priv fn mcp_args(launcher: Launcher) -> Vec<str> {
+    let args = launcher.args.clone()
+    args.push("mcp")
+    args
+}
+
+priv fn in_npx_cache(path: str) -> bool { path_parts(path).contains("_npx") }
+
+priv fn is_path(command: str) -> bool { command.contains("/") || command.contains("\\") }
+
+/// Whether `PATH` has the command. npx puts its cache's `node_modules/.bin`
+/// there, which holds only what this one run may use.
+priv fn on_path(command: str, path: Option<str>) -> bool needs { std.sys.Fs } {
+    let .Some(raw) = path else { return false }
+    let directories = if std.os.target() is .Windows { std.path.split_paths(raw) } else { raw.split(":") }
+    for directory in directories {
+        if !in_npx_cache(directory) && paths.is_file(std.path.join(directory, command)) { return true }
+    }
+    false
+}
+
+/// Whether a project's MCP entry is the broken one that earlier releases wrote
+/// when they ran through npx: the executable in the npx cache, with `mcp`.
+/// Only that one is repaired without `--force`; any other may be deliberate.
+priv fn is_npx_cache_launcher(scope: Scope, command: str, args: Vec<str>) -> bool {
+    let segments = command.replace("\\", "/").split("/")
+    let file = segments[segments.len() - 1]
+    let stem = file.strip_suffix(".exe") ?? file.strip_suffix(".EXE") ?? file.clone()
+    scope == .Project && is_full_path(command) && args.len() == 1 && args[0] == "mcp" && stem == "codemod" && segments.contains("_npx")
+}
+
+/// Whether the path starts at a root, in Unix or Windows form.
+priv fn is_full_path(path: str) -> bool {
+    if path.starts_with("/") { return true }
+    path.len() >= 3 && std.text.is_ascii_alpha(path.byte(0)) && path.byte(1) == ':' && (path.byte(2) == '/' || path.byte(2) == '\\')
+}
+
+/// Shell lines that run the launcher when it is there.
+priv fn shell_attempt(launcher: Launcher, args: Vec<str>) -> str {
+    let command = shell_quote(launcher.command)
+    let line = command.clone()
+    for arg in launcher.args { line.push(" ${shell_quote(arg)}") }
+    for arg in args { line.push(" ${shell_quote(arg)}") }
+    let there = if is_path(launcher.command) { "[ -x ${command} ]" } else { "command -v ${command} >/dev/null 2>&1" }
+    "if ${there}; then\n  ${line}\n  exit $$?\nfi"
+}
+
+priv fn shell_quote(value: str) -> str { "'${value.replace("'", "'\"'\"'")}'" }

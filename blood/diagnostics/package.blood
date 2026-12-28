@@ -1,0 +1,7 @@
+Package {
+    name: "diagnostics"
+    deps: [
+        Dep { name: "console", source: .Path { path: "../console" } }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+    ]
+}

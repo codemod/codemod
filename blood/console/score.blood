@@ -1,0 +1,78 @@
+namespace console
+
+priv const MATCH: i64 = 16
+priv const OTHER_CASE: i64 = -2
+priv const GAP: i64 = -1
+priv const GAP_START: i64 = -4
+priv const IN_A_ROW: i64 = 4
+priv const NEVER: i64 = -32768
+
+/// How well text matches what was typed: the scores of the matcher that the
+/// Rust prompts filter their options with (`fuzzy_matcher`'s `SkimMatcherV2`,
+/// ignoring case), so that the same option comes first.
+///
+/// Nothing when `text` does not have the letters of `typed` in their order.
+pub fn score(text: str, typed: str) -> Option<i64> {
+    let letters: Vec<std.text.Char> = [c for c in text.chars()]
+    let wanted: Vec<std.text.Char> = [c for c in typed.chars()]
+    if wanted.is_empty() { return .Some(0) }
+    let firsts: Vec<u64> = []
+    for i in 0..letters.len() {
+        if firsts.len() < wanted.len() { if lower(letters[i]) == lower(wanted[firsts.len()]) { firsts.push(i) } }
+    }
+    if firsts.len() < wanted.len() { return .None }
+
+    let before = Row.of(letters.len() + 1, GAP)
+    let row = Row.of(letters.len() + 1, NEVER)
+    for w in 0..wanted.len() {
+        for i in firsts[w]..letters.len() { row.fill(before, letters, wanted[w], i) }
+        let done = row
+        row = before
+        before = done
+    }
+    let best = NEVER
+    for i in firsts[wanted.len() - 1]..before.matched.len() { best = std.num.max(best, before.matched[i]) }
+    .Some(best)
+}
+
+/// The best scores of one typed letter: at each place, with the letter there
+/// matched, and with it skipped. Two rows take turns, and a row keeps what it
+/// held where the next letter does not look.
+struct Row { matched: Vec<i64>, skipped: Vec<i64>, bonus: Vec<i64> }
+
+fn Row.of(size: u64, skipped: i64) -> Row {
+    Row { matched: [NEVER for _ in 0..size], skipped: [skipped for _ in 0..size], bonus: [0 for _ in 0..size] }
+}
+
+fn Row.fill(mut r: Row, before: Row, letters: Vec<std.text.Char>, wanted: std.text.Char, i: u64) {
+    if lower(letters[i]) == lower(wanted) {
+        let place = place_bonus(letters, i)
+        let bonus = std.num.max(r.bonus[i], std.num.max(place, IN_A_ROW))
+        r.bonus[i] = bonus
+        let points = MATCH + if letters[i] == wanted { 0 } else { OTHER_CASE }
+        r.matched[i + 1] = points + std.num.max(before.matched[i] + bonus, before.skipped[i] + place)
+    } else {
+        r.matched[i + 1] = NEVER
+        r.bonus[i + 1] = 0
+    }
+    r.skipped[i + 1] = std.num.max(r.matched[i] + GAP_START, r.skipped[i] + GAP)
+}
+
+/// Letters that begin a word count more, the first one of the text twice.
+priv fn place_bonus(letters: Vec<std.text.Char>, i: u64) -> i64 {
+    if i == 0 { return 16 }
+    let previous = letters[i - 1]
+    if previous == 0 || is_one_of(previous, " /\\|()[]{}") { return 8 }
+    if is_one_of(previous, "!\"#$$%&'*+,-.:;<=>?@^_`~") { return 7 }
+    if is_upper(letters[i]) && !is_upper(previous) { return 6 }
+    0
+}
+
+priv fn is_one_of(letter: std.text.Char, all: str) -> bool {
+    for c in all.chars() { if c == letter { return true } }
+    false
+}
+
+priv fn is_upper(letter: std.text.Char) -> bool { letter >= 65 && letter <= 90 }
+
+priv fn lower(letter: std.text.Char) -> std.text.Char { if is_upper(letter) { std.text.lower_char(letter) } else { letter } }

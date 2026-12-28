@@ -1,0 +1,88 @@
+/// The files that code imports, read without running them.
+namespace workflow_build
+
+/// Every module that a script imports, exports from, imports with `import()`
+/// or requires, by a literal; types do not count. The statements come first.
+fn modules_of(tree: engines.script.Tree) -> Vec<str> {
+    let found: Vec<str> = []
+    for statement in tree.body() {
+        if !(tree.kind(statement) is .ImportDeclaration | .ExportNamedDeclaration | .ExportAllDeclaration) || tree.nodes[statement].is_type { continue }
+        if tree.module(statement) is .Some(module) { found.push(tree.name(module)) }
+    }
+    for node in 0..tree.nodes.len() { if module_loaded(tree, node) is .Some(module) { found.push(module) } }
+    found
+}
+
+/// The module that `import("...")` or `require("...")` loads.
+fn module_loaded(tree: engines.script.Tree, node: u64) -> Option<str> {
+    let loaded = match tree.kind(node) {
+        .ImportExpression => node + 1
+        .CallExpression if tree.reference(node + 1) == .Some("require") => tree.arguments(node).get_cloned(0) ?? return .None
+        _ => return .None
+    }
+    if tree.kind(loaded) is .StringLiteral { tree.text(loaded) } else { .None }
+}
+
+/// The tree of a file that is imported: JavaScript, unless its name says
+/// something else.
+fn script_of(path: str, text: str) -> engines.script.Tree needs { engines.script.Oxc } {
+    engines.script.Oxc.parse(.Of { path: path.clone(), otherwise: "mjs" }, text).tree
+}
+
+/// The files that an import of a callback loads: the one it names, and those
+/// that they import by relative paths. Each follows its path. The callback's
+/// id is a hash of this, so it changes with any of them.
+fn text_of_imported(directory: str, specifier: str) -> str needs { engines.script.Oxc, std.sys.Fs } fails { layout.Unreadable } {
+    let root = layout.join(directory, specifier)
+    let text = ""
+    let seen: Set<str> = Set.new()
+    let open: Vec<str> = [root.clone()]
+    while (try open.pop()).ok() is .Some(path) {
+        if !seen.insert((try layout.canonical(path)).ok() ?? path.clone()) { continue }
+        let content = layout.read_text(path) catch { e => fail unreadable(path, root, specifier, e.why) }
+        text.push(shown_below(path, directory).replace("\\", "/"))
+        text.push("\n")
+        text.push(content)
+        text.push("\n")
+        let beside = layout.directory_of(path) ?? "."
+        for module in modules_of(script_of(path, content)) {
+            if is_relative(module) && file_imported(beside, module) is .Some(file) { open.push(file) }
+        }
+    }
+    text
+}
+
+priv fn unreadable(path: str, root: str, specifier: str, why: str) -> layout.Unreadable {
+    let what = if path == root { "\"${specifier}\"" } else { "${path} (imported by \"${specifier}\")" }
+    layout.Unreadable { why: "cannot read ${what}: ${why}" }
+}
+
+/// What was joined to the directory, as it was written, but for `.` parts that
+/// it starts with.
+priv fn shown_below(path: str, directory: str) -> str {
+    if directory.is_empty() { return path.clone() }
+    let rest = path.strip_prefix(directory) ?? return path.clone()
+    loop {
+        if rest.starts_with("/") { rest = rest[1..].clone() } else if rest.starts_with("./") { rest = rest[2..].clone() } else { return rest }
+    }
+}
+
+/// The file of a relative import: as it is written, with the extension of a
+/// script in place of its own, or the index of a directory.
+priv fn file_imported(directory: str, specifier: str) -> Option<str> needs { std.sys.Fs } {
+    let path = layout.join(directory, specifier)
+    if layout.is_file(path) { return .Some(path) }
+    for extension in SCRIPT_EXTENSIONS {
+        for candidate in [with_extension(path, extension), layout.join(path, "index.${extension}")] {
+            if layout.is_file(candidate) { return .Some(candidate.clone()) }
+        }
+    }
+    .None
+}
+
+priv fn with_extension(path: str, extension: str) -> str {
+    let .Some(name) = layout.file_name(path) else { return path.clone() }
+    let dot = name.rfind(".") ?? 0
+    let end = (path.rfind(name) ?? 0) + if dot == 0 { name.len() } else { dot }
+    "${path[..end]}.${extension}"
+}

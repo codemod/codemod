@@ -1,0 +1,43 @@
+namespace managed_updates
+
+priv const SOME_SHA: str = "d8b538f9f4a4e4f8d2832de45ffac4f8df2cd1bd4fd6ca1672b353d7dbdb3a92"
+
+/// A skill that is published in this version.
+priv fn skill(id: str, version: str) -> Published {
+    Published { id: id.clone(), kind: "skill", version: version.clone(), checksum_sha256: SOME_SHA.clone(), source_url: "https://updates.codemod.com/${id}.tar.gz" }
+}
+
+/// Why something failed, or `fine`.
+priv fn fault<T>(result: Result<T, Problem>) -> str { match result { .Ok(_) => "fine", .Err(Problem { why }) => why.clone() } }
+
+test "a manifest lists a component once" {
+    let twice = Manifest { components: [skill("codemod", "1.0.0"), skill("codemod", "1.0.1")] }
+    assert fault(try twice.check()).contains("duplicate component id")
+    assert fault(try (Manifest { components: [skill("codemod", "1.0.0")] }).check()) == "fine"
+}
+
+test "a manifest is written as it is read" {
+    let text = "{\"schemaVersion\":\"1\",\"generatedAt\":\"now\",\"components\":[{\"id\":\"a\",\"kind\":\"skill\",\"version\":\"1\",\"checksumSha256\":\"${SOME_SHA}\",\"sourceUrl\":\"https://a.test/a\",\"minCliVersion\":\"2\",\"maxCliVersion\":\"3\",\"harnesses\":[\"claude\"]}]}"
+    let manifest = wire.parse<Manifest>(std.bytes.of_str(text), { mut r => read_manifest(mut r)? })?
+    assert wire.compact(manifest.to_json()) == text
+}
+
+priv fn read_source(given: str) -> str needs { std.sys.Env, std.sys.Fs } { match (try parse_source(given)) { .Ok(source) => source.name(), .Err(Problem { why }) => why } }
+
+test "a source is local, the registry or an address" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("CODEMOD_REGISTRY_URL", "https://registry.test")
+        assert read_source("local") == "local_embedded_only"
+        assert read_source("registry") == "registry:https://registry.test/"
+        assert read_source("https://updates.codemod.com") == "url:https://updates.codemod.com/"
+        assert read_source("  ").contains("cannot be empty")
+        for other in ["not a url", "embedded", "registry:https://example.com", "url:https://example.com/manifest.json"] {
+            assert read_source(other).contains("unsupported update source")
+        }
+    } }
+}
+
+test "where the manifest of a source is" {
+    assert (Source.Registry { url: "https://app.codemod.com/" }).endpoint() == "https://app.codemod.com/api/v1/ai/managed-components/manifest"
+    assert (Source.Address { url: "https://updates.codemod.com/manifest.json" }).endpoint() == "https://updates.codemod.com/manifest.json"
+}

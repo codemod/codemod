@@ -1,0 +1,44 @@
+namespace codemod
+
+/// The least important messages that are shown; none shows no messages.
+fn level_of(verbose: bool, filter: Option<str>) -> Option<std.log.Level> {
+    let usual: Option<std.log.Level> = .Some(if verbose { std.log.Level.Debug } else { std.log.Level.Error })
+    let .Some(wanted) = filter else { return usual }
+    let found: Option<std.log.Level> = .None
+    // `debug`, or a list such as `codemod=debug,hyper=warn`: a level for some
+    // modules counts for the whole program.
+    for part in std.text.split(wanted, ",") {
+        let parts = std.text.split(part, "=")
+        let name = std.text.ascii_lower_str(std.text.trim(parts[parts.len() - 1]))
+        let level: Option<std.log.Level> = match name {
+            "trace" => .Some(.Trace)
+            "debug" => .Some(.Debug)
+            "info" => .Some(.Info)
+            "warn" => .Some(.Warn)
+            "error" => .Some(.Error)
+            _ => .None
+        }
+        let .Some(more) = level else { continue }
+        if !(found is .Some(least) && rank(least) <= rank(more)) { found = .Some(more) }
+    }
+    if found.is_none() && std.text.ascii_lower_str(std.text.trim(wanted)) != "off" { .Some(.Error) } else { found }
+}
+
+fn rank(level: std.log.Level) -> u64 { match level { .Trace => 0, .Debug => 1, .Info => 2, .Warn => 3, .Error => 4 } }
+
+priv const NAMES: [str; 5] = ["TRACE", "DEBUG", "INFO ", "WARN ", "ERROR"]
+
+/// Messages on standard error, from `least` on.
+layer Logged(least: Option<std.log.Level>): std.Log needs { std.sys.Stdio, std.sys.Clock } {
+    fn enabled(level: std.log.Level, _target: str) -> bool { if least is .Some(from) { rank(level) >= rank(from) } else { false } }
+
+    fn emit(level: std.log.Level, target: str, _ctx: Option<std.log.SpanContext>, msg: str, _fields: [std.log.Field]) {
+        if !(least is .Some(from) && rank(level) >= rank(from)) { return }
+        let now = wire.time_text(std.sys.Clock.wall())
+        console.warn("[${now[..19]}Z ${NAMES[rank(level)]} ${if target.is_empty() { "codemod" } else { target }}] ${msg}")
+    }
+
+    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
+
+    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) { let _ = (move open).into_parts() }
+}

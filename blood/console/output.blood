@@ -1,0 +1,92 @@
+namespace console
+
+/// A line on standard output.
+pub fn say(line: str) needs { std.sys.Stdio } { put(1, "${line}\n") }
+
+/// A line on standard error.
+pub fn warn(line: str) needs { std.sys.Stdio } { put(2, "${line}\n") }
+
+/// Text on standard output as it is.
+pub fn put_text(text: str) needs { std.sys.Stdio } { if !text.is_empty() { put(1, text) } }
+
+/// Text on standard error as it is.
+pub fn put_error(text: str) needs { std.sys.Stdio } { if !text.is_empty() { put(2, text) } }
+
+/// Nobody can be told that the terminal is gone.
+priv fn put(fd: i32, text: str) needs { std.sys.Stdio } {
+    if fd == 1 { std.sys.Stdio.write_out(text) ?? () } else { std.sys.Stdio.write_err_bytes(text) ?? () }
+}
+
+@derive(Copy, Eq)
+pub enum Color { None, Red, Green, Yellow, Cyan }
+
+/// How a piece of text looks where colors are shown.
+@derive(Copy)
+pub struct Look {
+    pub color: Color = .None
+    pub bold: bool = false
+    pub dim: bool = false
+    pub underlined: bool = false
+}
+
+/// `text` for standard output, in that look when it shows colors.
+pub fn paint(text: str, look: Look) -> str needs { std.sys.Stdio, std.sys.Env } {
+    if !shows_colors() { return text.clone() }
+    let out = match look.color {
+        .None => ""
+        .Red => "\u{1b}[31m"
+        .Green => "\u{1b}[32m"
+        .Yellow => "\u{1b}[33m"
+        .Cyan => "\u{1b}[36m"
+    }
+    for (on, code) in [(look.bold, "1"), (look.dim, "2"), (look.underlined, "4")] {
+        if on { out.push("\u{1b}[${code}m") }
+    }
+    if out.is_empty() { text.clone() } else { "${out}${text}\u{1b}[0m" }
+}
+
+/// Standard output has colors when it is a terminal that knows them, unless
+/// `NO_COLOR` or `CLICOLOR=0` says no; `CLICOLOR_FORCE` always wins.
+priv fn shows_colors() -> bool needs { std.sys.Stdio, std.sys.Env } {
+    if (std.sys.Env.var("CLICOLOR_FORCE") ?? "0") != "0" { return true }
+    let term = std.sys.Env.var("TERM") ?? "dumb"
+    std.sys.Stdio.is_tty(1) && std.sys.Env.var("NO_COLOR").is_none() && term != "dumb" && (std.sys.Env.var("CLICOLOR") ?? "1") != "0"
+}
+
+/// `emoji` where it can be shown, else nothing. Linux says so in `LANG`.
+pub fn emoji(emoji: str) -> str needs { std.sys.Env } {
+    let shown = std.os.macos() || std.text.ascii_upper_str(std.sys.Env.var("LANG") ?? "").ends_with("UTF-8")
+    if shown { emoji.clone() } else { "" }
+}
+
+/// Whether to ask the person running this. Prompts need a terminal on both
+/// ends and no CI: without them the run is unattended, whatever the flags
+/// say.
+pub fn is_interactive(no_interactive: bool) -> bool needs { std.sys.Stdio, std.sys.Env } {
+    attended(no_interactive, std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2), std.sys.Env.var("CI"))
+}
+
+priv fn attended(no_interactive: bool, terminal: bool, ci: Option<str>) -> bool { !no_interactive && terminal && !in_ci(ci) }
+
+/// Whether the `CI` variable says this is a CI job.
+pub fn in_ci(ci: Option<str>) -> bool { is_on(ci) }
+
+/// Whether a variable is set to anything but empty, `0` or `false`.
+pub fn is_on(variable: Option<str>) -> bool {
+    let value = std.text.ascii_lower_str(layout.trimmed(variable ?? ""))
+    !(value.is_empty() || value == "0" || value == "false")
+}
+
+/// The notice for an interface that may still change.
+pub fn experimental_notice(what: str) -> str { "Experimental: ${what} may change in a minor release." }
+
+/// `path` as people read it: from here, or from their home directory.
+pub fn shown_path(path: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    if (try std.sys.Fs.resolve(".")).ok() is .Some(here) {
+        if layout.below(path, here) is .Some(inside) { return inside.clone() }
+    }
+    if layout.home_dir(.None) is .Some(home) {
+        if layout.below(path, home) is .Some(inside) { return "~/${inside}" }
+    }
+    path.clone()
+}

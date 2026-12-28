@@ -1,0 +1,83 @@
+/// Tables and numbers for people.
+namespace commands
+
+/// A table with round corners. A cell can have several lines.
+priv fn table(titles: Vec<str>, rows: Vec<Vec<str>>) -> str {
+    let widths: Vec<u64> = [cell_width(title) for title in titles]
+    for row in rows { for i in 0..row.len() { widths[i] = std.num.max(widths[i], cell_width(row[i])) } }
+    let lines: Vec<str> = [border(widths, "╭", "┬", "╮")]
+    push_cells(mut lines, titles, widths)
+    lines.push(border(widths, "├", "┼", "┤"))
+    for row in rows { push_cells(mut lines, row, widths) }
+    lines.push(border(widths, "╰", "┴", "╯"))
+    std.text.join(lines, "\n")
+}
+
+priv fn cell_width(cell: str) -> u64 {
+    let widest: u64 = 0
+    for line in cell.split("\n") { widest = std.num.max(widest, line_width(line)) }
+    widest
+}
+
+/// A control character counts as one column.
+priv fn line_width(line: str) -> u64 {
+    let width = std.text.str_width(line)
+    for c in line.chars() { if c < 0x20 || (c >= 0x7F && c < 0xA0) { width += 1 } }
+    width
+}
+
+priv fn border(widths: Vec<u64>, left: str, between: str, right: str) -> str {
+    "${left}${std.text.join([std.text.repeat("─", width + 2) for width in widths], between)}${right}"
+}
+
+priv fn push_cells(mut lines: Vec<str>, cells: Vec<str>, widths: Vec<u64>) {
+    let height: u64 = 1
+    for cell in cells { height = std.num.max(height, cell.split("\n").len()) }
+    for at in 0..height {
+        let line = "│"
+        for i in 0..cells.len() {
+            let parts = cells[i].split("\n")
+            let part = if at < parts.len() { parts[at].clone() } else { "" }
+            line.push(" ${part}${std.text.repeat(" ", widths[i] - line_width(part))} │")
+        }
+        lines.push(line)
+    }
+}
+
+/// `1.5 KB`.
+priv fn size_text(bytes: u64) -> str {
+    if bytes < 1024 { return "${bytes} B" }
+    let size = bytes.to_f64()
+    for unit in ["KB", "MB", "GB", "TB"] {
+        size = size / 1024.0
+        if size < 1024.0 || unit == "TB" { return "${std.text.fmt_f64_fixed_ties_even(size, 1)} ${unit}" }
+    }
+    ""
+}
+
+/// `1.5K`.
+priv fn count_text(n: u32) -> str {
+    let (unit, name) = if n >= 1_000_000 { (1_000_000u32, "M") } else if n >= 1_000 { (1_000u32, "K") } else { return "${n}" }
+    if n % unit == 0 { return "${n / unit}${name}" }
+    "${std.text.fmt_f64_fixed_ties_even(n.to_f64() / unit.to_f64(), 1)}${name}"
+}
+
+/// How long ago, down to the nanosecond: `2days 3h 5m`.
+priv fn age_text(ns: u64) -> str {
+    if ns == 0 { return "0s" }
+    let parts: Vec<str> = []
+    let left = ns / 1_000_000_000
+    // Months and years of average length.
+    for (name, plural, seconds) in [("year", "years", 31_557_600u64), ("month", "months", 2_630_016u64), ("day", "days", 86_400u64), ("h", "h", 3_600u64), ("m", "m", 60u64), ("s", "s", 1u64)] {
+        let n = left / seconds
+        left = left % seconds
+        if n > 0 { parts.push("${n}${if n > 1 { plural } else { name }}") }
+    }
+    let below = ns % 1_000_000_000
+    for (name, size) in [("ms", 1_000_000u64), ("us", 1_000u64), ("ns", 1u64)] {
+        let n = below / size
+        below = below % size
+        if n > 0 { parts.push("${n}${name}") }
+    }
+    std.text.join(parts, " ")
+}

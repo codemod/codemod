@@ -1,0 +1,125 @@
+/// The process a run starts: its own group, so stopping it stops its
+/// descendants, and its output line by line.
+namespace agents
+
+priv const MS: u64 = 1_000_000
+priv const SECOND: u64 = 1_000_000_000
+/// How long a wait for output lasts before the loop looks around again.
+priv const POLL: u64 = 100 * MS
+/// How long a process group gets to end after SIGTERM, before SIGKILL.
+priv const STOP: u64 = 3 * SECOND
+
+priv const SIGTERM: i32 = 15
+
+/// A child started in a process group of its own.
+pub struct Group {
+    pub child: std.sys.IoChild
+    /// The group's id, which is the child's pid. Kept from the start:
+    /// `IoChild.pid` is 0 once the child has been reaped, and signalling
+    /// group 0 would signal this program's own group.
+    priv id: i32
+}
+
+/// Start `command` in a group of its own.
+pub fn Group.spawn(command: std.sys.Command, piped_stdin: bool) -> Group needs { std.sys.Process } fails { std.sys.IoError } {
+    let options = std.sys.SpawnOptions.piped()
+    if !piped_stdin { options.stdin = .Null }
+    let child = std.sys.spawn_io(command, options)?
+    let id = child.pid().to_i32()
+    Group { child: move child, id }
+}
+
+/// Signal the whole group; whether there was anything to signal.
+priv fn Group.signal(id: i32, signal: i32) -> bool needs { std.sys.ProcSys } {
+    // 0 and -1 would reach processes this program did not start.
+    id > 1 && std.sys.ProcSys.kill(0 - id, signal) == 0
+}
+
+/// Send SIGTERM to the group, then SIGKILL to whatever is left after `STOP`.
+pub fn Group.stop(move group: Group) needs { std.sys.Process, std.sys.Clock, std.sys.ProcSys } {
+    let Group { child, id } = move group
+    if !(std.os.target() is .Windows) {
+        let _ = Group.signal(id, SIGTERM)
+        let deadline = std.sys.Clock.now() + STOP
+        while std.sys.Clock.now() < deadline {
+            // The child has to be reaped, or it stays in its group as a zombie.
+            let reaped = try { child.try_wait()?.is_some() } catch { std.sys.IoError { .. } => true }
+            if reaped && !Group.signal(id, 0) { break }
+            std.sys.Clock.sleep(std.time.millis(20))
+        }
+    }
+    child.abort()
+}
+
+/// One of a child's output pipes, cut into lines.
+pub struct Pipe {
+    stream: Stream
+    open: bool = true
+    pending: std.bytes.Bytes
+}
+
+pub fn Pipe.new(stream: Stream) -> Pipe { Pipe { stream, pending: std.bytes.Bytes.new() } }
+
+/// Take in what arrives within `wait` nanoseconds.
+pub fn Pipe.fill(mut p: Pipe, mut child: std.sys.IoChild, wait: u64) {
+    if !p.open { return }
+    try {
+        let got = if p.stream == Stream.Stdout { child.read_stdout_within(mut p.pending, wait)? } else { child.read_stderr_within(mut p.pending, wait)? }
+        if got == 0 { p.open = false }
+    } catch {
+        std.sys.IoError { kind, .. } => if !(kind is .TimedOut | .WouldBlock) { p.open = false }
+    }
+}
+
+/// The complete lines that have arrived, decoded lossily and without ANSI
+/// escapes; once the pipe is closed, an unfinished last one too.
+pub fn Pipe.lines(mut p: Pipe) -> Vec<str> {
+    let lines: Vec<str> = []
+    let from: u64 = 0
+    let total = p.pending.len()
+    while from < total {
+        let end = std.bytes.find_byte(p.pending.view_of(), from, total, 10)
+        if end == total && p.open { break }
+        let line = std.text.from_utf8_lossy(p.pending.view_range(from, end))
+        lines.push(strip_ansi(without_suffix(line, "\r")))
+        from = end + 1
+    }
+    p.pending.consume(if from > total { total } else { from })
+    lines
+}
+
+/// `text` without colors, cursor movements and window titles.
+pub fn strip_ansi(text: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    let size = text.len()
+    while at < size {
+        let escape = text.find_from("\u{1b}", at) ?? size
+        out.push(text[at..escape])
+        at = escape + 1
+        if at >= size { break }
+        let kind = text.byte(at)
+        if kind == 91 {
+            // CSI: ESC [ params final-byte
+            at += 1
+            while at < size {
+                let b = text.byte(at)
+                at += 1
+                if b >= 64 && b <= 126 { break }
+            }
+        } else if kind == 93 {
+            // OSC: ESC ] ... (BEL | ESC \)
+            at += 1
+            while at < size {
+                let b = text.byte(at)
+                at += 1
+                if b == 7 { break }
+                if b == 27 && at < size && text.byte(at) == 92 { at += 1; break }
+            }
+        } else {
+            at += std.text.scalar_len(kind)
+        }
+        while at < size && !text.is_char_boundary(at) { at += 1 }
+    }
+    out
+}

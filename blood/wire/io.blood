@@ -1,0 +1,29 @@
+/// What goes wrong with files, in the words the CLI has always used.
+namespace wire
+
+/// The system's words for an error with its number, as they have always been
+/// shown: `No such file or directory (os error 2)`.
+pub fn io_text(kind: std.sys.IoKind) -> str {
+    let mac = std.os.macos()
+    let code: i32 = match kind {
+        .NotFound => 2
+        .Denied => 13
+        .Exists => 17
+        .NotDir => 20
+        .IsDir => 21
+        .Invalid => 22
+        .BrokenPipe => 32
+        .NotEmpty => if mac { 66 } else { 39 }
+        .TimedOut => if mac { 60 } else { 110 }
+        .WouldBlock => if mac { 35 } else { 11 }
+        .Other { code } => code
+        .UnexpectedEof => return "failed to fill whole buffer"
+    }
+    "${kind.message()} (os error ${code})"
+}
+
+/// `io_text`, for something done to `path`: one with a NUL byte never reaches
+/// the system.
+pub fn path_io_text(path: str, kind: std.sys.IoKind) -> str {
+    if path.contains("\0") { "file name contained an unexpected NUL byte" } else { io_text(kind) }
+}

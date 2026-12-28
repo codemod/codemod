@@ -1,0 +1,139 @@
+/// workflow.yaml compatibility: translates a YAML workflow into the TypeScript
+/// workflow that does the same. `workflow run` uses this in memory;
+/// `codemod workflow upgrade` writes the result next to the YAML, with each
+/// jssg transform called from a plain `forEachFile` callback where it can be,
+/// where `workflow run` uses the compatibility adapter for all of them.
+namespace compat
+
+/// A translated workflow.
+pub struct Translated {
+    pub source: str
+    /// Features that have no effect after translation, and what needs a look.
+    pub warnings: Vec<str> = []
+    /// For an upgrade: the files to write besides the workflow.
+    pub files: Vec<TextFile> = []
+    /// For an upgrade: what `files` change.
+    pub notes: Vec<str> = []
+}
+
+/// A file to write.
+@derive(Eq)
+pub struct TextFile {
+    pub path: str
+    pub text: str
+    /// An upgrade adds it to the package; otherwise it is one of the
+    /// package's own, changed in place.
+    pub added: bool = false
+}
+
+/// Why a workflow is not translated, for people.
+pub struct Refused { pub why: str }
+
+priv fn refused(why: str) -> Refused { Refused { why: why.clone() } }
+
+/// Translate a parsed workflow as `workflow run` does.
+pub fn translate(workflow: models.Workflow) -> Translated { write_workflow(workflow, Mode {}) }
+
+/// Parse, validate and translate a workflow.yaml (or JSON) file, as
+/// `workflow run` does.
+pub fn translate_file(path: str) -> Translated needs { std.sys.Fs } fails { Refused } {
+    let workflow = provide { PackageFiles.Disk } { read_workflow(path)? }
+    write_workflow(workflow, Mode { v1: v1_usage(parent_of(path)) })
+}
+
+/// Translate a workflow.yaml (or JSON) file into the workflow.ts that
+/// `codemod workflow upgrade` writes. What 1.x transforms used that 2.0
+/// removed is rewritten where it can be, in `Translated.files`; what cannot be
+/// is an error.
+pub fn upgrade_file(path: str) -> Translated needs { PackageFiles, Scripts } fails { Refused } {
+    let workflow = read_workflow(path)?
+    if skill_step(workflow) is .Some(step) {
+        fail refused("${path} cannot be upgraded: step '${step}' installs an agent skill (install-skill), which workflow.ts has no function for. Keep this workflow as workflow.yaml: it runs as it is.")
+    }
+    let bundle = parent_of(path)
+    let changes = change_transforms(jssg_steps(workflow), bundle)
+    if !changes.problems.is_empty() {
+        fail refused("${path} cannot be upgraded:\n  - ${std.text.join(changes.problems, "\n  - ")}")
+    }
+    let workflow = changes.applied(workflow)
+    let calls = changes.calls.clone()
+    for js in jssg_steps(workflow) {
+        if !calls.contains(js.js_file) { calls.insert(js.js_file.clone(), how_to_call(join_path(bundle, js.js_file))) }
+    }
+    let translated = write_workflow(workflow, Mode { calls: .Some(calls) })
+    let warnings = translated.warnings
+    warnings.append_move(changes.warnings.clone())
+    Translated { source: translated.source, warnings, files: changes.files.clone(), notes: changes.notes.clone() }
+}
+
+priv fn read_workflow(path: str) -> models.Workflow needs { PackageFiles } fails { Refused } {
+    let .Some(text) = PackageFiles.read(path) else { fail refused("${path}: cannot read the file") }
+    let bundle = parent_of(path)
+    let workflow = core.parse_workflow_text(path, text) catch { e => fail refused("${path}: ${e.message()}") }
+    // The target view does not follow links: a linked transform is there, not
+    // missing.
+    for js in jssg_steps(workflow) {
+        let file = trim(js.js_file)
+        if PackageFiles.refuses(join_path(bundle, file)) {
+            fail refused("${path}: ${file} is a symbolic link (or inside one), which upgrade does not follow: put the file itself there")
+        }
+    }
+    core.validate_workflow_with(workflow, bundle, { file => PackageFiles.exists(file) }) catch { e => fail refused("${path}: ${e.message()}") }
+    if container(workflow) is .Some(why) { fail refused("${path}: ${why}") }
+    workflow
+}
+
+/// `runtime: docker` and `runtime: podman` ran a node's steps in a container
+/// in codemod 1.x. 2.0 runs no containers, and running those steps on this
+/// machine instead would drop the isolation that the package asked for, so
+/// such a workflow does not run.
+priv fn container(workflow: models.Workflow) -> Option<str> {
+    let runtimes: Vec<(str, Option<models.Runtime>)> = [("node '${node.id}'", node.runtime.clone()) for node in workflow.nodes]
+    for template in workflow.templates { runtimes.push(("template '${template.id}'", template.runtime.clone())) }
+    for (what, runtime) in runtimes {
+        if runtime is .Some(runtime) && !(runtime.kind is .Direct) {
+            let kind = runtime.kind.name()
+            return .Some("${what} runs its steps in a ${kind} container (`runtime: ${kind}`), which codemod 2.0 does not support. Run this package with codemod 1.x (`npx codemod@1 …`).")
+        }
+    }
+    .None
+}
+
+/// The name of an `install-skill` step, in a node or a template.
+priv fn skill_step(workflow: models.Workflow) -> Option<str> {
+    let lists: Vec<Vec<models.Step>> = [node.steps.clone() for node in workflow.nodes]
+    for template in workflow.templates { lists.push(template.steps.clone()) }
+    for steps in lists {
+        for step in steps { if step.action is .InstallSkill(_) { return .Some(step.name.clone()) } }
+    }
+    .None
+}
+
+/// Whether the workflow at `path` was written by `codemod workflow upgrade`:
+/// its transforms get the target-local `fs` that a workflow.yaml's transforms
+/// get, so that 1.x transforms keep working once upgraded. Hand-written
+/// workflows don't.
+pub fn is_upgraded(path: str) -> bool needs { std.sys.Fs } {
+    if (try std.sys.Fs.read_text(path)).ok() is .Some(text) { has_generated_header(text) } else { false }
+}
+
+/// Whether `GENERATED_HEADER` is a line of the comments (and blank lines)
+/// before the first statement of a source, such as below a license comment.
+pub fn has_generated_header(source: str) -> bool {
+    let in_block = false
+    let first = true
+    for line in lines(without_leading(source, "\u{feff}")) {
+        let line = trim(line)
+        let script = first && line.starts_with("#!")
+        first = false
+        if !in_block {
+            if line == GENERATED_HEADER { return true }
+            if line.is_empty() || line.starts_with("//") || script { continue }
+            if !line.starts_with("/*") { return false }
+            line = line[2..].clone()
+        }
+        in_block = !line.contains("*/")
+        if !in_block && !trim(line[(places(line, "*/")[0] + 2)..]).is_empty() { return false }
+    }
+    false
+}

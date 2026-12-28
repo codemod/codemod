@@ -1,0 +1,63 @@
+namespace managed_updates
+
+priv const PAYLOAD: str = "{\"schemaVersion\":\"1\",\"components\":[]}"
+
+/// A key pair that only tests use.
+@derive(Copy)
+struct Signer { seed: [u8; 32] }
+
+priv fn signer(byte: u8) -> Signer { Signer { seed: [byte; 32] } }
+
+fn Signer.trusted(s: Signer, id: str) -> TrustedKey { TrustedKey { id: id.clone(), key: std.crypto.ed25519_public(s.seed) } }
+
+/// The entry of the header.
+fn Signer.entry(s: Signer, id: str, message: [u8]) -> str {
+    let signature = std.crypto.ed25519_sign_bytes(s.seed, message)
+    "kid=${id};sig=${std.enc.base64_str(signature[..], .Standard)}"
+}
+
+priv fn checked(proof: Proof, header: Option<str>) -> str needs { Signatures } {
+    match (try proof.check(std.bytes.of_str(PAYLOAD), header)) { .Ok(true) => "signed", .Ok(false) => "unsigned", .Err(Problem { why }) => why }
+}
+
+test "a signature is asked for only where it is required" {
+    provide { Signatures.Std } {
+        assert checked(Proof { required: false, keys: .None }, .None) == "unsigned"
+        assert checked(Proof { required: true, keys: .None }, .None).contains("not configured")
+        assert checked(Proof { required: true, keys: .Some([signer(3).trusted("test")]) }, .None).contains("missing")
+    }
+}
+
+test "one signature of a trusted key is enough" {
+    provide { Signatures.Std } {
+        let (ours, message) = (signer(9), std.bytes.of_str(PAYLOAD))
+        let proof = Proof { required: true, keys: .Some([ours.trusted("trusted")]) }
+        assert checked(proof, .Some(ours.entry("trusted", message))) == "signed"
+        assert checked(proof, .Some(ours.entry("untrusted", message))).contains("no trusted public key configured")
+        assert checked(proof, .Some("${ours.entry("unknown", message)}, ${ours.entry("trusted", message)}")) == "signed"
+        assert checked(proof, .Some(signer(8).entry("trusted", message))).contains("Verification equation was not satisfied")
+        assert checked(proof, .Some(ours.entry("trusted", std.bytes.of_str("other")))).contains("Verification equation was not satisfied")
+    }
+}
+
+test "keys have to be an object of base64 texts" {
+    provide { Signatures.Std } {
+        let read = [fault(try read_keys(text, "TEST_KEYS")) for text in ["{", "[]", "{}", "{\"trusted\":123}", "{\"bad kid\":\"Zm9v\"}"]]
+        assert read[0].contains("Failed to parse")
+        assert read[1].contains("must be a JSON object")
+        assert read[2].contains("at least one key entry")
+        assert read[3].contains("must be a base64 string")
+        assert read[4].contains("invalid key id format")
+    }
+}
+
+test "the key that comes with the CLI is one" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test, Signatures.Std } {
+        let keys = trusted_keys()?
+        assert keys.len() == 1 && keys[0].id == "default"
+    } }
+}
+
+test "a signature says whose it is" {
+    assert fault(try read_signatures("sig=abc123")).contains("missing `kid`")
+}

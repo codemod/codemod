@@ -1,0 +1,84 @@
+/// What the tests share: a project and a home directory of their own.
+namespace harness
+
+priv const TEST_VERSION: str = "2.2.0"
+priv const ALL_HARNESSES: [Harness; 6] = [.Claude, .Goose, .Opencode, .Cursor, .Codex, .Antigravity]
+priv const WITH_MCP: [Harness; 5] = [.Claude, .Goose, .Opencode, .Cursor, .Codex]
+
+/// A project with this CLI installed in `<root>/bin`.
+priv struct Sandbox {
+    root: str
+    home: str
+    runtime: Runtime
+}
+
+priv fn sandbox() -> Sandbox needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let root = std.sys.Fs.resolve(std.r#test.TempDir.with_prefix("codemod-harness")?.keep())?
+    let executable = "${root}/bin/codemod"
+    put_program(executable, "#!/bin/sh\nexit 0\n")?
+    let home = "${root}/home"
+    let runtime = Runtime { version: TEST_VERSION, cwd: "${root}/workspace", home: .Some(home.clone()), codex_home: .Some("${home}/.codex"), executable: .Some(executable), path: .None }
+    std.sys.Fs.make_dir_all(runtime.cwd)?
+    std.sys.Fs.make_dir_all(home)?
+    Sandbox { root, home, runtime }
+}
+
+/// A project whose path contains spaces, installed by a CLI that npx launched
+/// from its package cache, with npx's transient `.bin` shim first on `PATH`.
+priv fn npx_runtime(root: str, project: str) -> Runtime needs { std.sys.Fs } fails { std.sys.IoError } {
+    let modules = "${root}/npm cache/_npx/0a1b2c3d/node_modules"
+    let executable = "${modules}/@codemod.com/cli-darwin-arm64/codemod"
+    put_program(executable, "#!/bin/sh\nexit 0\n")?
+    put_program("${modules}/.bin/codemod", "#!/bin/sh\nexit 0\n")?
+    let home = "${root}/home dir"
+    let runtime = Runtime { version: TEST_VERSION, cwd: "${root}/${project}", home: .Some(home.clone()), codex_home: .Some("${home}/.codex"), executable: .Some(executable), path: .Some("${modules}/.bin") }
+    std.sys.Fs.make_dir_all(runtime.cwd)?
+    std.sys.Fs.make_dir_all(home)?
+    runtime
+}
+
+priv fn drop_folder(path: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove_tree(path) }
+
+/// Writes a file and the directories above it.
+priv fn put_file(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.write_text(path, text)?
+}
+
+priv fn put_program(path: str, script: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put_file(path, script)?
+    let fd = std.sys.Fs.open(path, .Read)?
+    let done = try std.sys.set_file_mode(fd, 0o755)
+    std.sys.close_quiet(fd)
+    done?
+}
+
+/// The text of a file, or nothing useful when it is missing.
+priv fn file_text(path: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text(path)).ok() ?? "<no file>" }
+
+priv fn json_of(text: str) -> std.json.Value { (try parse_json(text)).ok() ?? .Null }
+
+/// The value below these keys.
+priv fn below(value: std.json.Value, keys: Vec<str>) -> std.json.Value {
+    let out = value.clone()
+    for key in keys { out = member(out, key) ?? .Null }
+    out
+}
+
+priv fn json_file(path: str, keys: Vec<str>) -> std.json.Value needs { std.sys.Fs } { below(json_of(file_text(path)), keys) }
+
+/// A file with comments, as JSON.
+priv fn jsonc_file(path: str, keys: Vec<str>) -> std.json.Value needs { std.sys.Fs } fails { JsoncError } {
+    let tree = read_jsonc(file_text(path))?
+    below(jsonc_to_json(tree, root_value(tree) ?? 0), keys)
+}
+
+priv fn occurrences(text: str, needle: str) -> u64 { text.split(needle).len() - 1 }
+
+/// The message of a call that has to fail.
+priv fn failure<T>(result: Result<T, HarnessError>) -> str { if result is .Err(error) { error.message() } else { "no failure" } }
+
+priv fn named(skills: Vec<InstalledSkill>, name: str) -> Option<InstalledSkill> {
+    for skill in skills { if skill.name == name { return .Some(skill.clone()) } }
+    .None
+}

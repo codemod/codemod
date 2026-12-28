@@ -1,0 +1,107 @@
+namespace harness
+
+priv fn put_skill(box: Sandbox, name: str, tool: str, markers: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put_file("${box.runtime.cwd}/.claude/skills/${name}/SKILL.md", "---\nname: ${name}\ndescription: A skill\nallowed-tools:\n  - ${tool}\n---\n${markers}")?
+}
+
+/// Installs our skills and replaces text in the `codemod` one.
+priv fn install_edited(box: Sandbox, old: str, new: str) needs { std.sys.Fs } fails { HarnessError, std.sys.IoError } {
+    let path = install_skills(.Claude, .Project, false, box.runtime)?[0].path.clone()
+    put_file(path, file_text(path).replace(old, new))?
+}
+
+/// The skills that were checked, with what is wrong with them.
+priv fn problems(harness: Harness, runtime: Runtime) -> Vec<(str, Option<str>)> needs { std.sys.Fs } fails { HarnessError } {
+    let out: Vec<(str, Option<str>)> = []
+    for check in verify_skills(harness, runtime)? { out.push((check.skill.clone(), check.problem.clone())) }
+    out
+}
+
+test "the skills of the project and of the user are listed" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        for scope in [Scope.Project, Scope.User] { let _ = install_skills(.Claude, scope, false, box.runtime)? }
+        let skills = list_skills(.Claude, box.runtime)?
+        assert skills.len() == 4
+        for name in ["codemod", "sdk-migration"] {
+            for scope in [Scope.Project, Scope.User] { assert skills.any({ skill => skill.name == name && skill.scope == scope }) }
+        }
+    }
+}
+
+test "in the home directory every skill is listed once" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        box.runtime.cwd = box.home.clone()
+        for harness in ALL_HARNESSES {
+            let _ = install_skills(harness, .User, false, box.runtime)?
+            let skills = list_skills(harness, box.runtime)?
+            if listed_roots(harness, box.runtime)?.len() == 1 {
+                assert skills.map { skill => skill.name.clone() } == ["codemod", "sdk-migration"]
+                assert skills.all({ skill => skill.scope == .User })
+            }
+            for i in 1..skills.len() { assert skills[i].path != skills[i - 1].path }
+        }
+    }
+}
+
+test "in a link to the home directory every skill is listed once" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        box.runtime.cwd = "${box.root}/home-link"
+        std.sys.Fs.symlink(box.home, box.runtime.cwd)?
+        let _ = install_skills(.Claude, .User, false, box.runtime)?
+        // Only following the link shows that the two are the same.
+        let user = skills_root(.Claude, .User, box.runtime)?
+        assert skills_root(.Claude, .Project, box.runtime)? != user
+        assert listed_roots(.Claude, box.runtime)? == [(.User, user)]
+        let skills = list_skills(.Claude, box.runtime)?
+        assert skills.map { skill => skill.name.clone() } == ["codemod", "sdk-migration"]
+        assert skills.all({ skill => skill.scope == .User })
+    }
+}
+
+test "only skills with our name or markers are listed" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        put_skill(box, "jest-to-vitest", "Bash(node *)", "${PACKAGE_MARKER}\ncodemod-skill-version: 0.1.0\n")?
+        put_skill(box, "general-helper", "Bash(echo *)", "")?
+        assert list_skills(.Claude, box.runtime)?.map { skill => skill.name.clone() } == ["jest-to-vitest"]
+        // A package's skill may use other tools than codemod.
+        assert problems(.Claude, box.runtime)? == [("jest-to-vitest", .None)]
+    }
+}
+
+test "installed skills are sound, for every agent" {
+    provide { std.sys.Host } {
+        for harness in ALL_HARNESSES {
+            let box = sandbox()?
+            defer { drop_folder(box.root) }
+            let _ = install_skills(harness, .Project, false, box.runtime)?
+            assert problems(harness, box.runtime)? == [("codemod", .None), ("sdk-migration", .None)]
+        }
+    }
+}
+
+test "a skill without its compatibility marker is reported" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        install_edited(box, CORE_MARKER, "")?
+        assert problems(.Claude, box.runtime)? == [("codemod", .Some("missing compatibility marker")), ("sdk-migration", .None)]
+    }
+}
+
+test "our own skill may only run codemod" {
+    provide { std.sys.Host } {
+        let box = sandbox()?
+        defer { drop_folder(box.root) }
+        install_edited(box, "Bash(codemod *)", "Bash(node *)")?
+        assert problems(.Claude, box.runtime)? == [("codemod", .Some("unknown or unsafe allowed-tools entry: Bash(node *)")), ("sdk-migration", .None)]
+    }
+}

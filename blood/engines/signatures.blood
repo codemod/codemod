@@ -1,0 +1,32 @@
+/// Ed25519 signatures, by ed25519-dalek: Blood says that `std.crypto` is not
+/// audited.
+namespace engines
+
+pub service Ed25519 {
+    /// Whether these bytes are a public key.
+    fn is_key(key: [u8; 32]) -> bool;
+    /// Whether the owner of `key` signed `message`.
+    fn is_signed(key: [u8; 32], message: [u8], signature: [u8; 64]) -> bool;
+}
+
+pub layer Ed25519.Live: Ed25519 needs { C } {
+    fn is_key(key: [u8; 32]) -> bool { C.signature(key[..]) > 0 }
+    fn is_signed(key: [u8; 32], message: [u8], signature: [u8; 64]) -> bool {
+        let all = key[..].to_vec()
+        all.append_move(signature[..].to_vec())
+        all.append_move(message.to_vec())
+        C.signature(all.view_of()) == 2
+    }
+}
+
+test "a signature is of one key and one message" {
+    provide { Ed25519.Live } {
+        let seed = [7u8; 32]
+        let key = std.crypto.ed25519_public(seed)
+        let message = std.bytes.of_str("version 1")
+        let signature = std.crypto.ed25519_sign_bytes(seed, message)
+        assert Ed25519.is_key(key) && Ed25519.is_signed(key, message, signature)
+        assert !Ed25519.is_signed(key, std.bytes.of_str("version 2"), signature)
+        assert !Ed25519.is_signed(std.crypto.ed25519_public([8u8; 32]), message, signature)
+    }
+}

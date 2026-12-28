@@ -1,0 +1,31 @@
+/// Text and errors as Rust reads and prints them, where Blood's `std` differs.
+namespace harness
+
+/// The lines of `text`. Unlike `std.text.lines`, a carriage return at the very
+/// end, with no line feed after it, stays.
+priv fn text_lines(text: str) -> Vec<str> {
+    let lines = text.split("\n")
+    let last = lines.len() - 1
+    let out: Vec<str> = []
+    for i in 0..lines.len() {
+        if i < last { out.push(lines[i].strip_suffix("\r") ?? lines[i].clone()) } else if !lines[i].is_empty() { out.push(lines[i].clone()) }
+    }
+    out
+}
+
+priv fn has_char(set: str, c: u32) -> bool {
+    for member in set.chars() { if member == c { return true } }
+    false
+}
+
+/// Where `needle` starts in `text`.
+priv fn position(text: str, needle: str) -> Option<u64> { (try text.find(needle)).ok() }
+
+priv fn is_digit(byte: u8) -> bool { byte >= '0' && byte <= '9' }
+
+priv fn hex_digit(byte: u8) -> Option<u32> {
+    let value: u32 = byte.to_u32()
+    if is_digit(byte) { return .Some(value - 48) }
+    let lower = value | 32
+    if lower >= 97 && lower <= 102 { .Some(lower - 87) } else { .None }
+}

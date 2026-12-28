@@ -1,0 +1,77 @@
+/// Which analyses of `codemod/semantic` code uses.
+namespace workflow_build
+
+priv const ANALYSES: [str; 7] = ["callGraph", "crawl", "dataflow", "entryPoints", "join", "symbols", "types"]
+
+/// The analyses that code imports, by name or through a namespace
+/// (`semantic.callGraph(...)`), in the order of the alphabet.
+pub fn analyses_imported(code: str) -> Vec<str> {
+    let clauses = semantic_imports(code)
+    [analysis.clone() for analysis in ANALYSES if clauses.any({ clause => clause_uses(clause, code, analysis) })]
+}
+
+/// What stands between `import` and `from` where a text imports from
+/// `codemod/semantic`. It is found by its text, which may be of any module.
+priv fn semantic_imports(code: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let from: u64 = 0
+    while (try code.find_from("import", from)).ok() is .Some(import) {
+        from = import + 1
+        let start = after_space(code, import + 6)
+        if start == import + 6 { continue }
+        if std.text.matches_at(code, start, "type") && after_space(code, start + 4) > start + 4 { start = after_space(code, start + 4) }
+        let end = code.find_from(";", start) ?? code.len()
+        let at = start
+        while (try code.find_from("from", at)).ok() is .Some(word) {
+            if word >= end { break }
+            at = word + 4
+            if names_semantic(code, after_space(code, word + 4)) {
+                found.push(layout.trimmed(code[start..word]))
+                from = at
+                break
+            }
+        }
+    }
+    found
+}
+
+priv fn names_semantic(code: str, at: u64) -> bool {
+    if at >= code.len() || !(code.byte(at) is '"' | '\'') { return false }
+    if !std.text.matches_at(code, at + 1, "codemod/semantic") && !std.text.matches_at(code, at + 1, "codemod:semantic") { return false }
+    at + 17 < code.len() && code.byte(at + 17) is '"' | '\''
+}
+
+/// The first place from `at` on that is no white space.
+priv fn after_space(code: str, at: u64) -> u64 {
+    let end = at
+    while end < code.len() {
+        let c = std.text.decode_char(code, end)
+        if !std.text.is_whitespace(c.c) { return end }
+        end += c.len
+    }
+    end
+}
+
+priv fn clause_uses(clause: str, code: str, analysis: str) -> bool {
+    let braces = try clause.find("{")
+    if braces is .Ok(open) && (try clause.find_from("}", open)) is .Ok(close) {
+        let names = clause[open + 1..close].clone()
+        for name in names.split(",") {
+            let plain = layout.trimmed(name)
+            while plain.starts_with("type ") { plain = plain[5..].clone() }
+            let words = layout.words(plain)
+            if !words.is_empty() && words[0] == analysis { return true }
+        }
+    }
+    let whole = if (try clause.find("* as ")) is .Ok(star) {
+        layout.trimmed(clause[star + 5..])
+    } else if braces.is_ok() { "" } else { clause.clone() }
+    !whole.is_empty() && code.contains("${whole}.${analysis}(")
+}
+
+test "the analyses that code imports" {
+    assert analyses_imported("import { symbols, types as t } from \"codemod/semantic\";") == ["symbols", "types"]
+    assert analyses_imported("import * as s from 'codemod:semantic'\ns.join(1); s.crawl()") == ["crawl", "join"]
+    assert analyses_imported("import { symbols } from \"./semantic\";").is_empty()
+    assert analyses_imported("import a from \"a\"\nimport type { types } from \"codemod/semantic\"") == ["types"]
+}

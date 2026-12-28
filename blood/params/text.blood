@@ -1,0 +1,40 @@
+/// Text and paths as Rust reads them, where Blood's `std` differs.
+namespace params
+
+/// `text` without the `c`s it starts with.
+priv fn without_leading(text: str, c: u8) -> str {
+    let from: u64 = 0
+    while from < text.len() && text.byte(from) == c { from += 1 }
+    text[from..].clone()
+}
+
+/// Where the last part of `path` starts.
+priv fn name_start(path: str) -> u64 {
+    let at = path.len()
+    while at > 0 && path.byte(at - 1) != '/' && !(std.os.windows() && path.byte(at - 1) == '\\') { at -= 1 }
+    at
+}
+
+/// The directory a file is in; empty for the current one.
+priv fn directory(path: str) -> str {
+    let at = name_start(path)
+    if at > 1 { path[..at - 1] } else { path[..at] }
+}
+
+/// What is after the last dot of a file's name.
+priv fn extension(path: str) -> str {
+    let from = name_start(path)
+    let at = path.len()
+    while at > from && path.byte(at - 1) != '.' { at -= 1 }
+    // `.ts` is a name without an extension.
+    if at <= from + 1 { "" } else { path[at..] }
+}
+
+/// `std.path.join` would take out the `.` and `..` that `more` starts with,
+/// which leads elsewhere when `dir` is a symbolic link.
+priv fn joined(dir: str, more: str) -> str { if dir.is_empty() || dir.ends_with("/") { "${dir}${more}" } else { "${dir}/${more}" } }
+
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    let found = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => return false }
+    found.kind is .File
+}

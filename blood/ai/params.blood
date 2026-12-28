@@ -1,0 +1,52 @@
+/// The parameters of a tool call, and the ways a call fails.
+namespace ai
+
+/// A tool that could not do its work. The run goes on: the model gets the
+/// message.
+pub struct ToolFailure { pub message: str }
+
+fn failure(message: str) -> ToolFailure { ToolFailure { message: message.clone() } }
+
+/// A mistake the tool explains to the model itself.
+fn refusal(message: str) -> str { "Error: $message" }
+
+/// A parameter that has to be there, whatever its type.
+fn param(call: std.json.Value, key: str) -> std.json.Value fails { ToolFailure } {
+    if call.get_view(key) is .Some(value) { return value.to_owned() }
+    fail failure("Missing parameter: $key")
+}
+
+priv fn wrong_type(key: str) -> ToolFailure { failure("Invalid parameter type for: $key") }
+
+fn text_param(call: std.json.Value, key: str) -> str fails { ToolFailure } {
+    param(call, key)?.as_str() ?? fail wrong_type(key)
+}
+
+/// A whole number that fits in 32 bits. `2.0` is not one.
+fn int_param(call: std.json.Value, key: str) -> i64 fails { ToolFailure } {
+    int32(param(call, key)?) ?? fail wrong_type(key)
+}
+
+fn bool_param(call: std.json.Value, key: str) -> bool fails { ToolFailure } {
+    param(call, key)?.as_bool() ?? fail wrong_type(key)
+}
+
+fn texts_param(call: std.json.Value, key: str) -> Vec<str> fails { ToolFailure } {
+    let value = param(call, key)?
+    if !value.is_array() { fail wrong_type(key) }
+    let texts: Vec<str> = []
+    for item in items_of(value) { texts.push(item.as_str() ?? fail wrong_type(key)) }
+    texts
+}
+
+fn int32(value: std.json.Value) -> Option<i64> {
+    let number = value.as_i64()?
+    if number < -2147483648 || number > 2147483647 { return .None }
+    .Some(number)
+}
+
+// --- Optional parameters: one of the wrong type counts as not given.
+
+fn text_or_none(call: std.json.Value, key: str) -> Option<str> { (try text_param(call, key)).ok() }
+
+fn bool_or(call: std.json.Value, key: str, otherwise: bool) -> bool { bool_param(call, key) ?? otherwise }

@@ -1,0 +1,109 @@
+/// What extractors make tables of facts with.
+namespace flow
+
+/// Lists by key, with the keys in the order of the map. A key can have an
+/// empty list.
+pub fn Lists.from_map<T>(move entries: Map<u32, Vec<T>>) -> Lists<T> {
+    let lists: Lists<T> = Lists { spans: Map.with_capacity(entries.len()), items: [] }
+    for (key, items) in move entries.into_entries() {
+        let start = lists.items.len().to_u32()
+        for item in move items { lists.items.push(move item) }
+        lists.spans.insert(key, (start, lists.items.len().to_u32()))
+    }
+    lists
+}
+
+/// The items of a key that is not there yet.
+pub fn Lists.add<T: std.Clone>(mut lists: Lists<T>, key: u32, items: Vec<T>) {
+    if items.is_empty() { return }
+    let start = lists.items.len().to_u32()
+    lists.items.append_cloned(items)
+    lists.spans.insert(key, (start, lists.items.len().to_u32()))
+}
+
+/// Edges while they are found, in both directions.
+pub struct Graph {
+    priv links: Vec<Link> = []
+    /// The last edge out of each node, which leads to the ones before.
+    priv out: Vec<u32> = []
+    priv into: Vec<u32> = []
+}
+
+pub fn Graph.new() -> Graph { Graph {} }
+
+@derive(Copy)
+priv struct Link { from: u32, to: u32, kind: language_core.FlowEdgeKind, before_out: u32, before_into: u32 }
+
+priv const NO_LINK: u32 = 4294967295
+
+pub fn Graph.add_node(mut graph: Graph) {
+    graph.out.push(NO_LINK)
+    graph.into.push(NO_LINK)
+}
+
+/// Add an edge. False when it is there already or goes to where it starts.
+pub fn Graph.add(mut graph: Graph, from: u32, to: u32, kind: language_core.FlowEdgeKind) -> bool {
+    if from == to { return false }
+    if graph.has(from, to, kind) { return false }
+    let at = graph.links.len().to_u32()
+    graph.links.push(Link { from, to, kind, before_out: graph.out[from], before_into: graph.into[to] })
+    graph.out[from] = at
+    graph.into[to] = at
+    true
+}
+
+/// An edge is in the lists of both its nodes. One of them can be very long (a
+/// name that is used everywhere), so this ends with the shorter one.
+priv fn Graph.has(graph: Graph, from: u32, to: u32, kind: language_core.FlowEdgeKind) -> bool {
+    let out = graph.out[from]
+    let into = graph.into[to]
+    while out != NO_LINK && into != NO_LINK {
+        let leaving = graph.links[out]
+        let entering = graph.links[into]
+        if leaving.to == to && leaving.kind == kind || entering.from == from && entering.kind == kind { return true }
+        out = leaving.before_out
+        into = entering.before_into
+    }
+    false
+}
+
+/// The nodes with an edge of this kind into a node, in the order that they
+/// were added.
+pub fn Graph.sources(graph: Graph, node: u32, kind: language_core.FlowEdgeKind) -> Vec<u32> {
+    let found: Vec<u32> = []
+    let at = graph.into[node]
+    while at != NO_LINK {
+        let link = graph.links[at]
+        if link.kind == kind { found.push(link.from) }
+        at = link.before_into
+    }
+    found.reverse()
+    found
+}
+
+/// The edges as `Facts` has them: out of the nodes, and into them.
+pub fn Graph.edges(graph: Graph) -> (Edges, Edges) {
+    let nodes = graph.out.len()
+    let out: Vec<u32> = Vec.filled(nodes + 1, 0)
+    let into: Vec<u32> = Vec.filled(nodes + 1, 0)
+    for link in graph.links {
+        out[link.from.to_u64() + 1] += 1
+        into[link.to.to_u64() + 1] += 1
+    }
+    for node in 0..nodes {
+        out[node + 1] += out[node]
+        into[node + 1] += into[node]
+    }
+    let nothing = Edge { node: 0, kind: .Assign }
+    let leaving: Vec<Edge> = Vec.filled(graph.links.len(), nothing)
+    let entering: Vec<Edge> = Vec.filled(graph.links.len(), nothing)
+    let next_out = out.clone()
+    let next_into = into.clone()
+    for link in graph.links {
+        leaving[next_out[link.from]] = Edge { node: link.to, kind: link.kind }
+        entering[next_into[link.to]] = Edge { node: link.from, kind: link.kind }
+        next_out[link.from] += 1
+        next_into[link.to] += 1
+    }
+    (Edges { offsets: out, edges: leaving }, Edges { offsets: into, edges: entering })
+}

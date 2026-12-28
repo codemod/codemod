@@ -1,0 +1,126 @@
+/// Reports results the way the Rust crate `libtest-mimic` does, which is how
+/// `cargo test` does.
+namespace testing_utils
+
+struct Reporter {
+    kind: ReporterType
+    color: bool
+    text: str = ""
+    priv plain: Plain = Plain {}
+}
+
+/// The outcomes of all tests, and why the failed ones did.
+fn Reporter.results(mut r: Reporter, results: Vec<Assertion>) {
+    let count = results.len()
+    if r.kind == .Json {
+        r.put("{ \"type\": \"suite\", \"event\": \"started\", \"test_count\": $count }\n")
+        for one in results {
+            r.put("{ \"type\": \"test\", \"event\": \"started\", \"name\": \"")
+            r.put(escaped(one.name))
+            r.put("\" }\n")
+            let (event, why) = match one.error {
+                .None => ("ok", "")
+                .Some(error) => ("failed", ", \"stdout\": \"Error: \\\"${escaped(error)}\\\"\\n\"")
+            }
+            r.put("{ \"type\": \"test\", \"name\": \"")
+            r.put(escaped(one.name))
+            r.put("\", \"event\": \"")
+            r.put(event)
+            r.put("\"")
+            r.put(why)
+            r.put(" }\n")
+        }
+        return
+    }
+    r.put("\nrunning $count test${if count == 1 { "" } else { "s" }}\n")
+    let width: u64 = 0
+    for one in results { width = std.num.max(width, std.text.char_count(one.name)) }
+    for one in results {
+        if r.kind == .Terse {
+            r.outcome(one.error.is_none(), ".", "F")
+        } else {
+            r.put("test ")
+            r.put(one.name)
+            for _ in std.text.char_count(one.name)..width { r.put(" ") }
+            r.put(" ... ")
+            r.outcome(one.error.is_none(), "ok", "FAILED")
+            r.put("\n")
+        }
+    }
+    if results.all({ one => one.error.is_none() }) { return }
+    r.heading()
+    r.put("\n")
+    for one in results {
+        let .Some(error) = one.error else { continue }
+        r.put("---- ")
+        r.put(one.name)
+        r.put(" ----")
+        r.put("\n")
+        r.put(error)
+        r.put("\n")
+        r.put("\n")
+    }
+    r.heading()
+    for one in results {
+        if one.error.is_none() { continue }
+        r.put("    ")
+        r.put(one.name)
+        r.put("\n")
+    }
+}
+
+fn Reporter.summary(mut r: Reporter, passed: u64, failed: u64, took_ns: u64) {
+    let seconds = (took_ns / 1_000_000_000).to_f64() + (took_ns % 1_000_000_000).to_f64() / 1_000_000_000.0
+    if r.kind == .Json {
+        r.put("{ \"type\": \"suite\", \"event\": \"${if failed > 0 { "failed" } else { "ok" }}\", \"passed\": $passed, \"failed\": $failed, \"ignored\": 0, \"measured\": 0, \"filtered_out\": 0, \"exec_time\": ${expr.plain_float(seconds)} }\n")
+        return
+    }
+    r.put("\n")
+    r.put("test result: ")
+    r.outcome(failed == 0, "ok", "FAILED")
+    r.put(". $passed passed; $failed failed; 0 ignored; 0 measured; 0 filtered out; finished in ${std.text.fmt_f64_fixed_ties_even(seconds, 2)}s\n\n")
+}
+
+priv fn Reporter.heading(mut r: Reporter) {
+    r.put("\n")
+    r.put("failures:\n")
+}
+
+priv fn Reporter.outcome(mut r: Reporter, passed: bool, good: str, bad: str) {
+    r.put(if passed { "\x1b[32m" } else { "\x1b[31m" })
+    r.put(if passed { good } else { bad })
+    r.put("\x1b[0m")
+}
+
+/// Adds text. How a sequence that never ends is cut out depends on where a
+/// text ends, so what `libtest-mimic` writes in pieces comes in pieces.
+priv fn Reporter.put(mut r: Reporter, text: str) {
+    if r.color { r.text.push(text) } else { r.text.push(r.plain.of(text)) }
+}
+
+/// `text` inside a JSON string.
+priv fn escaped(text: str) -> str {
+    let out = std.text.Builder.new()
+    let from: u64 = 0
+    for i in 0..text.len() {
+        let byte = text.byte(i)
+        if byte >= 0x20 && byte != '"' && byte != '\\' { continue }
+        out.push_str(text[from..i])
+        from = i + 1
+        match byte {
+            '"' => out.push_str("\\\"")
+            '\\' => out.push_str("\\\\")
+            '\n' => out.push_str("\\n")
+            '\r' => out.push_str("\\r")
+            '\t' => out.push_str("\\t")
+            0x08 => out.push_str("\\b")
+            0x0C => out.push_str("\\f")
+            _ => {
+                out.push_str("\\u")
+                out.push_hex(byte.to_u64(), 4, .Lower)
+            }
+        }
+    }
+    out.push_str(text[from..])
+    out.finish()
+}

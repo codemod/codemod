@@ -1,0 +1,101 @@
+/// Anonymous feedback about Codemod, sent to the registry: only once the user
+/// agreed to it, which the configuration remembers.
+namespace feedback
+
+/// `DISABLE_ANALYTICS` turns feedback off, whatever the user agreed to.
+pub fn is_disabled() -> bool needs { std.sys.Env } {
+    let value = std.sys.Env.var("DISABLE_ANALYTICS") ?? ""
+    value == "true" || value == "1"
+}
+
+/// Remember that the user agreed to send feedback; returns when they first
+/// did.
+pub fn allow() -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { auth.Error } {
+    let store = auth.open_store()?
+    store.enable_feedback()?.feedback.consented_at.clone()
+}
+
+/// What the user thinks of something.
+pub struct Opinion {
+    pub category: str
+    pub message: str
+}
+
+/// What sends feedback, for a user who agreed to it.
+pub struct Client {
+    /// The part of the CLI it is from: `mcp`, `cli-ai`.
+    pub source: str
+    pub endpoint: str
+    pub consented_at: Option<str> = .None
+}
+
+/// None when feedback is off, or the user did not agree to it.
+pub fn client(source: str) -> Option<Client> needs { std.sys.Env, std.sys.Fs } fails { auth.Error } {
+    if is_disabled() { return .None }
+    let store = auth.open_store()?
+    let config = store.config()?
+    if !config.feedback.enabled { return .None }
+    .Some(Client { source: source.clone(), endpoint: endpoint(config.default_registry), consented_at: config.feedback.consented_at.clone() })
+}
+
+priv fn endpoint(registry: str) -> str {
+    let base = registry.clone()
+    while base.ends_with("/") { base = base[..base.len() - 1].clone() }
+    "${base}/api/v1/ai/feedback"
+}
+
+/// Tell the registry about `event`, if the user agreed to that. Nothing
+/// depends on its arrival.
+pub fn send_event(source: str, event: str, metadata: Vec<(str, str)>) needs { std.sys.Env, std.sys.Fs, web.Web } {
+    if (try client(source)) is .Ok(.Some(sender)) { sender.send(event, .None, metadata) ?? () }
+}
+
+/// Send what the user, or their agent, has to say.
+pub fn submit(opinion: Opinion) needs { std.sys.Env, std.sys.Fs, web.Web } fails { auth.Error } {
+    if is_disabled() { fail auth.plain("Anonymous feedback is disabled by DISABLE_ANALYTICS.") }
+    let .Some(sender) = client("cli-ai")? else {
+        fail auth.plain("Anonymous feedback is not enabled. Run this command again after allowing feedback.")
+    }
+    sender.send("feedback", .Some(opinion.clone()), []) catch { NotSent { why } => fail auth.plain("Failed to submit anonymous feedback: ${why}") }
+}
+
+pub struct NotSent { pub why: str }
+
+pub fn Client.send(c: Client, event: str, opinion: Option<Opinion>, metadata: Vec<(str, str)>) needs { web.Web, std.sys.Env } fails { NotSent } {
+    let more = std.json.object()
+    for (name, value) in metadata { more.push(name, wire.text_value(value)) }
+    let payload = std.json.object()
+    payload.push("source", wire.text_value(c.source))
+    payload.push("event", wire.text_value(event_name(event)))
+    if opinion is .Some(given) {
+        payload.push("category", wire.text_value(given.category))
+        payload.push("message", wire.text_value(given.message))
+    }
+    if c.consented_at is .Some(at) { payload.push("consentedAt", wire.text_value(at)) }
+    payload.push("cliVersion", wire.text_value(auth.VERSION))
+    payload.push("os", wire.text_value(telemetry.os_name()))
+    payload.push("arch", wire.text_value(telemetry.arch_name()))
+    payload.push("metadata", more.finish())
+    let response = web.Web.send(web.Request {
+        method: "POST"
+        url: c.endpoint.clone()
+        headers: [("user-agent", auth.user_agent()), ("content-type", "application/json")]
+        body: std.bytes.of_str(wire.compact(payload.finish()))
+        timeout_ns: 2_000_000_000
+    }) catch { web.Unreachable { reason, .. } => fail NotSent { why: "request failed: ${reason}" } }
+    if !response.ok() { fail NotSent { why: "server returned ${web.status_text(response.status)}: ${response.text()}" } }
+}
+
+/// `event` as the registry takes it: letters, digits and `:._-`.
+priv fn event_name(event: str) -> str {
+    let out = ""
+    for c in event.chars() { if is_plain(c) { out.push_scalar(c) } else { out.push("_") } }
+    let (from, to) = (0u64, out.len())
+    while from < to && out.byte(from) == '_' { from += 1 }
+    while to > from && out.byte(to - 1) == '_' { to -= 1 }
+    if from == to { "unknown" } else { out[from..std.num.min(to, from + 128)].clone() }
+}
+
+priv fn is_plain(c: u32) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ':' || c == '.' || c == '_' || c == '-'
+}

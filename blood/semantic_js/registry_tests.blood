@@ -1,0 +1,347 @@
+/// Calls through registries, bound functions and objects that pass functions
+/// on.
+namespace semantic_js
+
+test "a change of callers only leaves out the steps out of a function" {
+    provide { Machine } {
+        let library = "export function pass(value) { return value; }\n"
+        let client = "import { pass } from './library'; const a = pass('a'); const b = pass('b');"
+        in_workspace([("library.js", library.clone()), ("client.js", client.clone())], { t =>
+            let cases: [(str, language_core.ByteRange, language_core.FlowDirection, u64); 3] = [
+                ("library.js", names_of(library, "value")[0], .Backward, 2), ("library.js", names_of(library, "value")[1], .Forward, 2), ("client.js", range_of(client, "pass('a')"), .Backward, 0)
+            ]
+            for (file, range, direction, removed) in cases {
+                let expected = t.flow(file, range, language_core.FlowOptions { direction, one_hop: true, call_steps: true })?
+                let out: u64 = 0
+                let kept: Vec<language_core.FileFlowSteps> = []
+                for found in expected.files {
+                    let steps = [step.clone() for step in found.steps if step.crossing != .Some(.Out)]
+                    out += found.steps.len() - steps.len()
+                    if !steps.is_empty() || found.file_path == t.path(file) { kept.push(language_core.FileFlowSteps { file_path: found.file_path.clone(), content: found.content.clone(), steps }) }
+                }
+                assert out == removed
+                let pruned = t.flow(file, range, language_core.FlowOptions { direction, one_hop: true, call_steps: true, skip_caller_steps: true })?
+                assert pruned == language_core.FlowResult { files: kept, truncated: expected.truncated }
+            }
+        })?
+    }
+}
+
+priv const REGISTRY: str = r#"function handler(x) { return x; }
+function replacement(x) { return x; }
+const handlers = new Map();
+handlers.set("k", handler);
+const selected = handlers.get("k");
+selected(1);
+handler(1);
+handlers.get("k")(2);
+const wrong = handlers.get("other");
+wrong(3);
+const unknown = handlers.get(key);
+unknown(4);
+handlers.set("k", replacement);
+const replaced = handlers.get("k");
+replaced(5);
+handlers.set("k", 0);
+const disabled = handlers.get("k");
+disabled(6);
+handlers.set(9, handler);
+handlers.get("9")(7);
+handlers.get(9)(8);
+const ambiguous = new Map();
+ambiguous.set("k", handler);
+ambiguous.set(key, replacement);
+ambiguous.get("k")(9);
+
+const table = { k: handler };
+const fromTable = table.k;
+fromTable(10);
+table["other"] = replacement;
+const missing = table["missing"];
+missing(11);
+table["k"] = 0;
+const noLongerCallable = table.k;
+noLongerCallable(12);
+table.k(18);
+table.k = replacement;
+table["k"](13);
+
+function changed(condition) {
+    const map = new Map();
+    map.set("k", handler);
+    if (condition) map.set("k", replacement);
+    map.get("k")(14);
+}
+function cleared() {
+    const map = new Map();
+    map.set("k", handler);
+    map.get("k")(19);
+    map.clear();
+    map.get("k")(15);
+}
+function uninitialized() {
+    const map = new Map();
+    map.get("k")(16);
+    map.set("k", handler);
+}
+function alias() {
+    const map = new Map();
+    map.set("k", handler);
+    opaque(map);
+    map.get("k")(17);
+}
+"#
+
+test "calls through a local registry follow the store that reaches them" {
+    provide { Machine } {
+        let calls = [
+            ("selected(1)", "handler direct"), ("handler(1)", "handler direct"), ("handlers.get(\"k\")(2)", "handler direct"), ("wrong(3)", ""), ("unknown(4)", "")
+            ("replaced(5)", "replacement direct"), ("disabled(6)", ""), ("handlers.get(\"9\")(7)", ""), ("handlers.get(9)(8)", "handler direct"), ("ambiguous.get(\"k\")(9)", "")
+            ("fromTable(10)", "handler direct"), ("missing(11)", ""), ("noLongerCallable(12)", ""), ("table.k(18)", ""), ("table[\"k\"](13)", "replacement method")
+            ("map.get(\"k\")(14)", ""), ("map.get(\"k\")(19)", "handler direct"), ("map.get(\"k\")(15)", ""), ("map.get(\"k\")(16)", ""), ("map.get(\"k\")(17)", "")
+        ]
+        in_workspace([("registry.js", REGISTRY)], { t =>
+            for (call, target) in calls {
+                let found = ["${entry.name ?? "?"} ${entry.via.as_str()}" for entry in entries_of(t.callees("registry.js", range_of(REGISTRY, call))?) if entry.resolved]
+                std.r#test.assert_eq_str(call, std.text.join(found, ", "), target)
+            }
+            let sites = call_sites(t.callers("registry.js", range_of(REGISTRY, "handler"))?)
+            assert sites.contains("registry.js:selected(1)")
+            assert !sites.contains("registry.js:replaced(5)")
+        })?
+    }
+}
+
+priv fn enters(steps: Vec<Step>, parameter: str, index: u32) -> bool { steps.any({ step => step.text == parameter && step.index == .Some(index) && step.crossing == .Some(.Into) }) }
+
+test "calls through a registry keep bound arguments" {
+    provide { Machine } {
+        let lib = "export function target(first: number, second: number) { return second; }"
+        let app = r#"import { target } from "./lib";
+const handlers = new Map<string, (value: number) => number>();
+handlers.set("k", target.bind(undefined, 101));
+const ready = handlers.get("k")!;
+ready(202);
+"#
+        in_workspace([("lib.ts", lib.clone()), ("app.ts", app.clone())], { t =>
+            assert call_sites(t.callers("lib.ts", range_of(lib, "target"))?).contains("app.ts:ready(202)")
+            assert t.hop("app.ts", range_of(app, "ready(202)"), .Backward)?.any({ step => step.file == "lib.ts" && step.text == "second" && step.crossing == .Some(.Into) })
+            assert enters(t.hop("app.ts", range_of(app, "101"), .Forward)?, "first", 0)
+            assert enters(t.hop("app.ts", range_of(app, "202"), .Forward)?, "second", 1)
+        })?
+    }
+}
+
+test "bound arguments keep their positions across files" {
+    provide { Machine } {
+        let lib = "export function target(first: number, second: number, third: number) { return third; }"
+        let app = r#"import { target } from "./lib";
+const partially = target.bind({ ignored: 0 }, 101);
+const ready = partially.bind(null, 202);
+export function run() { return ready(303); }
+const unknown = target.bind(null, ...dynamic);
+export function spread() { return unknown(404); }
+"#
+        let bound: [(str, str, u32); 3] = [("first", "101", 0), ("second", "202", 1), ("third", "303", 2)]
+        in_workspace([("lib.ts", lib.clone()), ("app.ts", app.clone())], { t =>
+            assert call_sites(t.callers("lib.ts", range_of(lib, "target"))?) == ["app.ts:ready(303)", "app.ts:unknown(404)"]
+            for (parameter, argument, index) in bound {
+                let from = [step.text.clone() for step in t.hop("lib.ts", range_of(lib, parameter), .Backward)? if step.crossing == .Some(.Out)]
+                assert from == [argument.clone()]
+                assert enters(t.hop("app.ts", range_of(app, argument), .Forward)?, parameter, index)
+                let far = steps_of(t.flow("app.ts", range_of(app, argument), language_core.FlowOptions { interprocedural: true, direction: .Forward })?)
+                assert has_step(far, parameter, index)
+            }
+            assert t.hop("app.ts", range_of(app, "{ ignored: 0 }"), .Forward)?.is_empty()
+            assert t.hop("app.ts", range_of(app, "404"), .Forward)?.is_empty()
+        })?
+    }
+}
+
+/// The steps of a hop that have a position, as `position text`.
+priv fn positions(steps: Vec<Step>) -> Vec<str> { ["${step.index ?? 0} ${step.text}" for step in steps if step.index.is_some()] }
+
+test "entries that are mapped keep their key and the positions of arguments" {
+    provide { Machine } {
+        let text = r#"
+function review(owner, input) { return input; }
+function decoy() {}
+const actions = { review, spare: decoy };
+const mapped = Object.fromEntries(Object.entries(actions).map(([k, f]) => [k, f.bind(null, 41)]));
+function handle(prefix, actions, input) { const { review: invoke } = actions; return invoke(input); }
+const run = handle.bind(null, 99, mapped);
+run("request");
+function literal({ review: cb }) { return cb(); }
+literal({ review: decoy });
+function unknown({ review: other }) { return other(); }
+unknown(Object.fromEntries(Object.entries({review, ...opaque}).map(([k, f]) => [k, f.bind(null, 42)])));
+function changed({ review: mutated }) { return mutated(); }
+const writable = { review };
+writable.review = decoy;
+changed(Object.fromEntries(Object.entries(writable).map(([k, f]) => [k, f.bind(null, 43)])));
+function rekeyed({ review: renamed }) { return renamed(); }
+rekeyed(Object.fromEntries(Object.entries({review}).map(([k, f]) => ["alias", f.bind(null, 44)])));
+"#
+        in_workspace([("app.js", text.clone())], { t =>
+            assert call_sites(t.callers("app.js", range_of(text, "review"))?) == ["app.js:invoke(input)"]
+            assert call_sites(t.callers("app.js", range_of(text, "decoy"))?) == ["app.js:cb()"]
+            assert positions(t.hop("app.js", range_of(text, "owner"), .Backward)?) == ["0 41"]
+            assert positions(t.hop("app.js", range_of(text, "input"), .Backward)?) == ["1 input"]
+            assert positions(t.hop("app.js", range_of(text, "\"request\""), .Forward)?) == ["2 input"]
+        })?
+    }
+}
+
+test "bound helpers follow handlers out of the values of a namespace" {
+    provide { Machine } {
+        let use = r#"
+import * as modules from "./barrel.js";
+import * as helpers from "./helpers.js";
+const mapped = Object.fromEntries(Object.entries(helpers).map(([k, fn]) => [k, fn.bind(null, 41)]));
+for (const { handler } of Object.values(modules)) register(handler.bind(null, mapped));
+for (const { wrong } of Object.values(opaque)) register(wrong.bind(null, mapped));
+"#
+        let helper = "export function review(owner, input) { return input; }"
+        let files = [
+            ("use.js", use.clone()), ("handler.js", r#"
+export function handler(helpers, input) {
+    const { review } = helpers;
+    return review(input);
+}
+export function notRegistered(helpers, input) {
+    const { review } = helpers;
+    return review("decoy");
+}
+"#)
+            ("barrel.js", "export * as selected from \"./handler.js\";"), ("helpers.js", helper.clone()), ("other.js", "export function review() {}")
+        ]
+        in_workspace(files, { t =>
+            assert call_sites(t.callers("helpers.js", range_of(helper, "review"))?) == ["handler.js:review(input)"]
+            assert positions(t.hop("helpers.js", range_of(helper, "owner"), .Backward)?) == ["0 41"]
+            // Binding the handler in the loop does not run it.
+            assert entries_of(t.callees("use.js", range_of(use, "handler.bind(null, mapped)"))?).all({ entry => !entry.resolved })
+        })?
+    }
+}
+
+test "a receiver is what was stored before it is overwritten" {
+    provide { Machine } {
+        let text = r#"
+class Job { issue(input) { return input; } }
+class Decoy { issue(input) { return input; } }
+function build(enabled) {
+    const response = {};
+    response.job = new Job();
+    if (enabled && "job" in response) {
+        response.job = response.job.issue("original");
+    }
+    response.job.issue("ambiguous");
+    return response;
+}
+function similar() {
+    const response = {};
+    response.job = new Decoy();
+    response.job.issue("decoy");
+    return response;
+}
+function unknown(response) { response.job.issue("unknown"); }
+function loop(enabled) {
+    const response = {};
+    response.job = new Job();
+    while (enabled) response.job = response.job.issue("repeated");
+}
+"#
+        in_workspace([("receiver.js", text.clone())], { t =>
+            let issues = names_of(text, "issue")
+            let declared_by: [(u64, Option<u64>); 5] = [(2, .Some(0)), (3, .None), (4, .Some(1)), (5, .None), (6, .None)]
+            for (at, declared) in declared_by {
+                let wanted: Option<language_core.ByteRange> = if declared is .Some(declared) { .Some(issues[declared]) } else { .None }
+                let found: Option<language_core.ByteRange> = if t.definition("receiver.js", issues[at])? is .Some(found) { .Some(found.location.range) } else { .None }
+                std.r#test.assert_msg(found == wanted, "call $at")
+            }
+            assert call_sites(t.callers("receiver.js", issues[0])?) == ["receiver.js:response.job.issue(\"original\")"]
+            assert call_sites(t.callers("receiver.js", issues[1])?) == ["receiver.js:response.job.issue(\"decoy\")"]
+            let stores = [step.range.start for step in t.hop("receiver.js", range_in(text, "response.job.issue(\"original\")", "response.job"), .Backward)? if step.via == .Store]
+            assert stores == [range_of(text, "response.job = new Job()").start]
+        })?
+    }
+}
+
+test "a bound this leads to the first receiver, and registering is no call" {
+    provide { Machine } {
+        let text = r#"
+function make() { return class Job { constructor() {} issue() {} static validate() {} }; }
+class Service { #job; get Job() { this.#job ||= make(); return this.#job; } }
+class Decoy { issue() {} }
+const service = new Service(), decoy = { Job: Decoy };
+function fromContext(ctx) {
+    const task = new ctx.service.Job();
+    task.issue();
+    ctx.service.Job.validate();
+}
+fromContext({service});
+function opaqueContext(ctx) { new ctx.service.Job().issue(); }
+function render() { const { Job } = this; return new Job().issue("bound"); }
+const once = render.bind(service);
+const twice = once.bind(decoy);
+twice.call(decoy);
+function explicit() { const { Job } = this; return new Job().issue("explicit"); }
+explicit.call(decoy);
+function register() { const { Job } = this; return new Job().issue("registered"); }
+const held = register.bind(service);
+function construction() { const { Job } = this; return new Job().issue("constructed"); }
+const construct = construction.bind(service);
+new construct();
+"#
+        in_workspace([("app.js", text.clone())], { t =>
+            assert call_sites(t.callers("app.js", names_of(text, "issue")[0])?) == ["app.js:new Job().issue(\"bound\")", "app.js:task.issue()"]
+            assert call_sites(t.callers("app.js", names_of(text, "issue")[1])?) == ["app.js:new Job().issue(\"explicit\")"]
+            assert call_sites(t.callers("app.js", range_of(text, "validate"))?) == ["app.js:ctx.service.Job.validate()"]
+            assert call_sites(t.callers("app.js", range_of(text, "register"))?).is_empty()
+            let receiver = range_in(text, "function render() { const { Job } = this", "this")
+            assert [step.text.clone() for step in t.hop("app.js", receiver, .Backward)? if step.via == .Receiver] == ["service"]
+        })?
+    }
+}
+
+test "only the entry that is read is passed on" {
+    provide { Machine } {
+        let lib = "export function chosen(ctx, message) { return message; }\nexport function spare() {}\n"
+        let grant = r#"export function grant(prefix, { chosen: invoke, spare }) { return invoke("mapped"); }
+export const literal = ({ inner: { chosen: useChosen } }) => useChosen("literal");
+export function namespace(bag) { return bag.chosen(null, "namespace"); }
+export function unmanaged({ chosen }) { return chosen("unbounded"); }
+export function shadowed({ chosen }) { return chosen("shadowed"); }
+export function rekeyed({ chosen }) { return chosen("rekeyed"); }
+export function open({ chosen }) { return chosen("open"); }
+"#
+        let app = r#"import * as ns from "./lib.js";
+import { grant, literal, namespace, unmanaged, shadowed, rekeyed, open } from "./grant.js";
+const bag = Object.fromEntries(Object.entries(ns).map(([k, v]) => [k, v.bind(undefined, 42)]));
+const handler = grant.bind(undefined, "ignored", bag);
+// Registration is not a call of grant.
+registry.handler = handler;
+literal({ inner: { chosen: ns.chosen.bind(null, 43), spare: ns.spare } });
+namespace(ns);
+unmanaged(Object.fromEntries(Object.entries(unknown).map(([k, v]) => [k, v.bind(null, 44)])));
+function install(Object) {
+  shadowed(Object.fromEntries(Object.entries(ns).map(([k, v]) => [k, v.bind(null, 45)])));
+}
+rekeyed(Object.fromEntries(Object.entries(ns).map(([k, v]) => ["chosen", v.bind(null, 46)])));
+open({ chosen: ns.chosen, ...unknown });
+const unrelated = { chosen: ns.spare };
+unrelated.chosen();
+"#
+        in_workspace([("lib.js", lib.clone()), ("grant.js", grant.clone()), ("app.js", app.clone())], { t =>
+            assert call_sites(t.callers("lib.js", range_of(lib, "chosen"))?) == ["grant.js:bag.chosen(null, \"namespace\")", "grant.js:invoke(\"mapped\")", "grant.js:useChosen(\"literal\")"]
+            assert call_sites(t.callers("lib.js", range_of(lib, "spare"))?) == ["app.js:unrelated.chosen()"]
+            assert [step.text.clone() for step in t.hop("grant.js", range_of(grant, "useChosen"), .Backward)? if step.crossing.is_some()] == ["ns.chosen.bind(null, 43)"]
+            assert t.hop("lib.js", range_of(lib, "message"), .Backward)?.any({ step => step.text == "\"mapped\"" && step.crossing.is_some() })
+            assert entries_of(t.callees("grant.js", range_of(grant, "invoke(\"mapped\")"))?).any({ entry => entry.resolved && entry.name == .Some("chosen") })
+            assert t.hop("grant.js", range_of(grant, "bag.chosen"), .Backward)?.any({ step => step.file == "lib.js" && step.text == "chosen" && step.via == .Property })
+            let forward = t.hop("app.js", range_of(app, "ns.chosen.bind(null, 43)"), .Forward)?
+            assert forward.any({ step => step.text == "useChosen" && step.via == .Property })
+            assert !forward.any({ step => step.text == "spare" || step.text == "bag.chosen" })
+        })?
+    }
+}

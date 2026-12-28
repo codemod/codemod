@@ -1,0 +1,102 @@
+/// Before an upgrade writes a package, every module that its new workflow.ts
+/// imports is loaded once, as a step of the upgraded workflow loads it. One
+/// that does not load would fail every run, so the package stays on
+/// workflow.yaml.
+namespace compat
+
+/// A script of the package to load, as the upgrade would leave the package.
+pub struct Loading {
+    pub module: str
+    /// Where the workflow that imports it is, and its package.
+    pub dir: str
+    pub package: str
+    /// What the upgrade creates or rewrites, by path.
+    pub planned: Map<str, str>
+}
+
+/// Load every module that the plan's workflows import: `load` says why one
+/// does not load. The plan then has the problem and nothing to write, or a note
+/// about a module that cannot be checked here. `root` is the target, links
+/// resolved.
+pub fn UpgradePlan.check_loads(mut plan: UpgradePlan, root: str, load: Loading -> Option<str>) needs { Scripts } {
+    let planned: Map<str, str> = Map.new()
+    for file in plan.create { planned.insert(normalize(join_path(root, file.path)), file.text.clone()) }
+    for file in plan.rewrite { planned.insert(normalize(join_path(root, file.path)), file.text.clone()) }
+    let package = normalize(join_path(root, plan.package))
+    let known: Set<str> = Set.new()
+    for converted in plan.converted {
+        // As in the Rust CLI, this finds only workflows of a package at the
+        // target itself: `converted.to` is relative to the package.
+        let workflow = normalize(join_path(root, converted.to))
+        let .Some(source) = planned.lookup(workflow) else { continue }
+        let dir = parent_of(workflow)
+        for imported in Scripts.imports(workflow, source) ?? [] {
+            let .Module(name) = imported else { continue }
+            if !name.starts_with(".") || !is_script(name) { continue }
+            let module = normalize(join_path(dir, name))
+            if !known.insert(module.clone()) { continue }
+            let loading = Loading { module: module.clone(), dir: dir.clone(), package: package.clone(), planned: planned.clone() }
+            if load(loading) is .Some(why) { plan.does_not_load(relative(root, module), why.replace("${root}/", "")) }
+        }
+    }
+    if plan.problems.is_empty() { return }
+    plan.create = []
+    plan.rewrite = []
+    plan.remove = []
+    plan.converted = []
+}
+
+priv fn UpgradePlan.does_not_load(mut plan: UpgradePlan, name: str, why: str) {
+    match blocking_import(why) {
+        .Some(.NotInstalled(import)) => plan.notes.push("${name} was not checked: it imports '${import}', which is not installed; install the package's dependencies and upgrade again to check it")
+        .Some(.Missing(import)) => plan.problems.push("${name} does not load: it imports '${import}', which is not there")
+        .Some(.Unavailable(import)) => plan.problems.push("${name} does not load in 2.0: it imports '${import}', which 2.0 workflows don't provide")
+        .Some(.Refused(import, reason)) => plan.problems.push("${name} does not load in 2.0: it imports '${import}': ${reason}")
+        .None => plan.problems.push("${name} does not load in 2.0: ${without_leading(trim(why), "Error: ")}")
+    }
+}
+
+/// The import that a module failed to load on.
+@derive(Eq)
+priv enum Blocked {
+    /// A package that is not in `node_modules`, which is not for the upgrade to
+    /// judge.
+    NotInstalled(str)
+    /// A file of the package that is not there.
+    Missing(str)
+    /// A Node.js module that 2.0 workflows do not have.
+    Unavailable(str)
+    /// A module that 2.0 refuses, and why.
+    Refused(str, str)
+}
+
+/// Read QuickJS's "Error resolving module 'x' from ..." and "Error loading
+/// module 'x': why".
+priv fn blocking_import(error: str) -> Option<Blocked> {
+    let resolving = error.contains("Error resolving module '")
+    let (_, rest) = split_at(error, if resolving { "Error resolving module '" } else { "Error loading module '" })?
+    let (import, after) = split_at(rest, "'")?
+    if !resolving { return .Some(.Refused(import, trim(without_leading(after, ":")))) }
+    let builtin = without_prefix(import, "node:").split("/")[0].clone()
+    .Some(if import.starts_with(".") || import.starts_with("/") {
+        .Missing(import)
+    } else if import.starts_with("node:") || NODE_BUILTINS.any({ known => known == builtin }) {
+        .Unavailable(import)
+    } else {
+        .NotInstalled(import)
+    })
+}
+
+/// What is before and after `mark`.
+priv fn split_at(text: str, mark: str) -> Option<(str, str)> {
+    let .Some(at) = (try text.find(mark)).ok() else { return .None }
+    .Some((text[..at].clone(), text[at + mark.len()..].clone()))
+}
+
+/// Node.js's own modules, as `require('module').builtinModules` lists them.
+priv const NODE_BUILTINS: [str; 42] = [
+    "assert", "async_hooks", "buffer", "child_process", "cluster", "console", "constants", "crypto", "dgram", "diagnostics_channel", "dns"
+    "domain", "events", "fs", "http", "http2", "https", "inspector", "module", "net", "os", "path", "perf_hooks", "process", "punycode"
+    "querystring", "readline", "repl", "stream", "string_decoder", "sys", "timers", "tls", "trace_events", "tty", "url", "util", "v8", "vm"
+    "wasi", "worker_threads", "zlib"
+]

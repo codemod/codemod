@@ -1,0 +1,163 @@
+/// The two screens in the terminal: [[choose]] shows the setup screen, and
+/// [[show_run]] a run.
+namespace launcher_ui
+
+/// What the command line says about who sees the run.
+@derive(Copy)
+pub struct Audience {
+    pub format: core.OutputFormat = .Text
+    pub no_interactive: bool = false
+    /// `--control stdio`: another program drives the run.
+    pub control: bool = false
+}
+
+/// Whether runs show the launcher: only when `CODEMOD_LAUNCHER` asks for it,
+/// and somebody is there to use it.
+pub fn enabled(audience: Audience) -> bool needs { std.sys.Env, std.sys.Stdio } {
+    opted_in(std.sys.Env.var("CODEMOD_LAUNCHER")) && audience.format == .Text && !audience.control && console.is_interactive(audience.no_interactive) && std.sys.Stdio.is_tty(1)
+}
+
+/// It is off by default.
+fn opted_in(value: Option<str>) -> bool { ["1", "true", "on", "yes"].any({ yes => yes == std.text.ascii_lower_str(layout.trimmed(value ?? "")) }) }
+
+/// Said once per command, before the first screen.
+pub fn say_experimental() needs { std.sys.Stdio } { console.warn(console.experimental_notice("workflow launcher")) }
+
+/// What a run command knows before the setup screen.
+pub struct Plan {
+    pub title: str
+    pub workflow: str
+    pub target: str
+    pub params: Map<str, std.json.Value> = Map.new()
+    pub dry_run: bool = false
+    /// The run must be a dry run (a pro codemod).
+    pub dry_run_locked: bool = false
+    /// `--agent` and `--model`.
+    pub agent: Option<str> = .None
+    pub model: Option<settings.DecisionModel> = .None
+}
+
+/// Show the setup screen. `.None` when the person quits; the agent and model
+/// they chose are saved when they start.
+pub fn choose(plan: Plan) -> Option<Choices>
+    needs { Terminal, engines.TypeScript, settings.ModelApis, web.Web, std.sys.Tty, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.tasks.Tasks } fails { console.Failure } {
+    let saved = settings.load()
+    let chosen = saved.model_for(plan.model)
+    let here = (try std.path.resolve(".")).ok() ?? ""
+    let state = Setup.of(SetupInput {
+        title: plan.title.clone()
+        // Shown relative to where the command runs, when it is below it.
+        workflow: layout.below(plan.workflow, here) ?? plan.workflow.clone()
+        target: plan.target.clone()
+        params: plan.params.clone()
+        declared: if params.is_typescript(plan.workflow) { params.declared_params((try layout.read_text(plan.workflow)).ok() ?? "") } else { [] }
+        dry_run: plan.dry_run
+        dry_run_locked: plan.dry_run_locked
+        installed_agents: [agent.clone() for agent in agents.all() if agent.installed().is_some()]
+        agent: saved.agent_for(plan.agent)
+        decision_model: chosen.clone()
+    })
+    say_experimental()
+    let choices = ask_setup(mut state, chosen)?
+    if choices is .Some(choices) {
+        save_choices(saved, settings.Settings { agent: choices.agent.clone(), decision_model: .Some(choices.decision_model.clone()) })
+    } else { console.warn("Nothing ran.") }
+    choices
+}
+
+priv fn save_choices(saved: settings.Settings, now: settings.Settings) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if now == saved { return }
+    let .Some(path) = settings.usual_path() else { return }
+    now.save(path) catch { why => console.warn("${console.paint("warning:", console.Look { color: .Yellow })} could not save your agent and model choice: ${why.message}") }
+}
+
+/// Whether a provider was asked for its models yet, and the ones it listed.
+enum Listed { Waiting, Nothing, Models(Vec<str>) }
+
+/// Where the task that asks leaves the answer.
+shareable service Listing {
+    fn put(listed: Listed);
+    fn look() -> Listed;
+}
+
+priv layer Listing.Kept: Listing {
+    let kept: Shared<Mutex<Listed>> = Shared.new_mutex(.Waiting)
+
+    fn put(listed: Listed) { kept.with_mutex({ mut l => { l = listed.clone() } }) }
+    fn look() -> Listed { kept.with_mutex({ l => l.clone() }) }
+}
+
+/// The answer that was found before the task that asks for the models began.
+priv layer Known(move api: Option<settings.ModelApi>): settings.ModelApis {
+    fn listing(_chosen: settings.DecisionModel) -> Option<settings.ModelApi> { api.clone() }
+}
+
+priv fn ask_setup(mut state: Setup, chosen: settings.DecisionModel) -> Option<Choices>
+    needs { Terminal, settings.ModelApis, web.Web, std.sys.Tty, std.sys.Env, std.sys.Fs, std.tasks.Tasks } fails { console.Failure } {
+    let colors = shows_colors()
+    let api = settings.ModelApis.listing(chosen)
+    let mode = enter()?
+    defer leave(mode)
+    provide { Listing.Kept } {
+        scope {
+            // Only the provider of the person's choice is asked, with its own
+            // key.
+            let fetching = fork { fetch(api, chosen) }
+            defer std.tasks.Task.cancel(move fetching)
+            state.fetching_models = true
+            edit_setup(mut state, chosen, colors)?
+        }
+    }
+}
+
+priv fn fetch(api: Option<settings.ModelApi>, chosen: settings.DecisionModel) needs { Listing, web.Web } {
+    let models = provide { Known(api.clone()) } { settings.fetch_models(chosen) }
+    Listing.put(if models is .Some(names) { .Models(names.clone()) } else { .Nothing })
+}
+
+/// How long the screen waits for keys before it looks for news.
+const LOOK_MS: u64 = 30
+
+priv fn edit_setup(mut state: Setup, chosen: settings.DecisionModel, colors: bool) -> Option<Choices> needs { Terminal, Listing, std.sys.Fs } fails { console.Failure } {
+    let painter = Painter.new(colors)
+    let keys = screen.Keys.new()
+    // Whether what is on the screen is old.
+    let stale = true
+    loop {
+        if state.fetching_models {
+            state.offer(chosen, Listing.look())
+            stale = stale || !state.fetching_models
+        }
+        if stale || !painter.fits() {
+            let frame = painter.frame()
+            state.draw(mut frame)
+            painter.show(move frame)
+            stale = false
+        }
+        match Terminal.read(LOOK_MS) {
+            .Nothing => {}
+            .Gone { why: .Some(why) } => fail console.failure("could not read the keyboard: ${why}")
+            .Gone { why: .None } => return .None
+            .Bytes { bytes, more } => for key in keys.feed(bytes.view_of(), more) {
+                stale = true
+                match state.key(key) {
+                    .Start => return (try state.choices()).ok()
+                    .Quit => return .None
+                    .None => {}
+                }
+            }
+        }
+    }
+}
+
+/// Offer the models that the provider of `chosen` listed (and those it is
+/// known to have), unless another provider was typed since.
+fn Setup.offer(mut s: Setup, chosen: settings.DecisionModel, listed: Listed) {
+    if listed is .Waiting { return }
+    s.fetching_models = false
+    if listed is .Models(found) && s.provider == chosen.provider {
+        let all = found.clone()
+        for known in settings.known_models(chosen.provider) { if !all.contains(known) { all.push(known.clone()) } }
+        s.set_models(all, s.model_name())
+    }
+}

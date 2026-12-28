@@ -1,0 +1,118 @@
+/// Making what an extractor says of a file part of a program, which has its
+/// own numbers for names and files.
+namespace flow
+
+/// The names and files of a source, by the numbers of the program as far as
+/// something asked for them.
+priv struct Numbering { names: Vec<str>, known: Vec<Option<Name>>, files: Vec<File> }
+
+priv fn Numbering.name(mut n: Numbering, mut p: Program, own: Name) -> Name {
+    if n.known[own.id] is .Some(name) { return name }
+    let name = p.name(n.names[own.id])
+    n.known[own.id] = .Some(name)
+    name
+}
+
+priv fn Numbering.maybe(mut n: Numbering, mut p: Program, own: Option<Name>) -> Option<Name> {
+    if own is .Some(own) { .Some(n.name(mut p, own)) } else { .None }
+}
+
+priv fn Numbering.values<K>(mut n: Numbering, mut p: Program, move table: Map<K, Name>) -> Map<K, Name> {
+    table.map_values({ move name => n.name(mut p, name) })
+}
+
+priv fn Numbering.named(mut n: Numbering, mut p: Program, mut lists: Lists<Named>) {
+    for item in mut lists.items { item.name = n.name(mut p, item.name) }
+}
+
+/// The facts of a source as those of a file of the program.
+fn Facts.adopt(mut p: Program, move source: Source) -> Facts {
+    let Source { facts, names, files, traces_copies, .. } = move source
+    let known: Vec<Option<Name>> = Vec.filled(names.len(), .None)
+    let n = Numbering { names, known, files: [p.file(path) for path in files] }
+    facts.renumber_values(mut n, mut p)
+    facts.renumber_members(mut n, mut p)
+    facts.renumber_types(mut n, mut p)
+    facts.renumber_modules(mut n, mut p)
+    if traces_copies { facts.trace_copies(p) }
+    facts.derive(p)
+    facts
+}
+
+priv fn Facts.renumber_values(mut facts: Facts, mut n: Numbering, mut p: Program) {
+    for node in mut facts.nodes { node.name = n.maybe(mut p, node.name) }
+    for function in mut facts.functions { function.name = n.maybe(mut p, function.name) }
+    for call in mut facts.calls {
+        if call.callee is .Member { object, property } { call.callee = .Member { object, property: n.name(mut p, property) } }
+        call.callee_text = n.name(mut p, call.callee_text)
+        for name in mut call.arg_names { name = n.maybe(mut p, name) }
+    }
+    for mutation in mut facts.mutations { mutation.name = n.maybe(mut p, mutation.name) }
+    facts.parameter_properties.for_each_mut({ _, mut path => if path is .Some(names) { path = .Some([n.name(mut p, name) for name in names]) } })
+    for part in mut facts.object_copies.items {
+        if part is .Member(member) { part = .Member(Named { name: n.name(mut p, member.name), at: member.at }) }
+    }
+    facts.property_keys = n.values(mut p, std.mem.take(mut facts.property_keys))
+}
+
+priv fn Facts.renumber_members(mut facts: Facts, mut n: Numbering, mut p: Program) {
+    n.named(mut p, mut facts.object_members)
+    n.named(mut p, mut facts.binding_stores)
+    n.named(mut p, mut facts.class_methods)
+    n.named(mut p, mut facts.class_fields)
+    n.named(mut p, mut facts.descriptor_values)
+    for member in mut facts.member_declarations.items { member.name = n.name(mut p, member.name) }
+    for access in mut facts.member_accesses { access.name = n.name(mut p, access.name) }
+    for access in mut facts.field_accesses.items { access.key.file = n.files[access.key.file.id] }
+    for decorator in mut facts.decorators.items { decorator = n.name(mut p, decorator) }
+}
+
+priv fn Facts.renumber_types(mut facts: Facts, mut n: Numbering, mut p: Program) {
+    for declaration in mut facts.type_declarations {
+        declaration.name = n.maybe(mut p, declaration.name)
+        for member in mut declaration.members { member.name = n.name(mut p, member.name) }
+    }
+    facts.declared_types = n.values(mut p, std.mem.take(mut facts.declared_types))
+}
+
+priv fn Facts.renumber_modules(mut facts: Facts, mut n: Numbering, mut p: Program) {
+    facts.imports.for_each_mut({ _, mut imported =>
+        imported.module = n.name(mut p, imported.module)
+        imported.name = n.name(mut p, imported.name)
+    })
+    facts.bound_entries = std.mem.take(mut facts.bound_entries).map_values({ move entries =>
+        BoundEntries { source: match entries.source { .Namespace(module) => .Namespace(n.name(mut p, module)), .Object(node) => .Object(node) }, bind: entries.bind }
+    })
+    facts.namespace_reexports = n.values(mut p, std.mem.take(mut facts.namespace_reexports))
+    facts.required = n.values(mut p, std.mem.take(mut facts.required))
+    facts.dynamic_imports = n.values(mut p, std.mem.take(mut facts.dynamic_imports))
+    for entry in mut facts.commonjs_exports { entry.0 = n.maybe(mut p, entry.0) }
+    for entry in mut facts.type_imports { entry.1 = n.name(mut p, entry.1) }
+    let bindings: Map<Name, u32> = Map.with_capacity(facts.module_bindings.len())
+    for (name, node) in facts.module_bindings.entries() { bindings.insert(n.name(mut p, name), node) }
+    facts.module_bindings = bindings
+}
+
+/// Fill in what follows from the rest.
+priv fn Facts.derive(mut facts: Facts, p: Program) {
+    if facts.by_span.is_empty() { facts.sort_spans() }
+    let parameters: Vec<Vec<u32>> = [[] for _ in 0..facts.functions.len()]
+    for at in 0..facts.nodes.len() {
+        let node = facts.nodes[at]
+        let .Some(function) = node.function else { continue }
+        if node.kind is .Parameter && node.binding { parameters[function].push(at.to_u32()) }
+        if node.kind is .Global && node.name == .Some(ARGUMENTS) { facts.uses_arguments.insert(function) }
+    }
+    for function in 0..parameters.len() { facts.parameters.add(function.to_u32(), parameters[function]) }
+    for name in facts.decorators.items() { if p.text(name).ends_with("staticmethod") { facts.static_methods.insert(name) } }
+}
+
+priv fn Facts.sort_spans(mut facts: Facts) {
+    let order: Vec<(u64, u32)> = Vec.with_capacity(facts.nodes.len())
+    for at in 0..facts.nodes.len() {
+        let range = facts.nodes[at].range
+        order.push((range.start.to_u64() << 32 | range.end.to_u64(), at.to_u32()))
+    }
+    order.sort_unstable()
+    facts.by_span = [entry.1 for entry in order]
+}

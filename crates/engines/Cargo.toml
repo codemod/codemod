@@ -1,0 +1,100 @@
+[package]
+name = "codemod-engines"
+description = "The Rust engines that the Blood port of the CLI calls, as a C library"
+edition = "2021"
+publish = false
+authors.workspace = true
+documentation.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.88"
+version.workspace = true
+
+[lib]
+name = "codemod_engines"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+ast-grep-config.workspace = true
+ast-grep-core.workspace = true
+ast-grep-language.workspace = true
+dunce = "1"
+ed25519-dalek = { version = "2.1", default-features = false, features = ["std"] }
+libc = "0.2"
+libloading = "0.9"
+llrt_modules = { git = "https://github.com/awslabs/llrt.git", package = "llrt_modules", default-features = false, features = [
+  "console",
+  "abort",
+  "assert",
+  "buffer",
+  "child-process",
+  "crypto",
+  "crypto-ring",
+  "tls-ring",
+  "events",
+  "exceptions",
+  "fetch",
+  "fs",
+  "os",
+  "path",
+  "perf-hooks",
+  "process",
+  "stream-web",
+  "string-decoder",
+  "timers",
+  "tty",
+  "url",
+  "util",
+  "zlib",
+], tag = "v0.8.0-beta" }
+oxc = { version = "0.99.0", features = ["ast_visit", "codegen", "semantic", "transformer"] }
+oxc_resolver = "11.13.1"
+# rust-analyzer as a library: one exact release, as these crates change every
+# week, and the salsa that it is generated against.
+ra_ap_hir = "=0.0.349"
+ra_ap_ide = "=0.0.349"
+ra_ap_ide_db = "=0.0.349"
+ra_ap_load-cargo = "=0.0.349"
+ra_ap_paths = "=0.0.349"
+ra_ap_project_model = "=0.0.349"
+ra_ap_syntax = "=0.0.349"
+ra-salsa = { package = "salsa", version = "=0.28.2" }
+ra-salsa-macro-rules = { package = "salsa-macro-rules", version = "=0.28.2" }
+rayon = "1.10"
+regex.workspace = true
+reqwest.workspace = true
+rolldown = { git = "https://github.com/rolldown/rolldown.git", rev = "3d1985ab40923590b3ae9f626b2438d9543dc588" }
+rquickjs = { version = "0.11", default-features = false, features = ["loader", "macro", "classes", "properties", "futures"] }
+ruff_db = { workspace = true, features = ["os"] }
+ruff_notebook = { git = "https://github.com/astral-sh/ruff.git", tag = "0.14.0" }
+ruff_python_ast.workspace = true
+ruff_python_parser.workspace = true
+ruff_text_size.workspace = true
+rustc-hash = "2"
+salsa = { git = "https://github.com/salsa-rs/salsa.git", rev = "29ab321b45d00daa4315fa2a06f7207759a8c87e" }
+serde.workspace = true
+# As in the CLI: numbers keep their last digit.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+tokio.workspace = true
+tree-sitter = "0.26"
+tree-sitter-c = "0.24"
+tree-sitter-cpp = "0.23"
+tree-sitter-go = "0.25"
+tree-sitter-java = "0.23"
+tree-sitter-javascript = "0.25"
+tree-sitter-json = "0.24"
+tree-sitter-python = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-typescript = "0.23"
+tsrs_api.workspace = true
+tsrs_api_codec.workspace = true
+tsrs_ast.workspace = true
+tsrs_vfs.workspace = true
+ty_ide.workspace = true
+ty_project.workspace = true
+ty_python_semantic.workspace = true
+uuid.workspace = true
+ty_vendored = { git = "https://github.com/astral-sh/ruff.git", tag = "0.14.0" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }

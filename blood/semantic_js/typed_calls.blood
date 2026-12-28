@@ -1,0 +1,70 @@
+/// Method calls that the checker resolves by the type of what they are called
+/// on.
+namespace semantic_js
+
+/// The functions of the workspace that a call can run. For a method of an
+/// interface these are the methods that implement it.
+fn typed_targets(w: Workspace, mut p: flow.Program, call: flow.CallId) -> Vec<flow.FunctionId> needs { flow.Files, flow.Host, engines.JavaScript, std.sys.Fs } {
+    let found: Vec<flow.FunctionId> = []
+    for declaration in declarations_of(w, p, call) {
+        if declaration.is_library { continue }
+        let own = functions_at(w, mut p, declaration)
+        if own.is_empty() {
+            let path = p.path(call.file).to_owned()
+            for other in w.types.with_mutex({ mut types => types.implementations_of(path, declaration) }) { own.append_move(functions_at(w, mut p, other)) }
+        }
+        found.append_move(own)
+    }
+    found.sort_by({ a, b => if a.file == b.file { a.index.cmp(b.index) } else { selection.path_order(p.path(a.file), p.path(b.file)) } })
+    found.dedup_by({ a, b => a == b })
+    found
+}
+
+/// Where the function that a call runs is declared.
+fn typed_function(w: Workspace, mut p: flow.Program, call: flow.CallId) -> Option<language_core.FunctionRef> needs { engines.JavaScript, std.sys.Fs } {
+    let found = declarations_of(w, p, call)
+    if found.is_empty() { return .None }
+    let first: view Declaration = found[0]
+    let path = if first.is_library { first.path.clone() } else { w.canonical(first.path) }
+    let bundled = engines.JavaScript.library_text(first.path)
+    let text = if bundled is .Some(text) { text } else if first.is_library { std.sys.Fs.read_text(path) ?? return .None } else { see(w.files, path, { file => file.text.clone() }) ?? return .None }
+    let range = first.range_in(text)
+    // The checker counts the `;` or `,` after a member as part of it.
+    while range.end > range.start && (text.byte(range.end.to_u64() - 1) == ';' || text.byte(range.end.to_u64() - 1) == ',') { range.end -= 1 }
+    let name: Option<str> = .None
+    if p.at(call.file).calls[call.index].callee is .Member { property, .. } { name = .Some(p.text(property).to_owned()) }
+    .Some(language_core.FunctionRef { file_path: path, range, name })
+}
+
+/// Where the checker says the called member is declared. The first time it is
+/// asked about all calls of the file.
+priv fn declarations_of(w: Workspace, p: flow.Program, id: flow.CallId) -> Vec<Declaration> needs { engines.JavaScript, std.sys.Fs } {
+    if w.checker.is_none() { return [] }
+    let facts = p.at(id.file)
+    let text = p.source(id.file).to_owned()
+    let start = called_at(p, facts, text, facts.calls[id.index]) ?? return []
+    let path = p.path(id.file).to_owned()
+    w.types.with_mutex({ mut types =>
+        if !types.seen.contains(path) {
+            let places: Vec<u32> = []
+            for call in facts.calls { if called_at(p, facts, text, call) is .Some(place) { places.push(place) } }
+            types.look_ahead(path, text, places)
+        }
+        types.declared(path, text, start)
+    })
+}
+
+/// Where the name of the member that a call calls is written.
+priv fn called_at(p: flow.Program, facts: flow.Facts, text: str, call: flow.Call) -> Option<u32> {
+    if call.is_jsx { return .None }
+    let .Member { object, property } = call.callee else { return .None }
+    property_start(text, facts.node(object).range.end, p.text(property).to_owned())
+}
+
+/// The functions that a declaration stands for.
+priv fn functions_at(w: Workspace, mut p: flow.Program, declaration: Declaration) -> Vec<flow.FunctionId> needs { flow.Files, flow.Host, std.sys.Fs } {
+    let file = p.file(w.canonical(declaration.path))
+    if !p.open(file) { return [] }
+    let range = declaration.range_in(p.source(file).to_owned())
+    flow.declaration_functions(mut p, flow.Place { file, range })
+}

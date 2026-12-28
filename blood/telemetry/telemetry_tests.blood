@@ -1,0 +1,130 @@
+/// Ported from the Rust crate. Instead of answering over a socket, the tests
+/// look at the request, or script the answers.
+namespace telemetry
+
+priv fn origin() -> Origin { Origin { distinct_id: "installation-123", role: "CLI", version: "1.2.3" } }
+
+priv fn started(key: str, value: str) -> Event {
+    let properties: Map<str, str> = Map.new()
+    properties.insert(key.clone(), value.clone())
+    Event { kind: "codemodRunStarted", properties }
+}
+
+priv fn answers(statuses: Vec<u16>) -> Vec<web.Response> { [web.Response { status, body: std.bytes.of_str("why") } for status in statuses] }
+
+/// What comes of sending an event when the servers answer like this.
+priv fn sent(posthog: bool, scarf: bool, statuses: Vec<u16>) -> str needs { std.sys.Host } {
+    let s = Sender { origin: origin() }
+    try {
+        if posthog { s.posthog = .Some(PostHog.new("http://posthog", "test-key")?) }
+        if scarf { s.scarf = .Some(Scarf.new("http://scarf")?) }
+        provide { web.Web.Script(answers(statuses)) } { s.send(started("a", "b"))? }
+        "sent"
+    } catch { why => why.message() }
+}
+
+test "a PostHog event has its name, the installation and its properties" {
+    provide { std.sys.Host } {
+        let p = PostHog.new("http://posthog", "test-key")?
+        let properties = std.json.object()
+        properties.push("codemodName", std.json.Value.Str("@codemod/react/19/migration-recipe"))
+        let request = p.request(origin(), "codemod.CLI.codemodRunStarted", move properties)?
+        assert request.url == "http://posthog/batch/"
+        let body = std.json.Value.parse(std.text.from_utf8_lossy(request.body.view_of()))?
+        assert (body.get("api_key")?).as_str() == .Some("test-key")
+        let event = body.get("batch")?.at_view(0) ?? std.json.Value.Null
+        assert (event.get("distinct_id")?).as_str() == .Some("installation-123")
+        assert (event.get("event")?).as_str() == .Some("codemod.CLI.codemodRunStarted")
+        assert (event.get("properties")?.get("codemodName")?).as_str() == .Some("@codemod/react/19/migration-recipe")
+        assert event.get_view("$$distinct_id").is_none()
+    }
+}
+
+test "PostHog is asked again when it is not available, and not otherwise" {
+    provide { std.sys.Host } {
+        assert sent(true, false, [500, 503, 200]) == "sent"
+        assert sent(true, false, [500, 503, 504, 200]) == "Server Error (HTTP 504): why"
+        assert sent(true, false, [400, 200]) == "Bad Request: why"
+    }
+}
+
+test "Scarf is asked again when it is not available, and not otherwise" {
+    provide { std.sys.Host } {
+        assert sent(false, true, [500, 200]) == "sent"
+        assert sent(false, true, [400, 200]) == "Scarf responded with status 400"
+    }
+}
+
+test "only what goes wrong at the first place is reported" {
+    provide { std.sys.Host } {
+        assert sent(true, true, [200, 400]) == "sent"
+        assert sent(true, true, [400, 200]) == "Bad Request: why"
+        assert sent(false, false, []) == "sent"
+    }
+}
+
+test "Scarf gets the event in the address" {
+    provide { std.sys.Host } {
+        let scarf = Scarf.new("codemod.gateway.scarf.sh/telemetry/")?
+        let url = scarf.request(origin(), started("codemodName", "@codemod/react/19/migration-recipe")).url
+        assert url.starts_with("https://codemod.gateway.scarf.sh/telemetry/CLI/codemodRunStarted?")
+        assert url.contains("distinctId=installation-123")
+        assert url.contains("codemodName=%40codemod%2Freact%2F19%2Fmigration-recipe")
+        assert url.contains("&cliVersion=1.2.3&")
+
+        let own = scarf.request(origin(), started("os", "reported-os")).url
+        assert own.contains("os=reported-os")
+        assert own.split("os=").len() == 2
+    }
+}
+
+test "missing settings are errors" {
+    provide { std.sys.Host } {
+        assert (try PostHog.new("http://posthog", " ")).ok().is_none()
+        assert (try Scarf.new("  ")).ok().is_none()
+    }
+}
+
+test "of a person, only the email is sent" {
+    assert Person.new("  ").is_none()
+    assert Person.new(" ada@example.com ") is .Some(Person { email: "ada@example.com" })
+}
+
+/// Writes down where requests go, and refuses those to PostHog.
+layer Noted(path: str): web.Web needs { std.sys.Fs } {
+    fn send(request: web.Request) -> web.Response fails { web.Unreachable } {
+        let before = std.sys.Fs.read_text(path) ?? ""
+        std.sys.Fs.write(path, std.bytes.of_str("${before}${request.url[..12]}\n")) ?? ()
+        web.Response { status: if request.url.starts_with("http://posthog") { 400 } else { 200 } }
+    }
+}
+
+test "Scarf gets the event also when PostHog refuses it" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("telemetry", { dir =>
+            let path = "${dir}/requests"
+            let s = Sender { origin: origin(), posthog: .Some(PostHog.new("http://posthog", "test-key")?), scarf: .Some(Scarf.new("http://scarf")?) }
+            provide { Noted(path) } {
+                assert (try s.send(started("a", "b"))).ok().is_none()
+            }
+            assert std.sys.Fs.read_text(path)? == "http://posth\nhttp://scarf\n"
+        })?
+    }
+}
+
+test "a person is set with these properties and no others" {
+    let .Some(ada) = Person.new("ada@example.com") else { fail NotFound {} }
+    let set = ada.properties("user-123").finish().encode()
+    assert set == r#"{"distinct_id":"user-123","$set":{"email":"ada@example.com"},"$process_person_profile":true,"$geoip_disable":true}"#
+}
+
+test "what PostHog says about a person is reported" {
+    provide { std.sys.Host } {
+        let .Some(ada) = Person.new("ada@example.com") else { fail NotFound {} }
+        let s = Sender { origin: origin(), posthog: .Some(PostHog.new("http://posthog", "test-key")?) }
+        provide { web.Web.Script(answers([400])) } {
+            let said = try { s.set_person(ada)?; "set" } catch { why => why.message() }
+            assert said == "Bad Request: why"
+        }
+    }
+}

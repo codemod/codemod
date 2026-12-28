@@ -1,0 +1,229 @@
+/// What a run says about the APIs its workflow uses: experimental ones,
+/// deprecated ones, and those of 2.1 that only compatibility mode has.
+namespace e2e
+
+test "experimental APIs are noticed once each, and never in the data" {
+    provide { Machine } {
+        let p = place_with(r#"
+import { parse } from "codemod/ast-grep";
+import { symbols } from "codemod/semantic";
+import { semver } from "codemod/deps";
+import { step, sleep, http } from "codemod/workflow";
+export default async function workflow() {
+  if (false) await step(http("https://example.invalid"));
+  await sleep(1);
+  await sleep(1);
+  if (!semver.lt("1.0.0", "2.0.0")) throw new Error("unexpected comparison");
+  await step("Look up symbols", () => {
+    if (!semver.lt("1.0.0", "2.0.0")) throw new Error("unexpected comparison");
+    const root = parse("typescript", "const x = 1").root();
+    const { definition, references } = symbols("typescript");
+    definition.get(root);
+    definition.get(root);
+    references.get(root);
+  });
+  return { finished: true };
+}
+"#)?
+        defer p.close()
+        let shown = p.run([])?
+        shown.expect_exit(0)
+        assert !shown.out.contains("Experimental:")
+        assert !shown.err.contains("Experimental: http")
+
+        let ran = p.run(["--format", "jsonl"])?
+        ran.expect_exit(0)
+        assert !ran.err.contains("Experimental:")
+        let apis = [said(event, "api") for event in ran.all("experimental")]
+        assert apis == ["sleep()", "codemod/deps.semver", "symbols(lang).definition", "symbols(lang).references"]
+        for api in apis { assert times(shown.err, "Experimental: ${api} ") == 1 }
+    }
+}
+
+/// The 2.0 APIs that 2.1 moved.
+test "deprecated APIs work, and are noticed once each" {
+    provide { Machine } {
+        let p = place_with(r#"
+import type { SgRoot } from "codemod/main";
+import type TS from "codemod/langs/typescript";
+import type TSX from "codemod/langs/tsx";
+import { files } from "codemod/files";
+import { step } from "codemod/workflow";
+export default async function workflow() {
+  const typed: SgRoot<TS> | SgRoot<TSX> | null = null;
+  await step("Create", () => {
+    files.create("made/a.txt", "a\n");
+    files.create("made/b.txt", "b\n");
+    return typed;
+  });
+}
+"#)?
+        defer p.close()
+        // A dry run first: the real run creates the files.
+        let dry = p.run(["--format", "jsonl", "--dry-run"])?
+        dry.expect_exit(0)
+        assert !dry.err.contains("Deprecated:")
+        let noticed = dry.all("deprecated")
+        assert [said(event, "api") for event in noticed] == ["codemod/main", "codemod/langs/*", "files.create"]
+        for event in noticed { assert at(event, "instead").is_str() }
+        assert said(noticed[0], "instead") == "codemod/ast-grep"
+
+        let ran = p.run([])?
+        ran.expect_exit(0)
+        assert p.read("target/made/a.txt") == "a\n"
+        assert p.read("target/made/b.txt") == "b\n"
+        for notice in [
+            "Deprecated: codemod/main — use codemod/ast-grep"
+            "Deprecated: codemod/langs/* — use codemod/ast-grep/langs/*"
+            "Deprecated: files.create — use commitChanges([createFile(path, text)]) from codemod/files + codemod/workflow"
+        ] { std.r#test.assert_msg(times(ran.err, notice) == 1, "not once: ${notice}\n${ran.err}") }
+    }
+}
+
+/// Uses what 2.2 removed: `definition()` and `references()` on nodes, and two
+/// edits that overlap, of which the first wins.
+priv const WRITTEN_FOR_2_1: str = r#"
+import { step, forEachFile } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+export default async function workflow() {
+  const { outputs } = await step("Rename", forEachFile("src/a.ts", (file) => {
+    const node = parse(file).root();
+    const use = node.find("console.log($X)")!.getMatch("X")! as any;
+    const def = use.definition();
+    const refs = def.node.references();
+    const imports = node.find({ rule: { kind: "named_imports" } })!;
+    const name = imports.find({ rule: { kind: "identifier", regex: "^tmpDir$" } })!;
+    file.write(node.commitEdits([imports.replace("{ tmpdir }"), name.replace("tmpdir")]));
+    return {
+      def: def.node.text(),
+      kind: def.kind,
+      sameRoot: def.root.filename() === node.getRoot().filename(),
+      refs: refs.map((ref: any) => ref.nodes.length),
+    };
+  }));
+  return outputs[0];
+}
+"#
+
+/// `WRITTEN_FOR_2_1` with this line at the end of its codemod.yaml.
+priv fn package_of(engine: str) -> Place needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    place_of([
+        ("package/workflow.ts", WRITTEN_FOR_2_1)
+        ("package/codemod.yaml", "${manifest_for("workflow.ts")}${engine}")
+        ("target/src/a.ts", "import { tmpDir } from \"os\";\nconst x = 1;\nconsole.log(x);\n")
+    ])?
+}
+
+test "a package written before 2.2 runs in compatibility mode, and says so once" {
+    provide { Machine } {
+        let p = package_of("")?
+        defer p.close()
+        let ran = p.run(["--format", "jsonl", "--dry-run"])?
+        ran.expect_exit(0)
+        assert [said(event, "package") for event in ran.all("compat")] == ["test"]
+        assert json(ran.event("run_finished"), "output") == r#"{"def":"x","kind":"local","sameRoot":true,"refs":[1]}"#
+        assert ran.diff().contains("+import { tmpdir } from \"os\";")
+
+        let shown = p.run(["--dry-run"])?
+        shown.expect_exit(0)
+        shown.expect_says_once("Running test in 2.1 compatibility mode. Run 'codemod workflow upgrade' to move it to the 2.2 API.")
+    }
+}
+
+test "in 2.2 mode the APIs that were removed say what to use" {
+    provide { Machine } {
+        let ways: Vec<(str, Vec<str>)> = [("engine: \"2.2\"\n", []), ("", ["--compat", "off"])]
+        for (engine, more) in ways {
+            let p = package_of(engine)?
+            defer p.close()
+            let ran = p.run(with(["--format", "jsonl", "--dry-run"], more))?
+            assert ran.all("compat").is_empty()
+            ran.expect_says("node.definition() was removed in 2.2: use symbols(lang).definition.get(node)")
+        }
+    }
+}
+
+test "--compat 2.1 runs a 2.2 package as 2.1" {
+    provide { Machine } {
+        let p = package_of("engine: \"2.2\"\n")?
+        defer p.close()
+        let ran = p.run(["--format", "jsonl", "--dry-run", "--compat", "2.1"])?
+        ran.expect_exit(0)
+        assert !ran.all("compat").is_empty()
+    }
+}
+
+/// pqc-audit asks `definition()` about `security.ALGORITHM` after
+/// `from . import security`. 2.1 answered from the files the step had read:
+/// the module name stopped at its import here, and the attribute had none.
+/// Compatibility mode answers the same, though 2.2's analysis can follow both.
+test "in compatibility mode a Python module's name stops at its import" {
+    provide { Machine } {
+        let p = place_of([
+            ("package/codemod.yaml", manifest_for("workflow.ts"))
+            ("package/workflow.ts", r#"
+import { forEachFile, step } from "codemod/workflow";
+import { parse } from "codemod/ast-grep";
+export default async function main() {
+  const { outputs } = await step("probe", forEachFile({ include: "app/service.py", language: "python", semanticAnalysis: "workspace" }, (file) => {
+    const root = parse(file, { language: "python" }).root() as any;
+    const attr = root.find({ rule: { kind: "attribute", regex: "^security\\." } });
+    const show = (d: any) => d ? `${d.kind} ${d.root.filename().split("/").pop()}:${d.node.range().start.line + 1} ${d.node.text()}` : "null";
+    const bits = root.find({ rule: { kind: "identifier", regex: "^KEY_BITS$", inside: { kind: "return_statement", stopBy: "end" } } });
+    const where = (d: any) => d ? d.root.filename().split("/").pop() : "null";
+    const barrel = root.find({ rule: { kind: "attribute", regex: "^hashing\\." } });
+    return {
+      attr: show(attr.field("attribute").definition()),
+      object: show(attr.field("object").definition()),
+      name: where(bits.definition()),
+      barrelAttr: show(barrel.field("attribute").definition()),
+      barrelObject: show(barrel.field("object").definition()),
+      outside: show(root.find({ rule: { kind: "attribute", regex: "^boto3\\." } }).field("object").definition()),
+    };
+  }));
+  return outputs[0];
+}
+"#)
+            ("target/app/__init__.py", "")
+            ("target/app/security.py", "ALGORITHM = \"HS256\"\n")
+            ("target/app/settings.py", "KEY_BITS = 2048\n")
+            ("target/app/hashing.py", "DIGEST = \"sha256\"\n")
+            ("target/app/barrel.py", "from . import hashing\n")
+            ("target/app/service.py", r#"from . import security
+from .settings import KEY_BITS
+from .barrel import hashing
+import boto3
+
+
+def sign():
+    return security.ALGORITHM
+
+
+def bits():
+    return KEY_BITS
+
+
+def digest():
+    return hashing.DIGEST
+
+
+def client():
+    return boto3.client
+"#)
+        ])?
+        defer p.close()
+        let ran = p.run(["--format", "jsonl", "--dry-run"])?
+        ran.expect_exit(0)
+        let output = at(ran.event("run_finished"), "output")
+        assert said(output, "attr") == "null"
+        assert said(output, "object") == "local service.py:1 security"
+        // A name imported from a module still lands in it, as in 2.1.
+        assert said(output, "name") == "settings.py"
+        // A module re-exported by another module stops at the import too.
+        assert said(output, "barrelAttr") == "null"
+        assert said(output, "barrelObject") == "local service.py:3 hashing"
+        // A module outside the workspace: its import here, `local` as in 2.1.
+        assert said(output, "outside") == "local service.py:4 boto3"
+        assert output.len() == 6
+    }
+}

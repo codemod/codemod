@@ -1,0 +1,116 @@
+/// A terminal for tests: a person who types when the screen shows what they
+/// wait for.
+namespace launcher_ui
+
+/// What a terminal of 110x30 shows after everything that was written to it.
+struct Display { rows: Vec<Vec<str>> = blank(), x: u64 = 0, y: u64 = 0 }
+
+priv const COLUMNS: u64 = 110
+priv const ROWS: u64 = 30
+
+priv fn blank() -> Vec<Vec<str>> {
+    let rows: Vec<Vec<str>> = []
+    for _ in 0..ROWS {
+        let row: Vec<str> = []
+        for _ in 0..COLUMNS { row.push(" ") }
+        rows.push(row)
+    }
+    rows
+}
+
+fn Display.show(mut d: Display, written: str) {
+    let parts = [part.clone() for part in written.split("\u{1b}[")]
+    for i in 0..parts.len() {
+        if i == 0 {
+            d.put(parts[0])
+            continue
+        }
+        let part = parts[i].clone()
+        let bytes = std.bytes.of_str(part)
+        // What follows `ESC[` up to the letter that ends it.
+        let end: u64 = 0
+        while end < part.len() && !(bytes[end] >= 0x40 && bytes[end] <= 0x7E) { end += 1 }
+        if end == part.len() { continue }
+        let (numbers, kind) = (part[..end].clone(), bytes[end])
+        if kind == 'H' {
+            let at = [part.clone() for part in numbers.split(";")]
+            d.y = (std.text.parse_u64(at[0]) ?? 1) - 1
+            d.x = (std.text.parse_u64(at[1]) ?? 1) - 1
+        }
+        if kind == 'J' { d.rows = blank() }
+        d.put(part[end + 1..])
+    }
+}
+
+priv fn Display.put(mut d: Display, text: str) {
+    for c in text.chars() {
+        let width = std.text.char_width(c)
+        if width == 0 || d.y >= ROWS || d.x >= COLUMNS { continue }
+        d.rows[d.y][d.x] = std.text.from_scalar(c)
+        if width == 2 && d.x + 1 < COLUMNS { d.rows[d.y][d.x + 1] = "" }
+        d.x += width
+    }
+}
+
+fn Display.text(d: Display) -> str { std.text.join([std.text.trim_end(std.text.join(row, "")) for row in d.rows], "\n") }
+
+/// Keys to type once the screen shows a text.
+struct Typed { after: str, keys: str }
+
+/// What was on the terminal, for a test to look at.
+shareable service Watched {
+    /// The screen, as it is now.
+    fn screen() -> str;
+    /// Every byte written.
+    fn written() -> str;
+    /// Whether every key was typed.
+    fn is_done() -> bool;
+}
+
+priv struct Session { display: Display = Display {}, written: str = "", next: u64 = 0, waited_ms: u64 = 0 }
+
+/// How long a text may take to show.
+priv const PATIENCE_MS: u64 = 20_000
+
+/// Types `steps`. After the last one, or when a text does not show, the
+/// terminal goes away.
+layer Terminal.Typist(move steps: Vec<Typed>): Terminal, Watched needs { std.sys.Clock } {
+    let session: Shared<Mutex<Session>> = Shared.new_mutex(Session {})
+
+    fn size() -> (u64, u64) { (COLUMNS, ROWS) }
+
+    fn write(text: str) {
+        session.with_mutex({ mut s => {
+            s.display.show(text)
+            s.written.push(text)
+        } })
+    }
+
+    fn read(wait_ms: u64) -> Input {
+        let typed = session.with_mutex({ mut s => type_next(mut s, steps, wait_ms) })
+        if typed is .Nothing { std.sys.Clock.sleep(std.time.millis(wait_ms.to_i64())) }
+        typed
+    }
+
+    fn screen() -> str { session.with_mutex({ s => s.display.text() }) }
+    fn written() -> str { session.with_mutex({ s => s.written.clone() }) }
+    fn is_done() -> bool { session.with_mutex({ s => s.next == steps.len() }) }
+}
+
+priv fn type_next(mut s: Session, steps: Vec<Typed>, wait_ms: u64) -> Input {
+    if s.waited_ms > PATIENCE_MS { return .Gone { why: .None } }
+    if s.next < steps.len() && s.display.text().contains(steps[s.next].after) {
+        s.waited_ms = 0
+        s.next += 1
+        return .Bytes { bytes: std.bytes.of_str(steps[s.next - 1].keys), more: false }
+    }
+    s.waited_ms += wait_ms
+    .Nothing
+}
+
+/// A terminal without modes.
+layer std.sys.Tty.Plain: std.sys.Tty {
+    fn winsize(_fd: std.os.Fd) -> std.sys.Winsize fails { std.sys.IoError } { std.sys.Winsize { rows: 30, cols: 110, x_pixels: 0, y_pixels: 0 } }
+    fn raw_mode(_fd: std.os.Fd) -> std.sys.TtyMode fails { std.sys.IoError } { std.sys.TtyMode { words: [0, 0, 0, 0, 0, 0, 0, 0, 0] } }
+    fn restore(_fd: std.os.Fd, _mode: std.sys.TtyMode) fails { std.sys.IoError } {}
+}

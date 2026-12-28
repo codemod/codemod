@@ -1,0 +1,195 @@
+/// Tokens into a tree, by operator precedence.
+namespace expr
+
+pub struct Node {
+    pub op: Op
+    /// The value of a constant.
+    pub value: Value = Value.Empty
+    /// The variable or function of `Read`, `Write` and `Call`.
+    pub name: str = ""
+    pub children: Vec<Node> = []
+}
+
+/// A high precedence means that the operator goes deeper in the tree.
+priv fn precedence(op: Op) -> i64 {
+    match op {
+        .Root | .Const | .Write | .Read => 200,
+        .Call => 190,
+        .Exp => 120,
+        .Neg | .Not => 110,
+        .Mul | .Div | .Mod => 100,
+        .Add | .Sub => 95,
+        .Eq | .Neq | .Gt | .Lt | .Geq | .Leq => 80,
+        .And => 75,
+        .Or => 70,
+        .Tuple => 40,
+        .Chain => 0,
+        _ => 50,
+    }
+}
+
+priv fn right_to_left(op: Op) -> bool { op == .Assign || op == .Call }
+
+priv fn is_sequence(op: Op) -> bool { op == .Tuple || op == .Chain }
+
+priv fn is_leaf(op: Op) -> bool { op == .Const || op == .Write || op == .Read }
+
+priv fn is_unary(op: Op) -> bool { op == .Neg || op == .Not || op == .Call }
+
+/// The most arguments an operator takes; a sequence takes any number.
+priv fn arity(op: Op) -> u64 {
+    if is_sequence(op) { return std.u64.MAX }
+    if is_leaf(op) { return 0 }
+    if is_unary(op) || op == .Root { return 1 }
+    2
+}
+
+priv fn is_assignment(token: Token) -> bool {
+    if token is .Op(op) { precedence(op) == 50 } else { false }
+}
+
+/// Whether a token starts a value, so that a name before it is a function.
+priv fn starts_value(token: Token) -> bool { token is .Open | .Name(_) | .Const(_) }
+
+/// Whether a token ends a value, so that `-` after it subtracts.
+priv fn ends_value(token: Token) -> bool { token is .Close | .Name(_) | .Const(_) }
+
+priv fn misplaced_brace() -> Error {
+    Error { message: "Found an opening parenthesis that is preceded by something that does not take any arguments on the right, or found a closing parenthesis that is succeeded by something that does not take any arguments on the left." }
+}
+
+priv fn to_a_leaf() -> Error { Error { message: "Tried to append a node to a leaf node." } }
+
+/// Whether `node` goes below an operator, by precedence alone.
+priv fn goes_below(op: Op, node: Op) -> bool {
+    precedence(op) < precedence(node) || is_unary(node) ||
+        (precedence(op) == precedence(node) && right_to_left(op) && right_to_left(node))
+}
+
+/// Put `node` where it belongs along the right edge of the tree.
+priv fn insert(mut into: Node, move node: Node, is_root: bool) fails { Error } {
+    if !goes_below(into.op, node.op) && !is_root {
+        fail Error { message: "Tried to append a node to another node with higher precedence." }
+    }
+    if is_leaf(into.op) { fail to_a_leaf() }
+    if into.children.len() != arity(into.op) {
+        into.children.push(node)
+        return
+    }
+    let last = into.children.len() - 1
+    if goes_below(into.children[last].op, node.op) {
+        insert(mut into.children[last], move node, false)?
+        return
+    }
+    if is_leaf(node.op) { fail to_a_leaf() }
+    let left = into.children.pop() ?? Node { op: .Root }
+    if node.op == .Root && (into.op == .Root || !node.children.is_empty() || left.op == .Root) {
+        fail misplaced_brace()
+    }
+    node.children.push(left)
+    into.children.push(node)
+}
+
+priv fn unmatched_close() -> Error {
+    Error { message: "Found an unmatched closing parenthesis ')'." }
+}
+
+/// End the sequences that are open since the last `(`.
+priv fn close_sequences(mut stack: Vec<Node>) fails { Error } {
+    loop {
+        let .Some(top) = (try stack.pop()).ok() else { fail unmatched_close() }
+        if top.op == .Root {
+            // Something like `4(5)`.
+            if top.children.len() > 1 { fail misplaced_brace() }
+            stack.push(top)
+            return
+        }
+        let .Some(outer) = (try stack.pop()).ok() else { fail unmatched_close() }
+        outer.children.push(top)
+        stack.push(outer)
+    }
+}
+
+/// `,` and `;`: a new element of the sequence that is open, or a sequence
+/// that starts with what came before.
+priv fn sequence(mut stack: Vec<Node>, move root: Node, op: Op) fails { Error } {
+    let node = Node { op }
+    if root.op == op {
+        root.children.push(Node { op: .Root })
+        stack.push(root)
+    } else if root.op == .Root {
+        node.children.push(root)
+        node.children.push(Node { op: .Root })
+        stack.push(Node { op: .Root })
+        stack.push(node)
+    } else if precedence(root.op) < precedence(op) {
+        node.children.push(root.children.pop() ?? Node { op: .Root })
+        node.children.push(Node { op: .Root })
+        stack.push(root)
+        stack.push(node)
+    } else {
+        loop {
+            let .Some(outer) = (try stack.pop()).ok() else { fail unmatched_close() }
+            if precedence(outer.op) <= precedence(op) {
+                stack.push(outer)
+                break
+            }
+            outer.children.push(root)
+            root = outer
+        }
+        // Unlike above, no empty element follows, so the `3` of `1, 2; 3`
+        // ends up in the tuple.
+        node.children.push(root)
+        stack.push(node)
+    }
+}
+
+pub fn parse(text: str) -> Node fails { Error } {
+    let list = tokens(text)?
+    let stack: Vec<Node> = [Node { op: .Root }]
+    for i in 0..list.len() {
+        let node = Node { op: .Root }
+        match list[i] {
+            .Open => {
+                stack.push(node)
+                continue
+            },
+            .Close => {
+                if stack.len() <= 1 { fail unmatched_close() }
+                close_sequences(mut stack)?
+                node = stack.pop() ?? Node { op: .Root }
+            },
+            .Minus => { node.op = if i > 0 && ends_value(list[i - 1]) { Op.Sub } else { Op.Neg } },
+            .Op(op) => { node.op = op },
+            .Const(value) => {
+                node.op = .Const
+                node.value = value.clone()
+            },
+            .Name(name) => {
+                node.name = name.clone()
+                node.op = .Read
+                if i + 1 < list.len() {
+                    if is_assignment(list[i + 1]) {
+                        node.op = .Write
+                    } else if starts_value(list[i + 1]) {
+                        node.op = .Call
+                    }
+                }
+            },
+        }
+        let .Some(root) = (try stack.pop()).ok() else { fail unmatched_close() }
+        if is_sequence(node.op) {
+            sequence(mut stack, move root, node.op)?
+        } else if is_sequence(root.op) {
+            let last = root.children.len() - 1
+            insert(mut root.children[last], move node, true)?
+            stack.push(root)
+        } else {
+            insert(mut root, move node, true)?
+            stack.push(root)
+        }
+    }
+    close_sequences(mut stack)?
+    if stack.len() > 1 { fail Error { message: "Found an unmatched opening parenthesis '('." } }
+    stack.pop() ?? Node { op: .Root }
+}

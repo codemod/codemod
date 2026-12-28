@@ -1,0 +1,66 @@
+namespace grep_proxy
+
+priv fn one(pattern: str, syntax: Syntax) -> Option<str> { candidate_regex([pattern.clone()], syntax, false) }
+
+/// Whether `text` holds a match of the regex built from the pattern.
+priv fn finds(candidate: Option<str>, text: str) -> bool fails { regex.Refused } {
+    let .Some(built) = candidate else { return false }
+    regex.is_match(regex.Matcher.compile(built, regex.CompileOptions { budget: .Runtime })?, text)
+}
+
+test "an escaped letter in a posix regex is that letter" {
+    let letters = one(r"a\d\tb", .Basic)
+    assert finds(letters, "adtb")?
+    assert letters.is_some() && !finds(letters, "a1\tb")?
+    assert finds(one(r"\<word\>", .Extended), "a word here")?
+    assert one(r"\(a\)\1", .Basic) is .None
+}
+
+test "text anchors match at any line" {
+    assert finds(one(r"\Abar\z", .Rust), "foo\nbar\nbaz")?
+    assert one("(?-m)^a", .Rust) is .None
+}
+
+test "a basic regex keeps its unescaped operators literal" {
+    assert (one("a+(b|c)?", .Basic) ?? "none") == r"(?m)a\+\(b\|c\)\?"
+}
+
+test "a basic regex turns escaped operators into operators" {
+    assert (one(r"\(ab\)\{2\}\|c", .Basic) ?? "none") == "(?m)(ab){2}|c"
+}
+
+test "a basic regex anchors only at the ends of a branch" {
+    assert (one(r"^a^b$c$", .Basic) ?? "none") == r"(?m)^a\^b\$c$"
+}
+
+test "a leading star in a basic regex is literal" {
+    assert (one("*a*", .Basic) ?? "none") == r"(?m)\*a*"
+}
+
+test "a backslash inside posix brackets is a literal backslash" {
+    let dot = one(r"[\.]x", .Extended)
+    assert finds(dot, r"\x")?
+    assert finds(dot, ".x")?
+}
+
+test "a posix character class passes through" {
+    assert finds(one("[[:digit:]_]+z", .Extended), "4_2z")?
+}
+
+test "a fixed string matches itself only" {
+    let fixed = one("a.b(", .Fixed)
+    assert finds(fixed, "a.b(")?
+    assert fixed.is_some() && !finds(fixed, "axb(")?
+}
+
+test "several patterns match any of them on any line" {
+    let any = candidate_regex(["^foo", "bar$"], .Rust, true)
+    assert finds(any, "x\nFOO")?
+    assert finds(any, "BAR\nx")?
+    assert any.is_some() && !finds(any, "xfoo\nbarx")?
+}
+
+test "a pattern the index cannot compile has no candidate regex" {
+    assert one(r"\(a\)\1", .Basic) is .None
+    assert one("(?<=a)b", .Rust) is .None
+}

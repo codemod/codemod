@@ -1,0 +1,177 @@
+/// Whose member a property access names, and where that is declared.
+namespace flow
+
+/// A class or an object literal whose members an access may read.
+@derive(Copy)
+struct Owner {
+    id: NodeId
+    /// The class itself, not its instances.
+    is_static: bool
+}
+
+/// What a receiver may be.
+struct Owners {
+    owners: Vec<Owner> = []
+    types: Vec<TypeId> = []
+    /// The receiver may also be something else: a function, a namespace, the
+    /// result of a call that is not known.
+    is_partial: bool = false
+}
+
+/// A declared member.
+@derive(Copy, Eq)
+struct Declaration { place: Place, kind: language_core.SymbolKind }
+
+/// The classes, instances and object literals a receiver may be.
+fn member_owners(mut p: Program, receiver: NodeId) -> Owners needs { Files, Host } {
+    let origins = origins_of(mut p, receiver)
+    let found = Owners { is_partial: origins.is_empty() }
+    for origin in origins {
+        match origin {
+            .Instance(id) => found.owners.push(Owner { id, is_static: false })
+            .Node(id) => {
+                match p.kind(id) {
+                    // Python reaches a class through `self` and annotations,
+                    // meaning its instances, and an instance reads the
+                    // attributes of the class: one slot either way.
+                    .Class => found.owners.push(Owner { id, is_static: !p.at(id.file).bound_self })
+                    .Object => found.owners.push(Owner { id, is_static: false })
+                    .Call => made_instances(mut p, id, mut found)
+                    _ => found.is_partial = true
+                }
+            }
+            .Type(id) => {
+                found.types.push(id)
+                found.is_partial = true
+            }
+            .Parameter(id) => if !p.at(id.file).value_types.contains(id.node) { found.is_partial = true }
+            _ => found.is_partial = true
+        }
+    }
+    found
+}
+
+/// The classes that a call makes instances of. Python's `Repo()` is one when
+/// its callee can only be a class.
+priv fn made_instances(mut p: Program, id: NodeId, mut found: Owners) needs { Files, Host } {
+    let .Some(index) = p.at(id.file).call_by_node.lookup(id.node) else {
+        found.is_partial = true
+        return
+    }
+    let call = CallId { file: id.file, index }
+    let callees = callee_origins(mut p, call)
+    let classes: Vec<NodeId> = []
+    for callee in callees { if p.class_in(callee) is .Some(class_id) { classes.push(class_id) } }
+    let only_classes = !callees.is_empty() && classes.len() == callees.len()
+    if !p.call(call).is_new && !only_classes {
+        // What the callees return is among the origins already. A call with
+        // none is unknown.
+        if call_targets(mut p, call).is_empty() { found.is_partial = true }
+        return
+    }
+    if classes.is_empty() { found.is_partial = true }
+    for class_id in classes { found.owners.push(Owner { id: class_id, is_static: false }) }
+}
+
+/// Private members are the class's own, whatever the receiver is.
+priv fn owners_for(mut p: Program, receiver: NodeId, name: Name) -> Owners needs { Files, Host } {
+    if !p.is_private(name) { return member_owners(mut p, receiver) }
+    let before = p.walk.forget_receiver()
+    let owners = member_owners(mut p, receiver)
+    p.walk.receiver = before
+    owners
+}
+
+/// The one declaration a property access points at. This stops at the
+/// declaration even for a getter or a field that holds another function.
+pub fn member_definition(mut p: Program, file: File, access: MemberAccess, from_call: Option<language_core.CallSite>) -> Option<language_core.SymbolLocation> needs { Files, Host } {
+    let before = p.enter_from(Place { file, range: access.range }, from_call)
+    let owners = owners_for(mut p, NodeId { file, node: access.receiver }, access.name)
+    let found: Vec<Declaration> = []
+    for owner in owners.owners { find_declarations(mut p, owner, access.name, 0, mut found) }
+    for id in owners.types { find_type_declarations(mut p, id, access.name, 0, mut found) }
+    p.walk.receiver = before
+    sort_declarations(p, mut found)
+    if found.len() != 1 { return .None }
+    let Declaration { place, kind } = found[0]
+    .Some(language_core.SymbolLocation { file_path: p.path(place.file).to_owned(), range: place.range, kind, name: p.text(access.name).to_owned() })
+}
+
+priv fn sort_declarations(p: Program, mut found: Vec<Declaration>) {
+    found.sort_by({ a, b => p.compare_places(a.place, b.place) })
+    found.dedup()
+}
+
+/// The declarations of a member on a class or object literal, else up its
+/// `extends` chain. The first of several (overloads, a getter with a setter)
+/// stands for the member.
+priv fn find_declarations(mut p: Program, owner: Owner, name: Name, depth: u32, mut found: Vec<Declaration>) needs { Files, Host } {
+    let file = owner.id.file
+    for declaration in p.at(file).member_declarations.of(owner.id.node) {
+        if declaration.is_static == owner.is_static && declaration.name == name {
+            found.push(Declaration { place: Place { file, range: declaration.range }, kind: declaration.kind })
+            return
+        }
+    }
+    if depth >= MAX_CLASS_DEPTH { return }
+    for id in parent_classes(mut p, owner.id) { find_declarations(mut p, Owner { id, is_static: owner.is_static }, name, depth + 1, mut found) }
+}
+
+/// The same for a declared type and the types it extends.
+priv fn find_type_declarations(mut p: Program, id: TypeId, name: Name, depth: u32, mut found: Vec<Declaration>) needs { Files, Host } {
+    let start = found.len()
+    for member in p.type_at(id).members {
+        if member.name == name && !member.is_static { found.push(Declaration { place: Place { file: id.file, range: member.name_range }, kind: member.kind }) }
+    }
+    if found.len() > start || depth >= MAX_CLASS_DEPTH { return }
+    for parent in extended_types(mut p, id) {
+        if p.type_at(parent).class_node is .Some(node) {
+            find_declarations(mut p, Owner { id: NodeId { file: parent.file, node }, is_static: false }, name, depth + 1, mut found)
+        } else {
+            find_type_declarations(mut p, parent, name, depth + 1, mut found)
+        }
+    }
+}
+
+/// The slot a property access reads or writes. Accesses with equal keys
+/// share one.
+@derive(Copy, Eq)
+enum MemberKey {
+    /// The member's one declaration.
+    Declared(Place)
+    /// A member declared nowhere, on exactly one owner (`this.p = v` in a
+    /// plain JavaScript constructor).
+    Undeclared { owner: NodeId, is_static: bool, name: Name }
+}
+
+/// The slot `receiver.name` is. None when that is not certain, or when the
+/// name is a method or accessor: code that runs, not a value.
+fn member_key(mut p: Program, receiver: NodeId, name: Name) -> Option<MemberKey> needs { Files, Host } {
+    let Owners { owners, is_partial, .. } = owners_for(mut p, receiver, name)
+    if is_partial || owners.is_empty() { return .None }
+    let found: Vec<Declaration> = []
+    for owner in owners { find_declarations(mut p, owner, name, 0, mut found) }
+    sort_declarations(p, mut found)
+    if found.len() > 1 { return .None }
+    if found.len() == 1 { return if found[0].kind is .Method { .None } else { .Some(.Declared(found[0].place)) } }
+    let first = owners[0]
+    if owners.any({ other => other.id != first.id || other.is_static != first.is_static }) { return .None }
+    let .Some(owner) = writing_class(mut p, first.id, name) else { return .None }
+    .Some(.Undeclared { owner, is_static: first.is_static, name })
+}
+
+/// The class an undeclared member lives on: the nearest one up the
+/// `extends` chain that writes it, else the class itself. None when the
+/// nearest class that has the name has it as a method.
+priv fn writing_class(mut p: Program, class_id: NodeId, name: Name) -> Option<NodeId> needs { Files, Host } {
+    let current = class_id
+    for _ in 0..MAX_CLASS_DEPTH {
+        let facts = p.at(current.file)
+        if facts.method_of(current.node, name).is_some() { return .None }
+        for field in facts.class_fields.of(current.node) { if field.name == name { return .Some(current) } }
+        let parents = parent_classes(mut p, current)
+        if parents.is_empty() { break }
+        current = parents[0]
+    }
+    .Some(class_id)
+}

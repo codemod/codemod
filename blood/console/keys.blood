@@ -1,0 +1,135 @@
+/// Keys, from the bytes a terminal sends for them.
+namespace console
+
+enum Key {
+    Typed(str)
+    /// A letter with control held.
+    Ctrl(u8)
+    Enter
+    Escape
+    Backspace
+    Delete
+    DeleteWord
+    Left
+    Right
+    WordLeft
+    WordRight
+    Up
+    Down
+    Home
+    End
+    PageUp
+    PageDown
+    /// One that does nothing here.
+    Other
+}
+
+/// Bytes from the terminal that are not keys yet.
+struct Keys {
+    bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+    at: u64 = 0
+    /// Whether the bytes are from pasted text, where a line end is text.
+    pasting: bool = false
+}
+
+/// The next key; nothing when more bytes are needed for one.
+fn Keys.next(mut k: Keys) -> Option<Key> {
+    let rest = k.bytes.view_of()[k.at..].to_vec()
+    if rest.is_empty() {
+        k.bytes = std.bytes.Bytes.new()
+        k.at = 0
+        return .None
+    }
+    let (key, size) = if k.pasting { pasted(rest) } else { decode(rest) }
+    if size == 0 { return .None }
+    k.at += size
+    if key is .Typed(text) {
+        if text == PASTE_START || text == PASTE_END {
+            k.pasting = text == PASTE_START
+            return k.next()
+        }
+    }
+    .Some(key)
+}
+
+priv const PASTE_START: str = "\u{1b}[200~"
+priv const PASTE_END: str = "\u{1b}[201~"
+
+priv fn has_prefix(bytes: Vec<u8>, prefix: str) -> bool {
+    if bytes.len() < prefix.len() { return false }
+    for i in 0..prefix.len() { if bytes[i] != prefix.byte(i) { return false } }
+    true
+}
+
+priv fn pasted(bytes: Vec<u8>) -> (Key, u64) {
+    if bytes[0] == 27 {
+        if has_prefix(bytes, PASTE_END) { return (.Typed(PASTE_END), PASTE_END.len()) }
+        // The end mark can come in two reads.
+        if bytes.len() < PASTE_END.len() { return (.Other, 0) }
+        return (.Typed("\u{1b}"), 1)
+    }
+    if bytes[0] == '\r' {
+        if bytes.len() == 1 { return (.Typed("\n"), 1) }
+        return (.Typed("\n"), if bytes[1] == '\n' { 2 } else { 1 })
+    }
+    typed(bytes)
+}
+
+/// A character; size 0 when the rest of it has not come.
+priv fn typed(bytes: Vec<u8>) -> (Key, u64) {
+    let size = std.text.scalar_len(bytes[0])
+    if size > bytes.len() { return (.Other, 0) }
+    let text = std.text.from_utf8(bytes.slice(0, size)) catch { std.Malformed { .. } => return (.Other, 1) }
+    (.Typed(text), size)
+}
+
+priv fn decode(bytes: Vec<u8>) -> (Key, u64) {
+    let c = bytes[0]
+    if c == '\r' { return (.Enter, 1) }
+    if c == 127 { return (.Backspace, 1) }
+    if c == '\t' { return (.Other, 1) }
+    if c == 0 { return (.Typed(" "), 1) }
+    if c >= 28 && c < 32 { return (.Ctrl(c + ('4' - 28)), 1) }
+    if c < 27 { return (.Ctrl(c + 96), 1) }
+    if c != 27 { return typed(bytes) }
+    if bytes.len() == 1 || bytes[1] == 27 { return (.Escape, 1) }
+    if bytes[1] == 'O' && bytes.len() > 2 { return (named(bytes[2], "", false), 3) }
+    if bytes[1] != '[' {
+        // Alt with a key is that key.
+        let (key, size) = decode(bytes.slice(1, bytes.len()))
+        return (key, if size == 0 { 0 } else { size + 1 })
+    }
+    if has_prefix(bytes, PASTE_START) { return (.Typed(PASTE_START), PASTE_START.len()) }
+    // `ESC [ numbers letter`: the last number tells what is held.
+    let end: u64 = 2
+    while end < bytes.len() && (bytes[end] < 64 || bytes[end] > 126) { end += 1 }
+    if end == bytes.len() { return (.Other, 0) }
+    let numbers = std.text.from_utf8_lossy(bytes.slice(2, end).view_of()).split(";")
+    let held: u64 = if numbers.len() > 1 { std.num.parse_u64(numbers[1]) ?? 1 } else { 1 }
+    let ctrl = held > 1 && ((held - 1) & 4) != 0
+    let plain = held <= 1
+    let key = named(bytes[end], numbers[0], ctrl)
+    // The list moves only when nothing is held.
+    if !plain && (key is .Up | .Down) { key = .Other }
+    (key, end + 1)
+}
+
+priv fn named(letter: u8, number: str, ctrl: bool) -> Key {
+    match letter {
+        'A' => .Up
+        'B' => .Down
+        'C' => if ctrl { .WordRight } else { .Right }
+        'D' => if ctrl { .WordLeft } else { .Left }
+        'H' => .Home
+        'F' => .End
+        '~' => match number {
+            "1" | "7" => .Home
+            "4" | "8" => .End
+            "3" => if ctrl { .DeleteWord } else { .Delete }
+            "5" => .PageUp
+            "6" => .PageDown
+            _ => .Other
+        }
+        _ => .Other
+    }
+}

@@ -1,0 +1,42 @@
+/// `ask()` in a step's code: `assess` answers it, with the run's target and the
+/// engine library's parser.
+namespace workflow
+
+/// The target's files, as earlier steps left them.
+layer AskedFiles: assess.TargetFiles needs { target.Target } {
+    fn read(path: str) -> Option<str> { try target.Target.read(selection.Selected { path: path.clone(), file: std.path.join(target.Target.dir(), path) }) }
+}
+
+layer AskedModules: assess.Modules needs { engines.Modules } {
+    fn real_path(path: str) -> Option<str> { engines.Modules.real_path(path) }
+    fn read(root: str, sources: Vec<assess.ModuleSource>) -> Vec<assess.ModuleFacts> {
+        [facts_of(found) for found in engines.Modules.read(root, [(source.path.clone(), source.text.clone()) for source in sources])]
+    }
+}
+
+priv fn facts_of(found: std.json.Value) -> assess.ModuleFacts {
+    assess.ModuleFacts {
+        imports: [leads_to(one) for one in listed(found, "imports")]
+        reexports: [leads_to(one) for one in listed(found, "reexports")]
+        aliases: [(text_of(items(one), 0), text_of(items(one), 1)) for one in listed(found, "aliases")]
+        declared: [name.as_str() ?? "" for name in listed(found, "declared")]
+        stars: [file.as_str() for file in listed(found, "stars")]
+    }
+}
+
+/// `[name, file, name there]`.
+priv fn leads_to(one: std.json.Value) -> (str, assess.Taken) {
+    let parts = items(one)
+    (text_of(parts, 0), assess.Taken { file: maybe_text(parts, 1), name: maybe_text(parts, 2) })
+}
+
+priv fn maybe_text(parts: Vec<std.json.Value>, index: u64) -> Option<str> { if index < parts.len() { parts[index].as_str() } else { .None } }
+
+priv fn listed(value: std.json.Value, key: str) -> Vec<std.json.Value> { items(value.get(key) ?? .Null) }
+
+/// The items of a list; none of another value.
+fn items(value: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if value is .List(all) { for i in 0..all.len() { out.push(all[i].clone()) } }
+    out
+}

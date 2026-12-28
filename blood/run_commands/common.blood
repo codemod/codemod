@@ -1,0 +1,81 @@
+/// The commands that run codemods: `codemod run`, `codemod workflow run` and
+/// `codemod workflow resume`.
+///
+/// Each takes the command line that was read, and returns how the process
+/// ends.
+namespace run_commands
+
+/// What these commands use from outside, and the program provides.
+pub bundle World = { running.World, core.Credentials, run_telemetry.Outbox, console.Prompts, auth.Browser, std.sys.Net }
+
+/// The workflow's parameters on the command line, as an object. Those that its
+/// `Params` type declares as `string` keep their text (`4` stays `"4"`); others
+/// are read as JSON when they parse.
+fn params_for(workflow_file: str, given: Vec<str>) -> std.json.Value needs { engines.TypeScript, std.sys.Fs } fails { console.Failure } {
+    let texts: Vec<str> = if behavior.is_typescript(workflow_file) { params.string_params((try layout.read_text(workflow_file)).ok() ?? "") } else { [] }
+    parsed(given, { name => texts.contains(name) })?
+}
+
+fn parsed(given: Vec<str>, is_text: str -> bool) -> std.json.Value fails { console.Failure } {
+    let values = core.parse_params(given, is_text) catch { why => fail console.because("Failed to parse parameters", why.message()) }
+    let all = std.json.object()
+    for (name, value) in values.entries() { all.push(name, value) }
+    all.finish()
+}
+
+/// A codemod that a workflow.yaml runs, if any, that may only be tried.
+fn dry_run_only_dependency(workflow_file: str, mut registry: core.Registry) -> Option<str>
+    needs { std.sys.Fs, std.sys.Random, std.Log, std.tasks.Tasks, web.Web, core.Credentials } fails { console.Failure } {
+    if behavior.is_typescript(workflow_file) { return .None }
+    let definition = core.parse_workflow_file(workflow_file) catch { why => fail console.because("Failed to parse workflow file: ${workflow_file}", why.message()) }
+    let dir = layout.directory_of(workflow_file)
+    core.prepare_codemods(mut registry, definition, dir)
+    core.dry_run_only_codemod(mut registry, definition, dir)
+}
+
+/// The target directory: `given`, else the current one.
+fn target_of(given: Option<str>) -> str needs { std.sys.Fs } fails { console.Failure } {
+    layout.target_path(given ?? ".") catch { why =>
+        fail if given.is_some() { console.failure(wire.io_text(why.kind)) } else { console.because("Cannot determine the target: the current directory is unavailable", wire.io_text(why.kind)) }
+    }
+}
+
+fn execution_id() -> str needs { std.sys.Random } fails { console.Failure } {
+    core.new_execution_id() catch { why => fail console.failure("cannot make an id for the run: ${why}") }
+}
+
+/// Start a run. A workflow.yaml that this version refuses to run is given the
+/// way out: running `package` with codemod 1.x.
+fn start(request: running.Request, package: str) -> running.Outcome needs { running.World } fails { console.Failure } {
+    let is_yaml = !behavior.is_typescript(request.workflow)
+    let outcome = running.start(request) catch {
+        console.Failure { message, causes } => {
+            let why = console.Failure { message, causes }
+            fail if is_yaml { v1_cli.with_hint(why, package) } else { why }
+        }
+        why => {
+            let why = runs.engine_failure(why)
+            fail if is_yaml { v1_cli.with_hint(why, package) } else { why }
+        }
+    }
+    if is_yaml { if v1_cli.hint_for(outcome.report, package) is .Some(hint) { console.warn(hint) } }
+    outcome
+}
+
+/// Show the report of a run in the browser: with `--report`, or when files
+/// changed and the person wants to see it.
+fn offer_report(asked_for: bool, no_interactive: bool, run: core.ReportedRun)
+    needs { World } fails { console.Failure } {
+    if !asked_for {
+        if !console.is_interactive(no_interactive) || run.files.modified == 0 { return }
+        let question = console.YesNo { message: "View results in the browser?", default: true, help: .Some("Everything is processed offline and stays on your machine.") }
+        if !(console.Prompts.confirm(question) ?? false) { return }
+    }
+    let report = core.Report.of(run) catch { why => fail console.failure("cannot make an id for the report: ${why}") }
+    report_server.serve_report(report) catch { auth.Error { message, causes } => fail console.Failure { message, causes } }
+}
+
+/// What a run's report says about its files.
+fn counts_of(outcome: running.Outcome) -> core.FileCounts {
+    core.FileCounts { with_errors: outcome.files_with_errors(), ..outcome.report.changed.files }
+}

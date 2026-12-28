@@ -1,0 +1,9 @@
+Package {
+    name: "manifest"
+    deps: [
+        Dep { name: "capabilities", source: .Path { path: "../capabilities" } }
+        Dep { name: "layout", source: .Path { path: "../layout" } }
+        Dep { name: "models", source: .Path { path: "../models" } }
+        Dep { name: "wire", source: .Path { path: "../wire" } }
+    ]
+}

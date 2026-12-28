@@ -1,0 +1,337 @@
+/// Runs the body of a workflow. Its JavaScript runs in a session of the engine
+/// library; the steps it starts run here, each in a task of its own, so steps
+/// started together run at the same time. Every step's outcome goes to the
+/// store as soon as it is known.
+namespace workflow
+
+/// How often a run that waits looks whether it was asked to stop.
+priv const LOOK_MS: u64 = 100
+priv const STORE_LOOK_NS: u64 = 250_000_000
+
+struct BadHistory { why: str }
+
+/// Recorded steps as the body replays them: secrets that the run knows filled
+/// in again, so steps match their records and results are what they were. A
+/// finished step whose result keeps a marker that cannot be filled in (a value
+/// that was never kept, such as the `set-cookie` of an `http()` response) is
+/// replayed with the marker, and the run says so.
+fn replayed(run: Run, recorded: Vec<state.StepRecord>) -> Vec<state.StepRecord> needs { Events, Secrets } fails { BadHistory } {
+    let out: Vec<state.StepRecord> = []
+    for step in recorded {
+        let restored = Secrets.restore(step) catch {
+            redact.Unreadable { reason } => fail BadHistory { why: "step ${step.position} ('${step.label}') cannot be replayed: ${reason}" }
+        }
+        if step.status is .Succeeded | .Partial && step.result is .Some(result) && step.redactions is .Some(known) {
+            // As stored, where text that only looks like a marker is escaped.
+            let left = [redact.marker(source) for source in redact.sources_in(wire.compact(result)) if !redact.is_restorable(source) && known.sources.contains(source)]
+            if !left.is_empty() {
+                log_run(run, "step '${restored.label}' replays its recorded result, in which ${std.text.join(left, ", ")} stands for a value that was not kept")
+            }
+        }
+        out.push(restored)
+    }
+    out
+}
+
+/// The same for every execution of one run, and different between runs.
+fn seed_of(run_id: str) -> u32 {
+    let digest = std.crypto.sha256(std.bytes.of_str(run_id))
+    digest[0].to_u32() | digest[1].to_u32() << 8 | digest[2].to_u32() << 16 | digest[3].to_u32() << 24
+}
+
+/// Platform names as Node.js has them.
+priv fn platform() -> str { match std.os.target() { .Windows => "win32", .MacOs => "darwin", _ => "linux" } }
+
+/// Run the body until it is over and no step is left running.
+fn execute(built: workflow_build.Built, run: Run) -> Ending
+    needs { Body, workflow_build.Builder, engines.TypeScript, state.RunStore, Events, Interaction, Secrets, Halt, Tally, target.Target, target.WriteGate, target.Syntax, System, std.sys.ProcSys, std.tasks.Tasks }
+    fails { state.StoreError, BadHistory } {
+    let history = replayed(run, state.RunStore.load_steps(run.id)?)?
+    for api in built.deprecated { deprecated(api) }
+    let input = record([
+        ("params", run.params.clone()), ("target", wire.text_value(run.target)), ("dryRun", std.json.Value.Bool(run.dry_run)), ("platform", wire.text_value(platform())),
+    ])
+    let session = Body.open(run.id, Opening {
+        main: built.main.clone()
+        workflow: run.workflow.clone()
+        dir: run.dir.clone()
+        package: run.package.clone()
+        input
+        history: list_value([step.to_json() for step in history])
+        test_plan: if run.plan is .Some(plan) { plan.to_json() } else { .Null }
+        started_at: run.started_at
+        seed: seed_of(run.id)
+        compat: run.compat
+        yaml: run.is_yaml()
+    })
+    defer Body.close(session)
+    // Only another host asks here: the engine's own steps have their own.
+    provide { Progress.New, AskedFiles, AskedModules, assess.Assessments.Run(run.target.clone(), .None, walk.resolve_global_ignore_env()) } { run.ending(pump(run, session)) }
+}
+
+/// What the body asked for that takes a task of its own.
+enum Work {
+    /// A step of the engine, as the body's task.
+    Step { task: u64, request: str }
+    /// A call of another host.
+    Call { id: u64, name: str, args: Vec<std.json.Value> }
+}
+
+priv fn pump(run: Run, session: u64) -> Ending
+    needs { Body, workflow_build.Builder, engines.TypeScript, state.RunStore, Events, Interaction, Secrets, Halt, Progress, assess.Assessments, Tally, target.Target, target.WriteGate, target.Syntax, System, std.sys.ProcSys, std.tasks.Tasks } {
+    let asked: Shared<Mutex<Map<u64, Work>>> = Shared.new_mutex(Map.new())
+    defer Shared.release_mutex(move asked)
+    scope {
+        let token = std.tasks.scope_token()
+        let steps: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        let ended: Option<Ending> = .None
+        let canceled = false
+        let given = 0u64
+        let watching = fork { stop_body(run, session) }
+        loop {
+            if !canceled && stopped() {
+                canceled = true
+                token.cancel()
+            }
+            for said in Body.next(session, LOOK_MS) {
+                let work: Option<Work> = .None
+                match said {
+                    .Call { id, name, args } => {
+                        if called(run, name, args) is .Some(answer) { Body.reply(session, id, answer) } else {
+                            work = .Some(.Call { id, name: name.clone(), args: args.clone() })
+                        }
+                    }
+                    .Notice { name, args } => {
+                        let first = text_of(args, 0)
+                        match name {
+                            "log" => if args.len() > 1 && args[1].as_u64() is .Some(position) {
+                                Events.emit(.StepLog { at: run.at(position), line: first })
+                            } else { log_run(run, first) }
+                            "experimental" => experimental(first)
+                            "deprecated" => deprecated(first)
+                            "start" => work = .Some(.Step { task: args[0].as_u64() ?? 0, request: text_of(args, 1) })
+                            // These come from another host only.
+                            "progress" => Events.emit(.StepProgress { at: run.at(args[0].as_u64() ?? 0), processed: args[1].as_u64() ?? 0, total: args[2].as_u64() ?? 0 })
+                            "cancel" => if Body.host() != QUICKJS_HOST { Halt.stop(.Cancel) }
+                            _ => {}
+                        }
+                    }
+                    .Ended(how) => ended = .Some(body_ending(BodyEnding.read(how)))
+                }
+                if work is .Some(work) {
+                    given += 1
+                    asked.with_mutex({ mut waiting => waiting.insert(given, work.clone()) })
+                    steps.push(fork { do_work(run, session, given, asked) })
+                }
+            }
+            if ended.is_some() { break }
+        }
+        for step in move steps { std.tasks.Task.join_ok(move step) }
+        token.cancel()
+        std.tasks.Task.join_ok(move watching)
+        ended ?? Ending.Canceled
+    }
+}
+
+/// Cancel the body when the run is stopped, from a task of its own: the body
+/// may be in a loop that never ends.
+priv fn stop_body(run: Run, session: u64) needs { Body, state.RunStore, Halt, std.sys.Clock, std.tasks.Tasks } {
+    let looked = 0u64
+    let waiting = true
+    while waiting && !stopped() {
+        let now = std.sys.Clock.now()
+        // Codemods nested in the run stop with the step running them.
+        if run.key_prefix.is_none() && now >= looked + STORE_LOOK_NS {
+            looked = now
+            if (try state.RunStore.cancel_requested(run.id)).ok() ?? false { Halt.stop(.Cancel) }
+        }
+        waiting = (try std.tasks.sleep(std.time.millis(20))).is_ok()
+    }
+    if stopped() { Body.cancel(session) }
+}
+
+fn text_of(args: Vec<std.json.Value>, at: u64) -> str { if at < args.len() { args[at].as_str() ?? "" } else { "" } }
+
+priv fn body_ending(e: BodyEnding) -> Ending needs { Progress } {
+    match e {
+        .Succeeded(output) => .Succeeded(output.clone())
+        .Failed(why) => .Failed(why.clone())
+        .FailedWithOutput { error, output, exit_code } => .FailedWithOutput { error: error.clone(), output: output.clone(), exit_code: exit_code.to_i32() }
+        .Canceled => .Canceled
+        .AwaitingApproval(message) => .AwaitingApproval(message.clone())
+        .Rejected(message) => .Rejected(message.clone())
+        // After a test's `until` step that is expected: later steps never
+        // start.
+        .Stalled => if Progress.at_end() { .Succeeded(.Null) } else { .Failed("the workflow is waiting on a promise that no step will settle") }
+        .Broken(why) => .Failed("could not start the JavaScript runtime: ${why}")
+    }
+}
+
+/// Answer the body: with a value, or the message of an exception; none for
+/// what only another host asks, which can take long.
+priv fn called(run: Run, name: str, args: Vec<std.json.Value>) -> Option<Result<std.json.Value, str>>
+    needs { state.RunStore, Events, Halt, Progress } {
+    try {
+        .Some(.Ok(match name {
+            "record" => {
+                record_step(run, text_of(args, 0), args[1].as_u64() ?? 0)?
+                .Null
+            }
+            "event" => {
+                announce_step(run, text_of(args, 0))?
+                .Null
+            }
+            "fingerprint" => {
+                let key = state.RunStore.local_key() catch { why => fail Refused { why: "cannot read the run store's key: ${why.message()}" } }
+                wire.text_value(redact.fingerprint(key, text_of(args, 0)))
+            }
+            // Whether a step that is about to start must not.
+            "canceled" => {
+                if stopped() { Progress.interrupt(.Canceled) }
+                .Bool(stopped())
+            }
+            "stop" => {
+                Progress.reach_end()
+                .Null
+            }
+            "evaluate" => wire.text_value(evaluate(run, text_of(args, 0), text_of(args, 1), text_of(args, 2))?)
+            "semver" => {
+                experimental("codemod/deps.semver")
+                wire.text_value(semver(text_of(args, 0), text_of(args, 1), text_of(args, 2), text_of(args, 3))?)
+            }
+            _ => return .None
+        }))
+    } catch { Refused { why } => .Some(.Err(why)) }
+}
+
+/// Take work `number`, do it and answer.
+priv fn do_work(run: Run, session: u64, number: u64, asked: Shared<Mutex<Map<u64, Work>>>)
+    needs { Body, workflow_build.Builder, engines.TypeScript, state.RunStore, Events, Interaction, Secrets, Halt, Progress, assess.Assessments, Tally, target.Target, target.WriteGate, target.Syntax, System, std.sys.ProcSys, std.tasks.Tasks } {
+    match asked.with_mutex({ mut waiting => waiting.remove(number) }) {
+        .Some(.Step { task, request }) => {
+            let (ok, payload) = settled(run, request)
+            Body.settle(session, task, ok, payload)
+        }
+        .Some(.Call { id, name, args }) => Body.reply(session, id, answer_host(run, name, args))
+        .None => {}
+    }
+}
+
+/// Run the task of a step: whether it went well, and its outcome or error as
+/// JSON.
+priv fn settled(run: Run, request: str) -> (bool, str)
+    needs { step_code.Library, workflow_build.Builder, engines.TypeScript, state.RunStore, Events, Interaction, Secrets, Halt, Progress, Tally, target.Target, target.WriteGate, target.Syntax, System, std.sys.ProcSys, std.tasks.Tasks } {
+    let given = Options { kind: "task", value: std.json.Value.parse(request) ?? .Null }
+    let position = given.count("position") ?? 0
+    let step = Step {
+        position
+        at: run.at(position)
+        label: given.text("label") ?? ""
+        since: if given.value.get_view("since") is .Some(since) { since.as_i64() } else { .None }
+        alongside: given.flag("alongside")
+    }
+    let task = given.value.get("task") ?? .Null
+    let options = Options { kind: if task.get_view("kind") is .Some(kind) { kind.as_str() ?? "" } else { "" }, value: task }
+    let done = if given.count("timeoutMs") is .Some(ms) {
+        perform_within(ms, run, step, options)
+    } else { perform(run, step, options) }
+    match done {
+        .Ok(outcome) => (true, wire.compact(outcome.to_json()))
+        .Err(why) => {
+            match why {
+                .Canceled => Progress.interrupt(.Canceled)
+                .AwaitingApproval(message) => {
+                    Halt.left_open(message)
+                    Progress.interrupt(.AwaitingApproval(message.clone()))
+                }
+                // The run's halt says so already.
+                .Rejected(_) | .Failed(_) | .FailedFiles { .. } => {}
+            }
+            (false, wire.compact(why.to_json()))
+        }
+    }
+}
+
+/// The outcome goes through `done`: as the value of `with_timeout` itself the
+/// compiler refuses it.
+priv fn perform_within(ms: u64, run: Run, step: Step, options: Options) -> Result<Outcome, StepError>
+    needs { step_code.Library, workflow_build.Builder, engines.TypeScript, state.RunStore, Events, Interaction, Secrets, Halt, Tally, target.Target, target.WriteGate, target.Syntax, System, std.sys.ProcSys, std.tasks.Tasks } {
+    let done: Shared<Mutex<Option<Result<Outcome, StepError>>>> = Shared.new_mutex(.None)
+    defer Shared.release_mutex(move done)
+    with_timeout(std.time.millis(ms.to_i64())) {
+        keep(done, perform(run, step, options))
+    } catch {
+        // A run that was stopped too was canceled.
+        std.tasks.Timeout => return .Err(if stopped() { StepError.Canceled } else { StepError.Failed("timed out after ${duration_text(ms)}") })
+    }
+    let how = done.with_mutex({ mut done => std.mem.replace(mut done, .None) })
+    if how is .Some(outcome) { outcome.clone() } else { .Err(.Canceled) }
+}
+
+priv fn keep(done: Shared<Mutex<Option<Result<Outcome, StepError>>>>, how: Result<Outcome, StepError>) {
+    done.with_mutex({ mut done => { done = .Some(how.clone()) } })
+}
+
+/// A step that is stopped was canceled, whatever it says. An approval left
+/// unanswered because the run was paused still waits: the paused run keeps its
+/// question, and resuming it asks again.
+priv fn perform(run: Run, step: Step, options: Options) -> Result<Outcome, StepError>
+    needs { step_code.Library, workflow_build.Builder, engines.TypeScript, state.RunStore, Events, Interaction, Secrets, Halt, Tally, target.Target, target.WriteGate, target.Syntax, System, std.sys.ProcSys, std.tasks.Tasks } {
+    if stopped() { return .Err(.Canceled) }
+    let done = try dispatch(run, step, options)
+    if !stopped() { return done }
+    let paused = !(Halt.reason() is .Some(.Cancel | .Reject))
+    match done {
+        .Err(.Rejected(_)) => done
+        .Err(.AwaitingApproval(_)) if paused => done
+        .Err(_) => .Err(.Canceled)
+        .Ok(_) => done
+    }
+}
+
+/// What the task uses that is experimental.
+priv fn experimental_api(run: Run, kind: str) -> Option<str> {
+    match kind {
+        "http" => .Some("http()")
+        "agent" => .Some("codemod/ai.agent")
+        // Only workflow.yaml has it now.
+        "installSkill" => .Some("install-skill steps")
+        "sleep" => .Some("sleep()")
+        "waitForEvent" => .Some("waitForEvent()")
+        "shard" if !run.is_yaml() => .Some("shard()")
+        "dependencyGraph" => .Some("codemod/deps.dependencyGraph")
+        "branch" => .Some("codemod/git.branch")
+        "commit" => .Some("codemod/git.commit")
+        "pullRequest" => .Some("codemod/git.pullRequest")
+        _ => .None
+    }
+}
+
+priv fn dispatch(run: Run, step: Step, options: Options) -> Outcome
+    needs { step_code.Library, workflow_build.Builder, engines.TypeScript, state.RunStore, Events, Interaction, Secrets, Halt, Tally, target.Target, target.WriteGate, target.Syntax, System, std.sys.ProcSys, std.tasks.Tasks } fails { StepError } {
+    if experimental_api(run, options.kind) is .Some(api) { experimental(api) }
+    // Steps that may change the target other than by a commit, which asks
+    // itself. Git steps touch git only with `--managed-git`.
+    let writes = match options.kind { "shell" | "agent" | "installSkill" => true, "branch" | "commit" | "pullRequest" => run.allowed.managed_git, _ => false }
+    if writes { target.WriteGate.pass() catch { why => fail refused(why) } }
+    match options.kind {
+        "forEachFile" => run_each_file(run, step, options)?
+        "astGrep" => run_scan(run, step, options)?
+        "function" => run_function(run, step, options)?
+        "dependencyGraph" => run_dependency_graph(run, step, options)?
+        "shard" => run_shard(run, step, options)?
+        "shell" => run_shell(run, step, options)?
+        "codemod" => run_codemod(run, step, options)?
+        "approval" => run_approval(run, step, options)?
+        "choose" => run_choose(run, step, options)?
+        "sleep" => run_sleep(run, step, options)?
+        "waitForEvent" => run_wait_for_event(run, step, options)?
+        "http" => run_http(run, step, options)?
+        "branch" => run_branch(run, step, options)?
+        "commit" => run_commit(run, step, options)?
+        "pullRequest" => run_pull_request(run, step, options)?
+        "agent" => run_agent(run, step, options)?
+        "installSkill" => run_install_skill(run, step, options)?
+        other => fail StepError.Failed("unknown task kind '${other}'")
+    }
+}

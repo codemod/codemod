@@ -1,0 +1,38 @@
+Package {
+    name: "workflow"
+    deps: [
+        Dep { name: "layout" }
+        Dep { name: "agents" }
+        Dep { name: "ai", caps: [.Clock, .Fs, .Stdio, .Env], allow_ffi: true }
+        Dep { name: "assess", caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "compat", allow_ffi: true }
+        Dep { name: "core" }
+        Dep { name: "deps", caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "bell" }
+        Dep { name: "each_file" }
+        Dep { name: "edits" }
+        Dep { name: "js", allow_ffi: true }
+        Dep { name: "language_core" }
+        Dep { name: "staging" }
+        Dep { name: "target_fs" }
+        Dep { name: "engines", allow_ffi: true }
+        Dep { name: "rules", allow_ffi: true }
+        Dep { name: "expr" }
+        Dep { name: "models" }
+        Dep { name: "params", allow_ffi: true }
+        Dep { name: "redact" }
+        Dep { name: "runners", allow_ffi: true }
+        Dep { name: "capabilities" }
+        Dep { name: "sandbox", caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "selection" }
+        Dep { name: "state" }
+        Dep { name: "step_code", caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "target" }
+        Dep { name: "walk", source: .Blood, caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "web" }
+        Dep { name: "wire" }
+        Dep { name: "workflow_build", source: .Path { path: "../workflow_build" }, allow_ffi: true }
+    ]
+    // The tests call the engine library.
+    ffi: Ffi { symbols: ["codemod_*"] }
+}

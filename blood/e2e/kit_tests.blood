@@ -1,0 +1,432 @@
+/// What the tests of the program share: a place with a package and a target,
+/// the program run in it, and what it printed. `CODEMOD_BIN` names the program.
+namespace e2e
+
+layer Machine = { std.sys.Host, std.tasks.PoolTasks }
+
+/// What running the program and judging it takes.
+bundle Bench = { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.r#test.Asserts }
+
+/// How long a command may take. The machine may be busy.
+const PATIENCE: u64 = 60_000_000_000
+
+/// Only the system's own programs: no coding agent and no `gh` can be found.
+priv const PATH: str = "/usr/bin:/bin:/usr/sbin:/sbin"
+
+priv fn program() -> str needs { std.sys.Env, std.sys.Fs, std.r#test.Asserts } {
+    let given = std.sys.Env.var("CODEMOD_BIN") ?? ""
+    std.r#test.assert_msg(!given.is_empty(), "set CODEMOD_BIN to the codemod program to test, such as what `blood build codemod -o FILE` makes")
+    std.r#test.assert_msg(layout.is_file(given), "CODEMOD_BIN names no file: ${given}")
+    layout.canonical(given) catch { std.sys.IoError { .. } => given }
+}
+
+/// Changes `var` to `let`: a transform for a workflow.yaml, and the same as a
+/// callback for a workflow.ts.
+const TRANSFORM: str = r#"
+export default function transform(root: any) {
+  const text = root.root().text();
+  return text.includes("var ") ? text.replaceAll("var ", "let ") : null;
+}
+"#
+
+const REPLACE: str = r#"
+export default function replace(file: { text: string; write(text: string): void }) {
+  if (file.text.includes("var ")) file.write(file.text.replaceAll("var ", "let "));
+}
+"#
+
+/// Runs `scripts/codemod.ts`.
+const YAML: str = r#"
+version: "1"
+nodes:
+  - id: apply
+    name: Apply
+    steps:
+      - name: Replace var
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+          include: ["src/**/*.ts"]
+"#
+
+const MANIFEST: str = "schema_version: \"1.0\"\nname: test\nversion: 0.1.0\ndescription: test\nauthor: test\n"
+
+fn manifest_for(workflow: str) -> str { "${MANIFEST}workflow: ${workflow}\n" }
+
+/// A folder of its own for a test: the package, the target, the store of the
+/// runs, and the home of the person who runs the program. A test that fails
+/// leaves it behind.
+linear struct Place {
+    priv dir: std.r#test.TempDir
+    root: str
+}
+
+/// A place with these files besides the two scripts of the package.
+/// `src/a.ts` in the target has a `var`, and `src/b.ts` has none.
+fn place_of(files: Vec<(str, str)>) -> Place needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let dir = std.r#test.TempDir.with_prefix("codemod-e2e")?
+    let root = dir.path()
+    let place = Place { dir: move dir, root }
+    let made = try {
+        for name in ["runs", "home"] { layout.make_dirs(place.path(name))? }
+        place.put("package/scripts/codemod.ts", TRANSFORM)?
+        place.put("package/scripts/replace.ts", REPLACE)?
+        place.put("target/src/a.ts", "var a = 1;\n")?
+        place.put("target/src/b.ts", "const b = 2;\n")?
+        for (name, text) in files { place.put(name, text)? }
+    }
+    if made is .Err(why) {
+        place.close()
+        fail why
+    }
+    place
+}
+
+/// A place whose package is this workflow.ts.
+fn place_with(workflow: str) -> Place needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } { place_of([("package/workflow.ts", workflow.clone())])? }
+
+/// A place whose package is `YAML`.
+fn yaml_place() -> Place needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } { place_of([("package/workflow.yaml", YAML)])? }
+
+fn Place.close(move p: Place) needs { std.sys.Fs } {
+    let Place { dir, .. } = move p
+    dir.close_quiet()
+}
+
+fn Place.path(p: Place, name: str) -> str { layout.join(p.root, name) }
+
+fn Place.put(p: Place, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = p.path(name)
+    layout.make_dirs(layout.directory_of(path) ?? "/")?
+    layout.write_text(path, text)?
+}
+
+/// The text of a file, or a note that there is none.
+fn Place.read(p: Place, name: str) -> str needs { std.sys.Fs } { layout.read_text(p.path(name)) ?? "(no ${name})" }
+
+fn Place.has(p: Place, name: str) -> bool needs { std.sys.Fs } { layout.exists(p.path(name)) }
+
+fn Place.remove(p: Place, name: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.remove(p.path(name))? }
+
+/// Every file below a folder with its text, by path.
+fn Place.files(p: Place, folder: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<(str, str)> = []
+    let folders: Vec<str> = [folder.clone()]
+    while (try folders.pop()).ok() is .Some(at) {
+        for entry in std.sys.Fs.list(p.path(at))? {
+            let name = "${at}/${entry.name}"
+            if layout.is_dir(p.path(name)) { folders.push(name) } else { out.push((name[folder.len() + 1..].clone(), p.read(name))) }
+        }
+    }
+    out.sort_by { a, b => a.0.cmp(b.0) }
+    out
+}
+
+/// The program's whole environment: nothing of the person's own is in it.
+fn Place.environment(p: Place, more: Vec<(str, str)>) -> Vec<str> needs { std.sys.Env } {
+    let home = p.path("home")
+    let out = [
+        "PATH=${PATH}"
+        "TMPDIR=${std.sys.Env.var("TMPDIR") ?? "/tmp"}"
+        "HOME=${home}"
+        "USERPROFILE=${home}"
+        "APPDATA=${home}"
+        "XDG_CONFIG_HOME=${home}"
+        "XDG_DATA_HOME=${home}"
+        "CODEMOD_RUN_STORE_DIR=${p.path("runs")}"
+        "CODEMOD_NO_AUTO_UPDATE=1"
+        "DO_NOT_TRACK=1"
+        "DISABLE_ANALYTICS=true"
+        "GIT_CONFIG_GLOBAL=/dev/null"
+        "GIT_CONFIG_NOSYSTEM=1"
+        "NO_PROXY=127.0.0.1"
+    ]
+    // Nothing listens on port 9.
+    if !more.any({ pair => pair.0 == "CODEMOD_REGISTRY_URL" }) { out.push("CODEMOD_REGISTRY_URL=http://127.0.0.1:9") }
+    for (name, value) in more { out.push("${name}=${value}") }
+    out
+}
+
+/// A command to run in a place.
+struct Order {
+    args: Vec<str>
+    /// The folder it runs in, by its path in the place.
+    folder: str = "."
+    env: Vec<(str, str)> = []
+    /// What it reads on standard input, which then ends.
+    input: str = ""
+    /// A command that starts the program, which is its last arguments.
+    through: Vec<str> = []
+}
+
+/// Without a terminal: the child is in a session of its own.
+priv fn Place.start(p: Place, order: Order) -> std.sys.IoChild needs { Bench } fails { std.sys.IoError } {
+    let words = order.through.clone()
+    words.push(program())
+    words.append_cloned(order.args)
+    let command = std.sys.command(words[0])
+    command.args = words.slice(1, words.len())
+    command.cwd = p.path(order.folder)
+    command.env = .Some(p.environment(order.env))
+    let options = std.sys.SpawnOptions.piped()
+    options.detached = true
+    std.sys.spawn_io(command, options)?
+}
+
+/// Run the program to its end.
+fn Place.order(p: Place, order: Order) -> Ran needs { Bench } fails { std.sys.IoError } {
+    let live = p.follow(order)?
+    let ran = try live.finish()
+    live.close()
+    ran?
+}
+
+fn with(args: Vec<str>, more: Vec<str>) -> Vec<str> {
+    let all = args.clone()
+    all.append_cloned(more)
+    all
+}
+
+fn Place.codemod(p: Place, args: Vec<str>) -> Ran needs { Bench } fails { std.sys.IoError } {
+    p.order(Order { args: args.clone() })?
+}
+
+/// `codemod workflow run` of the package on the target.
+fn Place.run_args(p: Place, more: Vec<str>) -> Vec<str> {
+    with(["workflow", "run", "-w", p.path("package"), "--target", p.path("target"), "--no-interactive", "--allow-dirty"], more)
+}
+
+fn Place.run(p: Place, more: Vec<str>) -> Ran needs { Bench } fails { std.sys.IoError } { p.codemod(p.run_args(more))? }
+
+/// The same without `--allow-dirty`: it stops at changes that are not
+/// committed.
+fn Place.run_strict(p: Place) -> Ran needs { Bench } fails { std.sys.IoError } {
+    p.codemod(["workflow", "run", "-w", p.path("package"), "--target", p.path("target"), "--no-interactive"])?
+}
+
+/// `codemod run` of the package on the target.
+fn Place.run_package(p: Place) -> Ran needs { Bench } fails { std.sys.IoError } {
+    p.codemod(["run", p.path("package"), "--target", p.path("target"), "--no-interactive", "--allow-dirty"])?
+}
+
+fn Place.resume(p: Place, id: str, more: Vec<str>) -> Ran needs { Bench } fails { std.sys.IoError } {
+    p.codemod(with(["workflow", "resume", "--id", id.clone(), "--no-interactive"], more))?
+}
+
+/// What `workflow status` says about a run, as JSON.
+fn Place.status(p: Place, id: str) -> std.json.Value needs { Bench } fails { std.sys.IoError } {
+    let ran = p.codemod(["workflow", "status", "--id", id.clone(), "--format", "json"])?
+    ran.expect_exit(0)
+    ran.json()
+}
+
+/// What `workflow list` says about all runs, as JSON.
+fn Place.runs(p: Place) -> std.json.Value needs { Bench } fails { std.sys.IoError } {
+    let ran = p.codemod(["workflow", "list", "--format", "json"])?
+    ran.expect_exit(0)
+    ran.json()
+}
+
+/// The id of the run that began last, as `workflow list` shows it to people.
+fn Place.latest_run(p: Place) -> str needs { Bench } fails { std.sys.IoError } {
+    let ran = p.codemod(["workflow", "list"])?
+    for line in ran.text().lines() {
+        for cell in line.split("|") { if cell.trim().len() == 36 && times(cell, "-") == 4 { return cell.trim() } }
+    }
+    std.r#test.fail_msg("no run is listed:\n${ran.text()}")
+    ""
+}
+
+fn Place.upgrade(p: Place, more: Vec<str>) -> Ran needs { Bench } fails { std.sys.IoError } {
+    p.codemod(with(["workflow", "upgrade", p.path("package")], more))?
+}
+
+fn Place.expect_valid(p: Place) needs { Bench } fails { std.sys.IoError } {
+    p.codemod(["workflow", "validate", "-w", p.path("package")])?.expect_exit(0)
+}
+
+/// How a command ended, and what it printed.
+struct Ran {
+    /// None when a signal ended it.
+    exit: Option<u8>
+    out: str
+    err: str
+}
+
+fn Ran.text(r: Ran) -> str { "${r.out}${r.err}" }
+
+fn Ran.expect_exit(r: Ran, code: u8) needs { std.r#test.Asserts } {
+    let ended = if r.exit is .Some(got) { "exit ${got}" } else { "ended by a signal" }
+    std.r#test.assert_msg(r.exit == .Some(code), "${ended}, not ${code}:\n${r.text()}")
+}
+
+fn Ran.expect_failure(r: Ran) needs { std.r#test.Asserts } { std.r#test.assert_msg(r.exit != .Some(0), "did not fail:\n${r.text()}") }
+
+fn Ran.expect_says(r: Ran, part: str) needs { std.r#test.Asserts } { std.r#test.assert_msg(r.text().contains(part), "does not say '${part}':\n${r.text()}") }
+
+fn Ran.expect_never_says(r: Ran, part: str) needs { std.r#test.Asserts } { std.r#test.assert_msg(!r.text().contains(part), "says '${part}':\n${r.text()}") }
+
+fn Ran.expect_says_once(r: Ran, part: str) needs { std.r#test.Asserts } {
+    let count = times(r.text(), part)
+    std.r#test.assert_msg(count == 1, "says '${part}' ${count} times:\n${r.text()}")
+}
+
+/// The last line on standard error that is not blank.
+fn Ran.last_line(r: Ran) -> str {
+    let last = ""
+    for line in r.err.lines() { if !line.trim().is_empty() { last = line.trim() } }
+    last
+}
+
+/// The one JSON document on standard output.
+fn Ran.json(r: Ran) -> std.json.Value needs { std.r#test.Asserts } {
+    std.json.Value.parse(r.out) catch {
+        std.json.Bad { .. } => {
+            std.r#test.fail_msg("not one JSON document:\n${r.text()}")
+            .Null
+        }
+    }
+}
+
+/// The events of a `--format jsonl` run: every line on standard output is one.
+fn Ran.events(r: Ran) -> Vec<std.json.Value> needs { std.r#test.Asserts } {
+    let out: Vec<std.json.Value> = []
+    for line in r.out.lines() {
+        if line.trim().is_empty() { continue }
+        match (try std.json.Value.parse(line)) {
+            .Ok(event) => out.push(event)
+            .Err(_) => std.r#test.fail_msg("not an event: ${line}\n${r.err}")
+        }
+    }
+    out
+}
+
+fn Ran.all(r: Ran, name: str) -> Vec<std.json.Value> needs { std.r#test.Asserts } { [event.clone() for event in r.events() if said(event, "event") == name] }
+
+/// The first event with this name.
+fn Ran.event(r: Ran, name: str) -> std.json.Value needs { std.r#test.Asserts } {
+    let all = r.all(name)
+    std.r#test.assert_msg(!all.is_empty(), "no ${name}:\n${r.text()}")
+    all[0].clone()
+}
+
+/// What the run changes, or would change.
+fn Ran.diff(r: Ran) -> str needs { std.r#test.Asserts } { std.text.join([said(event, "diff") for event in r.all("run_diff")], "") }
+
+fn Ran.run_id(r: Ran) -> str needs { std.r#test.Asserts } { said(r.event("run_started"), "run_id") }
+
+fn expect_has(text: str, part: str) needs { std.r#test.Asserts } { std.r#test.assert_msg(text.contains(part), "no '${part}' in:\n${text}") }
+
+fn times(text: str, part: str) -> u64 { text.split(part).len() - 1 }
+
+/// What is at a path of keys and indexes, such as `steps.0.label`; null when
+/// there is nothing.
+fn at(value: std.json.Value, path: str) -> std.json.Value {
+    let here = value.clone()
+    for key in path.split(".") {
+        here = if here.is_array() { here.at(std.num.parse_u64(key) ?? std.u64.MAX) ?? .Null } else { here.get(key) ?? .Null }
+    }
+    here
+}
+
+/// The text at a path; anything but a text is marked as such.
+fn said(value: std.json.Value, path: str) -> str {
+    let found = at(value, path)
+    found.as_str() ?? "(no text: ${wire.compact(found)})"
+}
+
+/// What is at a path, as compact JSON.
+fn json(value: std.json.Value, path: str) -> str { wire.compact(at(value, path)) }
+
+fn number(value: std.json.Value, path: str) -> u64 needs { std.r#test.Asserts } {
+    let found = at(value, path).as_u64()
+    std.r#test.assert_msg(found.is_some(), "no number at ${path}: ${wire.compact(value)}")
+    found ?? 0
+}
+
+/// The program while it runs: read event by event, and told what to do.
+linear struct Live {
+    priv child: std.sys.IoChild
+    /// Kept from the start: the child has none once it has ended.
+    priv pid: u64
+    priv out: std.bytes.Bytes
+    /// How much of `out` was read as events.
+    priv heard: u64 = 0
+    priv deadline: u64
+}
+
+/// Start the program and stay with it.
+fn Place.follow(p: Place, order: Order) -> Live needs { Bench } fails { std.sys.IoError } {
+    let child = p.start(order)?
+    let live = Live { pid: child.pid().to_u64(), child: move child, out: std.bytes.Bytes.new(), deadline: std.sys.Clock.now() + PATIENCE }
+    if !order.input.is_empty() { live.tell(order.input) }
+    live
+}
+
+/// `args` with its questions asked over standard input and output.
+fn Place.control(p: Place, args: Vec<str>) -> Live needs { Bench } fails { std.sys.IoError } {
+    p.follow(Order { args: with(args, ["--format", "jsonl", "--control", "stdio"]) })?
+}
+
+/// End it, however far it is.
+fn Live.close(move l: Live) needs { std.sys.Process } {
+    let Live { child, .. } = move l
+    child.abort()
+}
+
+fn Live.kill(l: Live) needs { std.sys.Process } { kill_process(l.pid) }
+
+/// Kill a process this test started; it may have ended already.
+fn kill_process(pid: u64) needs { std.sys.Process } { if pid > 1 { std.sys.Process.kill(pid, 9) ?? () } }
+
+/// Write to its standard input.
+fn Live.tell(mut l: Live, text: str) needs { std.r#test.Asserts } {
+    let told = try l.child.write_all(std.bytes.of_str(text))
+    std.r#test.assert_msg(told.is_ok(), "it does not listen any more:\n${l.so_far()}")
+}
+
+fn Live.command(mut l: Live, command: str) needs { std.r#test.Asserts } { l.tell("${command}\n") }
+
+fn Live.approve(mut l: Live, question: str) needs { std.r#test.Asserts } { l.command("{\"command\":\"approve\",\"question_id\":\"${question}\"}") }
+
+fn Live.close_stdin(mut l: Live) needs { std.sys.Process } { l.child.close_stdin() }
+
+priv fn Live.so_far(l: Live) -> str { std.text.from_utf8_lossy(l.out.view_of()) }
+
+/// Read more of its standard output; false at its end.
+priv fn Live.listen(mut l: Live) -> bool needs { std.sys.Clock, std.r#test.Asserts } fails { std.sys.IoError } {
+    let now = std.sys.Clock.now()
+    std.r#test.assert_msg(now < l.deadline, "it takes too long:\n${l.so_far()}")
+    l.child.read_stdout_within(mut l.out, l.deadline - now)? > 0
+}
+
+/// The next event with this name. The ones before it are passed over.
+fn Live.event(mut l: Live, name: str) -> std.json.Value needs { std.sys.Clock, std.r#test.Asserts } fails { std.sys.IoError } {
+    loop {
+        let end = std.bytes.find_byte(l.out.view_of(), l.heard, l.out.len(), '\n')
+        if end == l.out.len() {
+            std.r#test.assert_msg(l.listen()?, "no ${name}:\n${l.so_far()}")
+            continue
+        }
+        let line = std.text.from_utf8_lossy(l.out.view_range(l.heard, end))
+        l.heard = end + 1
+        let event = std.json.Value.parse(line) ?? .Null
+        if said(event, "event") == name { return event }
+    }
+}
+
+/// Close its standard input, and wait for its end.
+fn Live.finish(mut l: Live) -> Ran needs { std.sys.Process, std.sys.Clock, std.r#test.Asserts } fails { std.sys.IoError } {
+    l.close_stdin()
+    while l.listen()? {}
+    let err = std.bytes.Bytes.new()
+    while l.child.read_stderr_within(mut err, PATIENCE)? > 0 {}
+    let exit = l.child.wait_within(PATIENCE)?
+    Ran {
+        exit: match exit {
+            .Some(.Code { code }) => .Some(code)
+            _ => .None
+        }
+        out: l.so_far()
+        err: std.text.from_utf8_lossy(err.view_of())
+    }
+}

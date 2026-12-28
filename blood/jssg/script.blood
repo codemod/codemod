@@ -1,0 +1,84 @@
+/// `codemod jssg`: transforms run without a workflow, their fixture tests,
+/// the files their selectors match, and plain scripts.
+///
+/// Each command is a struct of its arguments with a `run`, which returns the
+/// process's exit code.
+namespace jssg
+
+fn check_script(script: str) needs { std.sys.Fs } fails { console.Failure } {
+    if !layout.exists(script) { fail console.failure("JavaScript file '${script}' does not exist") }
+}
+
+/// What a script may use: what the flags allow, and its package asks for.
+fn capabilities_of(script: str, allowed: manifest.Allowed) -> Vec<str> needs { std.sys.Fs } {
+    manifest.resolve_capabilities(allowed, .None, layout.directory_of(script))
+}
+
+fn current_directory() -> str needs { std.sys.Fs } fails { console.Failure } {
+    std.sys.Fs.resolve(".") catch { why => fail console.failure(wire.io_text(why.kind)) }
+}
+
+/// The files of the language below `target`.
+fn files_of(target: str, language: selection.Language) -> Vec<selection.Selected> needs { std.sys.Fs, std.sys.Env } fails { console.Failure } {
+    let globs: Vec<str> = ["**/*${extension}" for extension in language.extensions]
+    selection.select_files(target, globs, [], selection.global_rules()) catch { why => fail console.failure(why.message) }
+}
+
+/// The exit code of a run with a language that does not exist: the Rust
+/// commands panic.
+priv const PANICKED: u8 = 101
+
+fn unknown_language(name: str) -> u8 needs { std.sys.Stdio } {
+    console.warn("Invalid language: ${name}")
+    PANICKED
+}
+
+/// The last line of a run that took this long.
+fn done_line(began: u64) -> str needs { std.sys.Clock } { "✨ Done in ${thousandths(milliseconds_since(began))}s" }
+
+fn milliseconds_since(began: u64) -> u64 needs { std.sys.Clock } { (std.sys.Clock.now() - began) / 1_000_000 }
+
+priv fn thousandths(ms: u64) -> str {
+    let rest = "${1000 + ms % 1000}"
+    "${ms / 1000}.${rest[1..]}"
+}
+
+fn failure_of(why: transforms.Failed) -> console.Failure { console.Failure { message: why.message.clone(), causes: why.causes.clone() } }
+
+/// `codemod jssg exec`: runs a script by itself.
+pub struct Exec { pub script: str }
+
+pub fn Exec.run(args: Exec) -> u8 needs { sandbox.Library, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { console.Failure } {
+    check_script(args.script)?
+    let script = std.sys.Fs.resolve(args.script) catch { why => fail console.failure(wire.io_text(why.kind)) }
+    transforms.run_script(script) catch { why => fail failure_of(why) }
+    0
+}
+
+/// `codemod jssg list-applicable`: names the files that a transform's selector
+/// matches.
+pub struct ListApplicable {
+    pub script: str
+    /// The current directory without.
+    pub target: Option<str> = .None
+    pub language: str
+    pub max_threads: Option<u64> = .None
+    pub allowed: manifest.Allowed = manifest.Allowed {}
+}
+
+pub fn ListApplicable.run(args: ListApplicable) -> u8 needs { sandbox.Library, std.tasks.Tasks, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } fails { console.Failure } {
+    let target = args.target ?? current_directory()?
+    check_script(args.script)?
+    let .Some(language) = selection.language(args.language) else { return unknown_language(args.language) }
+    let began = std.sys.Clock.now()
+    let files = [found.file.clone() for found in files_of(target, language)?]
+    let transform = transforms.Transform {
+        script: args.script.clone()
+        language: args.language.clone()
+        target: target.clone()
+        capabilities: capabilities_of(args.script, args.allowed)
+    }
+    transform.applicable(files, args.max_threads, { index => console.say("[Applicable] ${files[index]}") }) catch { why => fail failure_of(why) }
+    console.say(done_line(began))
+    0
+}

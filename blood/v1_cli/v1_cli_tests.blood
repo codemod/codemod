@@ -1,0 +1,204 @@
+namespace v1_cli
+
+priv const OLD: [(str, str); 2] = [
+    ("workflow.yaml", "version: \"1\"\nnodes: []\n")
+    ("scripts/codemod.ts", "import type { Transform } from \"codemod:ast-grep\";\n")
+]
+priv const NEW_IMPORT: str = "import { parse } from 'codemod/ast-grep';\n"
+
+/// The engine for a package with these files: `V1`, `V2` or why not.
+priv fn chosen(files: [(str, str)], file: str, asked: Asked) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let out = ""
+    std.r#test.with_temp_dir("v1", { root =>
+        for (name, text) in files {
+            layout.make_dirs(layout.directory_of("${root}/${name}") ?? root)?
+            layout.write_text("${root}/${name}", text)?
+        }
+        out = match (try choose(root, "${root}/${file}", asked)) {
+            .Ok(.V1) => "V1"
+            .Ok(.V2) => "V2"
+            .Err(why) => why.text()
+        }
+    })?
+    out
+}
+
+priv fn by_env(value: str) -> Asked { Asked { env: .Some(value.clone()) } }
+
+test "a 1.x package runs with codemod 1.x only when asked" {
+    provide { std.sys.Host } {
+        let yaml = "workflow.yaml"
+        assert chosen(OLD, yaml, Asked {})? == "V2"
+        for off in ["off", "0", "", "maybe"] { assert chosen(OLD, yaml, by_env(off))? == "V2" }
+        assert chosen(OLD, yaml, Asked { flag: true })? == "V1"
+        assert chosen([("wf.yml", "")], "wf.yml", Asked { flag: true })? == "V1"
+        for on in ["on", "1", "true", "ON", " yes "] { assert chosen(OLD, yaml, by_env(on))? == "V1" }
+    }
+}
+
+test "a package for this version is an error with the flag, and runs here with the variable" {
+    provide { std.sys.Host } {
+        let what = "--v1 only runs packages written for codemod 1.x:"
+        assert chosen([("workflow.ts", ""), ("workflow.yaml", "")], "workflow.ts", Asked { flag: true })? == "${what} its workflow is workflow.ts, and codemod 1.x only runs workflow.yaml"
+        let imports = [("workflow.yaml", ""), ("scripts/codemod.ts", NEW_IMPORT)]
+        assert chosen(imports, "workflow.yaml", Asked { flag: true })? == "${what} scripts/codemod.ts imports a `codemod/<name>` module, which codemod 1.x doesn't have"
+        assert chosen([("workflow.ts", "")], "workflow.ts", by_env("on"))? == "V2"
+        for folder in ["node_modules/x", ".git", "dist", "target", ".hidden"] {
+            assert chosen([("workflow.yaml", ""), ("${folder}/index.js", NEW_IMPORT)], "workflow.yaml", Asked { flag: true })? == "V1"
+        }
+    }
+}
+
+test "codemod 1.x has no control channel" {
+    provide { std.sys.Host } {
+        let rest = "can't be combined with --control: codemod 1.x has no control channel"
+        assert chosen(OLD, "workflow.yaml", Asked { flag: true, control: true })? == "--v1 ${rest}"
+        assert chosen(OLD, "workflow.yaml", Asked { env: .Some("on"), control: true })? == "CODEMOD_V1=on ${rest}"
+        assert chosen(OLD, "workflow.yaml", Asked { control: true })? == "V2"
+        assert chosen(OLD, "workflow.ts", Asked { env: .Some("on"), control: true })? == "V2"
+    }
+}
+
+test "the hint names the package" {
+    assert hint("@scope/pkg") == "To run it with codemod 1.18.7 instead (deprecated): codemod run --v1 @scope/pkg"
+    assert hint("./it's here").ends_with(r"codemod run --v1 './it'\''s here'")
+    assert hint("./ü").ends_with("--v1 './ü'")
+    assert DEPRECATION_NOTE.contains(VERSION)
+}
+
+test "imports are known by their spelling" {
+    for text in ["import x from \"codemod/workflow\"", "import \"codemod/register\"", "await import('codemod/ast-grep')", "const a = require(`codemod/x`)", "from\u{3000}\n 'codemod/x'"] {
+        assert imports_v2_module(text)
+    }
+    for text in ["import x from \"codemod:ast-grep\"", "// see \"codemod/workflow\" docs", "import x from \"@codemod/utils\""] {
+        assert !imports_v2_module(text)
+    }
+    assert imports_v2_module("// \"codemod/a\"\nimport \"codemod/b\"")
+}
+
+test "codemod 1.x gets the options that it has" {
+    let run = Run {
+        package: "@scope/pkg@1.2.3", dry_run: true, params: ["a=1", "b=x"], target: .Some("/repo")
+        no_interactive: true, jsonl: true, disable_analytics: true
+    }
+    assert std.text.join(run.args(), " ") == "run @scope/pkg@1.2.3 --dry-run --no-interactive --disable-analytics --param a=1 --param b=x --target /repo --format jsonl"
+    let all = Run {
+        package: "p", registry: .Some("r"), force: true, allow_dirty: true, target: .Some("t"), no_color: true, report: true
+        llm_usage_output: .Some("u"), workflow: .Some("w"), allow_fs: true, allow_fetch: true, allow_child_process: true
+        agent: .Some("a"), install_skill: true, verbose: true
+    }
+    assert std.text.join(all.args(), " ") == "run p --force --allow-dirty --no-color --report --allow-fs --allow-fetch --allow-child-process --install-skill --verbose --registry r --target t --llm-usage-output u --workflow w --agent a"
+}
+
+test "a download must have its pinned hash" {
+    let good = integrity_of(std.bytes.of_str("hi"))
+    check_integrity(std.bytes.of_str("hi"), good)?
+    let why = match (try check_integrity(std.bytes.of_str("ho"), good)) { .Ok(_) => "", .Err(why) => why.text() }
+    assert why == "The codemod 1.18.7 download doesn't match its pinned hash; not running it"
+    assert (try check_integrity([], "sha1-x")) is .Err(_)
+}
+
+test "a kept binary runs only with the hash recorded when it was downloaded" {
+    provide { std.sys.Host } {
+        std.r#test.with_temp_dir("v1", { root =>
+            let binary = "${root}/${binary_name()}"
+            assert !is_intact(binary)
+            layout.write_text(binary, "codemod 1.x")?
+            // No record: never checked against the pinned hash.
+            assert !is_intact(binary)
+            layout.write_text(record_of(binary), integrity_of(std.bytes.of_str("codemod 1.x")))?
+            assert is_intact(binary)
+            layout.write_text(binary, "something else")?
+            assert !is_intact(binary)
+        })?
+    }
+}
+
+test "running a registry package unattended with codemod 1.x needs --approve" {
+    let refusal = unattended_refusal(false, false, false) ?? ""
+    assert refusal == "codemod 1.18.7 would run this registry package's steps without asking, and nobody can be asked here: pass --approve to let it, as this version would need"
+    assert unattended_refusal(false, false, true).is_none()
+    assert unattended_refusal(false, true, false).is_none()
+    assert unattended_refusal(true, false, false).is_none()
+}
+
+test "what 1.x allowed and this version refuses points to codemod 1.x" {
+    for message in [
+        "Workflow fs writes replace or create a file; the 'a' flag is not supported"
+        "Error: files.create('config.json'): already exists"
+        "SyntaxError: Could not find export 'renameSync' in module 'codemod-internal:fs-compat'"
+        "child_process.execSync is not available in workflow callbacks (function steps, forEachFile callbacks and reducers)"
+    ] {
+        assert is_refusal(message)
+        assert with_hint(console.because("Top", message), "p").text() == "Top\n${hint("p")}"
+    }
+    for message in ["Could not find export 'x' in module './a.ts'", "TypeError: cannot read property"] {
+        assert !is_refusal(message)
+        assert with_hint(console.because("Top", message), "p").text() == "Top: ${message}"
+    }
+}
+
+test "every platform has a pinned hash" {
+    for (os, cpu, name) in [(std.os.Os.MacOs, std.os.CpuArch.Aarch64, "darwin-arm64"), (.MacOs, .X86_64, "darwin-x64"), (.Linux, .X86_64, "linux-x64-gnu"), (.Linux, .Aarch64, "linux-arm64-gnu"), (.Windows, .X86_64, "win32-x64-msvc")] {
+        assert platform(os, cpu) == name
+        assert pinned(name) is .Some(_)
+    }
+}
+
+/// npm's archive of a platform package with this binary in it.
+priv fn archive_of(binary: str) -> Vec<u8> fails { tar.Error } {
+    let out: Vec<u8> = []
+    let writer = tar.Writer.for_format(.Gnu, tar.Options.raw())
+    for (name, text) in [("package/package.json", "{}"), ("package/${binary_name()}", binary.clone())] {
+        let header = tar.Header.file(name, text.len())
+        writer.write_entry(header, std.bytes.of_str(text), mut out)?
+    }
+    writer.finish(mut out)?
+    std.compress.gzip.compress(out)
+}
+
+test "the binary is taken from npm's archive and kept with its hash" {
+    provide { std.sys.Host, std.Log.Null } {
+        std.r#test.with_temp_dir("v1", { root =>
+            let path = "${root}/cli-v1/${binary_name()}"
+            keep(path, unpack(archive_of("#!/bin/sh\n[ -z \"$${CODEMOD_V1+set}\" ] || exit 1\n[ \"$$1 $$2\" = \"run p\" ] || exit 2\nexit 7\n")?)?)?
+            assert is_intact(path)
+            assert std.sys.Fs.list("${root}/cli-v1")?.len() == 2
+            provide { std.sys.Env.Test } {
+                std.sys.Env.Test.set("CODEMOD_V1", "on")
+                assert Run { package: "p" }.start(path)? == 7
+                let why = match (try Run { package: "p" }.start("${root}/none")) { .Ok(_) => "", .Err(why) => why.text() }
+                assert why == "Could not start codemod 1.18.7 (${root}/none): No such file or directory (os error 2)"
+            }
+        })?
+        assert (try unpack(std.compress.gzip.compress(std.bytes.of_str("")))) is .Err(_)
+    }
+}
+
+/// What finding the binary says with this answer of npm, and where it looked.
+priv fn found(root: str, response: web.Response) -> str needs { std.sys.Host } {
+    let platform = platform(std.os.target(), std.os.host_cpu())
+    let url = "https://registry.npmjs.org/@codemod.com/cli-${platform}/-/cli-${platform}-1.18.7.tgz"
+    provide { std.Log.Null, web.Web.Canned([(url.clone(), response.clone())]) } {
+        match (try find_binary()) { .Ok(binary) => "${binary.path} ${binary.downloaded}", .Err(why) => why.text().replace(url, "URL") }
+    }
+}
+
+test "the person's own binary goes first, then the kept one, then npm's" {
+    provide { std.sys.Host } { provide { std.sys.Env.Test } {
+        std.r#test.with_temp_dir("v1", { root =>
+            std.sys.Env.Test.set("HOME", root)
+            std.sys.Env.Test.set("XDG_DATA_HOME", "${root}/data")
+            assert found(root, web.Response { status: 404 }) == "Could not download codemod 1.18.7 from URL: HTTP status client error (404 Not Found) for url (URL)"
+            assert found(root, web.Response { status: 200, body: archive_of("other")? }) == "The codemod 1.18.7 download doesn't match its pinned hash; not running it"
+            let path = kept_at()?
+            assert path.starts_with(root) && path.ends_with("/codemod/cache/cli-v1/1.18.7/${binary_name()}")
+            keep(path, std.bytes.of_str("kept"))?
+            assert found(root, web.Response { status: 500 }) == "${path} false"
+            layout.write_text(path, "changed")?
+            assert found(root, web.Response { status: 500 }).contains("HTTP status server error (500 Internal Server Error)")
+            std.sys.Env.Test.set("CODEMOD_V1_BIN", "mine")
+            assert found(root, web.Response { status: 500 }) == "mine false"
+        })?
+    } }
+}

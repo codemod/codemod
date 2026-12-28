@@ -1,0 +1,129 @@
+namespace testing_utils
+
+pub struct TestSummary {
+    pub total: u64
+    pub passed: u64
+    pub failed: u64
+    pub details: Vec<Assertion>
+}
+
+pub fn TestSummary.is_success(s: TestSummary) -> bool { s.failed == 0 }
+
+/// The tests could not be run to their end. None of their results are
+/// reported.
+pub struct CannotRun { pub message: str }
+
+/// Runs the tests, one after the other, and reports their results. Extensions
+/// are with their dot, such as `.js`: files with another one are no input.
+pub fn run_tests(source: TestSource, extensions: Vec<str>, options: TestOptions) -> TestSummary needs { Subject, Output, strictness.Trees, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.tasks.Tasks } fails { CannotRun } {
+    if options.watch { Output.out("Running in watch mode. Press Ctrl+C to exit.\n") }
+    let results = run_cases(source, extensions, options)?
+    let reporter = Reporter { kind: options.reporter, color: options.color }
+    let began = std.sys.Clock.now()
+    reporter.results(results)
+    let failed: u64 = 0
+    for one in results { if one.error.is_some() { failed += 1 } }
+    let passed = results.len() - failed
+    reporter.summary(passed, failed, std.sys.Clock.now() - began)
+    Output.out(reporter.text)
+    if options.watch { Output.out("Watch mode not fully implemented yet. Use --no-watch for now.\n") }
+    TestSummary { total: results.len(), passed, failed, details: results }
+}
+
+priv fn run_cases(source: TestSource, extensions: Vec<str>, options: TestOptions) -> Vec<Assertion> needs { Subject, Output, strictness.Trees, std.sys.Fs, std.sys.Env, std.sys.Random, std.tasks.Tasks } fails { CannotRun } {
+    let cases = try { find_cases(source, extensions, options.expected_extension)? } catch {
+        std.sys.IoError { kind, .. } => fail CannotRun { message: "Failed to load test cases: IO error: ${wire.io_text(kind)}" }
+    }
+    if options.filter is .Some(filter) { cases.retain({ case => assertion_names(case).any({ name => name.contains(filter) }) }) }
+    if cases.is_empty() {
+        fail CannotRun { message: if options.filter is .Some(filter) { "No test cases match the filter '$filter'" } else { "No test cases found" } }
+    }
+    let results: Vec<Assertion> = []
+    for case in cases {
+        let (found, end): (Vec<Assertion>, CaseEnd) = match case {
+            .File(one) => {
+                let error = (try run_file_case(one, options)).err().map({ move why => why.message.clone() })
+                let root = if one.input_path is .Some(path) { directory_of(path) } else { "" }
+                ([Assertion { name: one.name.clone(), error }], CaseEnd { name: one.name.clone(), root, stopped_early: false })
+            }
+            .Directory(one) => {
+                let ran = run_directory_case(one, options)?
+                (ran.assertions, CaseEnd { name: one.name.clone(), root: one.path.clone(), stopped_early: ran.stopped_early })
+            }
+        }
+        if options.filter is .Some(filter) { found.retain({ one => one.name.contains(filter) }) }
+        if Subject.case_ended(end) is .Some(check) { found.push(check) }
+        let failed = found.any({ one => one.error.is_some() })
+        results.append_move(found)
+        if options.fail_fast && failed {
+            Output.out("Stopping test execution due to --fail-fast and test failure\n")
+            break
+        }
+    }
+    results
+}
+
+/// The assertions that a case is known to have before it runs.
+priv fn assertion_names(case: Case) -> Vec<str> {
+    match case {
+        .File(one) => [one.name.clone()]
+        .Directory(one) => [one.assertion(path) for path in one.known_paths()]
+    }
+}
+
+/// Why a test failed.
+struct Failure { message: str }
+
+priv fn run_file_case(case: FileCase, options: TestOptions) needs { Subject, Output, strictness.Trees, std.sys.Fs, std.tasks.Tasks } fails { Failure } {
+    let request = ExecutionRequest {
+        input_code: case.input.clone()
+        input_path: case.input_path.clone() ?? "test_input"
+        logical_input_path: case.input_path.clone()
+        workspace_root: .None
+        test_case_root: if case.input_path is .Some(path) { directory_of(path) } else { "" }
+        entrypoint_count: 1
+    }
+    let must_throw = case.should_error || is_named(options.expect_errors, case.name)
+    let actual = match (transformed(case.name, request, must_throw, options)?) {
+        .Threw(_) => {
+            Output.out("Test '${case.name}' failed as expected\n")
+            return
+        }
+        .Changed { content, .. } => content
+        .Unchanged => case.input.clone()
+    }
+    if matches(case.expected, actual, case.input_path, options) { return }
+    if !options.update_snapshots { fail Failure { message: mismatch(case.name, case.expected, actual, options) } }
+    let written = if case.expected_path is .Some(path) { (try write_text(path, actual)) is .Ok(_) } else { false }
+    if !written { fail Failure { message: "Failed to update snapshot for test '${case.name}'" } }
+}
+
+fn is_named(patterns: Vec<str>, name: str) -> bool { patterns.any({ pattern => name.contains(pattern) }) }
+
+/// What the codemod makes of a file. It has thrown only if it had to; anything
+/// else is a failure.
+fn transformed(name: str, request: ExecutionRequest, must_throw: bool, options: TestOptions) -> TransformationResult needs { Subject, std.tasks.Tasks } fails { Failure } {
+    let limit = std.time.Duration { ns: std.num.min(options.timeout_ns, 9_223_372_036_854_775_807).to_i64() }
+    let result = try { with_timeout(limit) { Subject.run(request)? } } catch {
+        std.tasks.Timeout { .. } => fail Failure { message: "Test '$name' timed out after ${span_text(options.timeout_ns)}" }
+        NotRun { message } => fail Failure { message }
+    }
+    if result is .Threw(error) {
+        if !must_throw { fail Failure { message: "Transformation execution failed:\n$error" } }
+    } else if must_throw {
+        fail Failure { message: "Test '$name' was expected to fail but succeeded" }
+    }
+    result
+}
+
+/// `30s`, `1.5s`, `20ms`.
+fn span_text(ns: u64) -> str {
+    let (unit, name) = if ns >= 1_000_000_000 { (1_000_000_000u64, "s") } else if ns >= 1_000_000 { (1_000_000u64, "ms") } else if ns >= 1000 { (1000u64, "µs") } else { (1u64, "ns") }
+    let rest = ns % unit
+    if rest == 0 { return "${ns / unit}$name" }
+    // The 1 in front keeps the zeros that the fraction begins with.
+    let digits = "${unit + rest}"
+    let end = digits.len()
+    while digits.byte(end - 1) == '0' { end -= 1 }
+    "${ns / unit}.${digits[1..end]}$name"
+}

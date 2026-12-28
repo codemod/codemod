@@ -1,0 +1,184 @@
+/// What the property of a value may be.
+namespace flow
+
+/// Longer `extends` chains are not followed to their end.
+const MAX_CLASS_DEPTH: u32 = 16
+
+/// The values `origin.property` may be: a module's export, a member of an
+/// object literal, a class's method or static field, or the method of an
+/// instance made with `new`.
+fn member_origins(mut p: Program, origin: Origin, property: Name, mut seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    match origin {
+        .Instance(id) => {
+            let before = out.len()
+            described_member(mut p, id, property, mut seen, mut out)
+            class_member(mut p, id, property, 0, mut seen, mut out)
+            if out.len() == before { class_signature(mut p, origin, id, property, 0, mut out) }
+        }
+        .Type(id) => type_member(mut p, origin, id, property, 0, mut out)
+        .Signature { .. } => ()
+        .Bound { .. } => ()
+        .Parameter(id) => {
+            let keys = [property for _ in 0..1u64]
+            project_parameter(mut p, id, keys, seen, mut out)
+        }
+        .BoundEntries(id) => bound_entry(mut p, id, property, seen, mut out)
+        .Namespace { from, module } => {
+            if p.resolve_import(from, module, property) is .Some(place) {
+                origins_at(mut p, place, mut seen, mut out)
+            } else if Host.submodule(mut p, from, module, property) is .Some(submodule) {
+                out.push(.Namespace { from, module: submodule })
+            } else {
+                commonjs_export(mut p, from, module, .Some(property), mut seen, mut out)
+            }
+        }
+        .Node(id) => {
+            if p.at(id.file).object_copies.has(id.node) {
+                if copied_member(p, id, property) is .Some(node) { origins(mut p, NodeId { file: id.file, node }, mut seen, mut out) }
+                return
+            }
+            match p.kind(id) {
+                .Object => {
+                    described_member(mut p, id, property, mut seen, mut out)
+                    if p.at(id.file).object_entry(id.node, property) is .Some(node) { read_origins(mut p, NodeId { file: id.file, node }, mut seen, mut out) }
+                }
+                .Class => class_member(mut p, id, property, 0, mut seen, mut out)
+                .Call => constructed_member(mut p, id, property, mut seen, mut out)
+                _ => ()
+            }
+            // `const JWT = {}; JWT.sign = fn` and `class JWT {}; JWT.sign =
+            // fn`: the function is on a binding that holds this value.
+            if p.at(id.file).binding_stores.is_empty() { return }
+            for node in bindings_holding(p.at(id.file), id.node) { stored_origins(mut p, NodeId { file: id.file, node }, property, mut seen, mut out) }
+        }
+    }
+}
+
+/// What an entry of `Object.fromEntries(… v.bind(…) …)` is.
+priv fn bound_entry(mut p: Program, id: NodeId, property: Name, seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    let facts = p.at(id.file)
+    let .Some(entries) = facts.bound_entries.lookup(id.node) else { return }
+    let .Some(bind) = facts.call_by_node.lookup(entries.bind) else { return }
+    let found: Vec<Origin> = []
+    let apart = seen.clone()
+    match entries.source {
+        .Namespace(module) => {
+            if p.resolve_import(id.file, module, property) is .Some(place) { origins_at(mut p, place, mut apart, mut found) }
+        }
+        .Object(object) => {
+            if p.at(id.file).object_entry(object, property) is .Some(node) { origins(mut p, NodeId { file: id.file, node }, mut apart, mut found) }
+        }
+    }
+    for origin in found { if bind_origin(p, origin, CallId { file: id.file, index: bind }) is .Some(bound) { out.push(bound) } }
+}
+
+/// `new C().method`, or `C().method` where calling a class makes an
+/// instance.
+priv fn constructed_member(mut p: Program, id: NodeId, property: Name, mut seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    let facts = p.at(id.file)
+    let .Some(index) = facts.call_by_node.lookup(id.node) else { return }
+    let call = facts.calls[index]
+    if call.is_jsx { return }
+    let is_new = call.is_new
+    let .Node(callee) = call.callee else { return }
+    let classes: Vec<Origin> = []
+    origins(mut p, NodeId { file: id.file, node: callee }, mut seen, mut classes)
+    for origin in classes {
+        let .Some(class_id) = p.class_in(origin) else { continue }
+        let before = out.len()
+        if is_new { described_member(mut p, class_id, property, mut seen, mut out) }
+        class_member(mut p, class_id, property, 0, mut seen, mut out)
+        if out.len() == before { class_signature(mut p, .Instance(class_id), class_id, property, 0, mut out) }
+    }
+}
+
+/// Values assigned to `binding.property` (`JWT.sign = fn`).
+fn stored_origins(mut p: Program, binding: NodeId, property: Name, mut seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    for node in values_of(p.at(binding.file).binding_stores.of(binding.node), property) {
+        origins(mut p, NodeId { file: binding.file, node }, mut seen, mut out)
+    }
+}
+
+/// Properties defined with a descriptor on an object literal or on a class's
+/// instances. The descriptor may be installed on only some paths.
+fn described_member(mut p: Program, owner: NodeId, property: Name, mut seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    for node in values_of(p.at(owner.file).descriptor_values.of(owner.node), property) {
+        origins(mut p, NodeId { file: owner.file, node }, mut seen, mut out)
+    }
+}
+
+priv fn values_of(members: [Named], name: Name) -> Vec<u32> { [member.at for member in members if member.name == name] }
+
+/// A class's method, or the value of its field, else the nearest one up its
+/// `extends` chain.
+fn class_member(mut p: Program, class_id: NodeId, property: Name, depth: u32, mut seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    let file = class_id.file
+    let facts = p.at(file)
+    if facts.method_of(class_id.node, property) is .Some(function) {
+        read_origins(mut p, NodeId { file, node: facts.functions[function].node }, mut seen, mut out)
+        return
+    }
+    let values: Vec<u32> = []
+    let fields = values_of(facts.class_fields.of(class_id.node), property)
+    for field in fields {
+        for edge in facts.in_edges.of(field) { if edge.kind is .Store { values.push(edge.node) } }
+        if facts.annotations.lookup(field) is .Some(declared) { values.push(declared) }
+    }
+    values.append_move(stores_on_this(facts, class_id.node, property))
+    let before = out.len()
+    for node in fields { instance_origins(mut p, NodeId { file, node }, seen, mut out) }
+    if !values.is_empty() || out.len() > before {
+        for node in values { origins(mut p, NodeId { file, node }, mut seen, mut out) }
+        return
+    }
+    if depth >= MAX_CLASS_DEPTH { return }
+    for parent in parent_classes(mut p, class_id) { class_member(mut p, parent, property, depth + 1, mut seen, mut out) }
+}
+
+/// Values assigned to `this.name` in a method of the class. The write is a
+/// member node of its own (`this.#box ||= make()`), not the field's.
+priv fn stores_on_this(facts: Facts, class_node: u32, property: Name) -> Vec<u32> {
+    let values: Vec<u32> = []
+    for at in 0..facts.nodes.len().to_u32() {
+        if !(facts.nodes[at].kind is .Member) || facts.nodes[at].name != .Some(property) { continue }
+        let edges = facts.in_edges.of(at)
+        let .Some(object) = first_source(edges, .Property) else { continue }
+        if !(facts.nodes[object].kind is .This) || facts.class_of(facts.nodes[object].function) != .Some(class_node) { continue }
+        for edge in edges { if edge.kind is .Store { values.push(edge.node) } }
+    }
+    values
+}
+
+/// What reading a member gives: a plain member's value, a getter's return
+/// values, nothing for a setter.
+fn read_origins(mut p: Program, value: NodeId, mut seen: Set<NodeId>, mut out: Vec<Origin>) needs { Files, Host } {
+    match p.accessor_of(value) {
+        .None => origins(mut p, value, mut seen, mut out)
+        .Some(.Set) => ()
+        .Some(.Get) => {
+            for node in p.sources(value, .Return) { origins(mut p, NodeId { file: value.file, node }, mut seen, mut out) }
+        }
+    }
+}
+
+/// The classes a class extends, through local aliases and imports. None for
+/// `extends mixin(B)` and other expressions.
+fn parent_classes(mut p: Program, class_id: NodeId) -> Vec<NodeId> needs { Files, Host } {
+    let .Some(node) = p.at(class_id.file).class_extends.lookup(class_id.node) else { return [] }
+    let parents: Vec<NodeId> = []
+    for origin in origins_of(mut p, NodeId { file: class_id.file, node }) { if p.class_in(origin) is .Some(id) { parents.push(id) } }
+    parents
+}
+
+/// A class's constructor, or the nearest one up its `extends` chain.
+fn constructors(mut p: Program, class_id: NodeId, depth: u32, mut out: Vec<FunctionId>) needs { Files, Host } {
+    let facts = p.at(class_id.file)
+    let own = facts.method_of(class_id.node, CONSTRUCTOR)
+    if own is .None { own = facts.method_of(class_id.node, INIT) }
+    if own is .Some(index) {
+        out.push(FunctionId { file: class_id.file, index })
+        return
+    }
+    if depth >= MAX_CLASS_DEPTH { return }
+    for parent in parent_classes(mut p, class_id) { constructors(mut p, parent, depth + 1, mut out) }
+}

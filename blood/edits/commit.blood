@@ -1,0 +1,189 @@
+/// `commitChanges(changes)` from `codemod/workflow`: edits in any file of the
+/// target and whole-file changes, checked together. A commit is all or nothing:
+/// an overlap, a new syntax error, an edit to a file it deletes or a path
+/// outside of the target is an error, and nothing of it is kept.
+namespace edits
+
+/// Files as the step started: `None` when there is no such file.
+pub shareable service StepStart {
+    fn text(path: str) -> Option<str>;
+}
+
+@derive(Copy)
+priv struct Options {
+    overlaps: Overlaps
+    /// Whether the files must parse as well as before.
+    check: bool
+}
+
+/// Why nothing is committed.
+priv struct Rejected { why: str }
+
+const ONLY_INSIDE: str = "works inside a forEachFile callback, a function step or a reducer"
+
+/// What `commitChanges()` throws where nothing takes its commits.
+pub fn nowhere_to_commit() -> Thrown { shown(ONLY_INSIDE) }
+
+priv fn shown(why: str) -> Thrown { Thrown { message: "commitChanges(): ${why}" } }
+
+/// What one call was given, sorted out, with paths from the target.
+priv struct Request {
+    /// By file, in the order the files first appear.
+    edits: Map<str, Vec<MadeEdit>> = Map.new()
+    creates: Vec<(str, str)> = []
+    moves: Vec<(str, str)> = []
+    deletes: Vec<str> = []
+}
+
+/// `commitChanges(changes, options)`: the changes to keep for the end of the
+/// step, where every callback's commits are merged. `dir` is the target.
+pub fn commit(dir: str, changes: std.json.Value, options: Option<std.json.Value>, mut recent: Recent) -> Vec<target.Committed>
+    needs { StepStart, Parser, std.sys.Fs } fails { Thrown } {
+    let read = read_options(options)?
+    if !changes.is_array() { fail shown("expects an array of edits and file changes (createFile, moveFile, deleteFile from codemod/files)") }
+    kept_of(dir, changes, read, mut recent) catch { rejected => fail shown(rejected.why) }
+}
+
+priv fn read_options(options: Option<std.json.Value>) -> Options fails { Thrown } {
+    let given_options = options ?? std.json.Value.Null
+    if given_options.is_null() { return Options { overlaps: .Refused, check: true } }
+    if !given_options.is_object() && !given_options.is_array() { fail shown("options must be an object: { overlaps, check }") }
+    let overlaps = read_overlaps(given_options, "commitChanges(): ", false)? ?? .Refused
+    let .Some(check) = given(given_options, "check") else { return Options { overlaps, check: true } }
+    Options { overlaps, check: check.as_bool() ?? fail cannot_be(type_of(check), "bool", "") }
+}
+
+priv fn kept_of(dir: str, changes: std.json.Value, options: Options, mut recent: Recent) -> Vec<target.Committed>
+    needs { StepStart, Parser, std.sys.Fs } fails { Rejected } {
+    let request = Request {}
+    for i in 0..changes.len() { if changes.at_view(i) is .Some(item) { add(mut request, dir, item, i)? } }
+    // Whole-file changes first: the edits are checked against them.
+    check_files(dir, request)?
+    let kept: Vec<target.Committed> = []
+    for (path, made) in request.edits.entries() {
+        let resolved = check_edits(dir, path, made, request.deletes, options, mut recent)?
+        kept.push(.Edits { path: path.clone(), edits: [target.TextEdit { start: one.start, end: one.end, text: one.text.clone() } for one in resolved], check: options.check })
+    }
+    for path in request.deletes { kept.push(.Delete { path: path.clone() }) }
+    for (from, to) in request.moves { kept.push(.Move { path: from.clone(), to: to.clone() }) }
+    for (path, text) in request.creates { kept.push(.Create { path: path.clone(), text: text.clone() }) }
+    kept
+}
+
+/// Add the item `index` to what is asked for.
+priv fn add(mut request: Request, dir: str, item: std.json.Value, index: u64) needs { std.sys.Fs } fails { Rejected } {
+    if !item.is_object() && !item.is_array() { fail Rejected { why: "item ${index} is not an edit or a file change (createFile, moveFile, deleteFile from codemod/files)" } }
+    match plain(try text_in(item, "op"))? {
+        .Some("create") => {
+            let path = from_target(dir, needed(item, index, "create", "path")?)?
+            request.creates.push((path, needed(item, index, "create", "text")?))
+        }
+        .Some("move") => {
+            let from = from_target(dir, needed(item, index, "move", "from")?)?
+            request.moves.push((from, from_target(dir, needed(item, index, "move", "to")?)?))
+        }
+        .Some("delete") => request.deletes.push(from_target(dir, needed(item, index, "delete", "path")?)?)
+        .Some(other) => fail Rejected { why: "item ${index} has op ${wire.quoted(other)}: file changes are \"create\", \"move\" and \"delete\"" }
+        .None => {
+            let made = read_edit(item) catch { _ => fail Rejected { why: "item ${index} is not an edit (node.replace(), codemod/ast-edit) or a file change (createFile, moveFile, deleteFile from codemod/files)" } }
+            let file = made.file ?? fail Rejected { why: "the edit at ${made.edit.start}..${made.edit.end} (item ${index}) has no file: it was made on parsed text. Make it on parse(file) or on a node a lookup gave" }
+            request.edits.push_entry(from_target(dir, file)?, made)
+        }
+    }
+}
+
+/// The text `key` of a file change, that has to be there.
+priv fn needed(item: std.json.Value, index: u64, op: str, key: str) -> str fails { Rejected } {
+    plain(try text_in(item, key))? ?? fail Rejected { why: "item ${index} (${op}) has no ${key}" }
+}
+
+priv fn plain(read: Result<Option<str>, Thrown>) -> Option<str> fails { Rejected } {
+    match read {
+        .Ok(text) => text.clone()
+        .Err(thrown) => fail Rejected { why: thrown.message.clone() }
+    }
+}
+
+/// `path` (absolute, or from the target) from the target, with `/`.
+priv fn from_target(dir: str, path: str) -> str needs { std.sys.Fs } fails { Rejected } {
+    let parts = paths.components(path)
+    let outside = Rejected { why: "'${path}' is outside the target" }
+    if parts.contains("..") { fail outside }
+    if path.starts_with("/") {
+        let inside = paths.below(path, dir)
+        if inside.is_none() { inside = paths.below(real(path), real(dir)) }
+        parts = paths.components(inside ?? fail outside)
+    }
+    if parts.is_empty() { fail outside }
+    std.text.join(parts, "/")
+}
+
+priv fn real(path: str) -> str needs { std.sys.Fs } { (try layout.canonical(path)).ok() ?? path.clone() }
+
+priv fn text_of(dir: str, path: str) -> Option<str> needs { StepStart } { StepStart.text(target.under(dir, path)) }
+
+priv fn check_files(dir: str, request: Request) needs { StepStart } fails { Rejected } {
+    let touched: Vec<str> = []
+    for path in request.deletes {
+        only_once(touched, path, "deleted")?
+        if text_of(dir, path).is_none() { fail Rejected { why: "deleteFile('${path}'): there is no such file" } }
+        touched.push(path.clone())
+    }
+    for (from, to) in request.moves {
+        only_once(touched, from, "moved")?
+        only_once(touched, to, "a move's destination")?
+        if text_of(dir, from).is_none() { fail Rejected { why: "moveFile('${from}', '${to}'): there is no such file" } }
+        if text_of(dir, to).is_some() && !request.deletes.contains(to) { fail Rejected { why: "moveFile('${from}', '${to}'): '${to}' exists" } }
+        touched.push(from.clone())
+        touched.push(to.clone())
+    }
+    for (path, _) in request.creates {
+        only_once(touched, path, "created")?
+        if text_of(dir, path).is_some() && !request.deletes.contains(path) {
+            fail Rejected { why: "createFile('${path}'): the file exists; edit it, or delete it in the same commit" }
+        }
+        touched.push(path.clone())
+    }
+}
+
+priv fn only_once(touched: Vec<str>, path: str, what: str) fails { Rejected } {
+    if touched.contains(path) { fail Rejected { why: "'${path}' is ${what} and also created, moved or deleted in the same commit" } }
+}
+
+priv fn check_edits(dir: str, path: str, made: Vec<MadeEdit>, deletes: Vec<str>, options: Options, mut recent: Recent) -> Vec<Resolved>
+    needs { StepStart, Parser } fails { Rejected } {
+    if deletes.contains(path) { fail Rejected { why: "'${path}' is edited and deleted in the same commit" } }
+    let before = text_of(dir, path) ?? fail Rejected { why: "'${path}' is not a file of the target" }
+    let expected = text_id(before)
+    for one in made {
+        if one.tree is .Some(tree) && tree != expected {
+            fail Rejected { why: "the edit at ${path}:${one.edit.start}..${one.edit.end} was made on other text than the file as the step started (a root.edited() tree, or text parsed by hand); make edits on parse(file) or on a node a lookup gave" }
+        }
+    }
+    let resolved = resolve(before, [one.edit.clone() for one in made], options.overlaps) catch { bad => fail Rejected { why: "${path}: ${bad.why.strip_prefix("commitEdits: ") ?? bad.why}" } }
+    if options.check {
+        let after = apply_resolved(before, resolved.view_of())
+        recent.remember(after)
+        if new_syntax_error(recent, .None, path, before, after.text) is .Some(problem) { fail Rejected { why: "${path}: ${problem}" } }
+    }
+    resolved
+}
+
+/// `node.commitEdits(edits, options)`: the text of the node with the edits.
+/// `old` is that text, from byte `offset` of the document; a root node gives
+/// the whole document, with what its first token leaves out. `tree` is the
+/// `text_id` of the document. The 2.1 compatibility mode (`compat`) takes edits
+/// made on any text, and lets the first of two that overlap win.
+pub fn commit_edits(old: str, offset: u64, is_root: bool, tree: u64, compat: bool, edits: Vec<MadeEdit>, options: Option<std.json.Value>, mut recent: Recent) -> str fails { Thrown } {
+    let overlaps: Overlaps = if compat { .FirstWins } else { .Refused }
+    if options is .Some(given_options) && !given_options.is_null() {
+        if !given_options.is_object() && !given_options.is_array() { fail Thrown { message: "commitEdits(edits, options): options must be an object", type_error: true } }
+        overlaps = read_overlaps(given_options, "commitEdits: ", true)? ?? overlaps
+    }
+    if !compat && edits.any({ one => one.tree.is_some() && one.tree != .Some(tree) }) {
+        fail Thrown { message: "commitEdits: an edit was made on other text than this, such as the result of root.edited(); commit edits on the tree whose nodes made them" }
+    }
+    let done = splice(old, offset, [one.edit.clone() for one in edits], overlaps) catch { bad => fail Thrown { message: bad.why.clone() } }
+    if is_root { recent.remember(done) }
+    done.text.clone()
+}

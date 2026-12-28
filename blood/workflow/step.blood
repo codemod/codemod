@@ -1,0 +1,130 @@
+/// What the task of a step gets, and what comes of it.
+namespace workflow
+
+struct Step {
+    position: u64
+    at: StepAt
+    label: str
+    /// When it began to wait, in milliseconds since 1970 (`sleep`,
+    /// `waitForEvent`).
+    since: Option<i64> = .None
+    /// Other steps were still running when it was issued.
+    alongside: bool = false
+}
+
+struct Outcome {
+    result: std.json.Value = .Null
+    /// For a task that works on files: how many failed, of how many. The step
+    /// is partial when some did.
+    files: Option<state.FileCount> = .None
+}
+
+fn Outcome.to_json(o: Outcome) -> std.json.Value {
+    let out = std.json.object()
+    out.push("result", o.result)
+    if o.files is .Some(files) {
+        if files.failed > 0 { out.push("partial", wire.text_value(failed_files(files))) }
+        out.push("files", files_json(files))
+    }
+    out.finish()
+}
+
+priv fn files_json(files: state.FileCount) -> std.json.Value {
+    record([("failed", std.json.Value.from_u64(files.failed)), ("total", std.json.Value.from_u64(files.total))])
+}
+
+/// "2 of 10 files failed".
+fn failed_files(files: state.FileCount) -> str {
+    "${files.failed} of ${files.total} ${if files.total == 1 { "file" } else { "files" }} failed"
+}
+
+fn skipped() -> Outcome { Outcome { result: record([("skipped", std.json.Value.Bool(true))]) } }
+
+/// Why a task has no outcome.
+enum StepError {
+    Failed(str)
+    /// Every file failed.
+    FailedFiles { message: str, files: state.FileCount }
+    /// A manual approval that nobody could give now.
+    AwaitingApproval(str)
+    /// A manual approval was rejected: the run ends.
+    Rejected(str)
+    Canceled
+}
+
+/// What it says to a person.
+fn StepError.text(e: StepError) -> str { (e.to_json().get("message") ?? .Null).as_str() ?? "" }
+
+/// What the runtime makes a JavaScript error of again.
+fn StepError.to_json(e: StepError) -> std.json.Value {
+    let (name, message) = match e {
+        .Failed(message) | .FailedFiles { message, .. } => ("Error", message.clone())
+        .AwaitingApproval(message) => ("AwaitingApprovalError", message.clone())
+        .Rejected(message) => ("RejectedError", message.clone())
+        .Canceled => ("CanceledError", "the run was canceled")
+    }
+    let fields = [("name", wire.text_value(name)), ("message", wire.text_value(message))].to_vec()
+    if e is .FailedFiles { files, .. } { fields.push(("files", files_json(files))) }
+    record(fields)
+}
+
+fn Step.log(step: Step, line: str) needs { Events } { Events.emit(.StepLog { at: step.at.clone(), line: line.clone() }) }
+
+fn Step.progress(step: Step, processed: u64, total: u64) needs { Events } { Events.emit(.StepProgress { at: step.at.clone(), processed, total }) }
+
+/// The files that a task could not process: each path, then its error.
+fn Step.log_failures(step: Step, failures: Vec<(str, str)>) needs { Events } {
+    for (path, error) in failures {
+        step.log(path)
+        for line in std.text.lines(error) { step.log("  ${line}") }
+    }
+}
+
+/// Ask for `approval` as this step. One that is deferred is what the run
+/// waits for.
+fn Step.approve(step: Step, run: Run, approval: Approval) -> Decision needs { Interaction, Secrets, Halt } {
+    let ask = Ask { id: approval.question_id(.Some(step.at.step.clone())), step: .Some(step.at.step.clone()), trusted: run.trusted }
+    let decision = Interaction.ask(ask, shown_approval(approval))
+    if decision is .Deferred { Halt.wait_for(ask.id) }
+    decision
+}
+
+/// What a step says when `what` ("the shell command") was not approved. An
+/// unattended run was not asked: it says how to allow it.
+fn Step.not_approved(step: Step, what: str, approval: Approval) -> StepError needs { Interaction } {
+    if Interaction.is_interactive() { return .Failed("${what} was not approved") }
+    let flag = if approval.scope() is .Some(scope) { "--approve=${scope} for steps like it, or --approve" } else { "--approve" }
+    .Failed("${what} was not approved: step '${step.label}' is a package's, and nobody can be asked in an unattended run. Read what the package runs, then pass ${flag} for everything it runs and sends (shell, agent, http and pull request steps)")
+}
+
+/// The environment of the programs a step starts.
+fn Step.env(step: Step, run: Run) -> Map<str, str> needs { std.sys.Env, Interaction } {
+    let env: Map<str, str> = Map.new()
+    for (name, value) in std.sys.Env.vars() { env.insert(name.clone(), value.clone()) }
+    if !Interaction.is_interactive() { env.insert("npm_config_yes", "true") }
+    env.insert("CODEMOD_PATH", run.dir.clone())
+    env.insert("CODEMOD_WORKFLOW_RUN_ID", run.id.clone())
+    env.insert("CODEMOD_TASK_ID", "${run.id}:${step.position}")
+    env
+}
+
+/// The options of a task: its JSON, read a field at a time.
+struct Options { kind: str, value: std.json.Value }
+
+fn Options.text(o: Options, name: str) -> Option<str> { if o.value.get_view(name) is .Some(found) { found.as_str() } else { .None } }
+
+fn Options.flag(o: Options, name: str) -> bool { if o.value.get_view(name) is .Some(found) { found.as_bool() ?? false } else { false } }
+
+fn Options.count(o: Options, name: str) -> Option<u64> { if o.value.get_view(name) is .Some(found) { found.as_u64() } else { .None } }
+
+fn Options.required(o: Options, name: str) -> str fails { StepError } {
+    let .Some(found) = o.text(name) else { fail StepError.Failed("invalid ${o.kind} options: missing field `${name}`") }
+    found
+}
+
+fn Options.texts(o: Options, name: str) -> Vec<str> {
+    let .Some(.List { items }) = o.value.get_view(name) else { return [] }
+    let out: Vec<str> = []
+    for i in 0..items.len() { if items[i].as_str() is .Some(text) { out.push(text) } }
+    out
+}

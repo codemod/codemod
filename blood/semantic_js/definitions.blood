@@ -1,0 +1,95 @@
+/// Where names are defined.
+namespace semantic_js
+
+/// What is at a range of a file, as far as the file itself tells.
+@derive(Copy)
+enum Named {
+    /// A declaration in the file.
+    Declaration(u32)
+    Import(u64)
+    /// A name in `export { a as b } from "./x"`.
+    Forwarded(u64)
+    /// Nothing that has a name of its own; perhaps a member.
+    Other
+}
+
+/// `follows_exports` is false where imports lead nowhere.
+fn named_at(symbols: javascript_facts.Symbols, range: language_core.ByteRange, follows_exports: bool) -> Named {
+    if symbols.used_at(range) is .Some(id) { return .Declaration(id) }
+    if symbols.import_at(range) is .Some(at) { return .Import(at) }
+    if follows_exports && symbols.forwarded_at(range) is .Some(at) { return .Forwarded(at) }
+    if symbols.at(range) is .Some(id) { .Declaration(id) } else { .Other }
+}
+
+/// An answer in the file that was asked about, which has this text.
+fn local_definition(path: str, text: str, symbol: javascript_facts.Symbol) -> language_core.DefinitionResult {
+    definition(path, text, symbol.range, symbol.kind, symbol.name, .Local)
+}
+
+/// The import itself, when it leads no further.
+fn import_definition(path: str, text: str, import: javascript_facts.Imported) -> language_core.DefinitionResult {
+    definition(path, text, import.range, .Import, import.local_name, .Import)
+}
+
+fn definition(path: str, text: str, range: language_core.ByteRange, kind: language_core.SymbolKind, name: str, found: language_core.DefinitionKind) -> language_core.DefinitionResult {
+    language_core.DefinitionResult {
+        location: language_core.SymbolLocation { file_path: path.clone(), range, kind, name: name.clone() }
+        content: text.clone()
+        kind: found
+    }
+}
+
+/// What a file and its imports tell about a definition.
+enum Definition {
+    Found(language_core.DefinitionResult)
+    /// The module does not have what is imported.
+    Missing
+    /// Nothing here has a name of its own. The value flow may know a member.
+    Unnamed
+}
+
+fn found_or_missing(found: Option<language_core.DefinitionResult>) -> Definition { if found is .Some(definition) { .Found(definition.clone()) } else { .Missing } }
+
+/// The definition of what is at a range of a processed file.
+fn Workspace.definition(w: Workspace, path: str, text: str, range: language_core.ByteRange, follows: bool) -> Definition needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    see(w.files, path, { file => w.definition_in(file, text, range, follows) }) ?? .Unnamed
+}
+
+priv fn Workspace.definition_in(w: Workspace, file: Parsed, text: str, range: language_core.ByteRange, follows: bool) -> Definition needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    match named_at(file.symbols, range, true) {
+        .Declaration(id) => .Found(local_definition(file.path, text, file.symbols.all[id]))
+        .Import(at) => found_or_missing(w.import_leads(file.path, text, file.symbols.imports[at], follows))
+        .Forwarded(at) => found_or_missing(w.export_leads(file, text, at, follows))
+        .Other => .Unnamed
+    }
+}
+
+priv fn Workspace.import_leads(w: Workspace, path: str, text: str, import: javascript_facts.Imported, follows: bool) -> Option<language_core.DefinitionResult> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    let site = import_definition(path, text, import)
+    if !follows { return .Some(site) }
+    match w.import_target(path, import) {
+        .Found(landing) => .Some(w.definition_at(landing) ?? site)
+        .NotExported => .None
+        .Unknown => .Some(site)
+    }
+}
+
+priv fn Workspace.export_leads(w: Workspace, file: Parsed, text: str, at: u64, follows: bool) -> Option<language_core.DefinitionResult> needs { engines.JavaScript, std.sys.Fs, std.sys.Clock } {
+    let export: view javascript_facts.Exported = file.symbols.exports[at]
+    let site = definition(file.path, text, export.site(), .Export, export.name, .Import)
+    if !follows { return .Some(site) }
+    let seen: Set<str> = Set.new()
+    let landing = w.follow_export(file, at, mut seen) ?? return .None
+    // An export that leads no further is no better than the one asked about.
+    if landing.symbol.is_none() { return .Some(site) }
+    .Some(w.definition_at(landing) ?? site)
+}
+
+/// Say under which name a definition is exported from its module.
+fn with_export_name(files: Shared<Mutex<Files>>, move found: language_core.DefinitionResult) -> language_core.DefinitionResult {
+    let location: view language_core.SymbolLocation = found.location
+    let name = see(files, location.file_path, { file => file.symbols.export_name_at(location.range) }) ?? .None
+    if location.kind == .Export { name = .Some(location.name.clone()) }
+    found.export_name = name
+    found
+}

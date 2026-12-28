@@ -1,0 +1,173 @@
+/// The modules of extracted functions, and what stands in their place.
+namespace workflow_build
+
+/// What the build writes.
+struct Output {
+    /// The modules by their ids.
+    modules: Map<str, str>
+    /// Changes to the module of the body.
+    main: Vec<Splice>
+    /// Changes to the file for the Node.js host.
+    for_node: Vec<Splice>
+}
+
+fn Output.extract(mut out: Output, scope: Scope, site: Site, transforms: Vec<GivenTransform>) needs { engines.script.Oxc, engines.Assets, std.sys.Fs } fails { BuildError } {
+    let s = scope.source
+    let baggage = scope.baggage(site.at, site.what)?
+    let captures = "{ ${std.text.join(baggage.captures, ", ")} }"
+    let declared = [declaration.text.clone() for declaration in baggage.declared]
+    let module = module_text(baggage.imports, declared, captures, cut(s.text, site.at))
+    // The id is that of what the author wrote, without comments. How the
+    // module imports 1.x transforms, and what is added to it, does not count:
+    // a recorded step must not look changed after an update.
+    let id = content_id(s.stripped(site.at.start, module, false)?.code)
+    let marked = scope.with_transforms(site.at, baggage, transforms)
+    if marked is .Some(with) { module = module_text(with.imports, with.declared, captures, with.function) }
+    let helpers = helper_analyses(module, s.text_of_helpers(module))
+    let function_line = line_breaks(module[..module.rfind("const __make = ") ?? 0])
+    let stripped = s.stripped(site.at.start, "${module}${prelude()}", true)?
+    let reference = "__flowCallback(${wire.quoted(id)}, () => (${captures}))"
+    if site.what is .ShardFunction | .ShardFilter { out.for_node.push(Splice { at: site.at, text: reference.clone() }) }
+    out.main.push(Splice { at: site.at, text: reference })
+    out.modules.insert(id.clone(), "${stripped.code}${helpers}${workflow_lines(s, site.at, function_line, stripped.lines, id)}")
+}
+
+/// The module of a function, before its types are gone and the prelude is
+/// added.
+priv fn module_text(imports: Vec<Line>, declared: Vec<str>, captures: str, function: str) -> str {
+    let out = ""
+    for line in imports { out.push("${line.text}\n") }
+    for text in declared { out.push("${text}\n") }
+    out.push("const __make = (${captures}) => (${function});\n")
+    out
+}
+
+/// Added to the module of every function: it calls `__make`.
+priv fn prelude() -> str needs { engines.Assets } { engines.Assets.find(.SharedSource, "callback_prelude.ts") ?? "" }
+
+priv fn content_id(text: str) -> str { "cb_${std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(text).view_of()))[..16]}" }
+
+priv fn Source.stripped(s: Source, at: u64, module: str, comments: bool) -> engines.script.Stripped needs { engines.script.Oxc } fails { BuildError } {
+    engines.script.Oxc.strip(s.file, module, comments) catch { e => fail s.error(at, unstripped(e)) }
+}
+
+/// What changes in the module of a function that gives 1.x transforms to
+/// `jssgFile` or `jssgWouldChange`.
+priv struct WithTransforms { imports: Vec<Line>, declared: Vec<str>, function: str }
+
+/// Such a transform is imported again, by a name that makes it load apart from
+/// the rest, and no longer as written when nothing else uses it.
+priv fn Scope.with_transforms(scope: Scope, function: engines.script.Span, baggage: Baggage, transforms: Vec<GivenTransform>) -> Option<WithTransforms> needs { engines.Assets } {
+    let parts: Vec<engines.script.Span> = [function]
+    for declared in baggage.declared { parts.push(declared.at) }
+    let given = transforms.filter { transform => parts.any({ part => part.holds(transform.at) }) }
+    if given.is_empty() { return .None }
+    let imports: Set<Line> = Set.new()
+    for line in baggage.imports { let _ = imports.insert(line.clone()) }
+    let splices: Vec<Splice> = []
+    for transform in given {
+        let name = "__codemodCompat_${scope.source.name(transform.symbol)}"
+        splices.push(Splice { at: transform.at, text: name.clone() })
+        let import = scope.names.imports.get_cloned(transform.symbol) ?? continue
+        let module = "${import.module}${capabilities.transform_entry(engines.Assets.secret())}"
+        imports.insert(Line { at: import.line.at, text: "import * as ${name} from ${wire.quoted(module)};" })
+        let is_used = scope.references.any { reference =>
+            reference.is_value && reference.symbol == .Some(transform.symbol) && parts.any({ part => part.holds(reference.at) }) && !given.any({ known => known.at == reference.at })
+        }
+        if !is_used { imports.remove(import.line) }
+    }
+    let lines = imports.items()
+    lines.sort()
+    let declared: Vec<str> = []
+    for declaration in baggage.declared {
+        let written = cut(scope.source.text, declaration.at)
+        let at = declaration.text.find(written) ?? 0
+        declared.push("${declaration.text[..at]}${spliced_part(scope.source.text, declaration.at, splices)}${declaration.text[at + written.len()..]}")
+    }
+    .Some(WithTransforms { imports: lines, declared, function: spliced_part(scope.source.text, function, splices) })
+}
+
+/// The text of the files that a module imports by relative paths.
+priv fn Source.text_of_helpers(s: Source, module: str) -> str needs { engines.script.Oxc, engines.Assets, std.sys.Fs } {
+    let texts: Vec<str> = []
+    let entry = capabilities.transform_entry(engines.Assets.secret())
+    for specifier in modules_of(script_of("callback.ts", module)) {
+        if !is_relative(specifier) { continue }
+        let path = if (try specifier.find(entry)) is .Ok(mark) { specifier[..mark].clone() } else { specifier }
+        if (try text_of_imported(s.directory(), path)) is .Ok(text) { texts.push(text) }
+    }
+    std.text.join(texts, "\n")
+}
+
+/// The analyses that a function only gets to through the files it imports, as
+/// an import for its module: the step looks there for what it has to prepare.
+/// They are no part of the id, which has what the author wrote.
+priv fn helper_analyses(module: str, helpers: str) -> str {
+    let own = analyses_imported(module)
+    let names = ["${analysis} as __helper_${analysis}" for analysis in analyses_imported(helpers) if !own.contains(analysis)]
+    if names.is_empty() { "" } else { "import { ${std.text.join(names, ", ")} } from \"codemod/semantic\";\n" }
+}
+
+/// Which line of the workflow each line of a module comes from, from 0, and -1
+/// for none: `codemod/ast-edit` names it in its errors. `from` is the line of
+/// the module that the function starts on.
+priv fn workflow_lines(s: Source, function: engines.script.Span, from: u64, lines: Vec<Option<u64>>, id: str) -> str {
+    let start = line_breaks(s.text[..function.start])
+    let length = line_breaks(s.text[function.start..function.end])
+    let numbers = [if line is .Some(at) && at >= from && at - from <= length { "${start + at - from}" } else { "-1" } for line in lines]
+    "\n(globalThis.__codemodLines ??= {})[${json_text(id)}] = [${json_text(s.file)}, [${std.text.join(numbers, ",")}]];\n"
+}
+
+priv fn json_text(text: str) -> str { wire.compact(wire.text_value(text)) }
+
+/// The names by which the Node.js host refers to extracted functions.
+priv const FOR_NODE: str = "__callback as __flowCallback"
+priv const FOR_NODE_IMPORTED: str = "__importedCallback as __flowImported"
+
+/// The modules of imported callbacks, which import the files. The id is that
+/// of the files too, so a step runs again when they change.
+fn Output.add_imported(mut out: Output, s: Source, imported: Imported) needs { engines.script.Oxc, engines.Assets, std.sys.Fs } fails { BuildError } {
+    let cuts: Set<engines.script.Span> = Set.new()
+    let in_place = imported.callbacks.filter { callback => !callback.role.is_isolated() }
+    for callback in imported.callbacks {
+        let at = callback.argument.start
+        let module = "import __imported from ${wire.quoted(callback.specifier)};\nconst __make = ({  }) => (__imported);\n"
+        let files = text_of_imported(s.directory(), callback.specifier) catch { e => fail s.error(at, e.why) }
+        let id = content_id("${s.stripped(at, module, false)?.code}\0${files}")
+        let code = s.stripped(at, "${module}${prelude()}", true)?.code
+        out.modules.insert(id.clone(), "${code}${helper_analyses(module, files)}")
+        let key = if callback.key is .Some(name) { "${name}: " } else { "" }
+        let reference = "${key}__flowCallback(${wire.quoted(id)}, () => ({  }))"
+        // The Node.js host loads a callback that runs in place, and none that
+        // runs in an isolate.
+        if callback.role.is_isolated() {
+            out.for_node.push(Splice { at: callback.argument, text: reference.clone() })
+            if !in_place.any({ kept => kept.symbol == callback.symbol }) { cuts.insert(callback.cut) }
+        } else {
+            out.for_node.push(Splice { at: callback.argument, text: "${key}__flowImported(${wire.quoted(id)}, ${callback.name})" })
+        }
+        out.main.push(Splice { at: callback.argument, text: reference })
+    }
+    for part in cuts.items() { out.for_node.push(Splice { at: part, text: "" }) }
+    if out.for_node.is_empty() { return }
+    let names = if in_place.is_empty() { FOR_NODE } else { "${FOR_NODE}, ${FOR_NODE_IMPORTED}" }
+    // At the end, where it moves no line. `codemod:workflow` is the codemod
+    // package's own module wherever the workflow is.
+    let end = s.text.len()
+    out.for_node.push(Splice { at: engines.script.Span { start: end, end }, text: "\nimport { ${names} } from \"codemod:workflow\";\n" })
+}
+
+/// The file as the Node.js host loads it: none when nothing changes. Every
+/// line stays where it is.
+fn Build.node_file(built: Build) -> Option<str> {
+    if built.for_node.is_empty() { return .None }
+    let text = built.source.text
+    let splices: Vec<Splice> = []
+    for splice in built.for_node {
+        let lines = line_breaks(cut(text, splice.at))
+        let kept = line_breaks(splice.text)
+        let more = if lines > kept { lines - kept } else { 0 }
+        splices.push(Splice { at: splice.at, text: "${splice.text}${"\n".repeat(more)}" })
+    }
+    .Some(spliced(text, splices))
+}

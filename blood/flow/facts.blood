@@ -1,0 +1,406 @@
+/// What one file says about how its values flow: the graph that a language's
+/// extractor fills in and the queries walk.
+///
+/// Nodes, functions, calls and type declarations are named by their place in
+/// the lists of their file.
+namespace flow
+
+/// A name in a `Program`: equal texts have equal names, in all of its files.
+@derive(Copy, Eq, Hash)
+pub struct Name { pub id: u32 }
+
+/// A file of a `Program`.
+@derive(Copy, Eq, Hash)
+pub struct File { pub id: u32 }
+
+/// The items that belong to a key, in one list for all keys. Keys keep the
+/// order the extractor has them in, which some answers depend on.
+pub struct Lists<T> { priv spans: Map<u32, (u32, u32)>, priv items: Vec<T> }
+
+pub fn Lists.new<T>() -> Lists<T> { Lists { spans: [], items: [] } }
+
+/// The items of a key, none for a key that is not there.
+pub fn Lists.of<T>(lists: Lists<T>, key: u32) -> [T] {
+    let (start, end) = lists.spans.lookup(key) ?? (0u32, 0u32)
+    lists.items.view_of()[start.to_u64()..end.to_u64()]
+}
+
+pub fn Lists.has<T>(lists: Lists<T>, key: u32) -> bool { lists.spans.contains(key) }
+
+pub fn Lists.keys<T>(lists: Lists<T>) -> [u32] { lists.spans.keys_view() }
+
+/// The items of all keys.
+pub fn Lists.items<T>(lists: Lists<T>) -> [T] { lists.items.view_of() }
+
+pub fn Lists.is_empty<T>(lists: Lists<T>) -> bool { lists.spans.is_empty() }
+
+/// A node of the value-flow graph.
+@derive(Copy)
+pub struct Node {
+    pub range: language_core.ByteRange
+    pub kind: language_core.FlowNodeKind
+    pub name: Option<Name>
+    /// Parameter position.
+    pub index: Option<u32>
+    /// Innermost enclosing function.
+    pub function: Option<u32>
+    /// True for a binding (as opposed to an expression).
+    pub binding: bool
+}
+
+/// An edge, at one of its ends: the node at the other end, and how the value
+/// gets there.
+@derive(Copy)
+pub struct Edge { pub node: u32, pub kind: language_core.FlowEdgeKind }
+
+/// Edges by node, in one list.
+pub struct Edges { priv offsets: Vec<u32> = [], priv edges: Vec<Edge> = [] }
+
+/// The edges of a node, in the order they were found.
+pub fn Edges.of(edges: Edges, node: u32) -> [Edge] {
+    edges.edges.view_of()[edges.offsets[node].to_u64()..edges.offsets[node.to_u64() + 1].to_u64()]
+}
+
+pub fn Edges.count(edges: Edges) -> u64 { edges.edges.len() }
+
+/// A function, arrow function or method.
+@derive(Copy)
+pub struct Function {
+    pub range: language_core.ByteRange
+    pub node: u32
+    pub name: Option<Name>
+    /// Where the name is written: the declaration's identifier, the variable
+    /// or property it is assigned to, or the method key.
+    pub name_range: Option<language_core.ByteRange>
+    /// Enclosing function.
+    pub parent: Option<u32>
+    /// The class node, for methods.
+    pub class_node: Option<u32>
+    /// `get p() {}` or `set p(v) {}`: run by reading or writing the
+    /// property, not by calling it.
+    pub accessor: Option<Accessor>
+}
+
+@derive(Copy, Eq)
+pub enum Accessor { Get, Set }
+
+/// What a variadic parameter collects.
+@derive(Copy, Eq)
+pub enum Variadic {
+    /// `...rest`, `*args`: the positional arguments past the others.
+    Positional
+    /// `**kwargs`: the keyword arguments no other parameter takes.
+    Keywords
+}
+
+/// What a call calls, as far as one file can tell.
+@derive(Copy)
+pub enum Callee {
+    /// The callee expression's node.
+    Node(u32)
+    /// `object.property(…)`.
+    Member { object: u32, property: Name }
+}
+
+/// A call, `new` or JSX element.
+pub struct Call {
+    pub range: language_core.ByteRange
+    /// Function the call is made from. None for top-level code.
+    pub function: Option<u32>
+    pub callee: Callee
+    pub callee_text: Name
+    pub args: Vec<u32>
+    /// How each argument is passed, by position in `args`, when any is not
+    /// plain positional: the name of a keyword argument (Python `f(x=1)`),
+    /// `*` or `**` for unpacking, `...` for a spread. Empty when every
+    /// argument is positional.
+    pub arg_names: Vec<Option<Name>>
+    pub is_new: bool
+    pub is_jsx: bool
+}
+
+/// A place that changes a binding or the value it holds.
+@derive(Copy)
+pub struct MutationSite {
+    /// The binding's node.
+    pub binding: u32
+    pub range: language_core.ByteRange
+    pub kind: language_core.MutationKind
+    pub confidence: language_core.MutationConfidence
+    pub name: Option<Name>
+    pub function: Option<u32>
+}
+
+/// An import binding.
+@derive(Copy)
+pub struct Imported {
+    pub module: Name
+    /// The name asked of the module (`default` for a default import).
+    pub name: Name
+    pub is_namespace: bool
+}
+
+/// A key-preserving mapping of a namespace's or closed object's entries:
+/// only the key asked for is looked up, the callback is not run.
+@derive(Copy)
+pub struct BoundEntries {
+    pub source: EntriesSource
+    /// Call node of the `.bind` expression inside the mapper.
+    pub bind: u32
+}
+
+@derive(Copy)
+pub enum EntriesSource { Namespace(Name), Object(u32) }
+
+/// A property or method declaration, distinct from the value it stores.
+@derive(Copy)
+pub struct MemberDeclaration {
+    pub name: Name
+    pub range: language_core.ByteRange
+    pub kind: language_core.SymbolKind
+    pub is_static: bool
+}
+
+@derive(Copy)
+pub struct MemberAccess {
+    pub name: Name
+    pub name_range: language_core.ByteRange
+    pub range: language_core.ByteRange
+    pub receiver: u32
+}
+
+/// A name with the node or function it stands for.
+@derive(Copy)
+pub struct Named { pub name: Name, pub at: u32 }
+
+@derive(Copy)
+pub enum ObjectPart {
+    Member(Named)
+    Spread(u32)
+    /// A tuple spread into the argument list, not into an object literal.
+    Arguments(u32)
+    Unknown
+}
+
+/// The class a `this` means, or its constructor.
+@derive(Copy)
+pub struct ClassReceiver { pub class_node: u32, pub is_constructor: bool }
+
+/// The one value a simple function returns.
+@derive(Copy)
+pub struct SimpleReturn { pub value: u32, pub awaited: bool }
+
+/// A type name that can be followed.
+@derive(Copy, Eq, Hash)
+pub enum TypeName {
+    /// A declaration in this file: its place in `Facts.type_declarations`.
+    Local(u32)
+    /// An imported name: the import binding's node.
+    Import(u32)
+    /// `this`: the type the member was found on.
+    This
+}
+
+/// A declared type, one name per part of a union. A type with any part that
+/// cannot be followed (`any`, a type parameter, a conditional type, a
+/// global) is not recorded at all.
+@derive(Eq)
+pub struct DeclaredType { pub parts: Vec<TypeName> }
+
+/// A member declared on a type: a method or property signature, or a class
+/// member. Overloads of one method are one member.
+pub struct TypeMember {
+    pub name: Name
+    pub name_range: language_core.ByteRange
+    /// The whole signature or member (what a call-graph edge points at).
+    pub range: language_core.ByteRange
+    pub kind: language_core.SymbolKind
+    pub is_static: bool
+    /// A method's return type, a property's type. None when not known, or
+    /// when overloads disagree.
+    pub declared: Option<DeclaredType>
+}
+
+pub struct Signature {
+    pub range: language_core.ByteRange
+    pub result: Option<DeclaredType>
+}
+
+/// A type declaration: an interface, a type alias, a type literal, a
+/// function type, a class (with or without bodies), or a `declare
+/// function`'s signatures.
+pub struct TypeDeclaration {
+    pub name: Option<Name>
+    /// The declared name, which an import of it resolves to. None for a
+    /// type literal or function type written in place.
+    pub name_range: Option<language_core.ByteRange>
+    pub range: language_core.ByteRange
+    /// For a class: its node. Its instances are looked up as the class's.
+    pub class_node: Option<u32>
+    /// `type A = B | C`: the type it names, followed instead of members.
+    pub alias: Alias
+    pub members: Vec<TypeMember>
+    /// What calling a value of this type returns.
+    pub calls: Vec<Signature>
+    /// What `new` on a value of this type makes.
+    pub constructs: Vec<Signature>
+    /// `interface A extends B, C`.
+    pub extends: Vec<TypeName>
+}
+
+pub enum Alias {
+    /// Not an alias.
+    Not
+    Unknown
+    Of(DeclaredType)
+}
+
+/// One struct field: the file it is written in and the range of its name.
+@derive(Copy, Eq, Hash)
+pub struct FieldKey { pub file: File, pub range: language_core.ByteRange }
+
+/// A read or store of a field.
+@derive(Copy)
+pub struct FieldAccess {
+    pub key: FieldKey
+    /// `s.field = v`, or a field in a struct literal.
+    pub store: bool
+}
+
+/// Where elements of one container are read and stored.
+pub struct ContainerSlot { pub reads: Vec<u32>, pub stores: Vec<u32> }
+
+/// A read or a stored value of a container slot.
+@derive(Copy)
+pub struct ContainerSite { pub slot: u32, pub store: bool }
+
+/// A pair of nodes.
+@derive(Copy, Eq, Hash)
+pub struct Pair { pub from: u32, pub to: u32 }
+
+/// The value-flow facts of one file.
+pub struct Facts {
+    pub nodes: Vec<Node> = []
+    /// Where the value of a node flows to.
+    pub out_edges: Edges = Edges {}
+    /// Whose value flows into a node.
+    pub in_edges: Edges = Edges {}
+    /// Nodes sorted by range.
+    pub by_span: Vec<u32> = []
+    pub functions: Vec<Function> = []
+    pub function_by_node: Map<u32, u32> = Map.new()
+    pub calls: Vec<Call> = []
+    pub call_by_node: Map<u32, u32> = Map.new()
+    /// Elements of an array literal that is the argument list of a potential
+    /// JavaScript `.apply`, by the call.
+    pub apply_arguments: Map<language_core.ByteRange, Vec<u32>> = Map.new()
+    /// Dynamic `this` -> function supplying it (skipping arrows).
+    pub explicit_this: Map<u32, u32> = Map.new()
+    pub mutations: Vec<MutationSite> = []
+    pub imports: Map<u32, Imported> = Map.new()
+    /// Parameter bindings with an object pattern. None is a pattern that
+    /// cannot be followed (rest, computed, array).
+    pub parameter_properties: Map<u32, Option<Vec<Name>>> = Map.new()
+    /// `Object.fromEntries(Object.entries(ns).map(([k, v]) => [k, v.bind(...) ]))`.
+    pub bound_entries: Map<u32, BoundEntries> = Map.new()
+    /// Export site of `export * as ns from './m'` -> module specifier.
+    pub namespace_reexports: Map<language_core.ByteRange, Name> = Map.new()
+    /// `for (... of Object.values(o))`: right-hand node -> `o`.
+    pub iterated_object_values: Map<u32, u32> = Map.new()
+    /// Object literals with a spread or unknown computed key.
+    pub open_objects: Set<u32> = Set.new()
+    /// Ordered members of object spreads and fresh `Object.assign` results.
+    pub object_copies: Lists<ObjectPart> = Lists.new()
+    /// Copy sources that may have been changed after they were made.
+    pub unstable_shapes: Set<u32> = Set.new()
+    /// From a read to the source of a known copied or awaited field, and
+    /// back.
+    pub aggregate_sources: Map<u32, u32> = Map.new()
+    pub aggregate_reads: Lists<u32> = Lists.new()
+    /// Functions with a single, unconditional return expression.
+    pub simple_returns: Map<u32, SimpleReturn> = Map.new()
+    /// Bindings that are written again.
+    pub rebound_bindings: Set<u32> = Set.new()
+    /// Object literal -> its properties and their values.
+    pub object_members: Lists<Named> = Lists.new()
+    /// A binding `obj` -> each `obj.name = value`, outside of object
+    /// literals and classes.
+    pub binding_stores: Lists<Named> = Lists.new()
+    /// Class -> its methods, as functions.
+    pub class_methods: Lists<Named> = Lists.new()
+    /// Class -> its fields. The initializer flows into the field's node with
+    /// a `store` edge.
+    pub class_fields: Lists<Named> = Lists.new()
+    /// Object literal or class -> own properties installed with a known
+    /// descriptor, and their possible values.
+    pub descriptor_values: Lists<Named> = Lists.new()
+    /// Class or object literal -> declared members (not their values).
+    pub member_declarations: Lists<MemberDeclaration> = Lists.new()
+    pub member_accesses: Vec<MemberAccess> = []
+    pub class_receivers: Map<u32, ClassReceiver> = Map.new()
+    /// Binding, field or function -> annotated class's constructor binding.
+    pub instance_types: Map<u32, u32> = Map.new()
+    pub type_declarations: Vec<TypeDeclaration> = []
+    /// Class -> its type declaration.
+    pub class_types: Map<u32, u32> = Map.new()
+    /// A binding -> its declared type.
+    pub value_types: Map<u32, DeclaredType> = Map.new()
+    /// A function's node -> its declared return type.
+    pub return_types: Map<u32, DeclaredType> = Map.new()
+    /// `require("m")` -> "m".
+    pub required: Map<u32, Name> = Map.new()
+    /// `module.exports = v` (None) and `exports.f = v`, with the value.
+    pub commonjs_exports: Vec<(Option<Name>, u32)> = []
+    /// The key of a `property` edge into a destructured binding.
+    pub property_keys: Map<Pair, Name> = Map.new()
+    /// Class -> its `extends` expression.
+    pub class_extends: Map<u32, u32> = Map.new()
+    /// `super` in `super(…)` and `super.m(…)`.
+    pub super_nodes: Set<u32> = Set.new()
+    /// The position of an `element` edge into a destructured binding.
+    pub element_index: Map<Pair, u32> = Map.new()
+    /// Array literal -> its elements by position (up to the first spread;
+    /// holes are None).
+    pub array_elements: Lists<Option<u32>> = Lists.new()
+    /// `import("m")` -> "m".
+    pub dynamic_imports: Map<u32, Name> = Map.new()
+    /// `import("m")` where a type is written, by range.
+    pub type_imports: Vec<(language_core.ByteRange, Name)> = []
+    /// Edges that go through a call of a builtin method (`.then(cb)`).
+    pub model_edges: Set<Pair> = Set.new()
+    pub loops: Vec<language_core.ByteRange> = []
+    /// Module-level bindings, for languages whose imports name them directly
+    /// (Python). Empty for JavaScript, whose exports the host resolves.
+    pub module_bindings: Map<Name, u32> = Map.new()
+    /// A binding, field or function -> the node of its declared type.
+    pub annotations: Map<u32, u32> = Map.new()
+    /// A binding, field or function -> its declared type as written.
+    pub declared_types: Map<u32, Name> = Map.new()
+    /// Function -> the decorators written on it, as written.
+    pub decorators: Lists<Name> = Lists.new()
+    /// Names among values that are not values: the `x` of `f(x=1)`.
+    pub not_values: Set<language_core.ByteRange> = Set.new()
+    /// Parameters that collect the rest of the arguments.
+    pub variadic: Map<u32, Variadic> = Map.new()
+    /// A method's first parameter is the object it is called on (Python).
+    pub bound_self: bool = false
+    /// By node; empty unless the language pins fields to declarations.
+    pub field_accesses: Lists<FieldAccess> = Lists.new()
+    pub container_slots: Vec<ContainerSlot> = []
+    /// Kept apart from the edges, because functions can share a slot.
+    pub container_sites: Lists<ContainerSite> = Lists.new()
+    /// Read of a local registry -> the value that reaches it, or None when
+    /// the registry may not supply one.
+    pub registry_reads: Map<u32, Option<u32>> = Map.new()
+    /// Call `registry[key](...)` -> the member read.
+    pub registry_member_calls: Map<language_core.ByteRange, u32> = Map.new()
+    /// The rest is worked out from the above when the facts are read.
+    /// Function -> its parameter bindings.
+    parameters: Lists<u32> = Lists.new()
+    /// Functions that read `arguments`.
+    uses_arguments: Set<u32> = Set.new()
+    /// Decorators that make a method a static one.
+    static_methods: Set<Name> = Set.new()
+}
+
+pub fn Facts.node(facts: Facts, node: u32) -> Node { facts.nodes[node] }

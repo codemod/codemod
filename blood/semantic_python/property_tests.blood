@@ -1,0 +1,62 @@
+/// Flow through attributes: a read of `obj.p` is linked to the places that
+/// store `.p` on the same class, across methods and files, and never by the
+/// name alone.
+namespace semantic_python
+
+const STORE: str = "class Store:\n    kind = \"store\"\n\n    def __init__(self, name):\n        self.label = name\n\n    def rename(self, value):\n        self.label = value\n\n    def read(self):\n        return self.label\n\n    def save(self):\n        return self.kind\n\n\nclass Child(Store):\n    def shout(self):\n        return self.label\n\n\nclass Other:\n    def __init__(self):\n        self.label = \"other\"\n\n    def read(self):\n        return self.label\n"
+const USE: str = "from store import Store, Other\n\n\ndef make():\n    return Store(\"made\")\n\n\ndef show(s: Store, o: Other, u):\n    return [s.label, o.label, u.label]\n\n\ndef build():\n    fresh = Store(\"fresh\")\n    fresh.label = \"patched\"\n    return make().label\n"
+
+fn in_store(ask: |Workspace, Provider| -> () fails E) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, engines.Python } fails { std.sys.IoError, E } { on_disk([("store.py", STORE), ("use.py", USE)], whole(), ask)? }
+
+/// The steps through an attribute, as `file:line text`: to where it is read
+/// (forward), or from where it is stored (backward).
+fn Provider.hops(p: Provider, w: Workspace, file: str, context: str, needle: str, direction: language_core.FlowDirection) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, engines.Python } fails { language_core.SemanticError } {
+    let via: language_core.FlowEdgeKind = if direction == .Backward { .Store } else { .Property }
+    let options = language_core.FlowOptions { direction, one_hop: true, call_steps: true }
+    let found: Vec<str> = []
+    for file in p.get_data_flow(w.path(file), w.find_in(file, context, needle), options)?.files {
+        for step in file.steps {
+            if step.crossing.is_none() && step.via == via {
+                found.push("${w.shown(file.file_path)}:${line_of(file.content, step.range.start)} ${file.content[step.range.start.to_u64()..step.range.end.to_u64()]}")
+            }
+        }
+    }
+    found.sort()
+    found.dedup()
+    found
+}
+
+test "a self read leads back to every store of the attribute on the class" {
+    provide { Machine } {
+        in_store({ w, p =>
+            // Also through an instance in another file, but not the one of
+            // `Other`.
+            let expected: Vec<str> = ["store.py:5 self.label", "store.py:8 self.label", "use.py:14 fresh.label"]
+            assert p.hops(w, "store.py", "return self.label", "self.label", .Backward)? == expected
+        })?
+    }
+}
+
+test "a stored value reaches reads through self, annotations and constructor calls" {
+    provide { Machine } {
+        in_store({ w, p =>
+            let found = p.hops(w, "store.py", "self.label = value", "value", .Forward)?
+            for expected in ["store.py:11 self.label", "store.py:19 self.label", "use.py:9 s.label", "use.py:15 make().label"] { assert found.contains(expected) }
+            // Never by the name of the attribute alone.
+            assert !found.any({ hop => hop.contains("o.label") || hop.contains("u.label") || hop == "store.py:27 self.label" })
+        })?
+    }
+}
+
+test "a class attribute is where an instance read of it comes from" {
+    provide { Machine } { in_store({ w, p => assert p.hops(w, "store.py", "return self.kind", "self.kind", .Backward)? == ["store.py:2 kind"] })? }
+}
+
+test "an unknown receiver gets no property hop" {
+    provide { Machine } {
+        in_store({ w, p =>
+            assert p.hops(w, "use.py", "u.label]", "u.label", .Backward)?.is_empty()
+            assert p.hops(w, "use.py", "o.label,", "o.label", .Backward)? == ["store.py:24 self.label"]
+        })?
+    }
+}

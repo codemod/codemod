@@ -1,0 +1,60 @@
+/// Building and reading JSON. A field that is missing reads as `null`.
+namespace grep_proxy
+
+priv fn json_text(text: str) -> std.json.Value { std.json.Value.Str { value: text.clone() } }
+
+priv fn json_bool(value: bool) -> std.json.Value { std.json.Value.Bool { value } }
+
+priv fn json_number(value: u64) -> std.json.Value { std.json.Value.from_u64(value) }
+
+priv fn json_text_or_null(text: Option<str>) -> std.json.Value { if text is .Some(given) { json_text(given) } else { .Null } }
+
+priv fn json_texts(texts: Vec<str>) -> std.json.Value {
+    let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for text in texts { items.push(json_text(text)) }
+    std.json.Value.List { items: move items }
+}
+
+priv fn json_list(values: Vec<std.json.Value>) -> std.json.Value {
+    let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+    for value in values { items.push(value.clone()) }
+    std.json.Value.List { items: move items }
+}
+
+/// An object with these fields, in this order.
+priv fn json_object(fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let o = std.json.object()
+    for (key, value) in fields { o.push(key, value) }
+    o.finish()
+}
+
+priv fn json_field(value: std.json.Value, key: str) -> std.json.Value {
+    value.get(key) ?? .Null
+}
+
+priv fn json_items(value: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if value.get_view(key) is .Some(found) && found is .List { items } {
+        for i in 0..items.len() { out.push(items.get(i).clone()) }
+    }
+    out
+}
+
+priv fn json_str(value: std.json.Value, key: str) -> Option<str> {
+    if value.get_view(key) is .Some(found) { found.as_str() } else { .None }
+}
+
+/// The strings of a list; anything else in it is left out.
+priv fn json_strings(value: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if value is .List { items } {
+        for i in 0..items.len() { if items.get(i).as_str() is .Some(text) { out.push(text.clone()) } }
+    }
+    out
+}
+
+/// A field that is there and is not `null`.
+priv fn json_present(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    let found = json_field(value, key)
+    if found.is_null() { .None } else { .Some(found) }
+}
