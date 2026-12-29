@@ -72,13 +72,33 @@ jobs:
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
 
+      # rust-cache hashes every installed rustc via `rustup toolchain list`.
+      # The windows-2022 image currently also has stable 1.100.1.
+      - name: Drop unused Rust toolchains
+        shell: bash
+        run: |
+          set -euo pipefail
+          pinned="${{ steps.rust-toolchain.outputs.channel }}"
+          rustup default "$pinned"
+          rustup toolchain list
+          while read -r toolchain; do
+            [[ -z "$toolchain" ]] && continue
+            case "$toolchain" in
+              "$pinned"|"$pinned"-*) continue ;;
+            esac
+            rustup toolchain uninstall "$toolchain"
+          done < <(rustup toolchain list --quiet)
+          rustup toolchain list
+
       # Seeded on main; PRs restore from base/default and must not write
       # PR-scoped caches (those thrash the 10GB repo limit and evict Windows).
-      # New shared-key: line-tables-only + rust-lld produce different artifacts.
+      # Workspace crates are cached here: this job rebuilds them on every warm
+      # run otherwise. New shared-key so main saves the larger artifact set.
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: windows-runners-lld-line-tables
+          shared-key: windows-runners-workspace
+          cache-workspace-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
 
@@ -145,11 +165,8 @@ jobs:
           run_bin engine --exact the_stop_handle_stops_a_running_workflow stopping_to_cancel_ends_the_run_for_good
           run_bin control_e2e
 
+          # Only codemod-agents has a doctest in this set. `--doc` rebuilds the
+          # library graph in the dev profile, so keep that compile to one package.
           echo "::group::doctests"
-          cargo test --locked --doc \
-            -p codemod-agents \
-            -p butterflow-runners \
-            -p butterflow-state \
-            -p codemod-workflow \
-            -p codemod
+          cargo test --locked --doc -p codemod-agents
           echo "::endgroup::"
