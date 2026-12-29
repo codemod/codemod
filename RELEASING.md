@@ -1,5 +1,65 @@
 # Releasing the Codemod CLI
 
+This is the maintainer procedure for publishing the `codemod` CLI to npm and
+GitHub. The root `README.md` and `CONTRIBUTING.md` point here. Agents should
+follow this file rather than inventing a release PR title.
+
+The **NPM Release** workflow on every `main` push is Changesets for packages
+such as `@jssg/utils`. It does **not** publish `codemod` or the
+`@codemod.com/cli-*` platform packages. Those names are ignored in
+`.changeset/config.json`.
+
+## Default: fully automatic stable release
+
+Use this path for a normal 2.x patch or minor. Merging the version-bump PR is
+what publishes. Do not also dispatch Cargo Release or push the tag by hand.
+
+1. Land the code on `main`. Confirm CI is green and
+   `npm view codemod dist-tags.latest` is the version you are replacing.
+2. Write the release notes in `CHANGELOG.md` and
+   `docs/community/workflows/changelog.mdx`. Land them on `main` first, or
+   include them on the bump PR. **Version Bump** only changes `Cargo.toml`
+   and `Cargo.lock`. Leave the new version marked unreleased until npm
+   publish, then date it with the UTC npm date.
+3. Open the bump PR with the **Version Bump** workflow:
+
+```bash
+gh workflow run version-bump.yml --ref main -f version=X.Y.Z
+```
+
+   That workflow opens a PR titled
+   `chore(bump): Bump codemod crates version to vX.Y.Z` against `main`.
+   You can also open that PR by hand, as long as the title starts with
+   `chore(bump): Bump codemod crates version to v` and the workspace version
+   matches. Tag on Version Bump reads the version from that title.
+4. Review the bump PR. Wait for CI. Merge it only when you want X.Y.Z on
+   npm `latest`. Merging is the publish.
+5. **Tag on Version Bump** pushes `codemod-cli@X.Y.Z`. **Cargo Release** then
+   builds the seven platform binaries, publishes all eight npm packages, and
+   creates the GitHub release. Approve the `production` job if GitHub asks.
+   A tag-push run also opens a git-cliff changelog PR; review that alongside
+   dating the handwritten 2.x notes.
+6. Verify, then smoke-test:
+
+```bash
+test "$(npm view codemod dist-tags.latest)" = "X.Y.Z" &&
+  test "$(gh api repos/codemod/codemod/releases/latest --jq .tag_name)" = "codemod-cli@X.Y.Z" &&
+  gh workflow run release-smoke.yml --ref main -f version=X.Y.Z
+```
+
+7. Date the 2.x changelog entries with the UTC npm date if they are still
+   unreleased.
+
+Tag on Version Bump looks at the PR title. A PR titled `Release X.Y.Z: …`
+merges without tagging, so publishing then needs a Cargo Release dispatch.
+
+## Manual Cargo Release dispatch
+
+Dispatch Cargo Release only when the automatic path cannot run: an alpha, a
+release from a branch other than the bump-PR merge on `main`, or recovery
+after a failed tag. Use **one** publish path. If the `codemod-cli@<version>`
+tag already exists, do not dispatch the same version.
+
 Run these commands from `codemod/codemod` with `gh` authenticated and `npm` signed in
 as a maintainer authorized to change `codemod` dist-tags. Set `ref` to the pushed
 release branch containing these workflows and the exact code you intend to ship.
@@ -66,15 +126,20 @@ test "$(npm view codemod dist-tags.alpha)" = "$version" &&
 
 ## Publish a stable release
 
-A stable release publishes straight to npm's `latest` and becomes GitHub's
-latest release. Check that repository health and docs validation pass first.
-Merging a version bump PR does this through its `codemod-cli@<version>` tag; to
-dispatch instead:
+Prefer [Default: fully automatic stable release](#default-fully-automatic-stable-release).
+A stable 2.x release publishes straight to npm's `latest` and becomes GitHub's
+latest release.
+
+To dispatch instead of merging a bump PR:
 
 ```bash
 version=2.1.1
 gh workflow run cargo-release.yml --ref "$ref" -f version="$version" -f dist-tag=latest
 ```
+
+Cargo Release rewrites the workspace version to the dispatched value at build
+time, so `codemod --version` matches npm. Still land the same bump on `main`
+afterwards so the repo and the published CLI stay in step.
 
 Afterwards, check that `npm view codemod dist-tags.latest` and
 `gh api repos/codemod/codemod/releases/latest --jq .tag_name` both show it, and

@@ -71,7 +71,7 @@ There are two ways to contribute to the Codemod ecosystem:
 
 ### Contribute to Codemod OSS
 
-Help improve the CLI, workflow engine, and JSSG runtime. See the [contributing guide](/CONTRIBUTING.md) to get started with development setup, testing, and pull requests.
+Help improve the CLI, workflow engine, and JSSG runtime. See the [contributing guide](/CONTRIBUTING.md) to get started with development setup, testing, and pull requests. Maintainers publish the CLI with the procedure in [RELEASING.md](/RELEASING.md).
 
 ### Build and share codemods
 
