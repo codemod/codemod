@@ -18,6 +18,7 @@ use butterflow_core::structured_log::OutputFormat;
 use butterflow_core::utils::generate_execution_id;
 use clap::Args;
 use codemod_telemetry::send_event::BaseEvent;
+use codemod_workflow::Ending;
 use console::{strip_ansi_codes, style};
 use log::{debug, info};
 use serde::Deserialize;
@@ -409,7 +410,7 @@ pub async fn handler(
 
     let capabilities = flags.capabilities(codemod_config, None, dry_run);
 
-    let run_telemetry = CodemodRunTelemetry::new(
+    let mut run_telemetry = CodemodRunTelemetry::new(
         canonical_codemod_name.clone(),
         resolved_package.version.clone(),
         generate_execution_id(),
@@ -436,6 +437,7 @@ pub async fn handler(
             compat: args.start.compat.as_deref().map(|mode| mode == "2.1"),
             skip_shard_steps: pro_dry_run_required,
             nested_observer: Some(run_telemetry.nested_observer(telemetry.clone())),
+            package: Some(run_telemetry.package()),
             allow_dirty: args.allow_dirty,
             ..flags.settings(capabilities, registry_client.clone(), &telemetry)
         },
@@ -446,6 +448,9 @@ pub async fn handler(
     } else {
         run_result
     };
+    if let Ok(outcome) = &run_result {
+        run_telemetry.set_dry_run(outcome.dry_run);
+    }
     let llm_usage_output_error = match args.llm_usage_output.as_deref() {
         Some(path) => llm_usage::write_llm_usage_output(path, &[]),
         None => Ok(()),
@@ -511,17 +516,28 @@ pub async fn handler(
     let files_unmodified = outcome.files_unmodified();
     let files_with_errors = outcome.files_with_errors();
 
-    send_success_events(
-        &telemetry,
-        &run_telemetry,
-        Some(CodemodRunStats {
-            files_modified,
-            files_unmodified,
-            files_with_errors,
-        }),
-        duration_ms,
-    )
-    .await;
+    if matches!(outcome.report.ending, Ending::AwaitingApproval(_)) {
+        // `workflow resume` reports the success, once there is one.
+        send_completed_event(
+            &telemetry,
+            &run_telemetry,
+            CodemodRunOutcome::Failed(failure),
+            duration_ms,
+        )
+        .await;
+    } else {
+        send_success_events(
+            &telemetry,
+            &run_telemetry,
+            Some(CodemodRunStats {
+                files_modified,
+                files_unmodified,
+                files_with_errors,
+            }),
+            duration_ms,
+        )
+        .await;
+    }
 
     if flags.format == OutputFormat::Text {
         if dry_run {

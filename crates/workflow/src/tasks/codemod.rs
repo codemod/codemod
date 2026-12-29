@@ -88,6 +88,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
                     .chain(std::iter::once(request.source.clone()))
                     .collect(),
                 cache_hit: package.cache_hit,
+                dry_run: run.dry_run,
             });
         package.package_dir
     };

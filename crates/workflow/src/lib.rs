@@ -92,6 +92,8 @@ pub struct Services {
     /// or none (`Some(false)`). `None`: each package as it declares
     /// ([`api_compat::package_wants_compat`]).
     pub compat: Option<bool>,
+    /// The package a run starts, recorded with it.
+    pub package: Option<butterflow_state::run_store::PackageRun>,
 }
 
 /// What a run changed, for reports.

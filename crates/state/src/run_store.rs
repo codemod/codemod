@@ -184,6 +184,23 @@ pub struct RunSettings {
     /// run of a registry package does not become trusted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub trusted: bool,
+    /// What telemetry calls the run, so a resume reports how the same run
+    /// ended. `None` for a run that was not of a package, or that a version
+    /// before this field started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<PackageRun>,
+}
+
+/// The package a run is of, and the run's id in telemetry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageRun {
+    pub name: String,
+    pub version: String,
+    pub execution_id: String,
+    /// Which of the package's workflows, when it has several.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
 }
 
 /// How an execution of a run ended, as far as the record goes.

@@ -4,7 +4,9 @@ use butterflow_core::nested_codemod_run::{
     FailureReport, NestedCodemodRun, NestedCodemodRunEvent, NestedCodemodRunObserver,
     NestedCodemodRunOutcome,
 };
+use butterflow_state::run_store::{PackageRun, RunRecord};
 use codemod_telemetry::send_event::BaseEvent;
+use codemod_workflow::Ending;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -15,6 +17,8 @@ pub(super) struct CodemodRunTelemetry {
     workflow_name: Option<String>,
     dry_run: Option<bool>,
     cache_hit: Option<bool>,
+    /// `workflow resume` continued the run.
+    resumed: bool,
     nested: Option<NestedRunProperties>,
 }
 
@@ -30,7 +34,7 @@ pub(super) enum CodemodRunOutcome {
         stats: Option<CodemodRunStats>,
     },
     /// See [`failure_report`]: also a run that was paused, canceled or
-    /// rejected.
+    /// rejected, or that waits for an approval.
     Failed(FailureReport),
 }
 
@@ -98,23 +102,54 @@ impl CodemodRunTelemetry {
             workflow_name,
             dry_run: Some(dry_run),
             cache_hit,
+            resumed: false,
             nested: None,
         }
+    }
+
+    /// The same run, continued: a resumed run is never a dry run.
+    fn for_resumed(package: PackageRun) -> Self {
+        Self {
+            resumed: true,
+            ..Self::new(
+                package.name,
+                package.version,
+                package.execution_id,
+                package.workflow,
+                false,
+                None,
+            )
+        }
+    }
+
+    /// What a run's record keeps, for [`Self::for_resumed`].
+    pub(super) fn package(&self) -> PackageRun {
+        PackageRun {
+            name: self.codemod_name.clone(),
+            version: self.package_version.clone(),
+            execution_id: self.execution_id.clone(),
+            workflow: self.workflow_name.clone(),
+        }
+    }
+
+    /// A dry run may have been applied for real from the launcher.
+    pub(super) fn set_dry_run(&mut self, dry_run: bool) {
+        self.dry_run = Some(dry_run);
     }
 
     fn for_nested(
         run: &NestedCodemodRun,
         root_execution_id: String,
         root_codemod_name: String,
-        dry_run: Option<bool>,
     ) -> Self {
         Self {
             codemod_name: run.codemod_name.clone(),
             package_version: run.package_version.clone(),
             execution_id: run.execution_id.clone(),
             workflow_name: None,
-            dry_run,
+            dry_run: Some(run.dry_run),
             cache_hit: run.cache_hit,
+            resumed: false,
             nested: Some(NestedRunProperties {
                 root_execution_id,
                 root_codemod_name,
@@ -131,7 +166,6 @@ impl CodemodRunTelemetry {
             telemetry,
             self.execution_id.clone(),
             self.codemod_name.clone(),
-            self.dry_run,
         )
     }
 
@@ -150,6 +184,9 @@ impl CodemodRunTelemetry {
         ]);
         if let Some(dry_run) = self.dry_run {
             properties.insert("dryRun".to_string(), dry_run.to_string());
+        }
+        if self.resumed {
+            properties.insert("resumed".to_string(), true.to_string());
         }
         if let Some(workflow_name) = &self.workflow_name {
             properties.insert("workflowName".to_string(), workflow_name.clone());
@@ -310,21 +347,89 @@ pub(crate) fn nested_codemod_run_observer(
     telemetry: TelemetrySenderMutex,
     root_execution_id: String,
     root_codemod_name: String,
-    dry_run: impl Into<Option<bool>>,
 ) -> Arc<dyn NestedCodemodRunObserver> {
     Arc::new(NestedCodemodTelemetryObserver {
         telemetry,
         root_execution_id,
         root_codemod_name,
-        dry_run: dry_run.into(),
     })
+}
+
+/// Reports a run that `workflow resume` continues.
+pub(crate) struct ResumedRunTelemetry {
+    telemetry: TelemetrySenderMutex,
+    /// `None` when the run's record names no package: only the packages it
+    /// runs are reported, as when it started.
+    run: Option<CodemodRunTelemetry>,
+    name: String,
+}
+
+impl ResumedRunTelemetry {
+    pub(crate) fn new(telemetry: TelemetrySenderMutex, record: &RunRecord) -> Self {
+        Self {
+            telemetry,
+            run: record
+                .settings
+                .package
+                .clone()
+                .map(CodemodRunTelemetry::for_resumed),
+            name: record
+                .name
+                .clone()
+                .unwrap_or_else(|| "workflow".to_string()),
+        }
+    }
+
+    pub(crate) fn nested_observer(&self) -> Arc<dyn NestedCodemodRunObserver> {
+        match &self.run {
+            Some(run) => run.nested_observer(self.telemetry.clone()),
+            None => nested_codemod_run_observer(
+                self.telemetry.clone(),
+                butterflow_core::utils::generate_execution_id(),
+                self.name.clone(),
+            ),
+        }
+    }
+
+    /// Report how the run ended this time. A resume that was refused did not
+    /// change how the run ended, so it is not reported.
+    pub(crate) async fn ended(&self, outcome: &crate::workflow_exec::ExecOutcome) {
+        let Some(run) = &self.run else { return };
+        let duration_ms = outcome.duration.as_millis();
+        if matches!(
+            outcome.report.ending,
+            Ending::Succeeded(_) | Ending::Stopped(_)
+        ) {
+            let stats = CodemodRunStats {
+                files_modified: outcome.files_modified(),
+                files_unmodified: outcome.files_unmodified(),
+                files_with_errors: outcome.files_with_errors(),
+            };
+            send_success_events(&self.telemetry, run, Some(stats), duration_ms).await;
+        } else {
+            let mut failure = codemod_workflow::failure_from_ending(
+                &outcome.report.ending,
+                &outcome.report.steps,
+            );
+            // As `run` words it.
+            if !matches!(outcome.report.ending, Ending::AwaitingApproval(_)) {
+                failure.message = format!("Workflow execution failed: {}", failure.message);
+            }
+            send_completed_event(
+                &self.telemetry,
+                run,
+                CodemodRunOutcome::Failed(failure),
+                duration_ms,
+            )
+            .await;
+        }
+    }
 }
 
 struct NestedCodemodTelemetryObserver {
     telemetry: TelemetrySenderMutex,
     root_execution_id: String,
     root_codemod_name: String,
-    dry_run: Option<bool>,
 }
 
 impl NestedCodemodTelemetryObserver {
@@ -333,7 +438,6 @@ impl NestedCodemodTelemetryObserver {
             run,
             self.root_execution_id.clone(),
             self.root_codemod_name.clone(),
-            self.dry_run,
         )
     }
 }
@@ -768,6 +872,7 @@ mod tests {
                 "@codemod/child-b".to_string(),
             ],
             cache_hit: Some(false),
+            dry_run: false,
         }
     }
 
@@ -779,7 +884,6 @@ mod tests {
             &run,
             "root-execution".to_string(),
             "@codemod/root".to_string(),
-            Some(false),
         )
         .started_event();
 
@@ -797,37 +901,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn nested_run_omits_dry_run_when_attach_context_is_unknown() {
-        let events = Arc::new(Mutex::new(Vec::new()));
-        let sender: TelemetrySenderMutex = Arc::new(Box::new(RecordingEventSender {
-            events: Arc::clone(&events),
-        }));
-        let observer = nested_codemod_run_observer(
-            sender,
-            "root-execution".to_string(),
-            "@codemod/root".to_string(),
-            None,
-        );
-
-        observer
-            .record(NestedCodemodRunEvent::Started(nested_run()))
-            .await;
-        observer
-            .record(NestedCodemodRunEvent::Completed {
-                run: nested_run(),
-                outcome: NestedCodemodRunOutcome::Succeeded,
-                duration_ms: 10,
-            })
-            .await;
-
-        let events = events.lock().expect("events lock");
-        assert_eq!(events.len(), 3);
-        assert!(events
-            .iter()
-            .all(|event| !event.properties.contains_key("dryRun")));
-    }
-
-    #[tokio::test]
     async fn nested_success_emits_correlated_run_events_without_invented_file_counts() {
         let events = Arc::new(Mutex::new(Vec::new()));
         let sender: TelemetrySenderMutex = Arc::new(Box::new(RecordingEventSender {
@@ -837,9 +910,11 @@ mod tests {
             sender,
             "root-execution".to_string(),
             "@codemod/root".to_string(),
-            true,
         );
-        let run = nested_run();
+        let run = NestedCodemodRun {
+            dry_run: true,
+            ..nested_run()
+        };
 
         observer
             .record(NestedCodemodRunEvent::Started(run.clone()))
@@ -931,9 +1006,11 @@ mod tests {
             sender,
             "root-execution".to_string(),
             "@codemod/root".to_string(),
-            false,
         );
-        let run = nested_run();
+        let run = NestedCodemodRun {
+            dry_run: false,
+            ..nested_run()
+        };
 
         observer
             .record(NestedCodemodRunEvent::Started(run.clone()))
