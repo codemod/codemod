@@ -20,6 +20,7 @@ mod engine;
 mod feedback;
 mod journal;
 mod launcher;
+mod param_hints;
 mod person_telemetry;
 mod pro_dry_run;
 mod progress_bar;

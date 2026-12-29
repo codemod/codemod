@@ -127,17 +127,42 @@ pub(crate) fn approve_all_command(launcher: &str, args: &[String], secrets: &[St
     rebuild(launcher, args, "--approve", secrets)
 }
 
-/// `args` as a command again, with their `--approve` options replaced by
-/// `approve`. It goes before a `--`, after which nothing is an option. The
+/// The command the person ran, with `params` (`key=value`) added.
+pub(crate) fn with_params_command(
+    launcher: &str,
+    args: &[String],
+    params: &[String],
+    secrets: &[String],
+) -> String {
+    let added: Vec<String> = params
+        .iter()
+        .map(|param| format!("--param {}", quote(param)))
+        .collect();
+    rebuild_with(launcher, args, false, &added.join(" "), secrets)
+}
+
+fn rebuild(launcher: &str, args: &[String], approve: &str, secrets: &[String]) -> String {
+    rebuild_with(launcher, args, true, approve, secrets)
+}
+
+/// `args` as a command again, with `added` (options, quoted) at the end,
+/// and without their `--approve=` options when it replaces them
+/// (`replace_approve`). It goes before a `--`, after which nothing is an option. The
 /// command is printed, so a secret parameter's value (`--param token=…`,
 /// declared secret by the workflow) becomes `<secret>`.
-fn rebuild(launcher: &str, args: &[String], approve: &str, secrets: &[String]) -> String {
+fn rebuild_with(
+    launcher: &str,
+    args: &[String],
+    replace_approve: bool,
+    added: &str,
+    secrets: &[String],
+) -> String {
     let terminator = args.iter().position(|arg| arg == "--");
     let (options, rest) = args.split_at(terminator.unwrap_or(args.len()));
     let mut kept: Vec<String> = Vec::new();
     let mut param_value_next = false;
     for arg in options {
-        if arg.starts_with("--approve=") {
+        if replace_approve && arg.starts_with("--approve=") {
             continue;
         }
         let shown = if param_value_next {
@@ -150,7 +175,7 @@ fn rebuild(launcher: &str, args: &[String], approve: &str, secrets: &[String]) -
         param_value_next = arg == "--param";
         kept.push(quote(&shown));
     }
-    kept.push(approve.to_string());
+    kept.push(added.to_string());
     kept.extend(rest.iter().map(|arg| quote(arg)));
     format!("{launcher} {}", kept.join(" "))
 }

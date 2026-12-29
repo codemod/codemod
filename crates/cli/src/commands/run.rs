@@ -388,6 +388,14 @@ pub async fn handler(
     let mut flags = args.flags.clone();
     let mut target_path = target_path;
 
+    // The setup screen lists them itself, and a driving program knows them.
+    let param_hints = (args.flags.control.is_none() && !crate::launcher::enabled(&flags))
+        .then(|| crate::param_hints::ParamHints::new(&workflow_path, &params))
+        .flatten();
+    if let Some(hints) = &param_hints {
+        eprintln!("\n{}", hints.before_run());
+    }
+
     // Nobody can be asked: refuse before any step runs, rather than at the
     // first step that asks, after earlier ones changed files.
     let unattended = args.flags.control.is_none()
@@ -403,9 +411,13 @@ pub async fn handler(
             &given,
         );
         if !missing.is_empty() {
+            let mut command: Vec<String> = std::env::args().skip(1).collect();
+            if let Some(hints) = &param_hints {
+                hints.add_needed(&mut command);
+            }
             let rerun = crate::approval_refusal::rerun_command(
                 &crate::approval_refusal::this_launcher(),
-                &std::env::args().skip(1).collect::<Vec<_>>(),
+                &command,
                 &missing,
                 &codemod_workflow::params::secret_params(&workflow_path),
             );
@@ -515,6 +527,12 @@ pub async fn handler(
                 ),
             };
             let failure_kind = failure.failure_kind;
+            // Not for a run that was refused, paused, canceled or rejected.
+            if failure_kind.is_some_and(|kind| kind != "approval_not_given") {
+                if let Some(hint) = param_hints.as_ref().and_then(|hints| hints.after_failure()) {
+                    eprintln!("\n{hint}");
+                }
+            }
             send_completed_event(
                 &telemetry,
                 &run_telemetry,

@@ -76,7 +76,7 @@ Before an unattended run of a registry package starts, the CLI reads which kinds
   Learn more: https://docs.codemod.com/community/workflows/trust
 ```
 
-The command exits with code `1`, and its last lines are the refusal. Review the package, then run the command it prints.
+The command exits with code `1`, and its last lines are the refusal. Review the package, then run the command it prints. If the command also left out a parameter the workflow requires, the printed command has a `--param name=<value>` for you to fill in.
 
 Some steps are only refused when they run: a step in a branch, or a step inside a nested registry package. When one of those is refused mid-run, the steps before it have already run, and the CLI prints the command that resumes the run from that step with the permission:
 

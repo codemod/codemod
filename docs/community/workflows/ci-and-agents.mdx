@@ -100,5 +100,5 @@ Closing stdin pauses the run. [Approvals and CI](/community/workflows/tutorials/
 - Always pass `--no-interactive` (or `--control stdio`). A run that asks with nobody to answer would wait.
 - Start with `--dry-run`: it changes nothing and prints the diff it would apply. A dry run that reaches an approval exits `1`; add `--approve` to see past it.
 - Use `workflow inspect -w <workflow> --format json` to see a workflow's parameters, their types and defaults before you run it.
-- Pass parameters with `--param key=value`. A parameter declared as `string` stays a string.
+- Pass parameters with `--param key=value`. A run lists the declared parameters you left out before it starts. A parameter declared as `string` stays a string.
 - Read results from `workflow status --format json`, not from the text output.

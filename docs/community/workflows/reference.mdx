@@ -1102,6 +1102,21 @@ export default async function main({ params }: { params: { team?: string } }) {
 }
 ```
 
+When a command leaves out declared parameters, the run lists them on stderr before it starts, with their types, defaults and descriptions, and an example command:
+
+```
+! This codemod needs parameters that were not given:
+
+  version (string, required)  Which version to move to.
+  fix (boolean, default: false)  Apply the changes.
+
+  Pass them with --param, for example:
+
+    codemod @org/package --param 'version=<value>'
+```
+
+A parameter declared without `?` and without a `@default` is shown as required. The run still starts without it, and lists it again if it fails. Parameters of a `workflow.yaml` are always shown as optional. The descriptions come from each parameter's doc comment (`description` in YAML), so write one for each. The list isn't shown with `--control stdio` or in the full-screen launcher.
+
 ### Secret parameters
 
 Mark a parameter that holds a credential with `@secret` in its doc comment (in workflow.yaml, `secret: true` on a string parameter). The workflow gets the value as usual, but the run doesn't store it: the run's record, step records, events (`--format jsonl`, the journal `workflow attach` reads) and the questions it asks show `[redacted:param.token]` in its place.

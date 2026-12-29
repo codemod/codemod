@@ -133,6 +133,14 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
     let mut params = params;
     let mut target_path = target_path;
 
+    // The setup screen lists them itself, and a driving program knows them.
+    let param_hints = (flags.control.is_none() && !crate::launcher::enabled(&flags))
+        .then(|| crate::param_hints::ParamHints::new(&workflow_path, &params))
+        .flatten();
+    if let Some(hints) = &param_hints {
+        eprintln!("\n{}", hints.before_run());
+    }
+
     if crate::launcher::enabled(&flags) {
         let Some(choices) = crate::launcher::setup(crate::launcher::Plan {
             title: workflow_label.clone(),
@@ -237,6 +245,17 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             None,
         )
         .await;
+
+    if let codemod_workflow::Ending::Failed(error) = &outcome.report.ending {
+        let refused = codemod_workflow::refused_scope(error).is_some();
+        if let Some(hint) = param_hints
+            .as_ref()
+            .filter(|_| !refused)
+            .and_then(|hints| hints.after_failure())
+        {
+            eprintln!("\n{hint}");
+        }
+    }
 
     // Not after a run that failed: upgrading would not fix it.
     if format == OutputFormat::Text && is_yaml && outcome.result().is_ok() {
