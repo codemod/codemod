@@ -365,16 +365,13 @@ pub fn cache_path() -> Result<PathBuf> {
         .join(binary_name()))
 }
 
-/// Why codemod 1.x may not run a package now, or `None`. codemod 1.x runs
-/// a package's shell steps without asking; this version runs a registry
+/// Whether codemod 1.x may not run a package now. codemod 1.x runs a
+/// package's shell steps without asking; this version runs a registry
 /// package's steps unattended only with `--approve`, so delegating one with
-/// nobody to ask needs it too. A local package is the person's own.
-pub fn unattended_refusal(local: bool, interactive: bool, approved: bool) -> Option<String> {
-    (!local && !interactive && !approved).then(|| {
-        format!(
-            "codemod {V1_VERSION} would run this registry package's steps without asking, and nobody can be asked here: pass --approve to let it, as this version would need"
-        )
-    })
+/// nobody to ask needs it too. 1.x cannot be given some kinds only, so it
+/// takes `--approve` alone. A local package is the person's own.
+pub fn refuses_unattended(local: bool, interactive: bool, approved: bool) -> bool {
+    !local && !interactive && !approved
 }
 
 /// Where the sha512 of the cached binary is recorded, when the download it
@@ -753,11 +750,10 @@ mod tests {
 
     #[test]
     fn unattended_delegation_of_a_registry_package_needs_approve() {
-        let refusal = unattended_refusal(false, false, false).unwrap();
-        assert!(refusal.contains("--approve"), "{refusal}");
-        assert!(unattended_refusal(false, false, true).is_none());
-        assert!(unattended_refusal(false, true, false).is_none());
-        assert!(unattended_refusal(true, false, false).is_none());
+        assert!(refuses_unattended(false, false, false));
+        assert!(!refuses_unattended(false, false, true));
+        assert!(!refuses_unattended(false, true, false));
+        assert!(!refuses_unattended(true, false, false));
     }
 
     #[test]

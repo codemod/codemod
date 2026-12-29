@@ -321,39 +321,93 @@ impl Globs {
 }
 
 /// What a step says when `what` ("the shell command") was not approved. An
-/// unattended run was not asked: it says how to allow it.
+/// unattended run was not asked: it says why, and the flag that allows it.
+/// That message starts with [`APPROVAL_REQUIRED`] and the scope, which the
+/// CLI and failure telemetry read.
 pub(crate) fn not_approved(task: &TaskContext<'_>, what: &str) -> String {
     if task.run.interaction.is_interactive() {
         return format!("{what} was not approved");
     }
-    let scope = match task_scope(what) {
-        Some(scope) => format!("--approve={scope} for steps like it, or --approve"),
-        None => "--approve".to_string(),
+    let Some(scope) = task_scope(what) else {
+        return format!(
+            "{APPROVAL_REQUIRED}: step '{}' needs your permission, and nobody can be asked in an unattended run. Pass --approve to allow it",
+            task.label
+        );
     };
     format!(
-        "{what} was not approved: step '{}' is a package's, and nobody can be asked in an unattended run. Read what the package runs, then pass {scope} for everything it runs and sends (shell, agent, http and pull request steps)",
-        task.label
+        "{APPROVAL_REQUIRED} ({scope}): step '{}' needs your permission to {}. A package's steps run commands and send data only with your permission, and nobody can be asked in an unattended run. Pass --approve={scope} to allow it",
+        task.label,
+        match scope {
+            "agent" => format!("start an AI agent ({})", what.trim_start_matches("running ")),
+            _ => scope_action(scope).to_string(),
+        },
     )
+}
+
+/// How an unattended refusal starts: `approval required (shell): …`.
+pub const APPROVAL_REQUIRED: &str = "approval required";
+
+/// The scope an unattended refusal names (`shell` of `approval required
+/// (shell): …`), when `error` is one: as it is, or as a run records it, in
+/// the errors of the steps around it (`StepError: step 'x' failed: …`).
+/// `Some("")` for a refusal that names no scope. The same words elsewhere,
+/// such as in a command's output, are not a refusal.
+pub fn refused_scope(error: &str) -> Option<&str> {
+    let mut error = error.lines().next()?;
+    loop {
+        if let Some(rest) = error.strip_prefix(APPROVAL_REQUIRED) {
+            if rest.starts_with(": step '") {
+                return Some("");
+            }
+            return ["shell", "http", "agent"].into_iter().find(|scope| {
+                rest.strip_prefix(" (")
+                    .and_then(|rest| rest.strip_prefix(scope))
+                    .is_some_and(|rest| rest.starts_with("): step '"))
+            });
+        }
+        error = if let Some(inner) = ["Error: ", "StepError: "]
+            .iter()
+            .find_map(|class| error.strip_prefix(class))
+        {
+            inner
+        } else if error.starts_with("step '") || error.starts_with("codemod '") {
+            error.split_once("' failed: ")?.1
+        } else {
+            return None;
+        };
+    }
+}
+
+/// What a scope lets a step do, in words: `run a shell command`.
+fn scope_action(scope: &str) -> &'static str {
+    match scope {
+        "shell" => "run a shell command",
+        "http" => "send an HTTP request",
+        _ => "go on",
+    }
 }
 
 /// Whether the error of a step that runs a `kind` task is what
 /// [`not_approved`] says. A nested codemod's error ends with the one of its
 /// own step, after that step's name.
 pub(crate) fn is_not_approved(kind: &str, error: &str) -> bool {
-    let says_so = |error: &str| {
-        error
-            .split_once(" was not approved")
-            .and_then(|(what, rest)| {
-                (rest.is_empty() || rest.starts_with(": step '")).then(|| task_scope(what))?
-            })
-    };
-    if kind == "codemod" {
-        let failed = " failed: ";
-        return error
-            .match_indices(failed)
-            .any(|(at, _)| says_so(&error[at + failed.len()..]).is_some());
+    match refused_scope(error) {
+        Some(scope) => return kind == "codemod" || scope == kind,
+        None if kind == "codemod" => {
+            return error
+                .rsplit_once(" failed: ")
+                .and_then(|(_, inner)| inner.strip_suffix(" was not approved"))
+                .and_then(task_scope)
+                .is_some();
+        }
+        None => {}
     }
-    says_so(error.strip_prefix("Error: ").unwrap_or(error)) == Some(kind)
+    error
+        .strip_prefix("Error: ")
+        .unwrap_or(error)
+        .strip_suffix(" was not approved")
+        .and_then(task_scope)
+        == Some(kind)
 }
 
 /// The `--approve=<scope>` of what a step asked to do.

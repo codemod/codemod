@@ -3,7 +3,7 @@ title: "Security & Capabilities"
 description: "Understand JSSG's deny-by-default security model, the sandboxed fs, and how to grant unrestricted access to network, disk, or process APIs"
 ---
 
-JSSG gates network requests and process spawning behind explicit capabilities. Its default curated `fs` module reads within the target directory; writing through `fs` needs the `fs` capability. The filesystem rules below describe that module, not a guarantee of complete isolation for arbitrary untrusted code. Review codemods before running them.
+JSSG gates network requests and process spawning behind explicit capabilities. Its default curated `fs` module reads within the target directory; writing through `fs` needs the `fs` capability. The filesystem rules below describe that module, not a guarantee of complete isolation for arbitrary untrusted code. Review codemods before running them. For what a workflow's shell, HTTP, agent and pull request steps may do, and when they need approval, see [Trust and approvals](/community/workflows/trust).
 
 In a 2.0 workflow, callbacks and JSSG transforms use [`codemod/files`](/community/workflows/reference#target-files) instead of `fs`. The `fs` behavior and capability flags below apply to standalone JSSG commands.
 

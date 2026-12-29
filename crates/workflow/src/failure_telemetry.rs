@@ -99,6 +99,12 @@ pub fn sanitize_reason(raw: &str) -> String {
             return known.to_string();
         }
     }
+    // A refusal names a fixed scope, never the step or what it would run.
+    match crate::tasks::refused_scope(trimmed) {
+        Some("") => return "approval required".to_string(),
+        Some(scope) => return format!("approval required ({scope})"),
+        None => {}
+    }
     if let Some(code) = extract_exit_code(trimmed) {
         return format!("exit code {code}");
     }
@@ -185,7 +191,22 @@ mod tests {
             ),
             (
                 "shell",
+                "Error: approval required (shell): step 'Say' needs your permission to run a shell command",
+                "approval_not_given",
+            ),
+            (
+                "codemod",
+                "codemod './child' failed: StepError: step 'Go' failed: approval required (http): step 'Go' needs your permission",
+                "approval_not_given",
+            ),
+            (
+                "shell",
                 "the command exited with code 1:\nthe request was not approved",
+                "step_failed",
+            ),
+            (
+                "shell",
+                "the command exited with code 1:\napproval required (shell): step 'x'",
                 "step_failed",
             ),
             // A function's own words.
@@ -237,6 +258,52 @@ mod tests {
         let report = failure_from_ending(&Ending::Failed("the workflow failed".into()), &[]);
         assert_eq!(report.message, "failed: the workflow failed");
         assert!(report.failed_step_kind.is_none());
+    }
+
+    #[test]
+    fn an_unattended_refusal_reports_its_scope_and_not_the_step() {
+        let report = failure_from_ending(
+            &Ending::Failed("boom".into()),
+            &[step(
+                "deploy private-customer",
+                Some("shell"),
+                Some("Error: approval required (shell): step 'deploy private-customer' needs your permission to run a shell command. Pass --approve=shell to allow it"),
+            )],
+        );
+        assert_eq!(
+            report.message,
+            "failed: shell step (pos 2): approval required (shell)"
+        );
+        assert!(!report.message.contains("private-customer"));
+    }
+
+    #[test]
+    fn a_refusal_naming_an_unknown_scope_keeps_only_the_fixed_phrase() {
+        assert_eq!(
+            sanitize_reason("Error: approval required (rm -rf ~): step 'x'"),
+            "Error"
+        );
+        assert_eq!(
+            sanitize_reason("Error: approval required: step 'x' needs your permission"),
+            "approval required"
+        );
+    }
+
+    #[test]
+    fn refusal_words_in_a_commands_output_are_not_a_refusal() {
+        for error in [
+            "the command exited with code 1:\napproval required (http): step 'x'",
+            "StepError: step 'Deploy' failed: the command exited with code 1:\napproval required (http): authentication failed",
+        ] {
+            assert_eq!(crate::tasks::refused_scope(error), None, "{error}");
+            assert_eq!(sanitize_reason(error), "exit code 1", "{error}");
+        }
+        assert_eq!(
+            crate::tasks::refused_scope(
+                "StepError: step 'Go' failed: codemod './child' failed: StepError: step 'Say' failed: approval required (shell): step 'Say' needs your permission"
+            ),
+            Some("shell")
+        );
     }
 
     #[test]

@@ -173,7 +173,9 @@ export default async function main() { await step(agent("Run this", { agent: "cl
     );
     let error = output(&report).unwrap_err();
     assert!(
-        error.contains("running Claude Code was not approved") && error.contains("--approve"),
+        error.contains("approval required (agent)")
+            && error.contains("start an AI agent (Claude Code)")
+            && error.contains("--approve=agent"),
         "{error}"
     );
     assert!(!launched.exists(), "Claude Code was not started");
@@ -197,7 +199,7 @@ export default async function main() {{
         let report = unattended.start(&source, Value::Null);
         let error = output(&report).unwrap_err();
         assert!(
-            error.contains("running the built-in agent was not approved"),
+            error.contains("start an AI agent (the built-in agent)"),
             "{error}"
         );
         assert!(listener.accept().is_err(), "nothing connected");

@@ -80,6 +80,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
 
     // Create package bundle with bundled JS files
     let bundle_path = create_package_bundle(&package_path, &manifest, &js_files_to_bundle).await?;
+    let approval_kinds = package_approval_kinds(&package_path, &manifest);
 
     // Get registry configuration
     let storage = TokenStorage::new()?;
@@ -102,6 +103,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         &manifest,
         &access_token,
         &args.tag,
+        &approval_kinds,
     )
     .await?;
 
@@ -618,12 +620,30 @@ fn should_include_file(file_path: &Path, package_root: &Path) -> bool {
     true
 }
 
+/// The `--approve=<scope>` kinds the package's workflows ask for, so the
+/// registry can show what it runs and the command that gives it. Read from
+/// the workflows, not declared, so it cannot drift from them. A workflow that
+/// cannot be read adds nothing: publishing has already validated it.
+fn package_approval_kinds(package_path: &Path, manifest: &CodemodManifest) -> Vec<&'static str> {
+    let mut kinds: Vec<&'static str> = Vec::new();
+    for workflow in expected_workflow_paths(package_path, manifest).unwrap_or_default() {
+        let scopes = codemod_workflow::approval_scopes(&workflow.path).unwrap_or_default();
+        for kind in scopes.asked {
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        }
+    }
+    kinds
+}
+
 async fn upload_package(
     registry_url: &str,
     bundle_path: &Path,
     manifest: &CodemodManifest,
     access_token: &str,
     tag: &str,
+    approval_kinds: &[&str],
 ) -> Result<PublishResponse> {
     let client = reqwest::Client::new();
 
@@ -652,7 +672,8 @@ async fn upload_package(
                 .mime_str("application/gzip")?,
         )
         .text("manifest", manifest_json)
-        .text("tag", tag.to_owned());
+        .text("tag", tag.to_owned())
+        .text("approvalKinds", serde_json::to_string(approval_kinds)?);
 
     debug!("Uploading to: {url}");
 
@@ -859,6 +880,7 @@ mod tests {
             &manifest,
             "token",
             "codemod-builder",
+            &["shell"],
         )
         .await
         .unwrap();
@@ -867,6 +889,7 @@ mod tests {
         let request_body = body_receiver.await.unwrap();
         let request_body = String::from_utf8_lossy(&request_body);
         assert!(request_body.contains("name=\"tag\"\r\n\r\ncodemod-builder\r\n"));
+        assert!(request_body.contains("name=\"approvalKinds\"\r\n\r\n[\"shell\"]\r\n"));
 
         server_handle.abort();
     }
@@ -1336,6 +1359,21 @@ nodes: []
 
         let error = validate_package_structure(temp_dir.path(), &manifest).unwrap_err();
         assert!(error.to_string().contains("Invalid package structure"));
+    }
+
+    #[test]
+    fn publish_reads_the_approvals_a_package_needs_from_its_workflow() {
+        let temp_dir = tempdir().unwrap();
+        fs::write(
+            temp_dir.path().join(DEFAULT_WORKFLOW_FILE_NAME),
+            "version: \"1\"\nnodes:\n  - id: say\n    name: Say\n    steps:\n      - name: Say\n        run: echo hi\n",
+        )
+        .unwrap();
+        let manifest = manifest_with(DEFAULT_WORKFLOW_FILE_NAME, "example");
+        assert_eq!(
+            package_approval_kinds(temp_dir.path(), &manifest),
+            ["shell"]
+        );
     }
 
     #[test]

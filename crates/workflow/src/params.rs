@@ -46,6 +46,78 @@ pub fn declared_params_in(path: &Path, source: &str) -> Vec<DeclaredParam> {
     declared(source, path.parent(), None, 0).0
 }
 
+/// The parameters the workflow file at `path` declares, `workflow.ts` or
+/// `workflow.yaml`; none when it cannot be read. YAML has no way to say that
+/// a parameter is required, so its parameters are all optional, by name.
+pub fn workflow_params(path: &Path) -> Vec<DeclaredParam> {
+    use butterflow_models::schema::SimpleSchemaType;
+
+    let Ok(source) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    if crate::engine::is_typescript(path) {
+        return declared_params_in(path, &source);
+    }
+    let Ok(parsed) = serde_yaml::from_str::<butterflow_models::Workflow>(&source) else {
+        return Vec::new();
+    };
+    let mut params: Vec<DeclaredParam> = parsed
+        .params
+        .map(|params| params.schema.properties)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(name, property)| {
+            let (type_text, default, secret) = match property.schema {
+                SimpleSchemaType::String {
+                    default,
+                    secret,
+                    one_of,
+                    ..
+                } => {
+                    let values: Vec<String> = one_of
+                        .into_iter()
+                        .flatten()
+                        .flat_map(|variant| variant.enum_values.unwrap_or_default())
+                        .map(|value| format!("{value:?}"))
+                        .collect();
+                    let type_text = if values.is_empty() {
+                        "string".to_string()
+                    } else {
+                        values.join(" | ")
+                    };
+                    (
+                        type_text,
+                        default.map(serde_json::Value::from),
+                        secret == Some(true),
+                    )
+                }
+                SimpleSchemaType::Number { default } => (
+                    "number".to_string(),
+                    default.map(serde_json::Value::Number),
+                    false,
+                ),
+                SimpleSchemaType::Boolean { default } => (
+                    "boolean".to_string(),
+                    default.map(serde_json::Value::from),
+                    false,
+                ),
+                SimpleSchemaType::Array { .. } => ("array".to_string(), None, false),
+                SimpleSchemaType::Object { .. } => ("object".to_string(), None, false),
+            };
+            DeclaredParam {
+                name,
+                type_text,
+                optional: true,
+                description: property.description.or(property.name),
+                default,
+                secret,
+            }
+        })
+        .collect();
+    params.sort_by(|a, b| a.name.cmp(&b.name));
+    params
+}
+
 /// How deep imports are followed to find the parameters' type.
 const MAX_IMPORT_DEPTH: usize = 4;
 
@@ -414,37 +486,11 @@ fn doc(comment: &str) -> (Option<String>, Option<serde_json::Value>, bool) {
 /// in a `workflow.ts` parameter's doc comment, `secret: true` on a
 /// workflow.yaml string parameter. None when the file cannot be read.
 pub fn secret_params(workflow: &std::path::Path) -> Vec<String> {
-    let Ok(source) = std::fs::read_to_string(workflow) else {
-        return Vec::new();
-    };
-    if crate::engine::is_typescript(workflow) {
-        return declared_params_in(workflow, &source)
-            .into_iter()
-            .filter(|param| param.secret)
-            .map(|param| param.name)
-            .collect();
-    }
-    let Ok(parsed) = serde_yaml::from_str::<butterflow_models::Workflow>(&source) else {
-        return Vec::new();
-    };
-    let mut names: Vec<String> = parsed
-        .params
-        .map(|params| params.schema.properties)
-        .unwrap_or_default()
+    workflow_params(workflow)
         .into_iter()
-        .filter(|(_, property)| {
-            matches!(
-                property.schema,
-                butterflow_models::schema::SimpleSchemaType::String {
-                    secret: Some(true),
-                    ..
-                }
-            )
-        })
-        .map(|(name, _)| name)
-        .collect();
-    names.sort();
-    names
+        .filter(|param| param.secret)
+        .map(|param| param.name)
+        .collect()
 }
 
 /// Like [`secret_params`], but fails when the workflow file has a doc

@@ -50,13 +50,15 @@ pub use butterflow_state::run_store::{
 };
 pub use callback_file::{run_callback_file, CallbackFileRequest, CallbackFileRun};
 pub use engine::{
-    cancel_run, is_typescript, load_workflow, send_event, Canceled, Engine, EngineError,
-    LoadedWorkflow, ResumeOptions, RunReport, StartRequest, StopHandle, StopMode, CODEMOD_VERSION,
+    approval_scopes, cancel_run, is_typescript, load_workflow, send_event, ApprovalScopes,
+    Canceled, Engine, EngineError, LoadedWorkflow, ResumeOptions, RunReport, StartRequest,
+    StopHandle, StopMode, CODEMOD_VERSION,
 };
 pub use failure_telemetry::{failure_from_ending, sanitize_reason, FailureReport};
 pub use hosted::{HostedRun, OpenRequest, SelectedFiles};
 pub use js::orchestrator_version;
 pub use run::{Ending, RunError, TestPlan};
+pub use tasks::{refused_scope, APPROVAL_REQUIRED};
 pub mod api_compat;
 
 /// Services tasks call into, supplied by the host application.

@@ -2435,3 +2435,70 @@ export default async function main() {
         text(&output)
     );
 }
+
+#[test]
+fn a_run_says_which_parameters_it_was_not_given() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "workflow.ts",
+        r#"
+interface Params {
+  /** Which version to move to. */
+  version: string;
+}
+export default async function workflow({ params }: { params: Params }) {
+  return params.version.toUpperCase();
+}
+"#,
+    );
+
+    let without = fixture.run(&[]);
+    let stderr = String::from_utf8(without.stderr).unwrap();
+    assert!(!without.status.success());
+    assert!(
+        stderr.contains("version (string, required)  Which version to move to."),
+        "{stderr}"
+    );
+    // Said again where a failed run ends, after its error.
+    let (_, end) = stderr.rsplit_once("The run may have failed").unwrap();
+    assert!(end.contains("--param 'version=<value>'"), "{stderr}");
+
+    let with = fixture.run(&["--param", "version=v2"]);
+    let stderr = String::from_utf8(with.stderr).unwrap();
+    assert!(with.status.success(), "{stderr}");
+    assert!(!stderr.contains("--param"), "{stderr}");
+}
+
+#[test]
+fn a_yaml_workflows_unset_parameters_are_named_and_jsonl_stays_data() {
+    let fixture = Fixture::new();
+    fixture.package_file(
+        "workflow.yaml",
+        r#"
+version: "1"
+params:
+  schema:
+    fix:
+      name: Apply the changes
+      type: boolean
+      default: false
+nodes:
+  - id: a
+    name: A
+    type: automatic
+    steps:
+      - name: Say
+        run: echo hello
+"#,
+    );
+    let output = fixture.run(&["--format", "jsonl"]);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("fix (boolean, default: false)  Apply the changes"),
+        "{stderr}"
+    );
+    for line in String::from_utf8(output.stdout).unwrap().lines() {
+        serde_json::from_str::<serde_json::Value>(line).unwrap_or_else(|_| panic!("{line}"));
+    }
+}
