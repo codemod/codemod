@@ -65,7 +65,7 @@ fn failed_step_report(steps: &[StepRecord], ending_message: &str) -> FailureRepo
     let kind = step_kind(&step.key).unwrap_or_else(|| "unknown".to_string());
     let error = step.error.as_deref().unwrap_or(ending_message);
     let reason = sanitize_reason(error);
-    let failure_kind = if is_not_approved(error) {
+    let failure_kind = if is_not_approved(&kind, error) {
         "approval_not_given"
     } else {
         "step_failed"
@@ -177,21 +177,35 @@ mod tests {
 
     #[test]
     fn only_a_refused_approval_counts_as_one() {
-        let kind = |error: &str| {
-            failure_from_ending(
+        for (task, error, expected) in [
+            (
+                "shell",
+                "Error: the shell command was not approved",
+                "approval_not_given",
+            ),
+            (
+                "shell",
+                "the command exited with code 1:\nthe request was not approved",
+                "step_failed",
+            ),
+            // A function's own words.
+            (
+                "function",
+                "Error: running deployment was not approved",
+                "step_failed",
+            ),
+            (
+                "codemod",
+                "codemod './child' failed: StepError: step 'Go' failed: Error: running it was not approved",
+                "step_failed",
+            ),
+        ] {
+            let report = failure_from_ending(
                 &Ending::Failed("step failed".into()),
-                &[step("Say", Some("shell"), Some(error))],
-            )
-            .failure_kind
-        };
-        assert_eq!(
-            kind("Error: the shell command was not approved"),
-            Some("approval_not_given")
-        );
-        assert_eq!(
-            kind("the command exited with code 1:\nthe request was not approved"),
-            Some("step_failed")
-        );
+                &[step("Say", Some(task), Some(error))],
+            );
+            assert_eq!(report.failure_kind, Some(expected), "{task}: {error}");
+        }
     }
 
     #[test]

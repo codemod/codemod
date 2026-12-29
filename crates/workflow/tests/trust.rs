@@ -80,8 +80,11 @@ fn a_local_nested_codemod_has_its_parents_trust() {
 
     let package = unattended(false);
     package.bundle_file("child/workflow.ts", CHILD);
-    let error = output(&package.start(PARENT, Value::Null)).unwrap_err();
+    let report = package.start(PARENT, Value::Null);
+    let error = output(&report).unwrap_err();
     assert!(error.contains("was not approved"), "{error}");
+    let failure = codemod_workflow::failure_from_ending(&report.ending, &report.steps);
+    assert_eq!(failure.failure_kind, Some("approval_not_given"));
 }
 
 /// Trust answers what a step runs or sends, not a manual approval.

@@ -133,6 +133,8 @@ impl RegistryError {
             Self::FetchPackageInfoFailed { status, .. }
             | Self::DownloadFailed { status, .. }
             | Self::CdnDownloadFailed { status, .. } => Some(*status),
+            Self::PackageNotFound { .. } => Some(404),
+            Self::AccessDenied { .. } => Some(403),
             _ => None,
         }
     }
@@ -1707,6 +1709,20 @@ mod tests {
         for head in heads.iter() {
             assert!(head.to_ascii_lowercase().contains(&expected), "{head}");
         }
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_missing_package_is_named_with_its_status() {
+        let (url, _, server) = spawn_routes(|_| vec![]).await;
+        let cache = tempfile::tempdir().unwrap();
+
+        let error = resolve_from(&url, cache.path()).await.unwrap_err();
+
+        assert_eq!(
+            (error.kind(), error.http_status()),
+            ("registry_package_not_found", Some(404))
+        );
         server.abort();
     }
 
