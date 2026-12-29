@@ -87,6 +87,8 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
                     })
                     .chain(std::iter::once(request.source.clone()))
                     .collect(),
+                cache_hit: package.cache_hit,
+                dry_run: run.dry_run,
             });
         package.package_dir
     };
@@ -148,11 +150,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
             | Ending::Canceled
             | Ending::Paused
             | Ending::Rejected(_)
-            | Ending::AwaitingApproval(_) => NestedCodemodRunOutcome::Failed {
-                error_message: report.message,
-                failed_step_kind: report.failed_step_kind,
-                failed_step_position: report.failed_step_position,
-            },
+            | Ending::AwaitingApproval(_) => NestedCodemodRunOutcome::Failed(report),
         };
         block_on(observer.record(NestedCodemodRunEvent::Completed {
             run: nested,
@@ -258,6 +256,7 @@ mod tests {
             version: "1.0.0".into(),
             package_dir: "unused".into(),
             dry_run_only: true,
+            cache_hit: None,
             registry_metadata: None,
         };
         assert!(matches!(

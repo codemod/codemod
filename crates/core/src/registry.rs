@@ -94,6 +94,52 @@ pub enum RegistryError {
     AuthProviderError(#[from] Box<dyn std::error::Error + Send + Sync>),
 }
 
+impl RegistryError {
+    /// A fixed name for the error, for telemetry: unlike its message, it
+    /// never holds a path, a URL or a response.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::LegacyPackage { .. } => "registry_legacy_package",
+            Self::LocalPackageNotFound { .. } => "local_package_not_found",
+            Self::LocalPackageNotDirectory { .. } => "local_package_not_directory",
+            Self::PackageNotFound { .. } => "registry_package_not_found",
+            Self::AccessDenied { .. } => "registry_access_denied",
+            Self::FetchPackageInfoFailed { .. } => "registry_package_info_failed",
+            Self::InvalidComponent => "registry_invalid_component",
+            Self::Integrity => "registry_integrity",
+            Self::InvalidArchiveEntry => "registry_invalid_archive_entry",
+            Self::InvalidScopedPackageName { .. } => "registry_invalid_package_name",
+            Self::VersionNotFound { .. } => "registry_version_not_found",
+            Self::NoVersionAvailable { .. } => "registry_no_version_available",
+            Self::DownloadFailed { .. } => "registry_download_failed",
+            Self::DownloadRequestFailed { .. } => "registry_download_request_failed",
+            Self::CdnDownloadFailed { .. } => "registry_cdn_download_failed",
+            Self::InvalidGzipFile { .. }
+            | Self::InvalidCdnGzipFile { .. }
+            | Self::InvalidDownloadData { .. } => "registry_invalid_download",
+            Self::MissingPackageFile { .. } => "package_file_missing",
+            Self::InvalidPackageWorkflow(_) => "package_workflow_invalid",
+            Self::HttpError(_) => "registry_request_failed",
+            Self::JsonError(_) => "registry_invalid_response",
+            Self::IoError(_) | Self::WalkdirError(_) => "registry_file_error",
+            Self::AuthProviderError(_) => "registry_auth_failed",
+        }
+    }
+
+    /// The HTTP status the registry or its CDN answered with, when the error
+    /// is about one.
+    pub fn http_status(&self) -> Option<u16> {
+        match self {
+            Self::FetchPackageInfoFailed { status, .. }
+            | Self::DownloadFailed { status, .. }
+            | Self::CdnDownloadFailed { status, .. } => Some(*status),
+            Self::PackageNotFound { .. } => Some(404),
+            Self::AccessDenied { .. } => Some(403),
+            _ => None,
+        }
+    }
+}
+
 pub type Result<T> = std::result::Result<T, RegistryError>;
 
 #[derive(Debug, Clone)]
@@ -184,6 +230,9 @@ pub struct ResolvedPackage {
     pub version: String,
     pub package_dir: PathBuf,
     pub dry_run_only: bool,
+    /// Whether a registry package was already in the cache, so nothing was
+    /// downloaded. `None` for a local package.
+    pub cache_hit: Option<bool>,
     pub registry_metadata: Option<RegistryPackageMetadata>,
 }
 
@@ -358,6 +407,7 @@ impl RegistryClient {
             version,
             package_dir,
             dry_run_only,
+            cache_hit: Some(!should_download),
             registry_metadata: Some(RegistryPackageMetadata {
                 registry_base_url: registry.to_string(),
                 package_web_path,
@@ -405,6 +455,7 @@ impl RegistryClient {
             version: "local".to_string(),
             package_dir: path,
             dry_run_only: false,
+            cache_hit: None,
             registry_metadata: None,
         })
     }
@@ -1294,12 +1345,14 @@ mod tests {
             client.resolve_package(source, Some(&registry_url), false, None),
             client.resolve_package(source, Some(&registry_url), false, None),
         );
-        first.expect("first resolution");
+        // The second waits for the first one's download.
+        assert_eq!(first.expect("first resolution").cache_hit, Some(false));
         second.expect("concurrent resolution");
-        client
+        let cached = client
             .resolve_package(source, Some(&registry_url), false, None)
             .await
             .expect("cached resolution");
+        assert_eq!(cached.cache_hit, Some(true));
 
         let package_info_requests = requests
             .lock()
@@ -1656,6 +1709,20 @@ mod tests {
         for head in heads.iter() {
             assert!(head.to_ascii_lowercase().contains(&expected), "{head}");
         }
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_missing_package_is_named_with_its_status() {
+        let (url, _, server) = spawn_routes(|_| vec![]).await;
+        let cache = tempfile::tempdir().unwrap();
+
+        let error = resolve_from(&url, cache.path()).await.unwrap_err();
+
+        assert_eq!(
+            (error.kind(), error.http_status()),
+            ("registry_package_not_found", Some(404))
+        );
         server.abort();
     }
 

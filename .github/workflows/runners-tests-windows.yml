@@ -41,53 +41,115 @@ jobs:
     name: Runner tests (windows-2022)
     runs-on: windows-2022
     timeout-minutes: 60
+    env:
+      # Test binaries are huge with full debuginfo; line tables keep backtraces
+      # and cut Windows link time. Pair with the bundled rust-lld below.
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           persist-credentials: false
 
+      # dtolnay/rust-toolchain@stable installs floating stable beside the repo pin.
+      # rust-cache hashes every installed rustc, so a stable bump misses a cache
+      # that cargo never used (builds still follow rust-toolchain.toml).
+      - name: Read pinned Rust toolchain
+        id: rust-toolchain
+        shell: bash
+        run: |
+          channel="$(sed -nE 's/^channel[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' rust-toolchain.toml | head -n1)"
+          if [[ -z "$channel" ]]; then
+            echo "rust-toolchain.toml is missing a channel" >&2
+            exit 1
+          fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
 
       # Seeded on main; PRs restore from base/default and must not write
       # PR-scoped caches (those thrash the 10GB repo limit and evict Windows).
+      # New shared-key: line-tables-only + rust-lld produce different artifacts.
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: windows-runners
+          shared-key: windows-runners-lld-line-tables
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
 
-      - name: Run agent tests
-        run: cargo test --locked -p codemod-agents
-
-      - name: Run runner tests
-        run: cargo test --locked -p butterflow-runners
-
-      - name: Run YAML workflow compatibility tests
-        run: cargo test --locked -p codemod-workflow --test compat
-
-      - name: Run run outcome tests (fail(), output, uncommitted changes)
-        run: cargo test --locked -p codemod-workflow --test outcome
-
-      - name: Run codemod/ai ask tests
-        run: |
-          cargo test --locked -p codemod-workflow --test assess
-          cargo test --locked -p codemod-workflow --lib "assess::"
-
-      - name: Run run store tests (journal, leases)
-        run: cargo test --locked -p butterflow-state
-
-      - name: Run rejected, paused and canceled run tests
-        run: |
-          cargo test --locked -p codemod-workflow --test tasks -- reject canceled approval
-          cargo test --locked -p codemod-workflow --test engine -- --exact the_stop_handle_stops_a_running_workflow stopping_to_cancel_ends_the_run_for_good
-
-      - name: Run control channel and attach tests
+      # One cargo invocation so CLI features (reqwest stream/multipart, etc.)
+      # unify with the earlier packages. Sequential `cargo test -p` rebuilt
+      # hundreds of crates when the last step selected `-p codemod`.
+      # `--tests` is intentionally omitted: it is global and would build every
+      # CLI integration test. Later `cargo test -p <one>` would also rebuild
+      # against a narrower feature set, so the built binaries are run directly.
+      - name: Build and run Windows runner tests
         shell: bash
         run: |
-          # The CLI embeds the report UI; the tests don't use it.
+          set -euo pipefail
+
+          # Debug CLI builds read the report UI from disk; these tests never serve it.
           mkdir -p crates/cli/report-ui/dist
-          echo '<html></html>' > crates/cli/report-ui/dist/index.html
-          cargo test --locked -p codemod --test control_e2e
+          printf '%s\n' '<html></html>' > crates/cli/report-ui/dist/index.html
+
+          build_log="$(mktemp)"
+          CARGO_TERM_COLOR=never cargo test --locked --no-run --lib \
+            -p codemod-agents --test agents --test live \
+            -p butterflow-runners --test direct_runner --test direct_runner_temp_dir \
+            -p butterflow-state \
+            -p codemod-workflow --test compat --test outcome --test assess --test tasks --test engine \
+            -p codemod --test control_e2e \
+            2>&1 | tee "$build_log"
+
+          exe() {
+            local stem="$1"
+            local line path
+            line="$(grep -E "Executable .*\(.*[/\\\\]${stem}-[0-9a-f]+(\\.exe)?\\)" "$build_log" | tail -n1 || true)"
+            if [[ -z "$line" ]]; then
+              echo "Could not find test binary for ${stem}" >&2
+              cat "$build_log" >&2
+              exit 1
+            fi
+            path="${line##*(}"
+            path="${path%)}"
+            printf '%s\n' "$path"
+          }
+
+          run_bin() {
+            local stem="$1"
+            shift
+            local bin
+            bin="$(exe "$stem")"
+            echo "::group::${stem}${*:+ $*}"
+            "$bin" "$@"
+            echo "::endgroup::"
+          }
+
+          run_bin codemod_agents
+          run_bin agents
+          run_bin live
+          run_bin butterflow_runners
+          run_bin direct_runner
+          run_bin direct_runner_temp_dir
+          run_bin butterflow_state
+          run_bin compat
+          run_bin outcome
+          run_bin assess
+          run_bin codemod_workflow assess::
+          run_bin tasks reject canceled approval
+          run_bin engine --exact the_stop_handle_stops_a_running_workflow stopping_to_cancel_ends_the_run_for_good
+          run_bin control_e2e
+
+          echo "::group::doctests"
+          cargo test --locked --doc \
+            -p codemod-agents \
+            -p butterflow-runners \
+            -p butterflow-state \
+            -p codemod-workflow \
+            -p codemod
+          echo "::endgroup::"

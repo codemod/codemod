@@ -42,6 +42,7 @@ mod tests {
             version: "1.0.0".to_string(),
             package_dir: PathBuf::from("/tmp/debarrel"),
             dry_run_only: false,
+            cache_hit: None,
             registry_metadata: metadata,
         }
     }

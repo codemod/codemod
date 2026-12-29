@@ -4,12 +4,14 @@
 //! their raw text is never sent. This module always keeps step identity and
 //! a fixed-vocabulary reason so failures are not opaque.
 
+pub use butterflow_core::nested_codemod_run::FailureReport;
 use butterflow_state::run_store::{StepRecord, StepStatus};
 use regex::Regex;
 use std::sync::OnceLock;
 
 use crate::events::step_kind;
 use crate::run::Ending;
+use crate::tasks::is_not_approved;
 
 /// Error class names that may appear in telemetry reasons. Anything else
 /// before a colon collapses to `error` so private identifiers cannot leak.
@@ -29,53 +31,54 @@ const ALLOWED_ERROR_CLASSES: &[&str] = &[
     "RejectedError",
 ];
 
-/// What telemetry reports about a run that did not succeed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FailureReport {
-    /// Fixed-vocabulary message for `errorMessage`.
-    pub message: String,
-    pub failed_step_kind: Option<String>,
-    pub failed_step_position: Option<u64>,
-}
-
-impl FailureReport {
-    pub fn plain(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            failed_step_kind: None,
-            failed_step_position: None,
-        }
-    }
-}
-
 /// Summarize how a run ended for telemetry, never sending raw error text.
 pub fn failure_from_ending(ending: &Ending, steps: &[StepRecord]) -> FailureReport {
     match ending {
         Ending::Failed(ending_message) => failed_step_report(steps, ending_message.as_str()),
-        Ending::FailedWithOutput { exit_code, .. } => {
-            FailureReport::plain(format!("failed by the workflow (exit code {exit_code})"))
+        Ending::FailedWithOutput { exit_code, .. } => FailureReport {
+            exit_code: Some(*exit_code),
+            ..FailureReport::failed(
+                "workflow_fail",
+                format!("failed by the workflow (exit code {exit_code})"),
+            )
+        },
+        Ending::Canceled => FailureReport::ended("canceled", "canceled"),
+        Ending::Paused => FailureReport::ended("paused", "paused"),
+        Ending::Rejected(_) => FailureReport::ended("rejected", "rejected"),
+        Ending::AwaitingApproval(_) => {
+            FailureReport::ended("awaiting_approval", "waiting for approval")
         }
-        Ending::Canceled => FailureReport::plain("canceled"),
-        Ending::Paused => FailureReport::plain("paused"),
-        Ending::Rejected(_) => FailureReport::plain("rejected"),
-        Ending::AwaitingApproval(_) => FailureReport::plain("waiting for approval"),
-        Ending::Succeeded(_) | Ending::Stopped(_) => FailureReport::plain("failed"),
+        Ending::Succeeded(_) | Ending::Stopped(_) => {
+            FailureReport::failed("workflow_error", "failed")
+        }
     }
 }
 
 fn failed_step_report(steps: &[StepRecord], ending_message: &str) -> FailureReport {
     let failed = steps.iter().find(|step| step.status == StepStatus::Failed);
     let Some(step) = failed else {
-        return FailureReport::plain(format!("failed: {}", sanitize_reason(ending_message)));
+        return FailureReport::failed(
+            "workflow_error",
+            format!("failed: {}", sanitize_reason(ending_message)),
+        );
     };
     let kind = step_kind(&step.key).unwrap_or_else(|| "unknown".to_string());
-    let reason = sanitize_reason(step.error.as_deref().unwrap_or(ending_message));
+    let error = step.error.as_deref().unwrap_or(ending_message);
+    let reason = sanitize_reason(error);
+    let failure_kind = if is_not_approved(&kind, error) {
+        "approval_not_given"
+    } else {
+        "step_failed"
+    };
     FailureReport {
         // Step labels are free-form runtime strings (and default labels embed
         // commands/URLs/prompts), so they are never sent — only kind + position.
-        message: format!("failed: {kind} step (pos {}): {reason}", step.position),
-        failed_step_kind: Some(kind),
+        failed_step_kind: Some(kind.clone()),
         failed_step_position: Some(step.position),
+        ..FailureReport::failed(
+            failure_kind,
+            format!("failed: {kind} step (pos {}): {reason}", step.position),
+        )
     }
 }
 
@@ -176,6 +179,54 @@ mod tests {
         assert_eq!(report.failed_step_kind.as_deref(), Some("shell"));
         assert_eq!(report.failed_step_position, Some(2));
         assert!(!report.message.contains(sentinel));
+    }
+
+    #[test]
+    fn only_a_refused_approval_counts_as_one() {
+        for (task, error, expected) in [
+            (
+                "shell",
+                "Error: the shell command was not approved",
+                "approval_not_given",
+            ),
+            (
+                "shell",
+                "Error: approval required (shell): step 'Say' needs your permission to run a shell command",
+                "approval_not_given",
+            ),
+            (
+                "codemod",
+                "codemod './child' failed: StepError: step 'Go' failed: approval required (http): step 'Go' needs your permission",
+                "approval_not_given",
+            ),
+            (
+                "shell",
+                "the command exited with code 1:\nthe request was not approved",
+                "step_failed",
+            ),
+            (
+                "shell",
+                "the command exited with code 1:\napproval required (shell): step 'x'",
+                "step_failed",
+            ),
+            // A function's own words.
+            (
+                "function",
+                "Error: running deployment was not approved",
+                "step_failed",
+            ),
+            (
+                "codemod",
+                "codemod './child' failed: StepError: step 'Go' failed: Error: running it was not approved",
+                "step_failed",
+            ),
+        ] {
+            let report = failure_from_ending(
+                &Ending::Failed("step failed".into()),
+                &[step("Say", Some(task), Some(error))],
+            );
+            assert_eq!(report.failure_kind, Some(expected), "{task}: {error}");
+        }
     }
 
     #[test]

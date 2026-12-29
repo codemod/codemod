@@ -11,12 +11,14 @@ use crate::TelemetrySenderMutex;
 use crate::CLI_VERSION;
 use anyhow::{anyhow, Result};
 use butterflow_core::diff::{generate_unified_diff, DiffConfig, DiffMetadata};
+use butterflow_core::nested_codemod_run::FailureReport;
 use butterflow_core::registry::{RegistryError, RegistryPackageMetadata};
 use butterflow_core::report::{convert_diffs, ExecutionReport};
 use butterflow_core::structured_log::OutputFormat;
 use butterflow_core::utils::generate_execution_id;
 use clap::Args;
 use codemod_telemetry::send_event::BaseEvent;
+use codemod_workflow::Ending;
 use console::{strip_ansi_codes, style};
 use log::{debug, info};
 use serde::Deserialize;
@@ -135,6 +137,10 @@ pub struct Command {
     flags: crate::workflow_exec::RunFlags,
 }
 
+/// The `failureKind` of a run whose `--llm-usage-output` file could not be
+/// written.
+const USAGE_WRITE_FAILED: &str = "usage_write_failed";
+
 /// Removes a directory when dropped.
 struct RemoveWhenDone(Option<PathBuf>);
 
@@ -157,28 +163,39 @@ impl Command {
     }
 }
 
-/// `failure` is a fixed description of the kind of failure, never an
-/// error's text (it quotes paths, responses and parameters); a local
+/// `failure` and `kind` are fixed descriptions of the kind of failure, never
+/// an error's text (it quotes paths, responses and parameters); a local
 /// package is sent without its path.
-async fn send_failure_event(telemetry: &TelemetrySenderMutex, codemod_name: &str, failure: &str) {
+async fn send_failure_event(
+    telemetry: &TelemetrySenderMutex,
+    codemod_name: &str,
+    kind: &'static str,
+    failure: &str,
+    http_status: Option<u16>,
+) {
+    let mut properties = HashMap::from([
+        (
+            "codemodName".to_string(),
+            super::run_telemetry::telemetry_package_name(codemod_name),
+        ),
+        ("cliVersion".to_string(), CLI_VERSION.to_string()),
+        (
+            "commandName".to_string(),
+            "codemod.executeCodemod".to_string(),
+        ),
+        ("os".to_string(), std::env::consts::OS.to_string()),
+        ("arch".to_string(), std::env::consts::ARCH.to_string()),
+        ("errorMessage".to_string(), failure.to_string()),
+        ("failureKind".to_string(), kind.to_string()),
+    ]);
+    if let Some(status) = http_status {
+        properties.insert("httpStatus".to_string(), status.to_string());
+    }
     send_telemetry_event(
         telemetry,
         BaseEvent {
             kind: "failedToExecuteCommand".to_string(),
-            properties: HashMap::from([
-                (
-                    "codemodName".to_string(),
-                    super::run_telemetry::telemetry_package_name(codemod_name),
-                ),
-                ("cliVersion".to_string(), CLI_VERSION.to_string()),
-                (
-                    "commandName".to_string(),
-                    "codemod.executeCodemod".to_string(),
-                ),
-                ("os".to_string(), std::env::consts::OS.to_string()),
-                ("arch".to_string(), std::env::consts::ARCH.to_string()),
-                ("errorMessage".to_string(), failure.to_string()),
-            ]),
+            properties,
         },
     )
     .await;
@@ -244,7 +261,14 @@ pub async fn handler(
         }
         Err(e) => {
             let error_msg = format!("Registry error: {}", e);
-            send_failure_event(&telemetry, &args.package, "registry error").await;
+            send_failure_event(
+                &telemetry,
+                &args.package,
+                e.kind(),
+                "registry error",
+                e.http_status(),
+            )
+            .await;
             return Err(anyhow::anyhow!("{}", error_msg));
         }
     };
@@ -286,13 +310,27 @@ pub async fn handler(
     ) {
         Ok(selected) => selected,
         Err(error) => {
-            send_failure_event(&telemetry, &canonical_codemod_name, "no workflow selected").await;
+            send_failure_event(
+                &telemetry,
+                &canonical_codemod_name,
+                "no_workflow_selected",
+                "no workflow selected",
+                None,
+            )
+            .await;
             return Err(error);
         }
     };
     if !workflow_path.exists() {
         let error = missing_workflow_error(&args.package, &workflow_path);
-        send_failure_event(&telemetry, &canonical_codemod_name, "missing workflow file").await;
+        send_failure_event(
+            &telemetry,
+            &canonical_codemod_name,
+            "missing_workflow_file",
+            "missing workflow file",
+            None,
+        )
+        .await;
         return Err(error);
     }
 
@@ -311,7 +349,9 @@ pub async fn handler(
             send_failure_event(
                 &telemetry,
                 &canonical_codemod_name,
+                "unknown_engine",
                 "could not tell the package's engine",
+                None,
             )
             .await;
             return Err(error);
@@ -382,7 +422,9 @@ pub async fn handler(
             send_failure_event(
                 &telemetry,
                 &canonical_codemod_name,
+                "approval_not_given",
                 &format!("approval required ({}) before start", missing.join(",")),
+                None,
             )
             .await;
             return Err(crate::workflow_exec::WorkflowFailureAlreadyReported.into());
@@ -411,15 +453,17 @@ pub async fn handler(
 
     let capabilities = flags.capabilities(codemod_config, None, dry_run);
 
-    let run_telemetry = CodemodRunTelemetry::new(
+    let mut run_telemetry = CodemodRunTelemetry::new(
         canonical_codemod_name.clone(),
         resolved_package.version.clone(),
         generate_execution_id(),
         selected_workflow_name.clone(),
         dry_run,
+        resolved_package.cache_hit,
     );
     send_started_event(&telemetry, &run_telemetry).await;
 
+    let started = std::time::Instant::now();
     let run_result = crate::workflow_exec::start(crate::workflow_exec::ExecRequest {
         workflow: workflow_path,
         target: target_path.clone(),
@@ -436,6 +480,7 @@ pub async fn handler(
             compat: args.start.compat.as_deref().map(|mode| mode == "2.1"),
             skip_shard_steps: pro_dry_run_required,
             nested_observer: Some(run_telemetry.nested_observer(telemetry.clone())),
+            package: Some(run_telemetry.package()),
             allow_dirty: args.allow_dirty,
             ..flags.settings(capabilities, registry_client.clone(), &telemetry)
         },
@@ -446,6 +491,9 @@ pub async fn handler(
     } else {
         run_result
     };
+    if let Ok(outcome) = &run_result {
+        run_telemetry.set_dry_run(outcome.dry_run);
+    }
     let llm_usage_output_error = match args.llm_usage_output.as_deref() {
         Some(path) => llm_usage::write_llm_usage_output(path, &[]),
         None => Ok(()),
@@ -455,6 +503,7 @@ pub async fn handler(
     // Telemetry gets step identity and a sanitized reason, never raw error
     // text: errors quote command output, responses, paths and parameters.
     let failure = super::run_telemetry::failure_report(&run_result);
+    let duration_ms = super::run_telemetry::run_duration(&run_result, started).as_millis();
     let outcome = match run_result.and_then(|outcome| outcome.ended().map(|_| outcome)) {
         Ok(outcome) => outcome,
         Err(e) => {
@@ -465,22 +514,25 @@ pub async fn handler(
                     failure.message
                 ),
             };
+            let failure_kind = failure.failure_kind;
             send_completed_event(
                 &telemetry,
                 &run_telemetry,
-                CodemodRunOutcome::Failed {
-                    error_message: error_msg.clone(),
-                    failed_step_kind: failure.failed_step_kind,
-                    failed_step_position: failure.failed_step_position,
-                },
-                0,
+                CodemodRunOutcome::Failed(FailureReport {
+                    message: error_msg.clone(),
+                    ..failure
+                }),
+                duration_ms,
             )
             .await;
-            send_failure_event(&telemetry, &canonical_codemod_name, &error_msg).await;
+            // A run that was paused, canceled or rejected did not fail.
+            if let Some(kind) = failure_kind {
+                send_failure_event(&telemetry, &canonical_codemod_name, kind, &error_msg, None)
+                    .await;
+            }
             return Err(e);
         }
     };
-    let duration_ms = outcome.duration.as_millis();
     let dry_run = outcome.dry_run;
 
     if let Some(usage_error) = llm_usage_output_error {
@@ -488,15 +540,18 @@ pub async fn handler(
         send_completed_event(
             &telemetry,
             &run_telemetry,
-            CodemodRunOutcome::Failed {
-                error_message: error_msg.clone(),
-                failed_step_kind: None,
-                failed_step_position: None,
-            },
+            CodemodRunOutcome::Failed(FailureReport::failed(USAGE_WRITE_FAILED, &error_msg)),
             duration_ms,
         )
         .await;
-        send_failure_event(&telemetry, &canonical_codemod_name, &error_msg).await;
+        send_failure_event(
+            &telemetry,
+            &canonical_codemod_name,
+            USAGE_WRITE_FAILED,
+            &error_msg,
+            None,
+        )
+        .await;
         return Err(anyhow!("{error_msg}: {usage_error}"));
     }
 
@@ -504,17 +559,28 @@ pub async fn handler(
     let files_unmodified = outcome.files_unmodified();
     let files_with_errors = outcome.files_with_errors();
 
-    send_success_events(
-        &telemetry,
-        &run_telemetry,
-        Some(CodemodRunStats {
-            files_modified,
-            files_unmodified,
-            files_with_errors,
-        }),
-        duration_ms,
-    )
-    .await;
+    if matches!(outcome.report.ending, Ending::AwaitingApproval(_)) {
+        // `workflow resume` reports the success, once there is one.
+        send_completed_event(
+            &telemetry,
+            &run_telemetry,
+            CodemodRunOutcome::Failed(failure),
+            duration_ms,
+        )
+        .await;
+    } else {
+        send_success_events(
+            &telemetry,
+            &run_telemetry,
+            Some(CodemodRunStats {
+                files_modified,
+                files_unmodified,
+                files_with_errors,
+            }),
+            duration_ms,
+        )
+        .await;
+    }
 
     if flags.format == OutputFormat::Text {
         if dry_run {

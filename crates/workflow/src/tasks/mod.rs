@@ -372,6 +372,25 @@ fn scope_action(scope: &str) -> &'static str {
     }
 }
 
+/// Whether the error of a step that runs a `kind` task is what
+/// [`not_approved`] says. A nested codemod's error ends with the one of its
+/// own step, after that step's name.
+pub(crate) fn is_not_approved(kind: &str, error: &str) -> bool {
+    fn says_so(error: &str) -> Option<&str> {
+        if error.starts_with(APPROVAL_REQUIRED) {
+            return refused_scope(error);
+        }
+        task_scope(error.strip_suffix(" was not approved")?)
+    }
+    if kind == "codemod" {
+        let failed = " failed: ";
+        return error
+            .match_indices(failed)
+            .any(|(at, _)| says_so(&error[at + failed.len()..]).is_some());
+    }
+    says_so(error.strip_prefix("Error: ").unwrap_or(error)) == Some(kind)
+}
+
 /// The `--approve=<scope>` of what a step asked to do.
 fn task_scope(what: &str) -> Option<&'static str> {
     if what.starts_with("the shell command") {

@@ -84,6 +84,8 @@ npx codemod@next @nodejs/create-require-from-path
   When you run a package from the registry, Codemod CLI automatically downloads and caches it locally. Subsequent runs use the cached version for faster execution.
 </Info>
 
+A package's **downloads** count each time the registry serves it. They are not unique users or installs: a run from the cache adds none, and a run that downloads the package counts even if it then fails. Its **executions** count runs that succeeded, including when another package runs it. Dry runs don't count, and a run that waits for an approval counts once it is resumed and succeeds.
+
 If the download fails behind a corporate proxy or firewall, see [Troubleshooting](/community/troubleshooting#corporate-proxy-or-firewall-blocks-the-download) for the hostnames to send your IT team.
 
 **Version Pinning:**
