@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::Args;
 
+use crate::commands::run_telemetry::ResumedRunTelemetry;
 use crate::engine::create_registry_client;
 use crate::workflow_exec::{self, ExecSettings, RunFlags};
 use crate::TelemetrySenderMutex;
@@ -114,6 +115,11 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         .map_err(|e| anyhow::anyhow!("Failed to parse parameters: {e}"))?
         .into_iter()
         .collect();
+    // A run that is not there, or cannot be read, is refused by the resume.
+    let run_telemetry = workflow_exec::get_run(workflow_exec::store().as_ref(), &args.id)
+        .ok()
+        .flatten()
+        .map(|record| ResumedRunTelemetry::new(telemetry.clone(), &record));
     let outcome = workflow_exec::resume(
         &args.id,
         ExecSettings {
@@ -125,6 +131,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
             skip_steps: args.skip_step.clone(),
             allow_dirty: args.allow_dirty,
             secret_params,
+            nested_observer: run_telemetry.as_ref().map(|run| run.nested_observer()),
             ..args.flags.settings(
                 std::collections::HashSet::new(),
                 create_registry_client(None)?,
@@ -133,5 +140,185 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         },
     )
     .await?;
+    if let Some(run) = &run_telemetry {
+        run.ended(&outcome).await;
+    }
     outcome.result()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use clap::Parser;
+    use codemod_telemetry::send_event::{
+        BaseEvent, PartialTelemetrySenderOptions, TelemetrySender,
+    };
+
+    use super::*;
+
+    #[derive(Parser)]
+    struct Run {
+        #[command(flatten)]
+        args: crate::commands::run::Command,
+    }
+
+    #[derive(Parser)]
+    struct Resume {
+        #[command(flatten)]
+        args: Command,
+    }
+
+    #[derive(Clone, Default)]
+    struct Sent(Arc<Mutex<Vec<BaseEvent>>>);
+
+    #[async_trait::async_trait]
+    impl TelemetrySender for Sent {
+        async fn send_event(&self, event: BaseEvent, _: Option<PartialTelemetrySenderOptions>) {
+            self.0.lock().unwrap().push(event);
+        }
+
+        async fn initialize_panic_telemetry(&self) {}
+    }
+
+    /// A package run and resumed with the CLI's own handlers.
+    struct Fixture {
+        package: tempfile::TempDir,
+        target: tempfile::TempDir,
+        sent: Sent,
+    }
+
+    impl Fixture {
+        fn new(after_approval: &str) -> Self {
+            // Only these tests of this binary use the run store.
+            static STORE: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+            STORE.get_or_init(|| {
+                let store = tempfile::tempdir().unwrap();
+                std::env::set_var("CODEMOD_RUN_STORE_DIR", store.path());
+                store
+            });
+            let package = tempfile::tempdir().unwrap();
+            std::fs::write(
+                package.path().join("codemod.yaml"),
+                "schema_version: \"1.0\"\nname: example\nversion: 1.0.0\ndescription: x\nauthor: x\nengine: \"2.2\"\nworkflow: workflow.ts\n",
+            )
+            .unwrap();
+            std::fs::write(
+                package.path().join("workflow.ts"),
+                format!(
+                    r#"import {{ step, approval, fail }} from "codemod/workflow";
+export default async function main() {{
+  await step(approval("Ship it?"));
+  {after_approval}
+}}
+"#
+                ),
+            )
+            .unwrap();
+            Self {
+                package,
+                target: tempfile::tempdir().unwrap(),
+                sent: Sent::default(),
+            }
+        }
+
+        fn telemetry(&self) -> TelemetrySenderMutex {
+            Arc::new(Box::new(self.sent.clone()))
+        }
+
+        /// Runs the package, which stops at its approval; the run's id.
+        async fn run(&self) -> String {
+            let run = Run::parse_from([
+                "run",
+                self.package.path().to_str().unwrap(),
+                "--target",
+                self.target.path().to_str().unwrap(),
+                "--no-interactive",
+                "--allow-dirty",
+            ]);
+            let error = crate::commands::run::handler(&run.args, self.telemetry(), true)
+                .await
+                .unwrap_err();
+            error
+                .downcast::<workflow_exec::WaitingForInput>()
+                .expect("waits for its approval")
+                .run_id
+        }
+
+        async fn resume(&self, id: &str, flags: &[&str]) -> Result<()> {
+            let mut args = vec!["resume", "--id", id, "--no-interactive"];
+            args.extend(flags);
+            handler(&Resume::parse_from(args).args, self.telemetry()).await
+        }
+
+        /// Each event sent: its kind, `outcome` and `resumed`.
+        fn events(&self) -> Vec<[String; 3]> {
+            let events = self.sent.0.lock().unwrap();
+            events
+                .iter()
+                .map(|event| {
+                    let property = |name| event.properties.get(name).cloned().unwrap_or_default();
+                    [event.kind.clone(), property("outcome"), property("resumed")]
+                })
+                .collect()
+        }
+    }
+
+    const WAITING: [[&str; 3]; 2] = [
+        ["codemodRunStarted", "", ""],
+        ["codemodRunCompleted", "awaiting_approval", ""],
+    ];
+
+    #[tokio::test]
+    async fn a_run_that_waited_counts_once_when_it_is_approved_and_finishes() {
+        let fixture = Fixture::new("return 1;");
+        let id = fixture.run().await;
+        fixture.resume(&id, &[]).await.unwrap_err();
+        fixture.resume(&id, &["--approve"]).await.unwrap();
+        // It is over: refused, and not reported again.
+        fixture.resume(&id, &["--approve"]).await.unwrap_err();
+
+        let mut expected = WAITING.to_vec();
+        expected.extend([
+            ["codemodRunCompleted", "awaiting_approval", "true"],
+            ["codemodExecuted", "", "true"],
+            ["codemodRunCompleted", "succeeded", "true"],
+        ]);
+        assert_eq!(fixture.events(), expected);
+        let events = fixture.sent.0.lock().unwrap();
+        let ids: std::collections::HashSet<_> = events
+            .iter()
+            .map(|event| &event.properties["executionId"])
+            .collect();
+        assert_eq!(ids.len(), 1, "one run");
+    }
+
+    #[tokio::test]
+    async fn a_resumed_run_that_fails_does_not_count() {
+        let fixture = Fixture::new(r#"fail("no");"#);
+        let id = fixture.run().await;
+        fixture.resume(&id, &["--approve"]).await.unwrap_err();
+
+        let mut expected = WAITING.to_vec();
+        expected.push(["codemodRunCompleted", "failed", "true"]);
+        assert_eq!(fixture.events(), expected);
+    }
+
+    #[tokio::test]
+    async fn a_run_recorded_without_its_package_still_resumes() {
+        let fixture = Fixture::new("return 1;");
+        let id = fixture.run().await;
+        let path = PathBuf::from(std::env::var_os("CODEMOD_RUN_STORE_DIR").unwrap())
+            .join(&id)
+            .join("run.json");
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let settings = record["settings"].as_object_mut().unwrap();
+        settings.remove("package").expect("recorded");
+        std::fs::write(&path, record.to_string()).unwrap();
+
+        fixture.resume(&id, &["--approve"]).await.unwrap();
+
+        assert_eq!(fixture.events(), WAITING);
+    }
 }

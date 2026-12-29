@@ -14,7 +14,7 @@ use anyhow::{anyhow, Result};
 use butterflow_core::config::InstallSkillExecutor;
 use butterflow_core::registry::RegistryClient;
 use butterflow_core::structured_log::OutputFormat;
-use butterflow_state::run_store::{store_from_env, RunRecord, RunStore};
+use butterflow_state::run_store::{store_from_env, PackageRun, RunRecord, RunStore};
 use codemod_llrt_capabilities::types::LlrtSupportedModules;
 use codemod_workflow::events::{Event, EventSink};
 use codemod_workflow::interaction::{
@@ -234,6 +234,7 @@ impl RunFlags {
             compat: None,
             skip_shard_steps: false,
             nested_observer: None,
+            package: None,
             launcher: crate::launcher::enabled(self),
             allow_dirty: false,
             control: self.control,
@@ -280,6 +281,8 @@ pub struct ExecSettings {
     pub skip_shard_steps: bool,
     pub nested_observer:
         Option<Arc<dyn butterflow_core::nested_codemod_run::NestedCodemodRunObserver>>,
+    /// The package a run starts; a resumed run has its own recorded.
+    pub package: Option<PackageRun>,
     /// Show the run in the interactive launcher instead of printing it.
     pub launcher: bool,
     /// Applying a dry run for real from the launcher skips the check for
@@ -809,6 +812,7 @@ pub(crate) fn engine_with(
         package_registry: Some(Arc::new(codemod_deps::HttpRegistry::new())),
         summary: Arc::clone(&summary),
         decision: settings.decision.clone(),
+        package: settings.package.clone(),
     };
     (Engine::new(store(), events, interaction, services), summary)
 }

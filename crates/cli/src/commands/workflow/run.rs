@@ -160,7 +160,6 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         telemetry.clone(),
         execution_id.clone(),
         workflow_label.clone(),
-        dry_run,
     );
     let outcome = workflow_exec::start(ExecRequest {
         workflow: workflow_path,

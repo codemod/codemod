@@ -8,6 +8,7 @@ pub struct NestedCodemodRun {
     pub dependency_path: Vec<String>,
     /// See [`crate::registry::ResolvedPackage::cache_hit`].
     pub cache_hit: Option<bool>,
+    pub dry_run: bool,
 }
 
 /// What telemetry reports about a run that did not succeed. Every field is

@@ -14,8 +14,9 @@ Scarf), deduped locally, and skipped when you opt out.
 
 ## What a run sends
 
-Running a package sends an event when the run starts, when it ends, and when it succeeds. The events
-hold:
+Running a package sends an event when the run starts, when it ends, and when it succeeds. A run that
+stops to wait for an approval sends that it waits; `codemod workflow resume` then sends how the same
+run ended. The events hold:
 
 - The package's name and version, and the workflow's name. A package run from a directory is sent as
   `local package`, never its path.

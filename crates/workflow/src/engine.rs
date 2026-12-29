@@ -1083,6 +1083,7 @@ impl Engine {
             host: Some(host.to_string()),
             check_uncommitted: false,
             trusted: self.services.trusted,
+            package: self.services.package.clone(),
         }
     }
 }
