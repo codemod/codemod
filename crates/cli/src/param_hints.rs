@@ -18,12 +18,17 @@ pub(crate) struct ParamHints {
 
 impl ParamHints {
     /// `None` when every declared parameter was given, or none is declared.
-    pub(crate) fn new(workflow: &Path, given: &HashMap<String, Value>) -> Option<Self> {
+    /// `package` is the one being run, for a run started from a prompt.
+    pub(crate) fn new(
+        workflow: &Path,
+        given: &HashMap<String, Value>,
+        package: Option<&str>,
+    ) -> Option<Self> {
         Self::from_declared(
             codemod_workflow::params::workflow_params(workflow),
             given,
             &crate::approval_refusal::this_launcher(),
-            &std::env::args().skip(1).collect::<Vec<_>>(),
+            &crate::approval_refusal::this_args(package),
         )
     }
 

@@ -390,7 +390,7 @@ pub async fn handler(
 
     // The setup screen lists them itself, and a driving program knows them.
     let param_hints = (args.flags.control.is_none() && !crate::launcher::enabled(&flags))
-        .then(|| crate::param_hints::ParamHints::new(&workflow_path, &params))
+        .then(|| crate::param_hints::ParamHints::new(&workflow_path, &params, Some(&args.package)))
         .flatten();
     if let Some(hints) = &param_hints {
         eprintln!("\n{}", hints.before_run());
@@ -411,7 +411,7 @@ pub async fn handler(
             &given,
         );
         if !missing.is_empty() {
-            let mut command: Vec<String> = std::env::args().skip(1).collect();
+            let mut command = crate::approval_refusal::this_args(Some(&args.package));
             if let Some(hints) = &param_hints {
                 hints.add_needed(&mut command);
             }
@@ -732,7 +732,7 @@ async fn run_on_v1(
                 review_url: None,
                 next: crate::approval_refusal::approve_all_command(
                     &crate::approval_refusal::this_launcher(),
-                    &std::env::args().skip(1).collect::<Vec<_>>(),
+                    &crate::approval_refusal::this_args(Some(&args.package)),
                     &codemod_workflow::params::secret_params(workflow_path),
                 ),
             }

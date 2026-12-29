@@ -159,43 +159,71 @@ fn rebuild_with(
 ) -> String {
     let terminator = args.iter().position(|arg| arg == "--");
     let (options, rest) = args.split_at(terminator.unwrap_or(args.len()));
-    let mut kept: Vec<String> = Vec::new();
-    let mut param_value_next = false;
-    for arg in options {
-        if replace_approve && arg.starts_with("--approve=") {
-            continue;
-        }
-        let shown = if param_value_next {
-            redact_param(arg, secrets)
-        } else if let Some(value) = arg.strip_prefix("--param=") {
-            format!("--param={}", redact_param(value, secrets))
-        } else {
-            arg.clone()
-        };
-        param_value_next = arg == "--param";
-        kept.push(quote(&shown));
-    }
+    let shown = |arg: &String| quote(&redact_param(arg, secrets));
+    let mut kept: Vec<String> = options
+        .iter()
+        .filter(|arg| !(replace_approve && arg.starts_with("--approve=")))
+        .map(shown)
+        .collect();
     kept.push(added.to_string());
-    kept.extend(rest.iter().map(|arg| quote(arg)));
+    kept.extend(rest.iter().map(shown));
     format!("{launcher} {}", kept.join(" "))
 }
 
-/// `key=value`, with the value left out when `key` is secret.
-fn redact_param(param: &str, secrets: &[String]) -> String {
-    match param.split_once('=') {
-        Some((key, _)) if secrets.iter().any(|secret| secret == key) => format!("{key}=<secret>"),
-        _ => param.to_string(),
+/// The arguments this process was run with, as `run <package>` and
+/// `workflow run` read them. In `codemod -- <package> ...`, what follows the
+/// `--` is a run's arguments, options included, so that `--` is left out.
+/// `package` stands for them when it was typed at a prompt.
+pub(crate) fn this_args(package: Option<&str>) -> Vec<String> {
+    let args = run_args(std::env::args().skip(1).collect());
+    match package {
+        Some(package) if args.is_empty() => vec![package.to_string()],
+        _ => args,
     }
 }
 
-/// An argument as a POSIX shell reads it back.
+fn run_args(mut args: Vec<String>) -> Vec<String> {
+    let first = args
+        .iter()
+        .position(|arg| arg == "--" || !arg.starts_with('-'));
+    if let Some(at) = first.filter(|at| args[*at] == "--") {
+        args.remove(at);
+    }
+    args
+}
+
+/// `key=value` (or `--param=key=value`), without the value of a secret.
+fn redact_param(arg: &str, secrets: &[String]) -> String {
+    let (option, param) = match arg.strip_prefix("--param=") {
+        Some(param) => ("--param=", param),
+        None => ("", arg),
+    };
+    match param.split_once('=') {
+        Some((key, _)) if secrets.iter().any(|secret| secret == key) => {
+            format!("{option}{key}=<secret>")
+        }
+        _ => arg.to_string(),
+    }
+}
+
+/// An argument as this system's shell reads it back.
 fn quote(arg: &str) -> String {
+    quote_for(cfg!(windows), arg)
+}
+
+/// Double quotes group an argument in both `cmd.exe` and PowerShell; single
+/// quotes do in every POSIX shell, and nothing in them is special.
+fn quote_for(windows: bool, arg: &str) -> String {
     let plain = !arg.is_empty()
         && arg.chars().all(|c| {
-            c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '@' | '=' | ':' | ',')
+            c.is_ascii_alphanumeric()
+                || matches!(c, '-' | '_' | '.' | '/' | '@' | '=' | ':' | ',')
+                || (windows && c == '\\')
         });
-    if plain {
+    if plain && !(windows && arg.starts_with('@')) {
         arg.to_string()
+    } else if windows {
+        format!("\"{}\"", arg.replace('"', "\\\""))
     } else {
         format!("'{}'", arg.replace('\'', r"'\''"))
     }
@@ -280,6 +308,48 @@ mod tests {
                 "codemod run --approve -- pkg"
             ]
         );
+    }
+
+    #[test]
+    fn a_leading_terminator_neither_hides_a_secret_nor_misplaces_options() {
+        let args = run_args(args(&["--", "pkg", "--param", "token=abc123"]));
+        assert_eq!(
+            rerun_command("codemod", &args, &["shell"], &["token".to_string()]),
+            "codemod pkg --param 'token=<secret>' --approve=shell"
+        );
+    }
+
+    #[test]
+    fn a_secret_after_the_option_terminator_is_not_printed() {
+        assert_eq!(
+            rerun_command(
+                "codemod",
+                &args(&["run", "pkg", "--", "--param=token=abc123"]),
+                &["shell"],
+                &["token".to_string()]
+            ),
+            "codemod run pkg --approve=shell -- '--param=token=<secret>'"
+        );
+    }
+
+    #[test]
+    fn arguments_are_quoted_for_the_shell_of_the_system() {
+        for (arg, posix, windows) in [
+            ("my repo", "'my repo'", "\"my repo\""),
+            ("it's", r"'it'\''s'", "\"it's\""),
+            (
+                "version=<value>",
+                "'version=<value>'",
+                "\"version=<value>\"",
+            ),
+            (r"C:\src", r"'C:\src'", r"C:\src"),
+            ("@org/pkg", "@org/pkg", "\"@org/pkg\""),
+        ] {
+            assert_eq!(
+                (quote_for(false, arg), quote_for(true, arg)),
+                (posix.to_string(), windows.to_string())
+            );
+        }
     }
 
     #[test]

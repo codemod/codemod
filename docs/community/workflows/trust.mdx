@@ -16,7 +16,7 @@ A codemod changes your code. Some workflows also run shell commands, send HTTP r
 
 | What | Example | Who decides |
 | --- | --- | --- |
-| Files in the target | A transform rewrites `src/` | Running the codemod. `--allow-dirty` protects uncommitted changes. |
+| Files in the target | A transform rewrites `src/` | Running the codemod. The CLI refuses to start over uncommitted changes, unless you pass `--allow-dirty`. |
 | Your machine | `shell("pnpm install")` reads and writes outside the target, with your credentials and environment | Approval of `shell` steps |
 | The outside world | `http(...)` sends data, `pullRequest(...)` pushes and opens a PR | Approval of `http` and `pull-request` steps |
 | Money | `agent(...)` spends AI credits | Approval of `agent` steps, and `--allow-ai` for `ask` |
@@ -45,6 +45,7 @@ Once you pass `--approve=shell`, a package's shell steps can do anything your ac
 
 - **Your own workflow** is `codemod workflow run -w <file>` or `codemod run ./local-dir`, and the local codemods it nests with `codemod("./path")`.
 - **A registry package** is `codemod <package>`, including 1.x packages. A registry package that your own workflow nests with `codemod("@org/package")` is a registry package too, and so is anything a registry package nests. A resumed run keeps the trust it started with.
+- **`--v1` runs** use the 1.x engine, which has none of these prompts. In a terminal, a package run with `--v1` runs its steps without asking for each one. Unattended, it is refused unless you pass `--approve`, which gives every kind.
 - `--approve` alone gives every kind, `approval(...)` steps included. The kinds are `shell`, `http`, `agent`, `pull-request` and `approval`: `--approve=shell,http`.
 - With [`--control stdio`](/community/workflows/control), the program driving the run is asked instead, as a person in a terminal would be.
 - The [Node.js host](/community/workflows/node) (`codemod/host`, `codemod/testing`) is a library for your own programs: it approves everything unless you pass `approve: false`.

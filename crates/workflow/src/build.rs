@@ -2508,8 +2508,9 @@ pub struct Inspection {
     /// The `step(...)` calls in the source, in source order. A step in a
     /// loop is listed once; one built at run time may be missing.
     pub steps: Vec<StaticStep>,
-    /// The [`Self::calls`] not under a branch, loop or handler, which run
-    /// whenever the code around them does.
+    /// The [`Self::calls`] sure to run: written in a `step(...)`, not under a
+    /// branch, loop or handler or after an early return, in the default
+    /// export or a function it is sure to call. Others may run too.
     pub unconditional_calls: Vec<String>,
 }
 
@@ -2534,6 +2535,200 @@ impl Inspection {
     pub fn calls(&self, name: &str) -> bool {
         self.calls.iter().any(|call| call == name)
     }
+}
+
+/// Tells which tasks a workflow is sure to run. Making a task
+/// (`const install = shell(...)`) or a function that runs one does not run
+/// it: only what is reached from the default export, on no condition, counts.
+struct AlwaysRuns<'s, 'a> {
+    semantic: &'s oxc::semantic::Semantic<'a>,
+    is_step: &'s dyn Fn(&Expression) -> bool,
+    /// Functions sure to be called. Those around them, up to the module.
+    functions: std::collections::HashSet<oxc::semantic::NodeId>,
+}
+
+/// Where a node is, up to the function around it.
+struct Place {
+    /// `None` at the top of the module.
+    function: Option<oxc::semantic::NodeId>,
+    conditional: bool,
+    in_step: bool,
+}
+
+impl<'s, 'a> AlwaysRuns<'s, 'a> {
+    fn new(
+        semantic: &'s oxc::semantic::Semantic<'a>,
+        is_step: &'s dyn Fn(&Expression) -> bool,
+    ) -> Self {
+        use oxc::ast::ast::{BindingPatternKind, ExportDefaultDeclarationKind};
+
+        let nodes = semantic.nodes();
+        let symbol_of = |expression: &Expression| match expression {
+            Expression::Identifier(id) => semantic
+                .scoping()
+                .get_reference(id.reference_id())
+                .symbol_id(),
+            _ => None,
+        };
+        let mut always = Self {
+            semantic,
+            is_step,
+            functions: Default::default(),
+        };
+        // Functions by the name they are called by.
+        let mut named: HashMap<SymbolId, oxc::semantic::NodeId> = HashMap::new();
+        let mut entry = None;
+        for node in nodes.iter() {
+            let parent = nodes.parent_kind(node.id());
+            match node.kind() {
+                AstKind::Function(function) => {
+                    if let Some(id) = &function.id {
+                        named.insert(id.symbol_id(), node.id());
+                    }
+                }
+                AstKind::ArrowFunctionExpression(_) => {}
+                AstKind::ExportDefaultDeclaration(export) => {
+                    if let ExportDefaultDeclarationKind::Identifier(id) = &export.declaration {
+                        entry = semantic
+                            .scoping()
+                            .get_reference(id.reference_id())
+                            .symbol_id();
+                    }
+                    continue;
+                }
+                _ => continue,
+            }
+            match parent {
+                AstKind::ExportDefaultDeclaration(_) => {
+                    always.functions.insert(node.id());
+                }
+                AstKind::VariableDeclarator(declarator) => {
+                    if let BindingPatternKind::BindingIdentifier(id) = &declarator.id.kind {
+                        named.insert(id.symbol_id(), node.id());
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(function) = entry.and_then(|symbol| named.get(&symbol)) {
+            always.functions.insert(*function);
+        }
+
+        // Who calls which function, on no condition.
+        let mut calls = Vec::new();
+        for node in nodes.iter() {
+            let called = match node.kind() {
+                AstKind::CallExpression(call) => {
+                    symbol_of(&call.callee).and_then(|symbol| named.get(&symbol).copied())
+                }
+                // `after([...], () => node())`: how a translated
+                // workflow.yaml runs a node once those it needs are done.
+                AstKind::ArrowFunctionExpression(_) => match nodes.parent_kind(node.id()) {
+                    AstKind::CallExpression(call)
+                        if matches!(&call.callee, Expression::Identifier(id) if id.name == "after")
+                            && symbol_of(&call.callee)
+                                .is_some_and(|symbol| named.contains_key(&symbol)) =>
+                    {
+                        Some(node.id())
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            let Some(called) = called else { continue };
+            let place = always.place(node.id());
+            if !place.conditional {
+                calls.push((place.function, called));
+            }
+        }
+        loop {
+            let before = always.functions.len();
+            for (caller, called) in &calls {
+                if caller.is_none_or(|caller| always.functions.contains(&caller)) {
+                    always.functions.insert(*called);
+                }
+            }
+            if always.functions.len() == before {
+                return always;
+            }
+        }
+    }
+
+    /// Whether the task made at `node` is sure to run.
+    fn runs(&self, node: oxc::semantic::NodeId) -> bool {
+        let place = self.place(node);
+        place.in_step
+            && !place.conditional
+            && place
+                .function
+                .is_none_or(|function| self.functions.contains(&function))
+    }
+
+    fn place(&self, node: oxc::semantic::NodeId) -> Place {
+        let nodes = self.semantic.nodes();
+        let mut place = Place {
+            function: None,
+            conditional: false,
+            in_step: false,
+        };
+        for ancestor in nodes.ancestors(node) {
+            match ancestor.kind() {
+                AstKind::Function(_) | AstKind::ArrowFunctionExpression(_) => {
+                    place.function = Some(ancestor.id());
+                    break;
+                }
+                AstKind::CallExpression(call) if (self.is_step)(&call.callee) => {
+                    place.in_step = true;
+                }
+                kind => place.conditional |= may_not_run(&kind),
+            }
+        }
+        place.conditional = place.conditional || self.after_early_exit(node, place.function);
+        place
+    }
+
+    /// Whether the function may have returned or thrown before `node`.
+    fn after_early_exit(
+        &self,
+        node: oxc::semantic::NodeId,
+        function: Option<oxc::semantic::NodeId>,
+    ) -> bool {
+        let nodes = self.semantic.nodes();
+        let start = nodes.get_node(node).kind().span().start;
+        nodes.iter().any(|exit| {
+            matches!(
+                exit.kind(),
+                AstKind::ReturnStatement(_) | AstKind::ThrowStatement(_)
+            ) && exit.kind().span().end <= start
+                && nodes
+                    .ancestors(exit.id())
+                    .find(|ancestor| {
+                        matches!(
+                            ancestor.kind(),
+                            AstKind::Function(_) | AstKind::ArrowFunctionExpression(_)
+                        )
+                    })
+                    .map(|ancestor| ancestor.id())
+                    == function
+        })
+    }
+}
+
+/// Under one of these, code may not run: a branch, a loop that may not
+/// iterate, a handler.
+fn may_not_run(kind: &AstKind) -> bool {
+    matches!(
+        kind,
+        AstKind::IfStatement(_)
+            | AstKind::ConditionalExpression(_)
+            | AstKind::LogicalExpression(_)
+            | AstKind::SwitchCase(_)
+            | AstKind::CatchClause(_)
+            | AstKind::ForStatement(_)
+            | AstKind::ForInStatement(_)
+            | AstKind::ForOfStatement(_)
+            | AstKind::WhileStatement(_)
+    )
 }
 
 /// Read a workflow module's task calls without running it.
@@ -2604,24 +2799,8 @@ pub fn inspect(file: &str, source: &str) -> Result<Inspection, BuildError> {
             .and_then(|symbol| imported.get(&symbol)),
         _ => None,
     };
-    // Under one of these, a call may not run: a branch, a loop that may not
-    // iterate, a handler.
-    let conditional = |node: &oxc::semantic::AstNode| {
-        semantic.nodes().ancestor_kinds(node.id()).any(|kind| {
-            matches!(
-                kind,
-                AstKind::IfStatement(_)
-                    | AstKind::ConditionalExpression(_)
-                    | AstKind::LogicalExpression(_)
-                    | AstKind::SwitchCase(_)
-                    | AstKind::CatchClause(_)
-                    | AstKind::ForStatement(_)
-                    | AstKind::ForInStatement(_)
-                    | AstKind::ForOfStatement(_)
-                    | AstKind::WhileStatement(_)
-            )
-        })
-    };
+    let is_step = |callee: &Expression| imported_name(callee).is_some_and(|name| name == "step");
+    let always = AlwaysRuns::new(&semantic, &is_step);
     for node in semantic.nodes().iter() {
         let call = match node.kind() {
             AstKind::CallExpression(call) => call,
@@ -2629,7 +2808,7 @@ pub fn inspect(file: &str, source: &str) -> Result<Inspection, BuildError> {
             AstKind::TaggedTemplateExpression(tagged) => {
                 if let Some(name) = imported_name(&tagged.tag) {
                     inspection.calls.push(name.clone());
-                    if !conditional(node) {
+                    if always.runs(node.id()) {
                         inspection.unconditional_calls.push(name.clone());
                     }
                 }
@@ -2641,7 +2820,7 @@ pub fn inspect(file: &str, source: &str) -> Result<Inspection, BuildError> {
             continue;
         };
         inspection.calls.push(name.clone());
-        if !conditional(node) {
+        if always.runs(node.id()) {
             inspection.unconditional_calls.push(name.clone());
         }
         if name == "step" {

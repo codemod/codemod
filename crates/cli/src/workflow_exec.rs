@@ -943,7 +943,7 @@ pub(crate) fn print_ending(outcome: &ExecOutcome, format: OutputFormat, resumabl
             } else {
                 crate::approval_refusal::rerun_command(
                     &launcher,
-                    &std::env::args().skip(1).collect::<Vec<_>>(),
+                    &crate::approval_refusal::this_args(None),
                     &[scope],
                     &codemod_workflow::params::secret_params(&run.workflow_path),
                 )

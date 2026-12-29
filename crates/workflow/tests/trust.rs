@@ -89,6 +89,50 @@ fn a_local_nested_codemod_has_its_parents_trust() {
     assert_eq!(failure.failure_kind, Some("approval_not_given"));
 }
 
+#[test]
+fn only_tasks_sure_to_run_are_always_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let always_asked = |name: &str, source: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, source).unwrap();
+        codemod_workflow::approval_scopes(&path)
+            .unwrap()
+            .always_asked
+    };
+    let typescript = |body: &str| {
+        always_asked(
+            "workflow.ts",
+            &format!("import {{ step, shell }} from \"codemod/workflow\";\n{body}"),
+        )
+    };
+    for (body, expected) in [
+        // Made, and used on a condition.
+        ("export default async function main({ params }) { const install = shell(\"x\"); if (params.install) await step(install); }", vec![]),
+        // A helper nobody calls, or called on a condition.
+        ("async function install() { await step(shell(\"x\")); } export default async function main() {}", vec![]),
+        ("async function install() { await step(shell(\"x\")); } export default async function main({ params }) { if (params.install) await install(); }", vec![]),
+        // After an early return.
+        ("export default async function main({ params }) { if (params.report) return; await step(shell(\"x\")); }", vec![]),
+        // Helpers that are called, through another one too.
+        ("const install = async () => { await step(shell(\"x\")); }; async function all() { await install(); } async function main() { await all(); } export default main;", vec!["shell"]),
+    ] {
+        assert_eq!(typescript(body), expected, "{body}");
+    }
+    // A later node of a workflow.yaml runs its steps too.
+    std::fs::write(
+        dir.path().join("rules.yaml"),
+        "id: x\nlanguage: javascript\nrule:\n  pattern: foo\n",
+    )
+    .unwrap();
+    assert_eq!(
+        always_asked(
+            "workflow.yaml",
+            "version: \"1\"\nnodes:\n  - id: a\n    name: A\n    steps:\n      - name: X\n        ast-grep:\n          config_file: rules.yaml\n  - id: b\n    name: B\n    depends_on: [a]\n    steps:\n      - name: Y\n        run: echo hi\n",
+        ),
+        ["shell"]
+    );
+}
+
 /// Trust answers what a step runs or sends, not a manual approval.
 #[test]
 fn ones_own_workflow_still_waits_at_a_manual_approval() {

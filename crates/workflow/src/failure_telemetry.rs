@@ -290,6 +290,23 @@ mod tests {
     }
 
     #[test]
+    fn refusal_words_in_a_commands_output_are_not_a_refusal() {
+        for error in [
+            "the command exited with code 1:\napproval required (http): step 'x'",
+            "StepError: step 'Deploy' failed: the command exited with code 1:\napproval required (http): authentication failed",
+        ] {
+            assert_eq!(crate::tasks::refused_scope(error), None, "{error}");
+            assert_eq!(sanitize_reason(error), "exit code 1", "{error}");
+        }
+        assert_eq!(
+            crate::tasks::refused_scope(
+                "StepError: step 'Go' failed: codemod './child' failed: StepError: step 'Say' failed: approval required (shell): step 'Say' needs your permission"
+            ),
+            Some("shell")
+        );
+    }
+
+    #[test]
     fn free_text_and_unknown_classes_collapse_to_fixed_vocabulary() {
         assert_eq!(
             sanitize_reason("failed to read /Users/someone/private/repo/src/a.ts"),

@@ -348,19 +348,34 @@ pub(crate) fn not_approved(task: &TaskContext<'_>, what: &str) -> String {
 pub const APPROVAL_REQUIRED: &str = "approval required";
 
 /// The scope an unattended refusal names (`shell` of `approval required
-/// (shell): …`), wherever in a step's error it is: the error a run records
-/// wraps it (`Error: …`, `StepError: step 'x' failed: …`). `Some("")` for a
-/// refusal that names no scope.
+/// (shell): …`), when `error` is one: as it is, or as a run records it, in
+/// the errors of the steps around it (`StepError: step 'x' failed: …`).
+/// `Some("")` for a refusal that names no scope. The same words elsewhere,
+/// such as in a command's output, are not a refusal.
 pub fn refused_scope(error: &str) -> Option<&str> {
-    let at = error.find(APPROVAL_REQUIRED)?;
-    let rest = &error[at + APPROVAL_REQUIRED.len()..];
-    if rest.starts_with(':') {
-        return Some("");
+    let mut error = error.lines().next()?;
+    loop {
+        if let Some(rest) = error.strip_prefix(APPROVAL_REQUIRED) {
+            if rest.starts_with(": step '") {
+                return Some("");
+            }
+            return ["shell", "http", "agent"].into_iter().find(|scope| {
+                rest.strip_prefix(" (")
+                    .and_then(|rest| rest.strip_prefix(scope))
+                    .is_some_and(|rest| rest.starts_with("): step '"))
+            });
+        }
+        error = if let Some(inner) = ["Error: ", "StepError: "]
+            .iter()
+            .find_map(|class| error.strip_prefix(class))
+        {
+            inner
+        } else if error.starts_with("step '") || error.starts_with("codemod '") {
+            error.split_once("' failed: ")?.1
+        } else {
+            return None;
+        };
     }
-    let scope = rest.strip_prefix(" (")?.split_once("):")?.0;
-    ["shell", "http", "agent"]
-        .into_iter()
-        .find(|known| *known == scope)
 }
 
 /// What a scope lets a step do, in words: `run a shell command`.
@@ -376,19 +391,23 @@ fn scope_action(scope: &str) -> &'static str {
 /// [`not_approved`] says. A nested codemod's error ends with the one of its
 /// own step, after that step's name.
 pub(crate) fn is_not_approved(kind: &str, error: &str) -> bool {
-    fn says_so(error: &str) -> Option<&str> {
-        if error.starts_with(APPROVAL_REQUIRED) {
-            return refused_scope(error);
+    match refused_scope(error) {
+        Some(scope) => return kind == "codemod" || scope == kind,
+        None if kind == "codemod" => {
+            return error
+                .rsplit_once(" failed: ")
+                .and_then(|(_, inner)| inner.strip_suffix(" was not approved"))
+                .and_then(task_scope)
+                .is_some();
         }
-        task_scope(error.strip_suffix(" was not approved")?)
+        None => {}
     }
-    if kind == "codemod" {
-        let failed = " failed: ";
-        return error
-            .match_indices(failed)
-            .any(|(at, _)| says_so(&error[at + failed.len()..]).is_some());
-    }
-    says_so(error.strip_prefix("Error: ").unwrap_or(error)) == Some(kind)
+    error
+        .strip_prefix("Error: ")
+        .unwrap_or(error)
+        .strip_suffix(" was not approved")
+        .and_then(task_scope)
+        == Some(kind)
 }
 
 /// The `--approve=<scope>` of what a step asked to do.

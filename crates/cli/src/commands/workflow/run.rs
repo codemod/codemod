@@ -135,7 +135,7 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
 
     // The setup screen lists them itself, and a driving program knows them.
     let param_hints = (flags.control.is_none() && !crate::launcher::enabled(&flags))
-        .then(|| crate::param_hints::ParamHints::new(&workflow_path, &params))
+        .then(|| crate::param_hints::ParamHints::new(&workflow_path, &params, None))
         .flatten();
     if let Some(hints) = &param_hints {
         eprintln!("\n{}", hints.before_run());
