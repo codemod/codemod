@@ -39,15 +39,16 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
 - **A run says which parameters it was not given.** `codemod <package>` and `codemod workflow run` list the parameters the workflow declares and your command left out, with their types, defaults and descriptions, and an example command with `--param`. Parameters a `workflow.ts` requires come first, and are listed again if the run fails. The run still starts without them. See [Parameters](/community/workflows/reference#parameters).
 - **Failure telemetry says why a run failed.** It now has the run's real duration, a failure category and the exit code a workflow gave `fail()`. Paused, canceled and rejected runs are no longer sent as failures. Error text is still never sent. See [what a run sends](/community/cli/telemetry#what-a-run-sends).
 - **Runs that wait for an approval count once they finish.** A package run that stopped at an `approval(...)` counted as a successful run, and `codemod workflow resume` reported nothing. The run now counts when it is resumed and succeeds.
+- **A long filename with a multibyte character no longer panics the progress bar.** Truncating a name such as one containing `ø` used to slice it by byte offset and crash. The bar now counts characters.
 </Update>
 
-<Update label="2.2.1" description="Not published yet">
+<Update label="2.2.1" description="December 11, 2026">
 **Fixes**
 
 - **No `workflow upgrade` hint for registry packages.** Running a registry package written before 2.2 (`npx codemod @org/package`) no longer prints `Running … in 2.1 compatibility mode. Run 'codemod workflow upgrade' …`: only the package's author can upgrade it. Your own packages (a local path) still print it, and `--format jsonl` still has the `compat` event for both. `codemod workflow upgrade` no longer runs its own workflow in compatibility mode, so it stops suggesting you upgrade it.
 </Update>
 
-<Update label="2.2.0" description="Not published yet">
+<Update label="2.2.0" description="December 10, 2026">
 **Breaking changes**
 
 Older packages keep running: a package that doesn't declare `engine: "2.2"` in its `codemod.yaml`, every `workflow.yaml`, and a transform `codemod jssg run` or `jssg test` finds no 2.2 package for run in 2.1 compatibility mode, where the changes to edits, `definition()`/`references()` and analysis scope below don't apply. `codemod workflow upgrade` moves a package to the 2.2 API. See [Compatibility mode](/community/workflows/upgrade-from-1x#compatibility-mode).
