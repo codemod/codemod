@@ -336,6 +336,16 @@ pub(crate) fn not_approved(task: &TaskContext<'_>, what: &str) -> String {
     )
 }
 
+/// Whether a step's error is what [`not_approved`] says.
+pub(crate) fn is_not_approved(error: &str) -> bool {
+    let error = error.strip_prefix("Error: ").unwrap_or(error);
+    error
+        .split_once(" was not approved")
+        .is_some_and(|(what, rest)| {
+            task_scope(what).is_some() && (rest.is_empty() || rest.starts_with(": step '"))
+        })
+}
+
 /// The `--approve=<scope>` of what a step asked to do.
 fn task_scope(what: &str) -> Option<&'static str> {
     if what.starts_with("the shell command") {

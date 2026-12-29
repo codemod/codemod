@@ -45,6 +45,9 @@ fn a_packages_shell_step_needs_approval_unattended() {
     // The step, and the flag that allows it.
     assert!(error.contains("step 'Say'"), "{error}");
     assert!(error.contains("--approve=shell"), "{error}");
+    // Telemetry tells it from a command that ran and failed.
+    let failure = codemod_workflow::failure_from_ending(&report.ending, &report.steps);
+    assert_eq!(failure.failure_kind, Some("approval_not_given"));
     assert!(!report.run.settings.trusted);
 }
 

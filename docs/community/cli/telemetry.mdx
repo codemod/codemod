@@ -12,6 +12,25 @@ For logged-in sessions only, the CLI may also send a separate PostHog `$set` wit
 **email** so dashboards can show people instead of raw UUIDs. That update is PostHog-only (not
 Scarf), deduped locally, and skipped when you opt out.
 
+## What a run sends
+
+Running a package sends an event when the run starts, when it ends, and when it succeeds. The events
+hold:
+
+- The package's name and version, and the workflow's name. A package run from a directory is sent as
+  `local package`, never its path.
+- A random id for the run, whether it was a dry run, and whether the package was already cached.
+- When a package runs another package, the names of the packages that led to it and the first run's id.
+- How the run ended and how long it took, including time spent waiting for your answers.
+- How many files changed, stayed the same or failed.
+- For a failure, a category from a fixed list, the kind and position of the step that failed, the
+  workflow's exit code, and the HTTP status the registry answered with.
+- The CLI version, operating system and architecture.
+
+Error messages, command output, file paths, file contents and parameters are not sent.
+
+## Opt out
+
 The first interactive run shows a one-line notice about telemetry. The CLI remembers that
 it showed the notice. It does not show the notice in CI, without a terminal, with
 `--no-interactive`, or in JSONL and `--control` mode.
