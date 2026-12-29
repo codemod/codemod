@@ -35,6 +35,7 @@ Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://
 **Fixes**
 
 - **No `workflow upgrade` hint for registry packages.** Running a registry package written before 2.2 (`npx codemod @org/package`) no longer prints `Running … in 2.1 compatibility mode. Run 'codemod workflow upgrade' …`: only the package's author can upgrade it. Your own packages (a local path) still print it, and `--format jsonl` still has the `compat` event for both. `codemod workflow upgrade` no longer runs its own workflow in compatibility mode, so it stops suggesting you upgrade it.
+- **Failure telemetry says why a run failed.** It now has the run's real duration, a failure category and the exit code a workflow gave `fail()`. Paused, canceled and rejected runs are no longer sent as failures. Error text is still never sent. See [what a run sends](/community/cli/telemetry#what-a-run-sends).
 </Update>
 
 <Update label="2.2.0" description="Not published yet">

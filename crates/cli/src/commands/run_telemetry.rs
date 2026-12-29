@@ -1,7 +1,8 @@
 use crate::commands::TelemetrySenderExt;
 use crate::{TelemetrySenderMutex, CLI_VERSION};
 use butterflow_core::nested_codemod_run::{
-    NestedCodemodRun, NestedCodemodRunEvent, NestedCodemodRunObserver, NestedCodemodRunOutcome,
+    FailureReport, NestedCodemodRun, NestedCodemodRunEvent, NestedCodemodRunObserver,
+    NestedCodemodRunOutcome,
 };
 use codemod_telemetry::send_event::BaseEvent;
 use std::collections::HashMap;
@@ -13,6 +14,7 @@ pub(super) struct CodemodRunTelemetry {
     execution_id: String,
     workflow_name: Option<String>,
     dry_run: Option<bool>,
+    cache_hit: Option<bool>,
     nested: Option<NestedRunProperties>,
 }
 
@@ -27,13 +29,9 @@ pub(super) enum CodemodRunOutcome {
     Succeeded {
         stats: Option<CodemodRunStats>,
     },
-    /// Fixed-vocabulary failure summary (see [`failure_report`]): step
-    /// identity and a sanitized reason, never raw error text.
-    Failed {
-        error_message: String,
-        failed_step_kind: Option<String>,
-        failed_step_position: Option<u64>,
-    },
+    /// See [`failure_report`]: also a run that was paused, canceled or
+    /// rejected.
+    Failed(FailureReport),
 }
 
 /// What telemetry says about a run that did not succeed: step identity and
@@ -41,11 +39,22 @@ pub(super) enum CodemodRunOutcome {
 /// and parameters, so their text is never sent.
 pub(super) fn failure_report(
     result: &anyhow::Result<crate::workflow_exec::ExecOutcome>,
-) -> codemod_workflow::FailureReport {
+) -> FailureReport {
     let Ok(outcome) = result else {
-        return codemod_workflow::FailureReport::plain("the run could not start");
+        return FailureReport::failed("start_failed", "the run could not start");
     };
     codemod_workflow::failure_from_ending(&outcome.report.ending, &outcome.report.steps)
+}
+
+/// How long a run took, waiting for answers included. One that could not
+/// start took until now.
+pub(super) fn run_duration(
+    result: &anyhow::Result<crate::workflow_exec::ExecOutcome>,
+    started: std::time::Instant,
+) -> std::time::Duration {
+    result
+        .as_ref()
+        .map_or_else(|_| started.elapsed(), |outcome| outcome.duration)
 }
 
 /// What telemetry calls a package: its registry name, or `local package`
@@ -80,6 +89,7 @@ impl CodemodRunTelemetry {
         execution_id: String,
         workflow_name: Option<String>,
         dry_run: bool,
+        cache_hit: Option<bool>,
     ) -> Self {
         Self {
             codemod_name,
@@ -87,6 +97,7 @@ impl CodemodRunTelemetry {
             execution_id,
             workflow_name,
             dry_run: Some(dry_run),
+            cache_hit,
             nested: None,
         }
     }
@@ -103,6 +114,7 @@ impl CodemodRunTelemetry {
             execution_id: run.execution_id.clone(),
             workflow_name: None,
             dry_run,
+            cache_hit: run.cache_hit,
             nested: Some(NestedRunProperties {
                 root_execution_id,
                 root_codemod_name,
@@ -179,9 +191,13 @@ impl CodemodRunTelemetry {
     }
 
     fn started_event(&self) -> BaseEvent {
+        let mut properties = self.common_properties();
+        if let Some(cache_hit) = self.cache_hit {
+            properties.insert("cacheHit".to_string(), cache_hit.to_string());
+        }
         BaseEvent {
             kind: "codemodRunStarted".to_string(),
-            properties: self.common_properties(),
+            properties,
         }
     }
 
@@ -206,17 +222,19 @@ impl CodemodRunTelemetry {
                     );
                 }
             }
-            CodemodRunOutcome::Failed {
-                error_message,
-                failed_step_kind,
-                failed_step_position,
-            } => {
-                properties.insert("outcome".to_string(), "failed".to_string());
-                properties.insert("errorMessage".to_string(), error_message);
-                if let Some(kind) = failed_step_kind {
+            CodemodRunOutcome::Failed(failure) => {
+                properties.insert("outcome".to_string(), failure.outcome.to_string());
+                properties.insert("errorMessage".to_string(), failure.message);
+                if let Some(kind) = failure.failure_kind {
+                    properties.insert("failureKind".to_string(), kind.to_string());
+                }
+                if let Some(exit_code) = failure.exit_code {
+                    properties.insert("exitCode".to_string(), exit_code.to_string());
+                }
+                if let Some(kind) = failure.failed_step_kind {
                     properties.insert("failedStepKind".to_string(), kind);
                 }
-                if let Some(position) = failed_step_position {
+                if let Some(position) = failure.failed_step_position {
                     properties.insert("failedStepPosition".to_string(), position.to_string());
                 }
             }
@@ -338,19 +356,11 @@ impl NestedCodemodRunObserver for NestedCodemodTelemetryObserver {
                         send_success_events(&self.telemetry, &run_telemetry, None, duration_ms)
                             .await;
                     }
-                    NestedCodemodRunOutcome::Failed {
-                        error_message,
-                        failed_step_kind,
-                        failed_step_position,
-                    } => {
+                    NestedCodemodRunOutcome::Failed(failure) => {
                         send_completed_event(
                             &self.telemetry,
                             &run_telemetry,
-                            CodemodRunOutcome::Failed {
-                                error_message,
-                                failed_step_kind,
-                                failed_step_position,
-                            },
+                            CodemodRunOutcome::Failed(failure),
                             duration_ms,
                         )
                         .await;
@@ -455,6 +465,48 @@ mod tests {
     }
 
     #[test]
+    fn a_run_that_did_not_succeed_still_reports_how_long_it_took() {
+        use std::time::{Duration, Instant};
+        let mut failed = failed_outcome(codemod_workflow::Ending::Failed("boom".into()), vec![]);
+        failed.duration = Duration::from_secs(3);
+        let started = Instant::now() - Duration::from_secs(9);
+
+        assert_eq!(run_duration(&Ok(failed), started), Duration::from_secs(3));
+        assert!(run_duration(&Err(anyhow::anyhow!("boom")), started) >= Duration::from_secs(9));
+    }
+
+    #[test]
+    fn a_completion_says_how_the_run_ended_and_why_it_failed() {
+        let telemetry = CodemodRunTelemetry::new(
+            "my-codemod".to_string(),
+            "1.0.0".to_string(),
+            "execution".to_string(),
+            None,
+            false,
+            None,
+        );
+        let sent = |ending| {
+            let report = failure_report(&Ok(failed_outcome(ending, vec![])));
+            let event = telemetry.completed_event(CodemodRunOutcome::Failed(report), 10);
+            ["outcome", "failureKind", "exitCode"]
+                .map(|name| event.properties.get(name).cloned().unwrap_or_default())
+        };
+        use codemod_workflow::Ending;
+
+        assert_eq!(
+            sent(Ending::FailedWithOutput {
+                error: "refused".into(),
+                output: serde_json::json!(null),
+                exit_code: 2,
+            }),
+            ["failed", "workflow_fail", "2"]
+        );
+        assert_eq!(sent(Ending::Paused), ["paused", "", ""]);
+        assert_eq!(sent(Ending::Canceled), ["canceled", "", ""]);
+        assert_eq!(sent(Ending::Rejected("ship?".into())), ["rejected", "", ""]);
+    }
+
+    #[test]
     fn a_failure_without_a_failed_step_keeps_the_ending_reason() {
         let outcome = failed_outcome(
             codemod_workflow::Ending::Failed("the workflow failed".into()),
@@ -530,6 +582,7 @@ mod tests {
             "execution".to_string(),
             None,
             false,
+            None,
         );
         let started = telemetry.started_event();
         assert_eq!(
@@ -550,6 +603,7 @@ mod tests {
             "execution-123".to_string(),
             Some("migration".to_string()),
             true,
+            Some(true),
         );
 
         let started = telemetry.started_event();
@@ -590,6 +644,10 @@ mod tests {
                 Some("false")
             );
         }
+        assert_eq!(
+            started.properties.get("cacheHit").map(String::as_str),
+            Some("true")
+        );
         assert_eq!(started.kind, "codemodRunStarted");
         assert_eq!(completed.kind, "codemodRunCompleted");
         assert_eq!(
@@ -609,11 +667,11 @@ mod tests {
         );
 
         let failed = telemetry.completed_event(
-            CodemodRunOutcome::Failed {
-                error_message: "failed: shell step (pos 0): exit code 1".to_string(),
+            CodemodRunOutcome::Failed(FailureReport {
                 failed_step_kind: Some("shell".to_string()),
                 failed_step_position: Some(0),
-            },
+                ..FailureReport::failed("step_failed", "failed: shell step (pos 0): exit code 1")
+            }),
             500,
         );
         assert_eq!(
@@ -650,6 +708,7 @@ mod tests {
             "execution-123".to_string(),
             None,
             false,
+            None,
         );
 
         send_success_events(
@@ -708,6 +767,7 @@ mod tests {
                 "@codemod/child-a".to_string(),
                 "@codemod/child-b".to_string(),
             ],
+            cache_hit: Some(false),
         }
     }
 
@@ -881,11 +941,14 @@ mod tests {
         observer
             .record(NestedCodemodRunEvent::Completed {
                 run,
-                outcome: NestedCodemodRunOutcome::Failed {
-                    error_message: "failed: shell step (pos 1): exit code 1".to_string(),
+                outcome: NestedCodemodRunOutcome::Failed(FailureReport {
                     failed_step_kind: Some("shell".to_string()),
                     failed_step_position: Some(1),
-                },
+                    ..FailureReport::failed(
+                        "step_failed",
+                        "failed: shell step (pos 1): exit code 1",
+                    )
+                }),
                 duration_ms: 50,
             })
             .await;
