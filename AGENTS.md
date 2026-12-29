@@ -89,6 +89,15 @@ update, **do not silently skip**. End the response with an explicit heads-up, fo
 Never put Wish SDK method dumps, `load_skill` / `execute` contracts, or agent consent policy into
 Mintlify beyond a short human Wish overview.
 
+## CLI releases
+
+Publish the CLI with [`RELEASING.md`](RELEASING.md). For a stable 2.x release,
+use Version Bump and merge a PR titled
+`chore(bump): Bump codemod crates version to vX.Y.Z`. That merge tags and
+starts Cargo Release. **NPM Release** is Changesets for other packages.
+Tag on Version Bump keys off the bump title, so a PR titled `Release X.Y.Z`
+needs a Cargo Release dispatch after merge.
+
 ## Standard Validation
 
 - Rust formatting: `cargo fmt --check`

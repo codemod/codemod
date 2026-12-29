@@ -16,6 +16,7 @@ This repository contains **Codemod's open-source tooling**: the CLI and core lib
 - [Making Changes](#making-changes)
 - [Testing](#testing)
 - [Submitting Changes](#submitting-changes)
+- [Releasing the CLI](#releasing-the-cli)
 - [Getting Help](#getting-help)
 
 ## Code of Conduct
@@ -347,6 +348,12 @@ Documentation is in `docs/`:
 - **MDX files** – Documentation content
 - **Examples** – Code examples and snippets
 - **Images** – Screenshots and diagrams
+
+## Releasing the CLI
+
+Publishing `codemod` to npm is a maintainer task. Follow [RELEASING.md](./RELEASING.md).
+
+The default stable path is: land the code on `main`, write the changelog, run the **Version Bump** workflow with the new version, then merge the PR titled `chore(bump): Bump codemod crates version to vX.Y.Z`. Changelog can land on `main` first or on that bump PR. The merge tags `codemod-cli@X.Y.Z` and starts **Cargo Release**. The **NPM Release** workflow on `main` publishes Changesets packages such as `@jssg/utils`. CLI packages stay ignored in `.changeset/config.json`, so that workflow is not the CLI publish.
 
 ## Getting Help
 

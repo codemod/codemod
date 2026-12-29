@@ -2,7 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
-## [2.2.0] - Unreleased
+## [2.2.2] - Unreleased
+
+- *(cli)* An unattended registry run that needs `--approve` stops before any step runs and says which permission to pass. Missing workflow parameters are listed in the terminal. Failure telemetry includes duration, category, and `fail()` exit codes without error text. A run that waits for approval counts once it finishes. Truncating a filename with a multibyte character no longer panics the progress bar.
+
+## [2.2.1] - 2026-12-11
+
+- *(cli)* Hide the `workflow upgrade` compatibility-mode hint for registry packages. Local packages still print it.
+
+## [2.2.0] - 2026-12-10
 
 - *(workflow)* Packages written before 2.2 run in 2.1 compatibility mode: a package without `engine: "2.2"` in codemod.yaml (or without a codemod.yaml), every workflow.yaml, and a transform `jssg run`/`jssg test` finds no 2.2 package for keep 2.1's overlapping edits (first wins), unchecked writes, `node.definition()`/`references()` and file-scoped lookups, with one notice per run (`compat` event in JSONL). `--compat 2.1|off` overrides it. `codemod workflow upgrade` moves a package to the 2.2 API and writes the marker; `codemod init` writes it for new packages. The breaking changes below apply in 2.2 mode only.
 - *(jssg)* New experimental `codemod/semantic` module (CLI only): `symbols`, `dataflow`, `callGraph`, `types`, `entryPoints`, `lookup`, `join` and `crawl` for JavaScript, TypeScript, Python and Rust, plus `mutations`, `resolveExport`, `publicSpecifiers` and `hasTopLevelEffects`.
