@@ -1,4 +1,4 @@
-name: Runner tests (Windows)
+name: "Test: runners (Windows)"
 
 on:
   push:

@@ -1,4 +1,4 @@
-name: Repo health
+name: "Test: repo health"
 
 # Repo checks written as codemod workflows (.codemod/), run with the codemod
 # CLI built from this commit: the checks dogfood the CLI they ship with.

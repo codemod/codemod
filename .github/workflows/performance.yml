@@ -1,4 +1,4 @@
-name: Performance
+name: "Test: performance"
 
 on:
   pull_request:
