@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Writes a CLI release's entry in docs/changelog.mdx (CHANGELOG.md links to it).
+// Writes a CLI release's entry in docs/changelog.mdx (CHANGELOG.md links to the docs).
 // Release CLI runs `add`; the GitHub release body comes from `notes`.
 //
 //   cli-changelog.mjs add <version> [YYYY-MM-DD]
