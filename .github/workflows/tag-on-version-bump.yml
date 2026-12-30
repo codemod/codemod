@@ -1,4 +1,4 @@
-name: Tag on Version Bump
+name: "Legacy: tag on version bump"
 
 on:
   pull_request:

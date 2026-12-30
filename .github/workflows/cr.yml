@@ -1,4 +1,4 @@
-name: Continuous Releases
+name: "Legacy: preview releases"
 
 on:
   push:
