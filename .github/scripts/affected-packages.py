@@ -5,8 +5,8 @@ On a pull request, tests only need to run for packages that changed and for
 packages that depend on those changes. `main` still runs the full workspace.
 
 Prints one package name per line, or a single line `ALL` when the change can
-affect every package (lockfile, workspace manifest, toolchain, or an unmapped
-Rust path).
+affect every package (lockfile, workspace manifest, toolchain, shared Rust CI
+configuration, or an unmapped Rust path).
 """
 
 from __future__ import annotations
@@ -22,10 +22,24 @@ ROOT_AFFECTS_ALL = {
     "Cargo.toml",
     "Cargo.lock",
     "rust-toolchain.toml",
+    ".github/workflows/ci.yml",
 }
 ROOT_PREFIXES_AFFECT_ALL = (
     ".cargo/",
+    ".github/actions/",
+    ".github/scripts/affected-packages",
+    ".github/scripts/cargo-affected",
 )
+
+# Files that a package builds or tests with but Cargo does not know about,
+# because they live outside the package and its dependencies.
+OUTSIDE_INPUTS = {
+    "crates/cli/npm/types/": "codemod-agents",
+    "crates/cli/src/templates/": "codemod-workflow",
+    "docs/": "codemod-mcp",
+    "docs/community/workflows/reference.mdx": "codemod-agents",
+    "skills/": "codemod",
+}
 
 
 def run(cmd: list[str], cwd: Path) -> str:
@@ -52,8 +66,9 @@ def changed_files(root: Path, base: str | None, files: list[str] | None) -> list
         return files
     if not base:
         raise SystemExit("pass --base SHA or --files")
-    out = run(["git", "diff", "--name-only", f"{base}...HEAD"], root)
-    return [line for line in out.splitlines() if line]
+    # --no-renames lists both ends of a move; -z keeps git from quoting names.
+    out = run(["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...HEAD"], root)
+    return [path for path in out.split("\0") if path]
 
 
 def package_for_path(path: str, dirs: dict[str, Path], root: Path) -> str | None:
@@ -96,6 +111,11 @@ def select(root: Path, files: list[str]) -> list[str] | None:
         normalized = path.replace("\\", "/")
         if affects_all(normalized):
             return None
+        seeds.update(
+            package
+            for prefix, package in OUTSIDE_INPUTS.items()
+            if package in dirs and normalized.startswith(prefix)
+        )
         package = package_for_path(normalized, dirs, root)
         if package:
             seeds.add(package)

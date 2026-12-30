@@ -25,13 +25,65 @@ expect "codemod,codemod-grep-proxy" crates/grep-proxy/src/tools.rs
 expect "codemod-node" crates/node/src/lib.rs
 expect "ALL" Cargo.lock
 expect "codemod" crates/cli/Cargo.toml
-expect "" docs/community/workflows/trust.mdx
+expect "" README.md
 expect "ALL" crates/AGENTS.md
+
+# Shared Rust CI configuration affects every package, even beside a crate change.
+expect "ALL" crates/cli/src/main.rs .github/workflows/ci.yml
+expect "ALL" crates/cli/src/main.rs .github/actions/setup-rust/action.yml
+expect "ALL" crates/cli/src/main.rs .github/scripts/cargo-affected.sh
+expect "codemod" crates/cli/src/main.rs .github/scripts/smoke-release.sh
+
+# Packages that read files outside their own directory.
+expect "codemod,codemod-mcp,codemod-node,codemod-workflow" crates/cli/src/templates/shell/workflow.yaml
+expect "codemod,codemod-agents,codemod-mcp,codemod-node,codemod-workflow" crates/cli/npm/types/modules/ai.d.ts
+expect "codemod,codemod-mcp" docs/community/cli/reference.mdx
+expect "codemod,codemod-agents,codemod-mcp,codemod-node,codemod-workflow" docs/community/workflows/reference.mdx
+expect "codemod" skills/codemod/SKILL.md
+
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "$tmpdir"' EXIT
+
+# --base reads the changed files from git, in a workspace of independent crates.
+repo="$tmpdir/repo"
+mkdir -p "$repo"
+git -C "$repo" init -q
+git -C "$repo" config user.name test
+git -C "$repo" config user.email test@example.com
+printf '[workspace]\nmembers = ["a", "b", "c"]\nresolver = "2"\n' > "$repo/Cargo.toml"
+for name in a b c; do
+  mkdir -p "$repo/$name/src"
+  printf '[package]\nname = "%s"\nversion = "0.0.0"\nedition = "2021"\n' "$name" > "$repo/$name/Cargo.toml"
+  touch "$repo/$name/src/lib.rs"
+done
+echo "a fixture that moves between crates" > "$repo/a/fixture.txt"
+git -C "$repo" add -A
+git -C "$repo" -c commit.gpgsign=false commit -qm base
+base_sha="$(git -C "$repo" rev-parse HEAD)"
+
+expect_base() {
+  local label=$1 want=$2 got
+  git -C "$repo" add -A
+  git -C "$repo" -c commit.gpgsign=false commit -qm "$label"
+  got="$(python3 "$SCRIPT" --root "$repo" --base "$base_sha" | paste -sd, -)"
+  if [[ "$got" == "$want" ]]; then
+    echo "ok   $label -> $want"
+  else
+    echo "FAIL $label -> expected $want, got $got"
+    failures=$((failures + 1))
+  fi
+  git -C "$repo" reset -q --hard "$base_sha"
+}
+
+mv "$repo/a/fixture.txt" "$repo/b/fixture.txt"
+expect_base "file moved from a to b" "a,b"
+
+echo changed > "$repo/a/src/naïve.txt"
+echo "// changed" > "$repo/b/src/lib.rs"
+expect_base "non-ASCII file name in a beside a change in b" "a,b"
 
 # cargo-affected should pass clippy flags through and exclude packages a CLI
 # change cannot reach.
-tmpdir="$(mktemp -d)"
-trap 'rm -rf "$tmpdir"' EXIT
 cat > "$tmpdir/cargo" <<'EOF'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "metadata" ]]; then
