@@ -25,7 +25,8 @@ run ended. The events hold:
 - When a package runs another package, the names of the packages that led to it and the first run's id.
 - How the run ended and how long it took, including time spent waiting for your answers.
 - How many files changed, stayed the same or failed. Files changed by shell commands or coding agents
-  are not counted; `fileCountPartial` says when one ran.
+  are not counted, nor are those changed before a run was resumed; `fileCountPartial` says when the
+  count may be missing some.
 - For a failure, a category from a fixed list, the kind and position of the step that failed, the
   workflow's exit code, and the HTTP status the registry answered with.
 - The CLI version, operating system and architecture.

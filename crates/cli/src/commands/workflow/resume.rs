@@ -190,6 +190,10 @@ mod tests {
 
     impl Fixture {
         fn new(after_approval: &str) -> Self {
+            Self::with_steps("", after_approval)
+        }
+
+        fn with_steps(before_approval: &str, after_approval: &str) -> Self {
             // Only these tests of this binary use the run store.
             static STORE: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
             STORE.get_or_init(|| {
@@ -208,6 +212,7 @@ mod tests {
                 format!(
                     r#"import {{ step, approval, fail, shell }} from "codemod/workflow";
 export default async function main() {{
+  {before_approval}
   await step(approval("Ship it?"));
   {after_approval}
 }}
@@ -307,6 +312,28 @@ export default async function main() {{
         assert_eq!(executed.properties["fileCount"], "0");
         assert_eq!(executed.properties["fileCountPartial"], "true");
         assert_eq!(executed.properties["runId"], id);
+    }
+
+    #[tokio::test]
+    async fn a_file_count_is_partial_when_a_step_ran_before_the_resume() {
+        for (before, partial) in [
+            (
+                r#"await step("Go", shell("echo changed > file.txt"));"#,
+                "true",
+            ),
+            ("", "false"),
+        ] {
+            let fixture = Fixture::with_steps(before, "return 1;");
+            let id = fixture.run().await;
+            fixture.resume(&id, &["--approve"]).await.unwrap();
+
+            let events = fixture.sent.0.lock().unwrap();
+            let executed = events
+                .iter()
+                .find(|event| event.kind == "codemodExecuted")
+                .unwrap();
+            assert_eq!(executed.properties["fileCountPartial"], partial, "{before}");
+        }
     }
 
     #[tokio::test]

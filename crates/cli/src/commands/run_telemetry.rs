@@ -29,7 +29,8 @@ pub(super) struct CodemodRunStats {
     pub(super) files_modified: usize,
     pub(super) files_unmodified: usize,
     pub(super) files_with_errors: usize,
-    /// A shell command or coding agent ran, whose changes are not counted.
+    /// The counts may leave out changes: those of a shell command or coding
+    /// agent, or of steps that finished before a resume.
     pub(super) partial: bool,
 }
 
@@ -413,6 +414,17 @@ pub(crate) struct ResumedRunTelemetry {
     /// runs are reported, as when it started.
     run: Option<CodemodRunTelemetry>,
     name: String,
+    /// Steps that finished before this resume may have changed files, which
+    /// its counters, starting at zero, leave out.
+    earlier_uncounted: bool,
+}
+
+/// Whether a recorded step finished that may have changed files.
+fn finished_uncounted(step: &codemod_workflow::StepRecord) -> bool {
+    const CHANGES_NOTHING: [&str; 5] = ["approval", "choose", "sleep", "waitForEvent", "http"];
+    step.finished_at.is_some()
+        && !codemod_workflow::events::step_kind(&step.key)
+            .is_some_and(|kind| CHANGES_NOTHING.contains(&kind.as_str()))
 }
 
 impl ResumedRunTelemetry {
@@ -428,6 +440,9 @@ impl ResumedRunTelemetry {
                 .name
                 .clone()
                 .unwrap_or_else(|| "workflow".to_string()),
+            earlier_uncounted: crate::workflow_exec::store()
+                .load_steps(&record.id)
+                .is_ok_and(|steps| steps.iter().any(finished_uncounted)),
         }
     }
 
@@ -451,7 +466,8 @@ impl ResumedRunTelemetry {
             outcome.report.ending,
             Ending::Succeeded(_) | Ending::Stopped(_)
         ) {
-            let stats = CodemodRunStats::of(outcome);
+            let mut stats = CodemodRunStats::of(outcome);
+            stats.partial |= self.earlier_uncounted;
             send_success_events(&self.telemetry, run, Some(stats), duration_ms).await;
         } else {
             let mut failure = codemod_workflow::failure_from_ending(
