@@ -9,7 +9,9 @@ is_superseded() {
     v0-rust-windows-jssg-workspace-*) return 1 ;;
     v0-rust-windows-jssg-*) return 0 ;;
     v0-rust-rust-test-lld-line-tables-workspace-*) return 1 ;;
-    v0-rust-rust-test-lld-line-tables-*) return 0 ;;
+    v0-rust-rust-test-*) return 0 ;;
+    v0-rust-windows-runners-workspace-*) return 1 ;;
+    v0-rust-windows-runners-*) return 0 ;;
     v0-rust-rust-lint-workspace-*) return 1 ;;
     v0-rust-rust-lint-*) return 0 ;;
     v0-rust-repo-health-workspace-*) return 1 ;;
@@ -39,6 +41,11 @@ if [[ -z "$repo" ]]; then
   exit 2
 fi
 
+# Assign first: set -e ignores a failure inside a process substitution.
+# Read every page: superseded entries are the least recently used, so they sort last.
+caches=$(gh api --paginate "repos/$repo/actions/caches?per_page=100" \
+  --jq '.actions_caches[] | [.id, .key] | @tsv')
+
 deleted=0
 while IFS=$'\t' read -r id key; do
   [[ -z "${key:-}" ]] && continue
@@ -47,6 +54,6 @@ while IFS=$'\t' read -r id key; do
     gh cache delete "$id" --repo "$repo"
     deleted=$((deleted + 1))
   fi
-done < <(gh cache list --repo "$repo" --limit 100 --json id,key --jq '.[] | [.id, .key] | @tsv')
+done <<<"$caches"
 
 echo "Deleted $deleted superseded cache(s)"

@@ -48,7 +48,8 @@ jobs:
 
   warm-rust-test:
     name: Restore Linux Rust Test cache
-    if: github.event_name != 'pull_request'
+    # Refresh caches even when pruning fails, so an API error cannot let them expire.
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     needs: prune
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -70,7 +71,8 @@ jobs:
 
   warm-linux:
     name: Restore Linux ${{ matrix.cache }} cache
-    if: github.event_name != 'pull_request'
+    # Refresh caches even when pruning fails, so an API error cannot let them expire.
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     needs: prune
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
