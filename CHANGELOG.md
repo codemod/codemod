@@ -2,7 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
-## [2.2.2] - Unreleased
+## [2.2.3] - Unreleased
+
+- *(cli)* Telemetry events say which coding agent ran the command, whether it was a CI job, and the run id the CLI prints. A local workflow's event says how the run ended, and a run stopped by uncommitted changes has its own failure category. The run summary says when its file counts are incomplete because files changed by shell commands or coding agents are not counted.
+- *(mcp)* The CLI, troubleshooting and codemod creation instructions no longer include the telemetry page. It is still in the published docs.
+
+## [2.2.2] - 2026-12-30
 
 - *(cli)* An unattended registry run that needs `--approve` stops before any step runs and says which permission to pass. Missing workflow parameters are listed in the terminal. Failure telemetry includes duration, category, and `fail()` exit codes without error text. A run that waits for approval counts once it finishes. Truncating a filename with a multibyte character no longer panics the progress bar.
 
