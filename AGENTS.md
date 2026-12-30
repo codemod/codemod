@@ -96,7 +96,7 @@ Publish the CLI by running the **Release CLI** workflow with the new version; se
 
 Release CLI writes the changelog entry from PR titles (`feat`, `fix`, `perf` under
 `crates/`), so write them for CLI users. `CHANGELOG.md` only links
-to `docs/changelog.mdx`; don't add release entries by hand.
+to the published docs changelog; don't add release entries by hand.
 
 ## Standard Validation
 
