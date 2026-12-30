@@ -34,8 +34,8 @@ jobs:
           sed "s/^version = \".*\"\$/version = \"$version\"/" ./Cargo.toml > /tmp/cargo.toml
           mv /tmp/cargo.toml ./Cargo.toml
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup pinned Rust
+        uses: ./.github/actions/setup-rust
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2

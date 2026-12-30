@@ -21,6 +21,8 @@ on:
       - "rust-toolchain.toml"
       - ".github/workflows/dynamic-parser-tests.yml"
       - ".github/actions/setup-rust/**"
+  schedule:
+    - cron: "53 6 * * *"
   workflow_dispatch:
 
 permissions:

@@ -94,12 +94,10 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup pinned Rust
+        uses: ./.github/actions/setup-rust
         with:
-          toolchain: 1.97.1
           components: rustfmt, clippy
-          targets: ${{ matrix.target }}
 
       - name: Get Binary Path
         id: binary_path
