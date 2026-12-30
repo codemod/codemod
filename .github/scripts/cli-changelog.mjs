@@ -1,21 +1,17 @@
 #!/usr/bin/env node
-// Writes a CLI release's notes into CHANGELOG.md and the docs changelog.
-// Version Bump runs `bump`; the GitHub release body comes from `notes`.
+// Writes a CLI release's entry in docs/changelog.mdx (CHANGELOG.md links to it).
+// Release CLI runs `add`; the GitHub release body comes from `notes`.
 //
-//   cli-changelog.mjs bump <version> [YYYY-MM-DD]
+//   cli-changelog.mjs add <version> [YYYY-MM-DD]
 //   cli-changelog.mjs notes <version>
 //
-// Notes come from .changelog/<name>.<breaking|feature|fix>.md. A feat, fix or
-// perf commit under crates/ that added no note is listed by its title, so
-// nothing released goes unmentioned.
+// An entry lists the feat, fix and perf commits under crates/ since the newest
+// CLI version already in the changelog, so a failed release loses nothing.
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
 
-const NOTES = ".changelog";
-const CHANGELOG = "CHANGELOG.md";
-const DOCS_CHANGELOG = "docs/community/workflows/changelog.mdx";
-const DOCS_URL = "https://docs.codemod.com";
+const CHANGELOG = "docs/changelog.mdx";
+const PULLS = "https://github.com/codemod/codemod/pull";
 const HEADINGS = { breaking: "Breaking changes", feature: "New", fix: "Fixes" };
 
 const fail = (message) => {
@@ -23,21 +19,8 @@ const fail = (message) => {
   process.exit(1);
 };
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
-const lines = (text) => text.split("\n").filter(Boolean);
-const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-function readNotes() {
-  const names = readdirSync(NOTES)
-    .filter((name) => name !== "README.md")
-    .sort();
-  return names.map((name) => {
-    const kind = name.match(/^[^.]+\.(breaking|feature|fix)\.md$/)?.[1];
-    if (!kind) fail(`${NOTES}/${name}: name it <name>.<breaking|feature|fix>.md`);
-    const text = readFileSync(join(NOTES, name), "utf8").trim();
-    if (!text) fail(`${NOTES}/${name} is empty`);
-    return { kind, text, path: join(NOTES, name) };
-  });
-}
+const tagOf = (version) =>
+  git("tag", "--list", `codemod-cli@${version}`, `cli-${version}`).split("\n")[0];
 
 // Commit titles are plain text, which MDX would read as JSX or expressions.
 const escapeMdx = (title) =>
@@ -46,100 +29,66 @@ const escapeMdx = (title) =>
     .map((part) => (part.startsWith("`") ? part : part.replace(/[<{]/g, "\\$&")))
     .join("");
 
-function unnotedCommits() {
-  const last = git("describe", "--tags", "--match", "codemod-cli@*", "--abbrev=0");
-  const log = git("log", "--reverse", "--format=%H%x09%s", `${last}..HEAD`, "--", "crates");
-  return lines(log).flatMap((line) => {
-    const [sha, subject] = line.split("\t");
-    const match = subject.match(/^(feat|fix|perf)(?:\([^)]*\))?(!)?: (.+)$/);
+export function describe(range) {
+  const log = git("log", "--reverse", "--format=%s%x1f%b%x1e", range, "--", "crates");
+  const notes = log.split("\x1e").flatMap((commit) => {
+    const [subject, body = ""] = commit.trim().split("\x1f");
+    const match = subject.match(/^(feat|fix|perf)(?:\([^)]*\))?(!)?: *(.+)$/);
     if (!match) return [];
-    const added = git(
-      "diff-tree",
-      "--no-commit-id",
-      "--name-only",
-      "--diff-filter=A",
-      "-r",
-      sha,
-      "--",
-      NOTES,
+    const [, type, bang, title] = match;
+    const breaking = bang || /^BREAKING[ -]CHANGE: /m.test(body);
+    // Leave a leading identifier such as getAllImports as it is.
+    const text = escapeMdx(
+      title.replace(/^[a-z]+(?=[\s,]|$)/, (w) => w[0].toUpperCase() + w.slice(1)),
     );
-    if (added) return [];
-    const [, type, breaking, title] = match;
-    const footer = /^BREAKING[ -]CHANGE: /m.test(git("show", "-s", "--format=%b", sha));
-    const kind = breaking || footer ? "breaking" : type === "feat" ? "feature" : "fix";
-    return [{ kind, text: escapeMdx(title[0].toUpperCase() + title.slice(1)) }];
+    return [
+      {
+        kind: breaking ? "breaking" : type === "feat" ? "feature" : "fix",
+        text: text.replace(/\(#(\d+)\)$/, `([#$1](${PULLS}/$1))`),
+      },
+    ];
   });
-}
-
-function render(notes, heading) {
   const groups = Object.entries(HEADINGS).flatMap(([kind, title]) => {
-    const bullets = notes
-      .filter((note) => note.kind === kind)
-      .map((note) => `- ${note.text.replace(/\n(?=.)/g, "\n  ")}`);
-    return bullets.length ? [`${heading(title)}\n\n${bullets.join("\n")}`] : [];
+    const bullets = notes.filter((note) => note.kind === kind).map((note) => `- ${note.text}`);
+    return bullets.length ? [`### ${title}\n\n${bullets.join("\n")}`] : [];
   });
   return groups.join("\n\n") || "No user-facing changes.";
 }
 
-function insertBefore(path, marker, entry) {
-  const text = readFileSync(path, "utf8");
-  const at = text.search(marker);
-  if (at < 0) fail(`${path} has no release entry to insert before`);
-  writeFileSync(path, `${text.slice(0, at)}${entry}\n\n${text.slice(at)}`);
+function newNotes(changelog, version) {
+  const previous = changelog.match(/^## CLI (\S+)/m)?.[1];
+  const from = previous && tagOf(previous);
+  return from ? describe(`${from}..${tagOf(version) || "HEAD"}`) : null;
 }
 
-const entryHeading = (version) => new RegExp(`^## \\[${escapeRegExp(version)}\\].*$`, "m");
-const docsLabel = (version) =>
-  new RegExp(`^<Update label="${escapeRegExp(version)}" description="[^"]*">$`, "m");
+function findEntry(changelog, version) {
+  const [heading] =
+    changelog.match(new RegExp(`^## CLI ${version.replaceAll(".", "\\.")} .*$`, "m")) ?? [];
+  if (!heading) return null;
+  const rest = changelog.slice(changelog.indexOf(heading) + heading.length);
+  return rest.split(/^## /m)[0].trim();
+}
 
-function bump(version, date) {
-  const longDate = new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", {
-    dateStyle: "long",
-    timeZone: "UTC",
-  });
-  const heading = `## [${version}] - ${date}`;
-  const label = `<Update label="${version}" description="${longDate}">`;
-  const notes = readNotes();
+function main([command, version, date = new Date().toISOString().slice(0, 10)]) {
+  if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(version ?? ""))
+    fail(`Not a release version: ${version}`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) fail(`Not a date: ${date}`);
   const changelog = readFileSync(CHANGELOG, "utf8");
-  const docs = readFileSync(DOCS_CHANGELOG, "utf8");
-  const written = [entryHeading(version).test(changelog), docsLabel(version).test(docs)];
+  const entry = findEntry(changelog, version);
 
-  // A long-running release branch can bring its own entries: only date them.
-  if (written.every(Boolean)) {
-    if (notes.length)
-      fail(`${version} already has changelog entries: move ${NOTES} notes into them`);
-    writeFileSync(CHANGELOG, changelog.replace(entryHeading(version), heading));
-    writeFileSync(DOCS_CHANGELOG, docs.replace(docsLabel(version), label));
-    return;
-  }
-  if (written.some(Boolean))
-    fail(`${version} is in only one of ${CHANGELOG} and ${DOCS_CHANGELOG}`);
-
-  const all = [...notes, ...unnotedCommits()];
-  const markdown = render(all, (title) => `### ${title}`).replaceAll("](/", `](${DOCS_URL}/`);
-  insertBefore(CHANGELOG, /^## \[/m, `${heading}\n\n${markdown}`);
-  insertBefore(
-    DOCS_CHANGELOG,
-    /^<Update /m,
-    `${label}\n${render(all, (title) => `**${title}**`)}\n</Update>`,
-  );
-  for (const note of notes) rmSync(note.path);
+  if (command === "notes") {
+    // A branch without this changelog still gets its GitHub release.
+    console.log(entry ?? newNotes(changelog, version) ?? "");
+  } else if (command === "add") {
+    if (entry !== null) return;
+    const notes = newNotes(changelog, version);
+    if (notes === null) fail(`${CHANGELOG} lists no released CLI version to start from`);
+    const at = changelog.search(/^## /m);
+    writeFileSync(
+      CHANGELOG,
+      `${changelog.slice(0, at)}## CLI ${version} - ${date}\n\n${notes}\n\n${changelog.slice(at)}`,
+    );
+  } else fail("usage: cli-changelog.mjs add <version> [YYYY-MM-DD] | notes <version>");
 }
 
-function printNotes(version) {
-  const text = readFileSync(CHANGELOG, "utf8");
-  const start = text.match(entryHeading(version));
-  // A release from another branch may have no entry; GitHub still lists its PRs.
-  if (!start) return;
-  const rest = text.slice(start.index + start[0].length);
-  const end = rest.search(/^## \[/m);
-  console.log((end < 0 ? rest : rest.slice(0, end)).trim());
-}
-
-const [command, version, date = new Date().toISOString().slice(0, 10)] = process.argv.slice(2);
-if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(version ?? ""))
-  fail(`Not a release version: ${version}`);
-if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) fail(`Not a date: ${date}`);
-if (command === "bump") bump(version, date);
-else if (command === "notes") printNotes(version);
-else fail("usage: cli-changelog.mjs bump <version> [YYYY-MM-DD] | notes <version>");
+if (import.meta.main ?? process.argv[1]?.endsWith("cli-changelog.mjs")) main(process.argv.slice(2));

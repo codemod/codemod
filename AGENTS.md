@@ -91,16 +91,12 @@ Mintlify beyond a short human Wish overview.
 
 ## CLI releases
 
-Publish the CLI with [`RELEASING.md`](RELEASING.md). For a stable 2.x release,
-use Version Bump and merge a PR titled
-`chore(bump): Bump codemod crates version to vX.Y.Z`. That merge tags and
-starts Cargo Release. **NPM Release** is Changesets for other packages.
-Tag on Version Bump keys off the bump title, so a PR titled `Release X.Y.Z`
-needs a Cargo Release dispatch after merge.
+Publish the CLI by running the **Release CLI** workflow with the new version; see
+[`RELEASING.md`](RELEASING.md). **NPM Release** is Changesets for other packages.
 
-When a CLI change is visible to users, add a note in
-[`.changelog/`](.changelog/README.md) in the same PR. Do not edit `CHANGELOG.md`
-or the docs changelog for it: Version Bump writes both, dated.
+Release CLI writes the changelog entry from PR titles (`feat`, `fix`, `perf` under
+`crates/`), so write them for CLI users. `CHANGELOG.md` is a symlink to
+`docs/changelog.mdx`; don't add release entries by hand.
 
 ## Standard Validation
 

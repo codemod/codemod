@@ -2,13 +2,13 @@
 # Makes a published stable codemod release the latest on npm and on GitHub,
 # together. npm's `latest` is what `npm install -g codemod` installs; GitHub's
 # latest release is what script installs and `codemod self-update` install.
-# Cargo Release moves both when it publishes a stable release; this is for
+# Release CLI moves both when it publishes a stable release; this is for
 # putting them back in step by hand, such as after a rollback (RELEASING.md).
 #
 #   promote-cli.sh <version>
 #
-# Prereleases are refused, and so are releases without the manifest.json Cargo
-# Release attaches: those predate `codemod self-update`, and a script install
+# Prereleases are refused, and so are releases without the manifest.json Release
+# CLI attaches: those predate `codemod self-update`, and a script install
 # of one could never update itself. Running it again for the current latest
 # is safe, and finishes a promotion that stopped halfway.
 #

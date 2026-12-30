@@ -85,7 +85,7 @@
                       "community/workflows/migrate",
                       "community/workflows/tutorials/upgrade-a-1x-package",
                       "community/workflows/yaml",
-                      "community/workflows/changelog"
+                      "community/api-stability"
                     ]
                   },
                   {
@@ -773,12 +773,12 @@
       "destination": "/community/workflows/package.md"
     },
     {
-      "source": "/community/api-stability",
-      "destination": "/community/workflows/changelog"
+      "source": "/community/workflows/changelog",
+      "destination": "/changelog"
     },
     {
-      "source": "/community/api-stability.md",
-      "destination": "/community/workflows/changelog.md"
+      "source": "/community/workflows/changelog.md",
+      "destination": "/changelog.md"
     }
   ],
   "contextual": {
