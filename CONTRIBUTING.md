@@ -260,7 +260,7 @@ cargo build --release --package codemod --bin codemod
 ### Before Submitting
 
 1. **Update documentation** if you've changed functionality
-2. **Add changelog entries** if applicable
+2. **Add a changelog note** in [`.changelog/`](./.changelog/README.md) if CLI users will notice the change
 3. **Ensure all tests pass**
 4. **Ensure linting passes**
 5. **Rebase on latest main**:
@@ -353,7 +353,7 @@ Documentation is in `docs/`:
 
 Publishing `codemod` to npm is a maintainer task. Follow [RELEASING.md](./RELEASING.md).
 
-The default stable path is: land the code on `main`, write the changelog, run the **Version Bump** workflow with the new version, then merge the PR titled `chore(bump): Bump codemod crates version to vX.Y.Z`. Changelog can land on `main` first or on that bump PR. The merge tags `codemod-cli@X.Y.Z` and starts **Cargo Release**. The **NPM Release** workflow on `main` publishes Changesets packages such as `@jssg/utils`. CLI packages stay ignored in `.changeset/config.json`, so that workflow is not the CLI publish.
+The default stable path is: land the code on `main` with its [changelog notes](./.changelog/README.md), run the **Version Bump** workflow with the new version, then merge the PR titled `chore(bump): Bump codemod crates version to vX.Y.Z`. That PR carries the dated changelog entries, written from the notes. The merge tags `codemod-cli@X.Y.Z` and starts **Cargo Release**. The **NPM Release** workflow on `main` publishes Changesets packages such as `@jssg/utils`. CLI packages stay ignored in `.changeset/config.json`, so that workflow is not the CLI publish.
 
 ## Getting Help
 

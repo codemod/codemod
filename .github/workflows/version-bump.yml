@@ -46,8 +46,15 @@ jobs:
       - name: Update Cargo.lock
         run: cargo check
 
+      - name: Write the changelogs
+        env:
+          VERSION: ${{ github.event.inputs.version }}
+        run: |
+          node --test .github/scripts/cli-changelog.test.mjs
+          node .github/scripts/cli-changelog.mjs bump "$VERSION"
+
       - name: Create Pull Request
-        uses: peter-evans/create-pull-request@v5
+        uses: peter-evans/create-pull-request@v8
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           commit-message: "chore(bump): Bump codemod crates version to v${{ github.event.inputs.version }}"
@@ -58,5 +65,8 @@ jobs:
             Changes:
             - Updated version in Cargo.toml
             - Regenerated Cargo.lock
+            - Wrote the dated release notes to CHANGELOG.md and the docs changelog
+
+            Merging this PR publishes the release.
           branch: "version-bump-codemod-crates-v${{ github.event.inputs.version }}"
           delete-branch: true

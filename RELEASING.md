@@ -16,12 +16,7 @@ what publishes. Do not also dispatch Cargo Release or push the tag by hand.
 
 1. Land the code on `main`. Confirm CI is green and
    `npm view codemod dist-tags.latest` is the version you are replacing.
-2. Write the release notes in `CHANGELOG.md` and
-   `docs/community/workflows/changelog.mdx`. Land them on `main` first, or
-   include them on the bump PR. **Version Bump** only changes `Cargo.toml`
-   and `Cargo.lock`. Leave the new version marked unreleased until npm
-   publish, then date it with the UTC npm date.
-3. Open the bump PR with the **Version Bump** workflow:
+2. Open the bump PR with the **Version Bump** workflow:
 
 ```bash
 gh workflow run version-bump.yml --ref main -f version=X.Y.Z
@@ -32,23 +27,26 @@ gh workflow run version-bump.yml --ref main -f version=X.Y.Z
    You can also open that PR by hand, as long as the title starts with
    `chore(bump): Bump codemod crates version to v` and the workspace version
    matches. Tag on Version Bump reads the version from that title.
-4. Review the bump PR. Wait for CI. Merge it only when you want X.Y.Z on
+
+   The workflow also writes the dated entry for X.Y.Z to `CHANGELOG.md` and
+   `docs/community/workflows/changelog.mdx`, from the notes in
+   [`.changelog/`](.changelog/README.md). For a PR opened by hand, run
+   `node .github/scripts/cli-changelog.mjs bump X.Y.Z`. If the bump PR waits
+   past its date (UTC), run the workflow again to refresh it.
+3. Review the bump PR. Wait for CI. Merge it only when you want X.Y.Z on
    npm `latest`. Merging is the publish.
-5. **Tag on Version Bump** pushes `codemod-cli@X.Y.Z`. **Cargo Release** then
+4. **Tag on Version Bump** pushes `codemod-cli@X.Y.Z`. **Cargo Release** then
    builds the seven platform binaries, publishes all eight npm packages, and
    creates the GitHub release. Approve the `production` job if GitHub asks.
-   A tag-push run also opens a git-cliff changelog PR; review that alongside
-   dating the handwritten 2.x notes.
-6. Verify, then smoke-test:
+   It then waits for npm to serve them and runs the smoke test. The release is
+   done when that run is green; there is no follow-up PR.
+
+If npm published but the GitHub release failed, create it from the same
+binaries, without rebuilding or publishing again:
 
 ```bash
-test "$(npm view codemod dist-tags.latest)" = "X.Y.Z" &&
-  test "$(gh api repos/codemod/codemod/releases/latest --jq .tag_name)" = "codemod-cli@X.Y.Z" &&
-  gh workflow run release-smoke.yml --ref main -f version=X.Y.Z
+gh workflow run cli-github-release.yml --ref main -f version=X.Y.Z -f run-id=CARGO_RELEASE_RUN_ID
 ```
-
-7. Date the 2.x changelog entries with the UTC npm date if they are still
-   unreleased.
 
 Tag on Version Bump looks at the PR title. A PR titled `Release X.Y.Z: …`
 merges without tagging, so publishing then needs a Cargo Release dispatch.

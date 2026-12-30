@@ -23,7 +23,6 @@ on:
 permissions:
   id-token: write
   contents: write
-  pull-requests: write
 
 jobs:
   release_metadata:
@@ -299,103 +298,15 @@ jobs:
           name: ${{ matrix.target }}-node
           path: target/${{ matrix.target }}/release/codemod.node
 
-  changelog:
-    name: Generate Changelog
-    runs-on: ubuntu-22.04
-    needs: build
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    outputs:
-      changelog: ${{ steps.git-cliff.outputs.content }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          submodules: recursive
-
-      - name: Back up CHANGELOG.md
-        run: cp CHANGELOG.md CHANGELOG.md.bak
-
-      - name: Generate a changelog
-        uses: orhun/git-cliff-action@v4
-        id: git-cliff
-        with:
-          config: cliff.toml
-          args: --current
-        env:
-          OUTPUT: CHANGELOG.md
-          GITHUB_REPO: ${{ github.repository }}
-
-      - name: Restore CHANGELOG.md
-        run: |
-          # Remove the starting "# Changelog" section from the backup
-          sed -i '/^# Changelog$/,$!d' CHANGELOG.md.bak
-          cat CHANGELOG.md.bak >> CHANGELOG.md
-          rm CHANGELOG.md.bak
-
-      - name: Create Pull Request
-        uses: peter-evans/create-pull-request@v8
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          commit-message: "chore(changelog): Update changelog for ${{ github.ref_name }}"
-          title: "Update changelog for ${{ github.ref_name }}"
-          body: |
-            This PR updates the changelog for the release `${{ github.ref_name }}`.
-
-            Generated changelog:
-
-            ${{ steps.git-cliff.outputs.content }}
-          branch: changelog-update-${{ github.ref_name }}
-          base: main
-          delete-branch: true
-
   create_release:
-    name: Create Release
-    needs: [release_metadata, build, changelog]
-    runs-on: ubuntu-22.04
-    # A dispatch has no changelog job; it still gets a release, which script
-    # installs and `codemod self-update` download from.
-    if: >-
-      !cancelled() && needs.build.result == 'success' &&
-      (needs.changelog.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.changelog.result == 'skipped'))
+    name: GitHub release
+    needs: [release_metadata, build]
     permissions:
       contents: write
-    env:
-      VERSION: ${{ needs.release_metadata.outputs.version }}
-      NPM_TAG: ${{ needs.release_metadata.outputs.npm_tag }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          sparse-checkout: .github
-
-      - name: Download artifacts
-        uses: actions/download-artifact@v8
-        with:
-          path: artifacts
-
-      # Gzipped binaries, SHA256SUMS and manifest.json, for script installs.
-      - name: Build install assets
-        run: bash .github/scripts/cli-release-assets.sh "$VERSION" artifacts install-assets
-
-      # GitHub's latest moves with npm's latest: script installs follow it.
-      - name: Create Release
-        id: create_release
-        uses: softprops/action-gh-release@v3
-        with:
-          body: ${{ needs.changelog.outputs.changelog }}
-          tag_name: codemod-cli@${{ needs.release_metadata.outputs.version }}
-          target_commitish: ${{ github.sha }}
-          prerelease: ${{ needs.release_metadata.outputs.npm_tag == 'alpha' }}
-          make_latest: ${{ needs.release_metadata.outputs.npm_tag == 'latest' }}
-          files: |
-            artifacts/x86_64-unknown-linux-gnu/*
-            artifacts/x86_64-unknown-linux-musl/*
-            artifacts/aarch64-apple-darwin/*
-            artifacts/x86_64-apple-darwin/*
-            artifacts/x86_64-pc-windows-msvc/*
-            artifacts/aarch64-unknown-linux-gnu/*
-            artifacts/aarch64-unknown-linux-musl/*
-            install-assets/*
-          generate_release_notes: true
+      actions: read
+    uses: ./.github/workflows/cli-github-release.yml
+    with:
+      version: ${{ needs.release_metadata.outputs.version }}
 
   release_npm:
     name: Release NPM Package
@@ -516,3 +427,12 @@ jobs:
         run: |
           cd crates/cli/npm
           npm publish --tag "$NPM_TAG" --provenance
+
+  smoke:
+    name: Smoke test
+    needs: [release_metadata, release_npm]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-smoke.yml
+    with:
+      version: ${{ needs.release_metadata.outputs.version }}

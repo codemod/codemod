@@ -98,6 +98,10 @@ starts Cargo Release. **NPM Release** is Changesets for other packages.
 Tag on Version Bump keys off the bump title, so a PR titled `Release X.Y.Z`
 needs a Cargo Release dispatch after merge.
 
+When a CLI change is visible to users, add a note in
+[`.changelog/`](.changelog/README.md) in the same PR. Do not edit `CHANGELOG.md`
+or the docs changelog for it: Version Bump writes both, dated.
+
 ## Standard Validation
 
 - Rust formatting: `cargo fmt --check`
