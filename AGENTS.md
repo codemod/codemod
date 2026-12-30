@@ -95,8 +95,8 @@ Publish the CLI by running the **Release CLI** workflow with the new version; se
 [`RELEASING.md`](RELEASING.md). **NPM Release** is Changesets for other packages.
 
 Release CLI writes the changelog entry from PR titles (`feat`, `fix`, `perf` under
-`crates/`), so write them for CLI users. `CHANGELOG.md` is a symlink to
-`docs/changelog.mdx`; don't add release entries by hand.
+`crates/`), so write them for CLI users. `CHANGELOG.md` only links
+to `docs/changelog.mdx`; don't add release entries by hand.
 
 ## Standard Validation
 
