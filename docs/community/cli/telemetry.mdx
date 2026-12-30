@@ -20,13 +20,23 @@ run ended. The events hold:
 
 - The package's name and version, and the workflow's name. A package run from a directory is sent as
   `local package`, never its path.
-- A random id for the run, whether it was a dry run, and whether the package was already cached.
+- Random ids for the run, including the one the CLI prints (`runId`), whether it was a dry run, and
+  whether the package was already cached.
 - When a package runs another package, the names of the packages that led to it and the first run's id.
 - How the run ended and how long it took, including time spent waiting for your answers.
-- How many files changed, stayed the same or failed.
+- How many files changed, stayed the same or failed. Files changed by shell commands or coding agents
+  are not counted; `fileCountPartial` says when one ran.
 - For a failure, a category from a fixed list, the kind and position of the step that failed, the
   workflow's exit code, and the HTTP status the registry answered with.
 - The CLI version, operating system and architecture.
+
+A command refused before its run starts, such as one without the needed `--approve`, sends only
+`failedToExecuteCommand`, with the package's name and version and the reason's category. Running a
+local workflow with `codemod workflow run` sends `localWorkflowExecuted`, with how it ended.
+
+Every event also says whether it came from a CI job, whether a person could answer in a terminal,
+and which coding agent ran the command, such as `claude-code`. The CLI recognizes agents by the names
+of the environment variables they set, and does not send the variables' values.
 
 Error messages, command output, file paths, file contents and parameters are not sent.
 

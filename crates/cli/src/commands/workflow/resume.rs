@@ -206,7 +206,7 @@ mod tests {
             std::fs::write(
                 package.path().join("workflow.ts"),
                 format!(
-                    r#"import {{ step, approval, fail }} from "codemod/workflow";
+                    r#"import {{ step, approval, fail, shell }} from "codemod/workflow";
 export default async function main() {{
   await step(approval("Ship it?"));
   {after_approval}
@@ -291,6 +291,22 @@ export default async function main() {{
             .map(|event| &event.properties["executionId"])
             .collect();
         assert_eq!(ids.len(), 1, "one run");
+    }
+
+    #[tokio::test]
+    async fn a_run_of_a_shell_command_says_its_file_count_is_partial_and_names_the_run() {
+        let fixture = Fixture::new(r#"await step("Go", shell("echo changed > file.txt"));"#);
+        let id = fixture.run().await;
+        fixture.resume(&id, &["--approve"]).await.unwrap();
+
+        let events = fixture.sent.0.lock().unwrap();
+        let executed = events
+            .iter()
+            .find(|event| event.kind == "codemodExecuted")
+            .unwrap();
+        assert_eq!(executed.properties["fileCount"], "0");
+        assert_eq!(executed.properties["fileCountPartial"], "true");
+        assert_eq!(executed.properties["runId"], id);
     }
 
     #[tokio::test]

@@ -169,6 +169,7 @@ impl Command {
 async fn send_failure_event(
     telemetry: &TelemetrySenderMutex,
     codemod_name: &str,
+    package_version: Option<&str>,
     kind: &'static str,
     failure: &str,
     http_status: Option<u16>,
@@ -188,6 +189,9 @@ async fn send_failure_event(
         ("errorMessage".to_string(), failure.to_string()),
         ("failureKind".to_string(), kind.to_string()),
     ]);
+    if let Some(version) = package_version {
+        properties.insert("packageVersion".to_string(), version.to_string());
+    }
     if let Some(status) = http_status {
         properties.insert("httpStatus".to_string(), status.to_string());
     }
@@ -199,6 +203,29 @@ async fn send_failure_event(
         },
     )
     .await;
+}
+
+/// Reports a command that ends before its run starts, and hands its error on.
+async fn reported<T>(
+    result: Result<T>,
+    telemetry: &TelemetrySenderMutex,
+    codemod_name: &str,
+    package_version: &str,
+    kind: &'static str,
+    failure: &str,
+) -> Result<T> {
+    if result.is_err() {
+        send_failure_event(
+            telemetry,
+            codemod_name,
+            Some(package_version),
+            kind,
+            failure,
+            None,
+        )
+        .await;
+    }
+    result
 }
 
 pub async fn handler(
@@ -264,6 +291,7 @@ pub async fn handler(
             send_failure_event(
                 &telemetry,
                 &args.package,
+                None,
                 e.kind(),
                 "registry error",
                 e.http_status(),
@@ -313,6 +341,7 @@ pub async fn handler(
             send_failure_event(
                 &telemetry,
                 &canonical_codemod_name,
+                Some(&resolved_package.version),
                 "no_workflow_selected",
                 "no workflow selected",
                 None,
@@ -326,6 +355,7 @@ pub async fn handler(
         send_failure_event(
             &telemetry,
             &canonical_codemod_name,
+            Some(&resolved_package.version),
             "missing_workflow_file",
             "missing workflow file",
             None,
@@ -349,6 +379,7 @@ pub async fn handler(
             send_failure_event(
                 &telemetry,
                 &canonical_codemod_name,
+                Some(&resolved_package.version),
                 "unknown_engine",
                 "could not tell the package's engine",
                 None,
@@ -359,10 +390,27 @@ pub async fn handler(
     }
 
     let is_yaml = !codemod_workflow::is_typescript(&workflow_path);
-    let mut params = crate::commands::workflow::run::parse_workflow_params(
-        &workflow_path,
-        args.params.as_deref().unwrap_or(&[]),
-    )?;
+    let mut params = reported(
+        crate::commands::workflow::run::parse_workflow_params(
+            &workflow_path,
+            args.params.as_deref().unwrap_or(&[]),
+        ),
+        &telemetry,
+        &canonical_codemod_name,
+        &resolved_package.version,
+        "invalid_params",
+        "invalid parameters",
+    )
+    .await?;
+    let approve_kinds = reported(
+        args.start.approve_kinds(),
+        &telemetry,
+        &canonical_codemod_name,
+        &resolved_package.version,
+        "invalid_approval",
+        "unknown kind of approval",
+    )
+    .await?;
 
     let dry_run_only_dependency = if resolved_package.dry_run_only {
         Some(args.package.clone())
@@ -405,10 +453,9 @@ pub async fn handler(
         && !butterflow_core::registry::is_local_source(&args.package)
         && !args.start.approve_all()
     {
-        let given = args.start.approve_kinds()?;
         let missing = refused_before_start(
             codemod_workflow::approval_scopes(&workflow_path).unwrap_or_default(),
-            &given,
+            &approve_kinds,
         );
         if !missing.is_empty() {
             let mut command = crate::approval_refusal::this_args(Some(&args.package));
@@ -434,6 +481,7 @@ pub async fn handler(
             send_failure_event(
                 &telemetry,
                 &canonical_codemod_name,
+                Some(&resolved_package.version),
                 "approval_not_given",
                 &format!("approval required ({}) before start", missing.join(",")),
                 None,
@@ -484,7 +532,7 @@ pub async fn handler(
         dry_run,
         settings: crate::workflow_exec::ExecSettings {
             approve_all: args.start.approve_all() || pro_dry_run_required,
-            approve_ids: args.start.approve_kinds()?,
+            approve_ids: approve_kinds,
             // A local directory the person names is theirs; a package from
             // the registry is not.
             trusted: butterflow_core::registry::is_local_source(&args.package),
@@ -504,7 +552,7 @@ pub async fn handler(
         run_result
     };
     if let Ok(outcome) = &run_result {
-        run_telemetry.set_dry_run(outcome.dry_run);
+        run_telemetry.set_ended(outcome);
     }
     let llm_usage_output_error = match args.llm_usage_output.as_deref() {
         Some(path) => llm_usage::write_llm_usage_output(path, &[]),
@@ -545,8 +593,15 @@ pub async fn handler(
             .await;
             // A run that was paused, canceled or rejected did not fail.
             if let Some(kind) = failure_kind {
-                send_failure_event(&telemetry, &canonical_codemod_name, kind, &error_msg, None)
-                    .await;
+                send_failure_event(
+                    &telemetry,
+                    &canonical_codemod_name,
+                    Some(&resolved_package.version),
+                    kind,
+                    &error_msg,
+                    None,
+                )
+                .await;
             }
             return Err(e);
         }
@@ -565,6 +620,7 @@ pub async fn handler(
         send_failure_event(
             &telemetry,
             &canonical_codemod_name,
+            Some(&resolved_package.version),
             USAGE_WRITE_FAILED,
             &error_msg,
             None,
@@ -590,11 +646,7 @@ pub async fn handler(
         send_success_events(
             &telemetry,
             &run_telemetry,
-            Some(CodemodRunStats {
-                files_modified,
-                files_unmodified,
-                files_with_errors,
-            }),
+            Some(CodemodRunStats::of(&outcome)),
             duration_ms,
         )
         .await;
@@ -610,6 +662,13 @@ pub async fn handler(
             println!("  {:<12} {files_unmodified}", style("Unmodified").dim());
             if files_with_errors > 0 {
                 println!("  {:<12} {files_with_errors}", style("Errors").red());
+            }
+            if outcome.counts_are_partial() {
+                println!(
+                    "  {}",
+                    style("Files changed by shell commands or coding agents are not counted.")
+                        .dim()
+                );
             }
         }
     }

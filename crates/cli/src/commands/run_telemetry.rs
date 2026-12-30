@@ -14,6 +14,8 @@ pub(super) struct CodemodRunTelemetry {
     codemod_name: String,
     package_version: String,
     execution_id: String,
+    /// The id the CLI prints and `workflow status` takes, once there is one.
+    run_id: Option<String>,
     workflow_name: Option<String>,
     dry_run: Option<bool>,
     cache_hit: Option<bool>,
@@ -27,6 +29,19 @@ pub(super) struct CodemodRunStats {
     pub(super) files_modified: usize,
     pub(super) files_unmodified: usize,
     pub(super) files_with_errors: usize,
+    /// A shell command or coding agent ran, whose changes are not counted.
+    pub(super) partial: bool,
+}
+
+impl CodemodRunStats {
+    pub(super) fn of(outcome: &crate::workflow_exec::ExecOutcome) -> Self {
+        Self {
+            files_modified: outcome.files_modified(),
+            files_unmodified: outcome.files_unmodified(),
+            files_with_errors: outcome.files_with_errors(),
+            partial: outcome.counts_are_partial(),
+        }
+    }
 }
 
 pub(super) enum CodemodRunOutcome {
@@ -48,6 +63,45 @@ pub(super) fn failure_report(
         return FailureReport::failed("start_failed", "the run could not start");
     };
     codemod_workflow::failure_from_ending(&outcome.report.ending, &outcome.report.steps)
+}
+
+/// A failure's properties, on every event that reports one.
+fn failure_properties(failure: FailureReport) -> HashMap<String, String> {
+    let mut properties = HashMap::from([
+        ("outcome".to_string(), failure.outcome.to_string()),
+        ("errorMessage".to_string(), failure.message),
+    ]);
+    if let Some(kind) = failure.failure_kind {
+        properties.insert("failureKind".to_string(), kind.to_string());
+    }
+    if let Some(exit_code) = failure.exit_code {
+        properties.insert("exitCode".to_string(), exit_code.to_string());
+    }
+    if let Some(kind) = failure.failed_step_kind {
+        properties.insert("failedStepKind".to_string(), kind);
+    }
+    if let Some(position) = failure.failed_step_position {
+        properties.insert("failedStepPosition".to_string(), position.to_string());
+    }
+    properties
+}
+
+/// How a local workflow's run ended, and its id.
+pub(super) fn ending_properties(
+    outcome: &crate::workflow_exec::ExecOutcome,
+) -> HashMap<String, String> {
+    let report = &outcome.report;
+    let mut properties = match report.ending {
+        Ending::Succeeded(_) | Ending::Stopped(_) => {
+            HashMap::from([("outcome".to_string(), "succeeded".to_string())])
+        }
+        _ => failure_properties(codemod_workflow::failure_from_ending(
+            &report.ending,
+            &report.steps,
+        )),
+    };
+    properties.insert("runId".to_string(), report.run.id.clone());
+    properties
 }
 
 /// How long a run took, waiting for answers included. One that could not
@@ -99,6 +153,7 @@ impl CodemodRunTelemetry {
             codemod_name,
             package_version,
             execution_id,
+            run_id: None,
             workflow_name,
             dry_run: Some(dry_run),
             cache_hit,
@@ -108,8 +163,9 @@ impl CodemodRunTelemetry {
     }
 
     /// The same run, continued: a resumed run is never a dry run.
-    fn for_resumed(package: PackageRun) -> Self {
+    fn for_resumed(package: PackageRun, run_id: String) -> Self {
         Self {
+            run_id: Some(run_id),
             resumed: true,
             ..Self::new(
                 package.name,
@@ -132,9 +188,11 @@ impl CodemodRunTelemetry {
         }
     }
 
-    /// A dry run may have been applied for real from the launcher.
-    pub(super) fn set_dry_run(&mut self, dry_run: bool) {
-        self.dry_run = Some(dry_run);
+    /// What is known once the run ended. A dry run may have been applied for
+    /// real from the launcher.
+    pub(super) fn set_ended(&mut self, outcome: &crate::workflow_exec::ExecOutcome) {
+        self.dry_run = Some(outcome.dry_run);
+        self.run_id = Some(outcome.report.run.id.clone());
     }
 
     fn for_nested(
@@ -146,6 +204,7 @@ impl CodemodRunTelemetry {
             codemod_name: run.codemod_name.clone(),
             package_version: run.package_version.clone(),
             execution_id: run.execution_id.clone(),
+            run_id: None,
             workflow_name: None,
             dry_run: Some(run.dry_run),
             cache_hit: run.cache_hit,
@@ -182,6 +241,9 @@ impl CodemodRunTelemetry {
             ("arch".to_string(), std::env::consts::ARCH.to_string()),
             ("isNested".to_string(), self.nested.is_some().to_string()),
         ]);
+        if let Some(run_id) = &self.run_id {
+            properties.insert("runId".to_string(), run_id.clone());
+        }
         if let Some(dry_run) = self.dry_run {
             properties.insert("dryRun".to_string(), dry_run.to_string());
         }
@@ -257,23 +319,11 @@ impl CodemodRunTelemetry {
                         "filesWithErrors".to_string(),
                         stats.files_with_errors.to_string(),
                     );
+                    properties.insert("fileCountPartial".to_string(), stats.partial.to_string());
                 }
             }
             CodemodRunOutcome::Failed(failure) => {
-                properties.insert("outcome".to_string(), failure.outcome.to_string());
-                properties.insert("errorMessage".to_string(), failure.message);
-                if let Some(kind) = failure.failure_kind {
-                    properties.insert("failureKind".to_string(), kind.to_string());
-                }
-                if let Some(exit_code) = failure.exit_code {
-                    properties.insert("exitCode".to_string(), exit_code.to_string());
-                }
-                if let Some(kind) = failure.failed_step_kind {
-                    properties.insert("failedStepKind".to_string(), kind);
-                }
-                if let Some(position) = failure.failed_step_position {
-                    properties.insert("failedStepPosition".to_string(), position.to_string());
-                }
+                properties.extend(failure_properties(failure));
             }
         }
         BaseEvent {
@@ -290,6 +340,7 @@ impl CodemodRunTelemetry {
         let mut properties = self.common_properties();
         if let Some(stats) = stats {
             properties.insert("fileCount".to_string(), stats.files_modified.to_string());
+            properties.insert("fileCountPartial".to_string(), stats.partial.to_string());
         }
         properties.insert("durationMs".to_string(), duration_ms.to_string());
         BaseEvent {
@@ -372,7 +423,7 @@ impl ResumedRunTelemetry {
                 .settings
                 .package
                 .clone()
-                .map(CodemodRunTelemetry::for_resumed),
+                .map(|package| CodemodRunTelemetry::for_resumed(package, record.id.clone())),
             name: record
                 .name
                 .clone()
@@ -400,11 +451,7 @@ impl ResumedRunTelemetry {
             outcome.report.ending,
             Ending::Succeeded(_) | Ending::Stopped(_)
         ) {
-            let stats = CodemodRunStats {
-                files_modified: outcome.files_modified(),
-                files_unmodified: outcome.files_unmodified(),
-                files_with_errors: outcome.files_with_errors(),
-            };
+            let stats = CodemodRunStats::of(outcome);
             send_success_events(&self.telemetry, run, Some(stats), duration_ms).await;
         } else {
             let mut failure = codemod_workflow::failure_from_ending(
@@ -717,6 +764,7 @@ mod tests {
                     files_modified: 4,
                     files_unmodified: 2,
                     files_with_errors: 0,
+                    partial: false,
                 }),
             },
             1250,
@@ -822,6 +870,7 @@ mod tests {
                 files_modified: 1,
                 files_unmodified: 0,
                 files_with_errors: 0,
+                partial: false,
             }),
             10,
         )

@@ -31,7 +31,14 @@ To turn a `workflow.yaml` package into `workflow.ts`, run `npx codemod@next work
 
 Dates are the npm publish dates (UTC). Each release is also on [GitHub](https://github.com/codemod/codemod/releases).
 
-<Update label="2.2.2" description="Not published yet">
+<Update label="2.2.3" description="Not published yet">
+**Fixes**
+
+- **Telemetry names the coding agent, and the run.** Events say which coding agent ran the command, whether it was a CI job, and the run id the CLI prints. A local workflow's event says how the run ended, and a run stopped by uncommitted changes has its own failure category. See [what a run sends](/community/cli/telemetry#what-a-run-sends).
+- **The run summary says when its file counts are incomplete.** `Modified 0` after a package that changes files with a shell command now comes with a note that those files are not counted.
+</Update>
+
+<Update label="2.2.2" description="December 30, 2026">
 **Fixes**
 
 - **A registry package that needs permission says so before it runs.** An unattended `npx codemod <package>` (CI, an agent, `--no-interactive`) whose workflow always runs shell, HTTP or agent steps (outside any branch), run without `--approve` for those kinds, no longer starts and then fails at its first such step with `Error: the shell command was not approved`. It stops before any step runs, changes nothing, exits `1`, and ends with what the package needs, why it could not ask, a link to review the package, and the command to run, such as `npx codemod <package> --approve=shell`. With `--format jsonl`, it prints one `run_refused` line with `needs` and `rerun`. A step refused mid-run, such as one in a branch or in a nested registry package, prints the `workflow resume --id <id> --approve <kind>` command that continues from it. What runs without `--approve` is unchanged: see [Trust and approvals](/community/workflows/trust).

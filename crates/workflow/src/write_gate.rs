@@ -16,6 +16,35 @@ use butterflow_state::run_store::RunStore;
 
 use crate::interaction::{Approval, Ask, Decision, Interaction};
 
+const DIRTY: &str = "You have uncommitted changes in ";
+const NOT_TRACKED: &str = "The target path '";
+
+/// The `failureKind` of a step this check stopped, by its error.
+pub(crate) fn failure_kind(error: &str) -> Option<&'static str> {
+    let mut error = error.lines().next()?;
+    // A nested codemod's error quotes its step's.
+    while let Some(inner) = ["Error: ", "StepError: "]
+        .iter()
+        .find_map(|class| error.strip_prefix(class))
+        .or_else(|| {
+            (error.starts_with("step '") || error.starts_with("codemod '"))
+                .then(|| error.split_once("' failed: ").map(|(_, inner)| inner))
+                .flatten()
+        })
+    {
+        error = inner;
+    }
+    if !error.contains("; nothing was written. ") {
+        None
+    } else if error.starts_with(DIRTY) {
+        Some("uncommitted_changes")
+    } else if error.starts_with(NOT_TRACKED) {
+        Some("target_not_in_git")
+    } else {
+        None
+    }
+}
+
 /// Asks once per run; every later write gets the same answer.
 pub(crate) struct WriteGate {
     target: PathBuf,
@@ -82,10 +111,10 @@ impl WriteGate {
                 match interaction.ask(&ask, &approval) {
                     Decision::Approved => Ok(()),
                     Decision::Denied | Decision::Deferred if not_a_repository => Err(format!(
-                        "The target path '{path}' is not tracked by Git, and this step would change it; nothing was written. Use --allow-dirty to proceed anyway."
+                        "{NOT_TRACKED}{path}' is not tracked by Git, and this step would change it; nothing was written. Use --allow-dirty to proceed anyway."
                     )),
                     Decision::Denied | Decision::Deferred => Err(format!(
-                        "You have uncommitted changes in {path}, and this step would change files there; nothing was written. Commit or stash them, or use --allow-dirty to proceed anyway."
+                        "{DIRTY}{path}, and this step would change files there; nothing was written. Commit or stash them, or use --allow-dirty to proceed anyway."
                     )),
                 }
             }

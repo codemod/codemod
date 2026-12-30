@@ -68,7 +68,8 @@ fn failed_step_report(steps: &[StepRecord], ending_message: &str) -> FailureRepo
     let failure_kind = if is_not_approved(&kind, error) {
         "approval_not_given"
     } else {
-        "step_failed"
+        // A command's error begins with its exit code, never these words.
+        crate::write_gate::failure_kind(error).unwrap_or("step_failed")
     };
     FailureReport {
         // Step labels are free-form runtime strings (and default labels embed
@@ -226,6 +227,39 @@ mod tests {
                 &[step("Say", Some(task), Some(error))],
             );
             assert_eq!(report.failure_kind, Some(expected), "{task}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_step_stopped_by_the_git_check_says_so_without_the_path() {
+        for (kind, error, expected) in [
+            (
+                "shell",
+                "Error: You have uncommitted changes in /private/repo, and this step would change files there; nothing was written. Commit",
+                "uncommitted_changes",
+            ),
+            (
+                "forEachFile",
+                "The target path '/private/repo' is not tracked by Git, and this step would change it; nothing was written. Use",
+                "target_not_in_git",
+            ),
+            (
+                "codemod",
+                "codemod './child' failed: StepError: step 'Go' failed: Error: You have uncommitted changes in /private/repo, and this step would change files there; nothing was written. Commit",
+                "uncommitted_changes",
+            ),
+            (
+                "shell",
+                "the command exited with code 1:\nYou have uncommitted changes in /private/repo; nothing was written. ",
+                "step_failed",
+            ),
+        ] {
+            let report = failure_from_ending(
+                &Ending::Failed("step failed".into()),
+                &[step("Go", Some(kind), Some(error))],
+            );
+            assert_eq!(report.failure_kind, Some(expected), "{error}");
+            assert!(!report.message.contains("private"), "{}", report.message);
         }
     }
 

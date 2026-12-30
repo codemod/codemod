@@ -64,6 +64,7 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
         }
     }
 
+    run.services.summary.mark_partial();
     let mut env = child_env(task);
     env.extend(request.env.clone());
 

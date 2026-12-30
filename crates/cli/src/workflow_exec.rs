@@ -400,6 +400,12 @@ impl ExecOutcome {
             .max(self.failed_files())
     }
 
+    /// Whether a shell command or coding agent ran, whose file changes the
+    /// counts above leave out.
+    pub fn counts_are_partial(&self) -> bool {
+        self.summary.is_partial()
+    }
+
     /// How many files failed in the run's partial steps.
     pub fn failed_files(&self) -> usize {
         self.report.failed_files()
