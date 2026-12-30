@@ -1,63 +1,54 @@
-name: Cargo Release
+# npm's trusted publishing names this file: keep the filename.
+name: Release CLI
 
 on:
-  push:
-    tags:
-      - "codemod-cli@*"
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release (e.g., 0.1.0)"
+        description: "New version, e.g. 2.2.4 (stable goes to npm latest, 2.3.0-alpha.1 to alpha)"
         required: true
         type: string
-      dist-tag:
-        description: "npm tag: latest for stable 2.x (an older 2.x lands on maintenance-<major>.<minor>), alpha for prereleases, v1 for 1.18.x patches"
-        required: true
-        type: choice
-        default: alpha
-        options:
-          - alpha
-          - latest
-          - v1
+
+concurrency:
+  group: release-cli
+  cancel-in-progress: false
 
 permissions:
   id-token: write
   contents: write
-  pull-requests: write
 
 jobs:
   release_metadata:
-    name: Resolve release version and npm tag
+    name: Check version and tag
     runs-on: ubuntu-22.04
     outputs:
       version: ${{ steps.release.outputs.version }}
       npm_tag: ${{ steps.release.outputs.npm_tag }}
     steps:
       - uses: actions/checkout@v6
-        with:
-          sparse-checkout: .github/scripts
-      # Routes: stable 2.x to latest (or maintenance-<major>.<minor> when older
-      # than the current latest), prereleases to alpha, 1.18.x patches to v1;
-      # anything else fails here, before a build or publish.
+      # The npm tag follows from the version (RELEASING.md); a version that is
+      # not a next release fails here, before a build or publish.
       - name: Check release routing
         run: bash .github/scripts/release-route.test.sh
-      - name: Read npm's latest tag
-        run: |
-          latest="$(npm view codemod dist-tags.latest)"
-          echo "NPM_LATEST=$latest" >> "$GITHUB_ENV"
       - id: release
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_VERSION: ${{ inputs.version }}
-          INPUT_NPM_TAG: ${{ inputs.dist-tag }}
-          REF_NAME: ${{ github.ref_name }}
+          VERSION: ${{ inputs.version }}
         run: |
-          case "$EVENT_NAME" in
-            workflow_dispatch) route="$(bash .github/scripts/release-route.sh dispatch "$INPUT_VERSION" "$INPUT_NPM_TAG")" ;;
-            push) route="$(bash .github/scripts/release-route.sh tag "$REF_NAME")" ;;
-            *) echo "::error::Unexpected event: $EVENT_NAME"; exit 1 ;;
-          esac
+          NPM_LATEST="$(npm view codemod dist-tags.latest)"
+          export NPM_LATEST
+          route="$(bash .github/scripts/release-route.sh "$VERSION")"
+          if npm view codemod versions --json | jq -e --arg v "$VERSION" 'index($v)' > /dev/null; then
+            echo "::error::codemod $VERSION is already on npm. To finish a release, re-run its failed jobs."
+            exit 1
+          fi
           printf '%s\n' "$route" >> "$GITHUB_OUTPUT"
+      # First, while this commit is still the branch's latest: GitHub can refuse
+      # GITHUB_TOKEN a release that names a commit instead of a tag (403).
+      # Forced, because a failed release of this version may have left its tag.
+      - name: Tag the commit
+        env:
+          TAG: codemod-cli@${{ steps.release.outputs.version }}
+        run: git push --force origin "$GITHUB_SHA:refs/tags/$TAG"
 
   build:
     name: Build Release
@@ -293,104 +284,6 @@ jobs:
           name: ${{ matrix.target }}-node
           path: target/${{ matrix.target }}/release/codemod.node
 
-  changelog:
-    name: Generate Changelog
-    runs-on: ubuntu-22.04
-    needs: build
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    outputs:
-      changelog: ${{ steps.git-cliff.outputs.content }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          submodules: recursive
-
-      - name: Back up CHANGELOG.md
-        run: cp CHANGELOG.md CHANGELOG.md.bak
-
-      - name: Generate a changelog
-        uses: orhun/git-cliff-action@v4
-        id: git-cliff
-        with:
-          config: cliff.toml
-          args: --current
-        env:
-          OUTPUT: CHANGELOG.md
-          GITHUB_REPO: ${{ github.repository }}
-
-      - name: Restore CHANGELOG.md
-        run: |
-          # Remove the starting "# Changelog" section from the backup
-          sed -i '/^# Changelog$/,$!d' CHANGELOG.md.bak
-          cat CHANGELOG.md.bak >> CHANGELOG.md
-          rm CHANGELOG.md.bak
-
-      - name: Create Pull Request
-        uses: peter-evans/create-pull-request@v8
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          commit-message: "chore(changelog): Update changelog for ${{ github.ref_name }}"
-          title: "Update changelog for ${{ github.ref_name }}"
-          body: |
-            This PR updates the changelog for the release `${{ github.ref_name }}`.
-
-            Generated changelog:
-
-            ${{ steps.git-cliff.outputs.content }}
-          branch: changelog-update-${{ github.ref_name }}
-          base: main
-          delete-branch: true
-
-  create_release:
-    name: Create Release
-    needs: [release_metadata, build, changelog]
-    runs-on: ubuntu-22.04
-    # A dispatch has no changelog job; it still gets a release, which script
-    # installs and `codemod self-update` download from.
-    if: >-
-      !cancelled() && needs.build.result == 'success' &&
-      (needs.changelog.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.changelog.result == 'skipped'))
-    permissions:
-      contents: write
-    env:
-      VERSION: ${{ needs.release_metadata.outputs.version }}
-      NPM_TAG: ${{ needs.release_metadata.outputs.npm_tag }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          sparse-checkout: .github
-
-      - name: Download artifacts
-        uses: actions/download-artifact@v8
-        with:
-          path: artifacts
-
-      # Gzipped binaries, SHA256SUMS and manifest.json, for script installs.
-      - name: Build install assets
-        run: bash .github/scripts/cli-release-assets.sh "$VERSION" artifacts install-assets
-
-      # GitHub's latest moves with npm's latest: script installs follow it.
-      - name: Create Release
-        id: create_release
-        uses: softprops/action-gh-release@v3
-        with:
-          body: ${{ needs.changelog.outputs.changelog }}
-          tag_name: codemod-cli@${{ needs.release_metadata.outputs.version }}
-          target_commitish: ${{ github.sha }}
-          prerelease: ${{ needs.release_metadata.outputs.npm_tag == 'alpha' }}
-          make_latest: ${{ needs.release_metadata.outputs.npm_tag == 'latest' }}
-          files: |
-            artifacts/x86_64-unknown-linux-gnu/*
-            artifacts/x86_64-unknown-linux-musl/*
-            artifacts/aarch64-apple-darwin/*
-            artifacts/x86_64-apple-darwin/*
-            artifacts/x86_64-pc-windows-msvc/*
-            artifacts/aarch64-unknown-linux-gnu/*
-            artifacts/aarch64-unknown-linux-musl/*
-            install-assets/*
-          generate_release_notes: true
-
   release_npm:
     name: Release NPM Package
     needs: [release_metadata, build]
@@ -510,3 +403,57 @@ jobs:
         run: |
           cd crates/cli/npm
           npm publish --tag "$NPM_TAG" --provenance
+
+  create_release:
+    name: GitHub release
+    needs: [release_metadata, release_npm]
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/cli-github-release.yml
+    with:
+      version: ${{ needs.release_metadata.outputs.version }}
+
+  changelog:
+    name: Open changelog PR
+    needs: [release_metadata, release_npm]
+    if: ${{ needs.release_metadata.outputs.npm_tag == 'latest' }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      VERSION: ${{ needs.release_metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Setup pinned Rust
+        uses: ./.github/actions/setup-rust
+      - name: Write the changelog entry and version
+        run: |
+          node .github/scripts/cli-changelog.mjs add "$VERSION"
+          sed -i -E '/^\[workspace\.package\]/,/^\[workspace\.dependencies\]/ s/^version = ".*"/version = "'"$VERSION"'"/' Cargo.toml
+          cargo update --workspace
+      - uses: peter-evans/create-pull-request@v8
+        with:
+          commit-message: "chore(release): Codemod CLI ${{ env.VERSION }}"
+          title: "chore(release): Codemod CLI ${{ env.VERSION }}"
+          body: |
+            Codemod CLI ${{ env.VERSION }} is on npm. This adds its entry to the changelog and sets the version in `Cargo.toml`.
+
+            Edit the entry here if you want better wording. Merging publishes nothing.
+          branch: release-cli-${{ env.VERSION }}
+          delete-branch: true
+
+  smoke:
+    name: Smoke test
+    needs: [release_metadata, release_npm]
+    # The smoke fixture is a workflow.ts, which 1.x cannot run.
+    if: ${{ !startsWith(needs.release_metadata.outputs.version, '1.') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-smoke.yml
+    with:
+      version: ${{ needs.release_metadata.outputs.version }}

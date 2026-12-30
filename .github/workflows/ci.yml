@@ -85,6 +85,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check affected-package selection
         run: bash .github/scripts/affected-packages.test.sh
+      - name: Check release changelog script
+        run: node --test .github/scripts/cli-changelog.test.mjs
       - name: Clippy
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

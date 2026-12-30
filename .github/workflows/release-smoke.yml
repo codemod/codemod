@@ -1,6 +1,11 @@
 name: Release Smoke
 
 on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       version:
@@ -12,8 +17,31 @@ permissions:
   contents: read
 
 jobs:
+  # npm takes minutes to serve a package after `npm publish` returns.
+  npm:
+    name: Wait for npm
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+    steps:
+      - run: |
+          tarballs() {
+            echo "https://registry.npmjs.org/codemod/-/codemod-$RELEASE_VERSION.tgz"
+            for platform in darwin-arm64 darwin-x64 linux-x64-gnu linux-arm64-gnu linux-x64-musl linux-arm64-musl win32-x64-msvc; do
+              echo "https://registry.npmjs.org/@codemod.com/cli-$platform/-/cli-$platform-$RELEASE_VERSION.tgz"
+            done
+          }
+          for url in $(tarballs); do
+            until curl -sfIo /dev/null "$url"; do
+              echo "Waiting for $url"
+              sleep 30
+            done
+          done
+
   smoke:
     name: Smoke (${{ matrix.platform }})
+    needs: npm
     runs-on: ${{ matrix.runner }}
     continue-on-error: ${{ matrix.platform == 'win32-x64-msvc' }}
     timeout-minutes: 15

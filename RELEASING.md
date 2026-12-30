@@ -9,68 +9,56 @@ such as `@jssg/utils`. It does **not** publish `codemod` or the
 `@codemod.com/cli-*` platform packages. Those names are ignored in
 `.changeset/config.json`.
 
-## Default: fully automatic stable release
+## Release
 
-Use this path for a normal 2.x patch or minor. Merging the version-bump PR is
-what publishes. Do not also dispatch Cargo Release or push the tag by hand.
-
-1. Land the code on `main`. Confirm CI is green and
-   `npm view codemod dist-tags.latest` is the version you are replacing.
-2. Write the release notes in `CHANGELOG.md` and
-   `docs/community/workflows/changelog.mdx`. Land them on `main` first, or
-   include them on the bump PR. **Version Bump** only changes `Cargo.toml`
-   and `Cargo.lock`. Leave the new version marked unreleased until npm
-   publish, then date it with the UTC npm date.
-3. Open the bump PR with the **Version Bump** workflow:
+1. Check that CI is green on `main`.
+2. Open [**Release CLI**](https://github.com/codemod/codemod/actions/workflows/cargo-release.yml),
+   click **Run workflow** and enter the new version, such as `2.2.4`. Or:
 
 ```bash
-gh workflow run version-bump.yml --ref main -f version=X.Y.Z
+gh workflow run cargo-release.yml --ref main -f version=X.Y.Z
 ```
 
-   That workflow opens a PR titled
-   `chore(bump): Bump codemod crates version to vX.Y.Z` against `main`.
-   You can also open that PR by hand, as long as the title starts with
-   `chore(bump): Bump codemod crates version to v` and the workspace version
-   matches. Tag on Version Bump reads the version from that title.
-4. Review the bump PR. Wait for CI. Merge it only when you want X.Y.Z on
-   npm `latest`. Merging is the publish.
-5. **Tag on Version Bump** pushes `codemod-cli@X.Y.Z`. **Cargo Release** then
-   builds the seven platform binaries, publishes all eight npm packages, and
-   creates the GitHub release. Approve the `production` job if GitHub asks.
-   A tag-push run also opens a git-cliff changelog PR; review that alongside
-   dating the handwritten 2.x notes.
-6. Verify, then smoke-test:
+   Approve the `production` job if GitHub asks.
+
+The run tags the commit `codemod-cli@X.Y.Z`, builds the seven platform binaries
+and publishes all eight npm packages. Once npm has them, it:
+
+- creates the GitHub release, which script installs follow
+- runs the smoke test
+- for a release to `latest`, opens a PR that adds the dated entry to the
+  changelog and sets the version in `Cargo.toml`. Edit the entry there if you
+  want better wording. Merging it publishes nothing.
+
+### Changelog
+
+There is one changelog, `docs/changelog.mdx`. The docs site shows it, and
+`CHANGELOG.md` only links to it, because GitHub shows a symlink as a bare path.
+An entry lists the `feat`, `fix` and `perf` commits that touch `crates/` since
+the last release in the changelog, by title, so write PR titles for CLI users. Use full `https://` links in it: relative ones
+work in only one of the two places.
+
+### When a run fails
+
+- **Before npm publishing:** fix the cause and run the workflow again with the
+  same version. The tag moves to the new commit.
+- **After npm publishing:** use **Re-run failed jobs**. To create the GitHub
+  release with a fixed workflow, from the same binaries:
 
 ```bash
-test "$(npm view codemod dist-tags.latest)" = "X.Y.Z" &&
-  test "$(gh api repos/codemod/codemod/releases/latest --jq .tag_name)" = "codemod-cli@X.Y.Z" &&
-  gh workflow run release-smoke.yml --ref main -f version=X.Y.Z
+gh workflow run cli-github-release.yml --ref main -f version=X.Y.Z -f run-id=RELEASE_CLI_RUN_ID
 ```
 
-7. Date the 2.x changelog entries with the UTC npm date if they are still
-   unreleased.
+## Versions and npm tags
 
-Tag on Version Bump looks at the PR title. A PR titled `Release X.Y.Z: …`
-merges without tagging, so publishing then needs a Cargo Release dispatch.
-
-## Manual Cargo Release dispatch
-
-Dispatch Cargo Release only when the automatic path cannot run: an alpha, a
-release from a branch other than the bump-PR merge on `main`, or recovery
-after a failed tag. Use **one** publish path. If the `codemod-cli@<version>`
-tag already exists, do not dispatch the same version.
-
-Run these commands from `codemod/codemod` with `gh` authenticated and `npm` signed in
-as a maintainer authorized to change `codemod` dist-tags. Set `ref` to the pushed
-release branch containing these workflows and the exact code you intend to ship.
-GitHub requires each manually dispatched workflow to exist on the default branch.
-Check the resolved commit before shipment and approve the `production` job if prompted.
+To release from another branch, choose it under **Use workflow from**, or set
+`ref` in the commands below. The branch must contain these workflows.
 
 ```bash
 ref='RELEASE_BRANCH'
 ```
 
-The Cargo Release workflow publishes the seven platform packages **before** the
+Release CLI publishes the seven platform packages **before** the
 `codemod` wrapper. It publishes all eight packages at the same version and under
 the same tag, which it decides from the version (`.github/scripts/release-route.sh`):
 
@@ -87,11 +75,10 @@ soon as it is published, so npm and script installs get it together. The
 workflow reads npm's current `latest` first, so `latest` never moves backwards:
 an older 2.x patch goes to its `maintenance-<major>.<minor>` tag. Prereleases and
 1.x never become `latest`. `next` is no longer published to and stays on the
-version it points to. Any other version, or a dispatch whose `dist-tag` is not
-the route's, fails before anything is built or published. A tag push (`codemod-cli@<version>`, which Tag on
-Version Bump creates from a merged bump PR) routes the same way. Check a version's
-route locally with
-`NPM_LATEST="$(npm view codemod dist-tags.latest)" bash .github/scripts/release-route.sh tag codemod-cli@<version>`.
+version it points to. Any other version, one that is already on npm, or one that
+skips ahead of `latest` by more than one minor or major version, fails before
+anything is built or published. Check a version's route locally with
+`NPM_LATEST="$(npm view codemod dist-tags.latest)" bash .github/scripts/release-route.sh <version>`.
 
 The platform packages are:
 
@@ -114,36 +101,15 @@ Set `version` to a fresh prerelease. Don't reuse a published version.
 
 ```bash
 version=2.0.0-alpha.10
-gh workflow run cargo-release.yml --ref "$ref" -f version="$version" -f dist-tag=alpha
+gh workflow run cargo-release.yml --ref "$ref" -f version="$version"
 ```
 
-After Cargo Release succeeds, verify `alpha` points to that version and smoke-test it:
+After Release CLI succeeds, verify `alpha` points to that version and smoke-test it:
 
 ```bash
 test "$(npm view codemod dist-tags.alpha)" = "$version" &&
   gh workflow run release-smoke.yml --ref "$ref" -f version="$version"
 ```
-
-## Publish a stable release
-
-Prefer [Default: fully automatic stable release](#default-fully-automatic-stable-release).
-A stable 2.x release publishes straight to npm's `latest` and becomes GitHub's
-latest release.
-
-To dispatch instead of merging a bump PR:
-
-```bash
-version=2.1.1
-gh workflow run cargo-release.yml --ref "$ref" -f version="$version" -f dist-tag=latest
-```
-
-Cargo Release rewrites the workspace version to the dispatched value at build
-time, so `codemod --version` matches npm. Still land the same bump on `main`
-afterwards so the repo and the published CLI stay in step.
-
-Afterwards, check that `npm view codemod dist-tags.latest` and
-`gh api repos/codemod/codemod/releases/latest --jq .tag_name` both show it, and
-smoke-test it with `release-smoke.yml` as for an alpha.
 
 ## Publish 2.0.0 to `next`
 
@@ -158,12 +124,9 @@ validation pass and review the upgrade notes.
 ```bash
 npm view codemod dist-tags
 version=2.0.0
+# The dist-tag input existed until 2.2.3.
 gh workflow run cargo-release.yml --ref "$ref" -f version="$version" -f dist-tag=next
 ```
-
-Use only one publishing path. Pushing `codemod-cli@2.0.0` also runs Cargo Release,
-routed to `next`, plus the existing GitHub Release jobs. Don't push that tag after
-publishing the same version by dispatch; npm won't let the workflow publish it again.
 
 ## Soak for at least one week
 
@@ -202,10 +165,10 @@ printf '1.x / rollback version: %s\n' "$v1"
 ```
 
 From the promotion date, ship 1.18.x security fixes for three months. On the 1.x
-maintenance branch, carry over the Cargo Release routing (`release-route.sh` and
-the `release_metadata` job) that sends stable `codemod-cli@1.18.x` tags to `v1`
-**before** pushing a security release tag. A workflow at an older tag commit may
-still publish to `latest`.
+maintenance branch, carry over the Release CLI workflows and `.github/scripts`
+from `main` **before** the first security release, so 1.18.x publishes to `v1`.
+The older workflow there may publish to `latest`: don't push a
+`codemod-cli@1.18.x` tag by hand.
 
 Also carry over the npm launcher change from `crates/cli/npm/codemod.js` (commit
 `3549b04ed`): on 1.x, `shouldBootstrapLatestNoCommand` re-runs a bare `codemod`
@@ -217,10 +180,8 @@ release, or bootstrap `codemod@v1`), with a launcher test.
 ```bash
 # Set this to the new, unpublished patch version on the 1.x maintenance branch.
 patch='1.18.PATCH'
-tag="codemod-cli@$patch"
 [[ "$patch" =~ ^1\.18\.[0-9]+$ ]] &&
-  git tag "$tag" &&
-  git push origin "refs/tags/$tag"
+  gh workflow run cargo-release.yml --ref "$ref" -f version="$patch"
 ```
 
 After the release, verify `npm view codemod dist-tags` shows the patch under
@@ -233,7 +194,7 @@ Once the soak is complete and `v1` is verified, move the wrapper tag. Do not reb
 or republish. Keep `next` on 2.0.0. Record the promotion date and the end of the
 three-month security window.
 
-Later stable releases need no promotion: Cargo Release publishes them to
+Later stable releases need no promotion: Release CLI publishes them to
 `latest` and marks their GitHub release latest. `promote-cli.sh` moves npm's
 `latest` and GitHub's latest release together by hand, for putting them back in
 step (see [Script installs](#script-installs)). It refuses prereleases.
@@ -278,18 +239,17 @@ npm deprecate 'codemod@1.x' 'Codemod 1.x reached end of support on <YYYY-MM-DD> 
 
 `install.sh` and `install.ps1` (`crates/cli/install/`) install from GitHub
 releases into `~/.codemod/bin`, and `codemod self-update` keeps those installs
-current. For every release, Cargo Release attaches to `codemod-cli@<version>`:
+current. For every release, Release CLI attaches to `codemod-cli@<version>`:
 
 - `codemod-<platform>.gz`: each binary, gzipped, which installs download
 - `SHA256SUMS`: checksums of the raw and gzipped binaries
 - `manifest.json`: version, minimum version, and the URL and SHA-256 of each
   target's download (`.github/scripts/cli-release-assets.sh`)
 
-A dispatch creates the release too (a prerelease for `alpha`), with a
-`codemod-cli@<version>` tag on the dispatched commit.
+An `alpha` release is marked as a prerelease.
 
 Script installs follow the release GitHub marks as latest
-(`releases/latest/download/manifest.json`). Cargo Release marks a release latest
+(`releases/latest/download/manifest.json`). Release CLI marks a release latest
 exactly when it publishes it to npm's `latest`, so the two stay in step, and a
 prerelease or maintenance release never becomes latest. If they drift (another
 workflow's GitHub release took the latest flag, or after a rollback), put them
