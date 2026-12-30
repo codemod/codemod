@@ -33,6 +33,8 @@ expect "ALL" crates/cli/src/main.rs .github/workflows/ci.yml
 expect "ALL" crates/cli/src/main.rs .github/actions/setup-rust/action.yml
 expect "ALL" crates/cli/src/main.rs .github/scripts/cargo-affected.sh
 expect "codemod" crates/cli/src/main.rs .github/scripts/smoke-release.sh
+expect "codemod" crates/cli/src/main.rs .github/scripts/affected-packages.test.sh
+expect "" .github/scripts/cli-changelog.mjs
 
 # Packages that read files outside their own directory.
 expect "codemod,codemod-mcp,codemod-node,codemod-workflow" crates/cli/src/templates/shell/workflow.yaml
@@ -110,5 +112,25 @@ case "$got" in
     failures=$((failures + 1))
     ;;
 esac
+
+expect_test_run() {
+  local label=$1 want=$2 files=$3 got
+  shift 3
+  got="$(
+    env "$@" PATH="$tmpdir:$PATH" GITHUB_EVENT_NAME=pull_request BASE_SHA=dummy \
+      AFFECTED_FILES="$files" bash "$ROOT/.github/scripts/cargo-affected.sh" test 2>/dev/null | tail -n 1
+  )"
+  if [[ "$got" == "$want" ]]; then
+    echo "ok   $label"
+  else
+    echo "FAIL $label: expected '$want', got '$got'"
+    failures=$((failures + 1))
+  fi
+}
+
+expect_test_run "a change that reaches no package runs no tests" \
+  "No Rust package is affected: skipping cargo test" README.md
+# The selector fails here because cargo metadata does.
+expect_test_run "a failed selection runs every test" "test" crates/cli/src/main.rs REAL_CARGO=false
 
 exit "$failures"

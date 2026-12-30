@@ -1,26 +1,21 @@
 name: "Auto: CLI build cache"
 
-# Tag workflows can restore caches from main, not from another tag. Seed the
-# seven Cargo Release targets on main so the next tag does not compile cold.
+# Keeps a warm build cache on main for each of Release CLI's seven targets.
+# The cache key covers the toolchain and dependencies, not crate sources, and
+# GitHub never overwrites a key. So a job builds only when its cache is missing;
+# otherwise restoring it is enough to reset GitHub's 7-day unused eviction.
 on:
   push:
     branches: ["main"]
     paths:
-      - "crates/**"
+      - "crates/**/Cargo.toml"
+      - "xtask/Cargo.toml"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".cargo/**"
       - ".github/workflows/release-cache.yml"
-      - ".github/workflows/cargo-release.yml"
       - ".github/scripts/release-build.sh"
-      - ".github/actions/setup-rust/**"
-  pull_request:
-    paths:
-      - ".github/workflows/release-cache.yml"
-      - ".github/workflows/cargo-release.yml"
-      - ".github/scripts/release-build.sh"
-      - ".github/scripts/release-cache-keys.test.sh"
       - ".github/actions/setup-rust/**"
   schedule:
     - cron: "11 7 * * *"
@@ -30,18 +25,8 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Check release cache keys
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - run: bash .github/scripts/release-cache-keys.test.sh
-
   seed:
     name: Seed ${{ matrix.target }} release cache
-    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -71,6 +56,7 @@ jobs:
         uses: ./.github/actions/setup-rust
 
       - name: Cache Cargo
+        id: cache
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: release-${{ matrix.target }}-workspace
@@ -81,32 +67,38 @@ jobs:
           cache-on-failure: false
 
       - name: Ensure target is installed
+        if: steps.cache.outputs.cache-hit != 'true'
         run: rustup target add ${{ matrix.target }}
 
       - name: Install dependencies (Linux only)
-        if: startsWith(matrix.target, 'x86_64-unknown-linux') || startsWith(matrix.target, 'aarch64-unknown-linux')
+        if: steps.cache.outputs.cache-hit != 'true' && (startsWith(matrix.target, 'x86_64-unknown-linux') || startsWith(matrix.target, 'aarch64-unknown-linux'))
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config build-essential libssl-dev
 
       - name: Install musl toolchain (Linux musl only)
-        if: endsWith(matrix.target, '-musl')
+        if: steps.cache.outputs.cache-hit != 'true' && endsWith(matrix.target, '-musl')
         run: sudo apt-get install -y musl-tools
 
       - name: Setup Node.js
+        if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/setup-node@v6
         with:
           node-version: "24"
 
       - uses: pnpm/action-setup@v6
+        if: steps.cache.outputs.cache-hit != 'true'
 
       - name: Install report UI dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile --filter codemod-report-ui...
 
       - name: Build report UI
+        if: steps.cache.outputs.cache-hit != 'true'
         run: pnpm --filter codemod-report-ui build
 
       - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
         shell: bash
         run: bash .github/scripts/release-build.sh ${{ matrix.target }}
         env:

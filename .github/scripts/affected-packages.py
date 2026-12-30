@@ -23,12 +23,12 @@ ROOT_AFFECTS_ALL = {
     "Cargo.lock",
     "rust-toolchain.toml",
     ".github/workflows/ci.yml",
+    ".github/scripts/affected-packages.py",
+    ".github/scripts/cargo-affected.sh",
 }
 ROOT_PREFIXES_AFFECT_ALL = (
     ".cargo/",
-    ".github/actions/",
-    ".github/scripts/affected-packages",
-    ".github/scripts/cargo-affected",
+    ".github/actions/setup-rust/",
 )
 
 # Files that a package builds or tests with but Cargo does not know about,

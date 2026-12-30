@@ -98,12 +98,21 @@ Release CLI writes the changelog entry from PR titles (`feat`, `fix`, `perf` und
 `crates/`), so write them for CLI users. `CHANGELOG.md` only links
 to the published docs changelog; don't add release entries by hand.
 
+## CI workflows
+
+- **CI** runs each job only when its path filter in `.github/workflows/ci.yml` matches. If a job starts
+  reading a new file, add that file to its filter.
+- `.github/scripts/*` tests run in CI's **CI Scripts** job. Editing those scripts doesn't start the Rust
+  jobs, except for the two that choose which Rust packages to test.
+- Deleting or renaming a workflow file leaves its old entry Active on GitHub. Disable the entry with
+  `gh workflow disable`, unless another branch still has the file.
+
 ## Standard Validation
 
 - Rust formatting: `cargo fmt --check`
 - Rust lint: `cargo clippy --tests --no-deps -- -D warnings`
 - Rust tests: `cargo test` or `cargo test -p <crate>`
-- Repo health (one crossterm in `codemod`, no `codemod@latest` in docs and messages): `cargo run -p codemod -- workflow run -w .codemod/workflows/health.ts --target . --no-interactive` (CI: `.github/workflows/maintenance.yml`)
+- Repo health (one crossterm in `codemod`, no `codemod@latest` in docs and messages): `cargo run -p codemod -- workflow run -w .codemod/workflows/health.ts --target . --no-interactive` (CI: **Repo health**, `.github/workflows/maintenance.yml`)
 - Runtime TypeScript (engine and npm package) and public types: `pnpm --filter codemod typecheck`
 - npm package tests, on both hosts (build `codemod` and `codemod-node` first):
   `pnpm --filter codemod test`

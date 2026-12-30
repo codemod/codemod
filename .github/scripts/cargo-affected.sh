@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run cargo for packages affected by a pull request, or the full workspace
 # on main, lockfile-wide changes, or when selection cannot be computed.
+# Runs nothing when the change reaches no package.
 #
 # Selection uses `--workspace --exclude` so Cargo keeps the same feature
 # unification as `cargo test` on main. After a full workspace build, `-p`
@@ -71,13 +72,22 @@ else
   fi
   selector=(python3 "$ROOT/.github/scripts/affected-packages.py" --base "$base")
 fi
+# Assign first: a failure inside a process substitution would look like an
+# empty selection, and skip the tests.
+if ! selection="$("${selector[@]}")"; then
+  echo "::warning::Could not select affected packages"
+  selection=ALL
+fi
 while IFS= read -r line; do
   [[ -n "$line" ]] && pkgs+=("$line")
-done < <("${selector[@]}")
+done <<< "$selection"
 
-# Empty selection still runs the full workspace: the rust path filter already
-# decided this job should run (for example a workflow-only change).
-if [[ ${#pkgs[@]} -eq 0 || "${pkgs[0]}" == "ALL" ]]; then
+if [[ ${#pkgs[@]} -eq 0 ]]; then
+  echo "No Rust package is affected: skipping cargo $*"
+  exit 0
+fi
+
+if [[ "${pkgs[0]}" == "ALL" ]]; then
   echo "Running cargo $* (full workspace)"
   run_cargo "$@"
 fi

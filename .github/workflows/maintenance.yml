@@ -1,17 +1,18 @@
-name: Maintenance
+name: Repo health
 
 # Repo checks written as codemod workflows (.codemod/), run with the codemod
 # CLI built from this commit: the checks dogfood the CLI they ship with.
 # Skip when the PR/push cannot affect those checks (e.g. CONTRIBUTING-only).
 on:
   push:
-    branches: ["main", "engine/code-first"]
+    branches: ["main"]
   pull_request:
-    branches: ["main", "engine/code-first"]
+    branches: ["main"]
 permissions:
   contents: read
 
 jobs:
+  # Not `on.paths`: GitHub checks only the first 300 files of a diff there.
   changes:
     name: Detect Changes
     runs-on: ubuntu-latest
