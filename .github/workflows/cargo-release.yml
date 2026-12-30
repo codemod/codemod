@@ -412,11 +412,18 @@ jobs:
       contents: write
     env:
       VERSION: ${{ needs.release_metadata.outputs.version }}
-      NPM_TAG: ${{ needs.release_metadata.outputs.npm_tag }}
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+
+      # Resolved again: a job re-run after a newer release must not take latest back.
+      - name: Resolve the release
+        id: release
+        run: |
+          NPM_LATEST="$(npm view codemod dist-tags.latest)"
+          export NPM_LATEST
+          bash .github/scripts/release-route.sh "$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Write the release notes
         run: node .github/scripts/cli-changelog.mjs notes "$VERSION" > release-notes.md
@@ -437,8 +444,8 @@ jobs:
         with:
           body_path: release-notes.md
           tag_name: codemod-cli@${{ env.VERSION }}
-          prerelease: ${{ env.NPM_TAG == 'alpha' }}
-          make_latest: ${{ env.NPM_TAG == 'latest' }}
+          prerelease: ${{ steps.release.outputs.npm_tag == 'alpha' }}
+          make_latest: ${{ steps.release.outputs.npm_tag == 'latest' }}
           files: |
             artifacts/x86_64-unknown-linux-gnu/*
             artifacts/x86_64-unknown-linux-musl/*

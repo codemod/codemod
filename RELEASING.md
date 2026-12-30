@@ -5,8 +5,7 @@ GitHub. The root `README.md` and `CONTRIBUTING.md` point here. Agents should
 follow this file rather than inventing a release PR title.
 
 The **Auto: publish other npm packages** workflow on every `main` push is
-Changesets for packages
-such as `@jssg/utils`. It does **not** publish `codemod` or the
+Changesets for packages such as `@jssg/utils`. It does **not** publish `codemod` or the
 `@codemod.com/cli-*` platform packages. Those names are ignored in
 `.changeset/config.json`.
 
@@ -47,7 +46,20 @@ work in only one of the two places.
 
 - **Before npm publishing:** fix the cause and run the workflow again with the
   same version. The tag moves to the new commit.
-- **After npm publishing:** use **Re-run failed jobs**.
+- **After npm publishing:** use **Re-run failed jobs**. A re-run uses the
+  workflow as it was, so if the GitHub release step itself needs a fix, create
+  the release by hand from that run's binaries, on an up-to-date `main`:
+
+```bash
+version=X.Y.Z
+gh run download RELEASE_CLI_RUN_ID --dir artifacts
+bash .github/scripts/cli-release-assets.sh "$version" artifacts install-assets
+node .github/scripts/cli-changelog.mjs notes "$version" > release-notes.md
+gh release create "codemod-cli@$version" --verify-tag --title "codemod-cli@$version" \
+  --notes-file release-notes.md --latest=false \
+  artifacts/*-{gnu,musl,darwin,msvc}/* install-assets/*
+bash .github/scripts/promote-cli.sh "$version" # only if npm's latest is this version
+```
 
 ## Versions and npm tags
 
