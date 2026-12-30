@@ -65,7 +65,8 @@ function unnotedCommits() {
     );
     if (added) return [];
     const [, type, breaking, title] = match;
-    const kind = breaking ? "breaking" : type === "feat" ? "feature" : "fix";
+    const footer = /^BREAKING[ -]CHANGE: /m.test(git("show", "-s", "--format=%b", sha));
+    const kind = breaking || footer ? "breaking" : type === "feat" ? "feature" : "fix";
     return [{ kind, text: escapeMdx(title[0].toUpperCase() + title.slice(1)) }];
   });
 }

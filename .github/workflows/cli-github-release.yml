@@ -35,15 +35,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Check the run built this version
-        if: inputs.run-id
-        run: |
-          built="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '.path + " " + .head_branch')"
-          [[ "$built" == ".github/workflows/cargo-release.yml codemod-cli@$VERSION" ]] || {
-            echo "::error::Run $RUN_ID is not the Cargo Release of codemod-cli@$VERSION: $built"
-            exit 1
-          }
-
       - name: Resolve the release
         id: release
         run: |
@@ -53,7 +44,7 @@ jobs:
           # GitHub can refuse GITHUB_TOKEN a release that names a commit (403),
           # so name one only when a dispatched Cargo Release has no tag yet.
           if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/codemod-cli@$VERSION" --silent; then
-            echo "commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '"commit=" + .head_sha' >> "$GITHUB_OUTPUT"
           fi
           node .github/scripts/cli-changelog.mjs notes "$VERSION" > release-notes.md
 
@@ -63,6 +54,17 @@ jobs:
           path: artifacts
           run-id: ${{ env.RUN_ID }}
           github-token: ${{ github.token }}
+
+      # Asks the binary: a dispatched run's branch does not name its version.
+      - name: Check the run built this version
+        run: |
+          binary=artifacts/x86_64-unknown-linux-gnu/codemod-linux-x86_64-gnu
+          chmod +x "$binary"
+          built="$("$binary" --version)"
+          [[ "$built" == "codemod $VERSION" ]] || {
+            echo "::error::Run $RUN_ID built '$built', not codemod $VERSION"
+            exit 1
+          }
 
       # Gzipped binaries, SHA256SUMS and manifest.json, for script installs.
       - name: Build install assets

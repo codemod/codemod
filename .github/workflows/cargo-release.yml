@@ -431,6 +431,8 @@ jobs:
   smoke:
     name: Smoke test
     needs: [release_metadata, release_npm]
+    # The smoke fixture is a workflow.ts, which 1.x cannot run.
+    if: ${{ !startsWith(needs.release_metadata.outputs.version, '1.') }}
     permissions:
       contents: read
     uses: ./.github/workflows/release-smoke.yml

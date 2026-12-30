@@ -75,6 +75,15 @@ test("a CLI commit without a note is listed by its title, and other commits are 
   );
 });
 
+test("a BREAKING CHANGE footer lists a commit under breaking changes", () => {
+  const r = repo();
+  r.commit("feat(cli): change the API (#6)\n\nWhy.\n\nBREAKING CHANGE: callers pass an object.", {
+    "crates/a.rs": "1",
+  });
+  assert.equal(r.run("bump", "2.1.0", "2026-12-30").status, 0);
+  assert.equal(r.run("notes", "2.1.0").stdout, "### Breaking changes\n\n- Change the API (#6)\n");
+});
+
 test("bump dates entries a release branch already wrote", () => {
   const r = repo();
   r.commit("docs: notes", {
