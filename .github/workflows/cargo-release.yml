@@ -407,12 +407,54 @@ jobs:
   create_release:
     name: GitHub release
     needs: [release_metadata, release_npm]
+    runs-on: ubuntu-22.04
     permissions:
       contents: write
-      actions: read
-    uses: ./.github/workflows/cli-github-release.yml
-    with:
-      version: ${{ needs.release_metadata.outputs.version }}
+    env:
+      VERSION: ${{ needs.release_metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      # Resolved again: a job re-run after a newer release must not take latest back.
+      - name: Resolve the release
+        id: release
+        run: |
+          NPM_LATEST="$(npm view codemod dist-tags.latest)"
+          export NPM_LATEST
+          bash .github/scripts/release-route.sh "$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Write the release notes
+        run: node .github/scripts/cli-changelog.mjs notes "$VERSION" > release-notes.md
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+
+      # Gzipped binaries, SHA256SUMS and manifest.json, for script installs.
+      - name: Build install assets
+        run: bash .github/scripts/cli-release-assets.sh "$VERSION" artifacts install-assets
+
+      # GitHub's latest moves with npm's latest: script installs follow it.
+      # Name only the tag: GitHub can refuse a release that names a commit (403).
+      - name: Create Release
+        uses: softprops/action-gh-release@v3
+        with:
+          body_path: release-notes.md
+          tag_name: codemod-cli@${{ env.VERSION }}
+          prerelease: ${{ steps.release.outputs.npm_tag == 'alpha' }}
+          make_latest: ${{ steps.release.outputs.npm_tag == 'latest' }}
+          files: |
+            artifacts/x86_64-unknown-linux-gnu/*
+            artifacts/x86_64-unknown-linux-musl/*
+            artifacts/aarch64-apple-darwin/*
+            artifacts/x86_64-apple-darwin/*
+            artifacts/x86_64-pc-windows-msvc/*
+            artifacts/aarch64-unknown-linux-gnu/*
+            artifacts/aarch64-unknown-linux-musl/*
+            install-assets/*
 
   changelog:
     name: Open changelog PR

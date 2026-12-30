@@ -1,4 +1,4 @@
-name: Release Smoke
+name: "Auto: CLI smoke test"
 
 on:
   workflow_call:
