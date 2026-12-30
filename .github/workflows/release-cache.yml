@@ -76,7 +76,9 @@ jobs:
           shared-key: release-${{ matrix.target }}-workspace
           cache-workspace-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
+          # An exact key hit is never saved again, so a partial cache from a failed
+          # build would stay until the key changes.
+          cache-on-failure: false
 
       - name: Ensure target is installed
         run: rustup target add ${{ matrix.target }}

@@ -43,6 +43,10 @@ seed_saves_on_main() {
     grep -F "save-if: \${{ github.ref == 'refs/heads/main' }}" "$SEED" >/dev/null
 }
 
+seed_skips_failed_builds() {
+  ! grep -E 'cache-on-failure:[[:space:]]*"?true' "$SEED" >/dev/null
+}
+
 both_use_release_build() {
   grep -F 'bash .github/scripts/release-build.sh ${{ matrix.target }}' "$RELEASE" >/dev/null &&
     grep -F 'bash .github/scripts/release-build.sh ${{ matrix.target }}' "$SEED" >/dev/null
@@ -51,6 +55,7 @@ both_use_release_build() {
 check "seed and release matrices match" same_matrix
 check "release restores the shared key and does not save" release_restores_without_saving
 check "seed writes the shared key on main" seed_saves_on_main
+check "seed does not save after a failed build" seed_skips_failed_builds
 check "both workflows use the shared release build script" both_use_release_build
 
 exit "$failures"
