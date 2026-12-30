@@ -24,6 +24,7 @@ jobs:
       npm_package: ${{ steps.filter.outputs.npm_package }}
       jssg_utils_docs: ${{ steps.filter.outputs.jssg_utils_docs }}
       docs: ${{ steps.filter.outputs.docs }}
+      ci_scripts: ${{ steps.filter.outputs.ci_scripts }}
     steps:
       - uses: actions/checkout@v3
       - uses: dorny/paths-filter@v3
@@ -38,14 +39,20 @@ jobs:
               - 'rust-toolchain.toml'
               - '.cargo/**'
               - '.github/workflows/ci.yml'
-              - '.github/scripts/**'
-              - '.github/actions/**'
+              - '.github/scripts/affected-packages.py'
+              - '.github/scripts/cargo-affected.sh'
+              - '.github/actions/setup-rust/**'
             js:
               - 'packages/**'
               - 'package.json'
               - 'pnpm-lock.yaml'
               - 'crates/cli/npm/**'
               - 'crates/workflow/src/js/**'
+              - 'scripts/**'
+              - '.codemod/**'
+              - '.github/scripts/*.mjs'
+              - '.oxlintrc.json'
+              - '.oxfmtrc.json'
               - '.github/workflows/ci.yml'
             npm_package:
               - 'crates/cli/npm/**'
@@ -59,6 +66,39 @@ jobs:
             docs:
               - 'docs/**'
               - '.github/workflows/ci.yml'
+            ci_scripts:
+              - '.github/scripts/**'
+              # release-cache-keys.test.sh compares these two
+              - '.github/workflows/cargo-release.yml'
+              - '.github/workflows/release-cache.yml'
+              - '.github/workflows/ci.yml'
+              # affected-packages.test.sh reads the workspace's crate graph
+              - 'Cargo.toml'
+              - 'crates/**/Cargo.toml'
+              - 'xtask/Cargo.toml'
+
+  ci-scripts:
+    name: CI Scripts
+    needs: changes
+    if: needs.changes.outputs.ci_scripts == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      # The tests only read cargo metadata: use the image's Rust, not the pin.
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Affected-package selection
+        run: bash .github/scripts/affected-packages.test.sh
+      - name: Release cache keys
+        run: bash .github/scripts/release-cache-keys.test.sh
+      - name: Release routing
+        run: bash .github/scripts/release-route.test.sh
+      - name: Release changelog
+        run: node --test .github/scripts/cli-changelog.test.mjs
 
   rust-lint:
     name: Rust Lint
@@ -83,10 +123,6 @@ jobs:
           shared-key: rust-lint-workspace
           cache-workspace-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Check affected-package selection
-        run: bash .github/scripts/affected-packages.test.sh
-      - name: Check release changelog script
-        run: node --test .github/scripts/cli-changelog.test.mjs
       - name: Clippy
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}

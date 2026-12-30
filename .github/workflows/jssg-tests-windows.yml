@@ -4,13 +4,13 @@ on:
   push:
     branches:
       - main
-      - fix/windows-rolldown-verbatim-path
     paths:
-      - "crates/cli/src/commands/jssg/test.rs"
+      - "crates/cli/src/commands/jssg/**"
       - "crates/cli/src/commands/publish.rs"
       - "crates/cli/src/utils/rolldown_bundler.rs"
       - "crates/cli/src/main.rs"
       - "crates/cli/Cargo.toml"
+      - "crates/testing-utils/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
@@ -19,13 +19,13 @@ on:
   pull_request:
     branches:
       - main
-      - fix/windows-rolldown-verbatim-path
     paths:
-      - "crates/cli/src/commands/jssg/test.rs"
+      - "crates/cli/src/commands/jssg/**"
       - "crates/cli/src/commands/publish.rs"
       - "crates/cli/src/utils/rolldown_bundler.rs"
       - "crates/cli/src/main.rs"
       - "crates/cli/Cargo.toml"
+      - "crates/testing-utils/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"

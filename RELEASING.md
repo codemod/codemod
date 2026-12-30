@@ -4,15 +4,17 @@ This is the maintainer procedure for publishing the `codemod` CLI to npm and
 GitHub. The root `README.md` and `CONTRIBUTING.md` point here. Agents should
 follow this file rather than inventing a release PR title.
 
-The **Auto: publish other npm packages** workflow on every `main` push is
-Changesets for packages such as `@jssg/utils`. It does **not** publish `codemod` or the
+The **Auto: publish other npm packages** workflow is Changesets for packages
+such as `@jssg/utils`. It runs when a `main` push changes a changeset or one of
+those packages' `package.json`. It does **not** publish `codemod` or the
 `@codemod.com/cli-*` platform packages. Those names are ignored in
 `.changeset/config.json`.
 
 ## Release
 
 **Release CLI** is the only workflow to run. The ones named **Auto: …** run by
-themselves.
+themselves. **CLI smoke test** runs inside Release CLI; run it by hand only to
+re-check a version that is already on npm.
 
 1. Check that CI is green on `main`.
 2. Open [**Release CLI**](https://github.com/codemod/codemod/actions/workflows/cargo-release.yml),
@@ -46,19 +48,41 @@ work in only one of the two places.
 
 - **Before npm publishing:** fix the cause and run the workflow again with the
   same version. The tag moves to the new commit.
-- **After npm publishing:** use **Re-run failed jobs**. A re-run uses the
-  workflow as it was, so if the GitHub release step itself needs a fix, create
-  the release by hand from that run's binaries, on an up-to-date `main`:
+- **After npm publishing:** use **Re-run failed jobs**, which GitHub allows for
+  30 days. A re-run uses the workflow as it was, so if the GitHub release step
+  itself needs a fix, or the 30 days are over, create the release by hand from
+  that run's binaries, on an up-to-date `main`:
 
 ```bash
 version=X.Y.Z
-gh run download RELEASE_CLI_RUN_ID --dir artifacts
+gh run download RELEASE_CLI_RUN_ID --dir artifacts # or from npm, see below
 bash .github/scripts/cli-release-assets.sh "$version" artifacts install-assets
 node .github/scripts/cli-changelog.mjs notes "$version" > release-notes.md
 gh release create "codemod-cli@$version" --verify-tag --title "codemod-cli@$version" \
   --notes-file release-notes.md --latest=false \
   artifacts/*-{gnu,musl,darwin,msvc}/* install-assets/*
 bash .github/scripts/promote-cli.sh "$version" # only if npm's latest is this version
+```
+
+  GitHub deletes a run's binaries after 90 days. The npm packages hold the same
+  files, so if they are gone, replace the `gh run download` line with:
+
+```bash
+while read -r platform target binary; do
+  file=codemod
+  [[ "$platform" == win32-* ]] && file=codemod.exe
+  mkdir -p "artifacts/$target"
+  curl -fsSL "https://registry.npmjs.org/@codemod.com/cli-$platform/-/cli-$platform-$version.tgz" |
+    tar -xzO "package/$file" > "artifacts/$target/$binary"
+done <<'EOF'
+darwin-arm64 aarch64-apple-darwin codemod-darwin-aarch64
+darwin-x64 x86_64-apple-darwin codemod-darwin-x86_64
+linux-arm64-gnu aarch64-unknown-linux-gnu codemod-linux-aarch64-gnu
+linux-arm64-musl aarch64-unknown-linux-musl codemod-linux-aarch64-musl
+linux-x64-gnu x86_64-unknown-linux-gnu codemod-linux-x86_64-gnu
+linux-x64-musl x86_64-unknown-linux-musl codemod-linux-x86_64-musl
+win32-x64-msvc x86_64-pc-windows-msvc codemod-windows-x86_64.exe
+EOF
 ```
 
 ## Versions and npm tags

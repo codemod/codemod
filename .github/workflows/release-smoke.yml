@@ -1,4 +1,6 @@
-name: "Auto: CLI smoke test"
+# Release CLI runs this after publishing. Run it by hand to re-check a version
+# that is already on npm.
+name: CLI smoke test
 
 on:
   workflow_call:

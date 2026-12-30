@@ -4,6 +4,12 @@ on:
   push:
     branches:
       - main
+    # Changesets acts on a new changeset or on a version npm doesn't have yet.
+    paths:
+      - ".changeset/**"
+      - "packages/*/package.json"
+      - "crates/codemod-sandbox/package.json"
+      - ".github/workflows/npm-release.yml"
 
 concurrency: ${{ github.workflow }}-${{ github.ref }}
 

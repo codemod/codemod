@@ -21,8 +21,10 @@ on:
       - "rust-toolchain.toml"
       - ".github/workflows/dynamic-parser-tests.yml"
       - ".github/actions/setup-rust/**"
+  # The parsers are downloaded, so they can break without a commit here. Twice a
+  # week also keeps these caches inside GitHub's 7-day unused eviction.
   schedule:
-    - cron: "53 6 * * *"
+    - cron: "53 6 * * 1,4"
   workflow_dispatch:
 
 permissions:

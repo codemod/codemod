@@ -1,56 +1,18 @@
-name: Cache hygiene
+name: "Auto: keep Linux CI caches"
 
-# GitHub deletes a cache that nobody restores for 7 days, and evicts the least
-# recently used entries when the repo is over its quota. Drop keys left behind
-# by the *-workspace rename, and refresh Linux CI caches that PRs restore.
+# GitHub deletes a cache that nobody restores for 7 days. Restore the Linux
+# caches that pull requests read, so a quiet week does not expire them.
 on:
   schedule:
     - cron: "17 6 * * *"
-  push:
-    branches: ["main"]
-    paths:
-      - ".github/workflows/cache-hygiene.yml"
-      - ".github/scripts/prune-superseded-caches.sh"
-      - ".github/scripts/prune-superseded-caches.test.sh"
-      - ".github/actions/setup-rust/**"
-  pull_request:
-    paths:
-      - ".github/workflows/cache-hygiene.yml"
-      - ".github/scripts/prune-superseded-caches.sh"
-      - ".github/scripts/prune-superseded-caches.test.sh"
   workflow_dispatch:
 
 permissions:
   contents: read
-  actions: write
 
 jobs:
-  test:
-    name: Check cache prune rules
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - run: bash .github/scripts/prune-superseded-caches.test.sh
-
-  prune:
-    name: Delete superseded caches
-    if: github.event_name != 'pull_request'
-    needs: test
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - name: Delete superseded caches
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/prune-superseded-caches.sh
-
   warm-rust-test:
     name: Restore Linux Rust Test cache
-    # Refresh caches even when pruning fails, so an API error cannot let them expire.
-    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
-    needs: prune
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -71,9 +33,6 @@ jobs:
 
   warm-linux:
     name: Restore Linux ${{ matrix.cache }} cache
-    # Refresh caches even when pruning fails, so an API error cannot let them expire.
-    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
-    needs: prune
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
