@@ -1,4 +1,4 @@
-name: NPM Release
+name: "Legacy: npm release"
 
 on:
   push:

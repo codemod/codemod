@@ -1,4 +1,4 @@
-name: Cargo Release
+name: "Legacy: CLI release"
 
 on:
   push:
