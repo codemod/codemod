@@ -407,12 +407,47 @@ jobs:
   create_release:
     name: GitHub release
     needs: [release_metadata, release_npm]
+    runs-on: ubuntu-22.04
     permissions:
       contents: write
-      actions: read
-    uses: ./.github/workflows/cli-github-release.yml
-    with:
-      version: ${{ needs.release_metadata.outputs.version }}
+    env:
+      VERSION: ${{ needs.release_metadata.outputs.version }}
+      NPM_TAG: ${{ needs.release_metadata.outputs.npm_tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Write the release notes
+        run: node .github/scripts/cli-changelog.mjs notes "$VERSION" > release-notes.md
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+
+      # Gzipped binaries, SHA256SUMS and manifest.json, for script installs.
+      - name: Build install assets
+        run: bash .github/scripts/cli-release-assets.sh "$VERSION" artifacts install-assets
+
+      # GitHub's latest moves with npm's latest: script installs follow it.
+      # Name only the tag: GitHub can refuse a release that names a commit (403).
+      - name: Create Release
+        uses: softprops/action-gh-release@v3
+        with:
+          body_path: release-notes.md
+          tag_name: codemod-cli@${{ env.VERSION }}
+          prerelease: ${{ env.NPM_TAG == 'alpha' }}
+          make_latest: ${{ env.NPM_TAG == 'latest' }}
+          files: |
+            artifacts/x86_64-unknown-linux-gnu/*
+            artifacts/x86_64-unknown-linux-musl/*
+            artifacts/aarch64-apple-darwin/*
+            artifacts/x86_64-apple-darwin/*
+            artifacts/x86_64-pc-windows-msvc/*
+            artifacts/aarch64-unknown-linux-gnu/*
+            artifacts/aarch64-unknown-linux-musl/*
+            install-assets/*
 
   changelog:
     name: Open changelog PR

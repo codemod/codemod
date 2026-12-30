@@ -92,7 +92,7 @@ Mintlify beyond a short human Wish overview.
 ## CLI releases
 
 Publish the CLI by running the **Release CLI** workflow with the new version; see
-[`RELEASING.md`](RELEASING.md). **NPM Release** is Changesets for other packages.
+[`RELEASING.md`](RELEASING.md). **Auto: publish other npm packages** is Changesets.
 
 Release CLI writes the changelog entry from PR titles (`feat`, `fix`, `perf` under
 `crates/`), so write them for CLI users. `CHANGELOG.md` only links

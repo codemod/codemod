@@ -4,12 +4,16 @@ This is the maintainer procedure for publishing the `codemod` CLI to npm and
 GitHub. The root `README.md` and `CONTRIBUTING.md` point here. Agents should
 follow this file rather than inventing a release PR title.
 
-The **NPM Release** workflow on every `main` push is Changesets for packages
+The **Auto: publish other npm packages** workflow on every `main` push is
+Changesets for packages
 such as `@jssg/utils`. It does **not** publish `codemod` or the
 `@codemod.com/cli-*` platform packages. Those names are ignored in
 `.changeset/config.json`.
 
 ## Release
+
+**Release CLI** is the only workflow to run. The ones named **Auto: …** run by
+themselves.
 
 1. Check that CI is green on `main`.
 2. Open [**Release CLI**](https://github.com/codemod/codemod/actions/workflows/cargo-release.yml),
@@ -43,12 +47,7 @@ work in only one of the two places.
 
 - **Before npm publishing:** fix the cause and run the workflow again with the
   same version. The tag moves to the new commit.
-- **After npm publishing:** use **Re-run failed jobs**. To create the GitHub
-  release with a fixed workflow, from the same binaries:
-
-```bash
-gh workflow run cli-github-release.yml --ref main -f version=X.Y.Z -f run-id=RELEASE_CLI_RUN_ID
-```
+- **After npm publishing:** use **Re-run failed jobs**.
 
 ## Versions and npm tags
 

@@ -1,4 +1,4 @@
-name: Release cache
+name: "Auto: CLI build cache"
 
 # Tag workflows can restore caches from main, not from another tag. Seed the
 # seven Cargo Release targets on main so the next tag does not compile cold.

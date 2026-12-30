@@ -353,7 +353,7 @@ Documentation is in `docs/`:
 
 Publishing `codemod` to npm is a maintainer task. Follow [RELEASING.md](./RELEASING.md).
 
-Run the **Release CLI** workflow with the new version. It publishes to npm, creates the GitHub release and opens a PR with the changelog entry. The **NPM Release** workflow on `main` publishes Changesets packages such as `@jssg/utils`. CLI packages stay ignored in `.changeset/config.json`, so that workflow is not the CLI publish.
+Run the **Release CLI** workflow with the new version. It publishes to npm, creates the GitHub release and opens a PR with the changelog entry. The **Auto: publish other npm packages** workflow on `main` publishes Changesets packages such as `@jssg/utils`. CLI packages stay ignored in `.changeset/config.json`, so that workflow is not the CLI publish.
 
 ## Getting Help
 

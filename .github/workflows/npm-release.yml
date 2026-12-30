@@ -1,4 +1,4 @@
-name: NPM Release
+name: "Auto: publish other npm packages"
 
 on:
   push:
@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   release:
-    name: NPM Release
+    name: Publish other npm packages
     environment: production
     runs-on: ubuntu-latest
     steps:
