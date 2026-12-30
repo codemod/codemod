@@ -32,9 +32,14 @@ jobs:
           filters: |
             rust:
               - 'crates/**'
+              - 'xtask/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
               - '.github/workflows/ci.yml'
+              - '.github/scripts/**'
+              - '.github/actions/**'
             js:
               - 'packages/**'
               - 'package.json'
@@ -65,19 +70,25 @@ jobs:
       - uses: actions/checkout@v3
         with:
           submodules: recursive
+          fetch-depth: 0
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake build-essential libssl-dev pkg-config
-      - uses: dtolnay/rust-toolchain@stable
-        id: toolchain
+          sudo apt-get install -y cmake build-essential libssl-dev pkg-config python3
+      - uses: ./.github/actions/setup-rust
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: rust-lint
+          shared-key: rust-lint-workspace
+          cache-workspace-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo clippy --tests --no-deps -- -D warnings
+      - name: Check affected-package selection
+        run: bash .github/scripts/affected-packages.test.sh
+      - name: Clippy
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash .github/scripts/cargo-affected.sh clippy --tests --no-deps -- -D warnings
 
   rust-format:
     name: Rust Format
@@ -93,8 +104,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake build-essential libssl-dev pkg-config
-      - uses: dtolnay/rust-toolchain@stable
-        id: toolchain
+      - uses: ./.github/actions/setup-rust
         with:
           components: rustfmt
       - uses: Swatinem/rust-cache@v2
@@ -201,15 +211,16 @@ jobs:
       - uses: actions/checkout@v3
         with:
           submodules: recursive
+          fetch-depth: 0
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake build-essential libssl-dev pkg-config clang lld
-      - uses: dtolnay/rust-toolchain@stable
-        id: toolchain
+          sudo apt-get install -y cmake build-essential libssl-dev pkg-config clang lld python3
+      - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: rust-test-lld-line-tables
+          shared-key: rust-test-lld-line-tables-workspace
+          cache-workspace-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@v4
         with:
@@ -222,7 +233,9 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/ts7" --no-save --no-audit --no-fund typescript@~7.0.0
           echo "CODEMOD_TS_API=$RUNNER_TEMP/ts7/node_modules/@typescript/typescript-linux-x64/lib/tsc" >> "$GITHUB_ENV"
       - name: Run tests
-        run: cargo test
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash .github/scripts/cargo-affected.sh test
       - name: Check schema generation
         run: |
           # Generate schema

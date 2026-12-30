@@ -32,6 +32,7 @@ jobs:
               - 'Cargo.lock'
               - 'crates/**/Cargo.toml'
               - 'rust-toolchain.toml'
+              - '.github/actions/setup-rust/**'
               # latest-pins surfaces (see .codemod/workflows/health.ts USER_FACING)
               - 'docs/**/*.mdx'
               - 'crates/cli/src/**'
@@ -52,10 +53,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake build-essential libssl-dev pkg-config
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: repo-health
+          shared-key: repo-health-workspace
+          cache-workspace-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@v4
         with:
