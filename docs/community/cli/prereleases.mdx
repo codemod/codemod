@@ -6,13 +6,13 @@ description: "What changed in each Codemod CLI 2.0 alpha and 1.0 release candida
 
 Kept for anyone updating a workflow written against a prerelease. For stable releases, see the [changelog](/changelog).
 
-## CLI 2.0.0-alpha.11 - 2026-11-26
+<Update label="CLI 2.0.0-alpha.11" description="November 26, 2026">
 
 ```bash
 npx codemod@2.0.0-alpha.11 --version   # codemod 2.0.0-alpha.11
 ```
 
-### Breaking changes
+### 💥 Breaking changes
 
 - **`fs` in callbacks is replaced by `codemod/files`.** A callback that imports `fs` or `node:fs` fails with `fs is not available in 2.0 workflows`. Before, callbacks could read the target through a read-only `fs`. `codemod/files` reads, lists and creates target files; new files are recorded and appear in the diff with the step's other edits. YAML packages keep their supported target-local `fs` calls.
 
@@ -52,25 +52,27 @@ npx codemod@2.0.0-alpha.11 --version   # codemod 2.0.0-alpha.11
 - **JSSG transform load and parse errors count as failures.** A transform that fails to load or parse fails the step. Target files with syntax errors still get transformed with error recovery; Codemod logs their count without failing the step.
 - **Callbacks get an empty `process.env`.** They can still use `process.cwd()`, `process.argv`, `process.platform` and `process.arch`. Pass values as [parameters](https://docs.codemod.com/community/workflows/reference#parameters), or give a `shell()` step `{ env }`.
 
-### New
+### ✨ New
 
 - **Experimental APIs are labeled.** Look for `@experimental` in declarations, an Experimental marker in the docs or CLI help, and a notice on first use.
 - **Telemetry has a one-time interactive notice.** Use `codemod telemetry on|off|status` to manage your saved setting.
 - **Registry commands support JSON output.** Use `--format json` with `login`, `whoami`, or `publish`. In CI, use `login --api-key` instead of browser login.
 
-### Fixes
+### 🐛 Fixes
 
 - Step records are appended and synced to disk, and alpha.10 runs can still be read.
 - New run-store files are private.
 - Registry downloads get more checks: the advertised size and sha256 are compared, only regular files and directories are extracted, the registry token is no longer sent to the download URL, and stored credentials are bound to their registry.
 
-### Known gaps
+### ⚠️ Known gaps
 
 - Registry checksum mismatches are logged, not rejected. The advertised size and sha256 are compared, but packages from the production registry fail that comparison, so the check is not enforced yet.
 
-## CLI 2.0.0-alpha.10 - 2026-11-26
+</Update>
 
-### Breaking changes
+<Update label="CLI 2.0.0-alpha.10" description="November 26, 2026">
+
+### 💥 Breaking changes
 
 - **A run waiting for an approval exits `3`**. Before, `workflow run --no-interactive` (and `workflow resume`, `codemod <package>`) exited `0` when the run stopped at an approval, so a CI job passed with the migration half done. Now it exits `3`, apart from `1` (failed) and `2` (failed files, `fail()`), and ends with the command that continues it. See [exit codes](https://docs.codemod.com/community/cli/reference#exit-codes).
 
@@ -97,7 +99,7 @@ npx codemod@2.0.0-alpha.11 --version   # codemod 2.0.0-alpha.11
 - **YAML with `runtime: docker` or `runtime: podman` is refused before any steps run.** Earlier alphas silently ran those steps on the host.
 - **The experimental launcher is opt-in** (`CODEMOD_LAUNCHER=1`). Plain terminal output is the default. `CI=1` never prompts, even with a terminal.
 
-### New
+### ✨ New
 
 - **Runs record the codemod version.** `workflow status --format json` shows `codemodVersion`. Resuming a run another version made, whose finished function steps that version built differently, is refused with the version and the steps, instead of running those steps again silently; `--force` runs them again. `workflow list` shows runs this version cannot read as `unreadable (made by codemod <version>)` instead of leaving them out.
 
@@ -110,29 +112,31 @@ npx codemod@2.0.0-alpha.11 --version   # codemod 2.0.0-alpha.11
 - **`workflow upgrade` converts legacy transform metrics** and warns about `fs` and `child_process` imports without granting capabilities. It refuses transforms that use legacy workflow state rather than generating a workflow that cannot run.
 - **`DO_NOT_TRACK=1` turns off telemetry.** Use `unpublish --yes` for unattended unpublishing.
 
-### Fixes
+### 🐛 Fixes
 
 - **A run paused at an approval keeps its question.** Before, closing a control channel's stdin or sending `stop` while an approval was open left a `paused` run with `question: null`, and the approval step `canceled`. Now `run_finished` and `workflow status` keep `question` (`approval:1`) and `awaiting`, the step stays `awaiting-approval`, and `workflow resume --approve approval:1` gives it.
 - Local runs identify the package they use, dry runs omit unsaved run IDs, standalone `jssg run` reports errors for each failed file, and errors on non-terminal stderr omit color. Non-interactive `init` uses defaults.
 
-### Docs
+### 📚 Docs
 
 - Added [Upgrade from 1.x](https://docs.codemod.com/community/workflows/upgrade-from-1x), [Running in CI and from agents](https://docs.codemod.com/community/workflows/ci-and-agents), [Exit codes](https://docs.codemod.com/community/workflows/exit-codes), and five tutorials, starting with [Your first workflow](https://docs.codemod.com/community/workflows/tutorials/first-workflow).
 
-## CLI 2.0.0-alpha.9 - 2026-11-25
+</Update>
+
+<Update label="CLI 2.0.0-alpha.9" description="November 25, 2026">
 
 ```bash
 npx codemod@2.0.0-alpha.9 --version   # codemod 2.0.0-alpha.9
 ```
 
-### Highlights
+### ✨ Highlights
 
 - `--control stdio`: drive a run from another program. Approvals wait for an answer on stdin instead of exiting. See [Drive codemod from a program](https://docs.codemod.com/community/workflows/control).
 - Rejecting an approval ends the run for good; Ctrl-C pauses it instead of canceling it.
 - `workflow attach` replays a run's events and follows it live; `workflow inspect` describes a workflow's params and steps.
 - `codemod/protocol`: TypeScript types for the JSONL events and the control commands.
 
-### Breaking changes
+### 💥 Breaking changes
 
 - **Rejecting an approval ends the run as `rejected`** ([#2525](https://github.com/codemod/codemod/pull/2525)). Before, answering no to an `approval(...)` step failed the step, and a resume asked again. Now the run is `rejected`: steps running alongside stop, nothing after the approval runs, what earlier steps changed **stays changed**, and the CLI exits `1`. `workflow resume` refuses a rejected run unless you pass `--force`, which asks the approval again. In the launcher, `n` now rejects; `l` still stops the run there to resume later.
 - **Ctrl-C pauses; `workflow cancel` ends** ([#2525](https://github.com/codemod/codemod/pull/2525)). Before, both left a `canceled` run that `workflow resume` continued. Now Ctrl-C (and closing a control channel's stdin) leaves the run `paused`, which resumes as before. A run canceled with `workflow cancel` is over: resuming it takes `--force`.
@@ -153,7 +157,7 @@ npx codemod@2.0.0-alpha.9 --version   # codemod 2.0.0-alpha.9
 - **`--format jsonl` shows a nested codemod's steps as steps** ([#2525](https://github.com/codemod/codemod/pull/2525)). Before, a `codemod(...)` step's own steps came as `step_log` lines of that step. Now they are `step_started`/`step_finished` events with `step: "3/0"` and `parent: "3"`; a client that tracks steps by `position` alone should use `step`. Text output and the launcher show them as before.
 - **A dry run that reaches an approval exits `1`** ([#2525](https://github.com/codemod/codemod/pull/2525)). It is not saved, so it cannot wait to be resumed; it says to pass `--approve` instead of exiting `0` with no diff. With `--control stdio` it waits like a real run.
 
-### New
+### ✨ New
 
 - **`--control stdio`** on `workflow run`, `workflow resume` and `codemod <package>` ([#2525](https://github.com/codemod/codemod/pull/2525)), with `--format jsonl`: a `hello` line first, then the run's events; `question` / `question_closed` around every approval and agent pick; commands `approve`, `reject`, `answer` and `stop` on stdin. Experimental.
 - **`workflow resume --approve <QUESTION_ID>`** gives one approval (`approval:3`); `--approve` alone still gives all. `workflow status` and `run_finished` show the `question` a run waits for.
@@ -162,14 +166,14 @@ npx codemod@2.0.0-alpha.9 --version   # codemod 2.0.0-alpha.9
 - **`workflow inspect -w <file> --format json`**: declared params (type, doc comment, `@default`), imports, capabilities and `step(...)` calls, for a setup form.
 - **`codemod/protocol`**: types for all of the above, kept in step with the Rust types by a test.
 
-### Fixes
+### 🐛 Fixes
 
 - `workflow send <EVENT>` to a run waiting for an approval said it sent the event and did nothing; it now fails and names the `workflow resume --approve` command.
 - A canceled run could be resumed to success.
 - `workflow list --format json` left out `failedFiles`; `workflow status --format json` showed `attempts` and `files` as `null` for most steps. `attempts` is now always the count, and `files` is set for every step that works on files.
 - A run waiting at a question over the control channel now stops when `workflow cancel` is run from another terminal.
 
-### Known gaps
+### ⚠️ Known gaps
 
 - The control protocol is experimental: messages can still change (`hello.protocol` goes up when a change breaks clients).
 - `workflow attach` only watches; answering a run's questions takes its control channel or `workflow resume`.
@@ -180,20 +184,22 @@ npx codemod@2.0.0-alpha.9 --version   # codemod 2.0.0-alpha.9
 - `codemod/assess` has no free-text question type.
 - Values interpolated into shell commands (`${{ }}` in a translated `run:`, or `${x}` in `shell(...)`) are not shell-quoted. Quote them yourself, or use the `` shell`...` `` tagged template, which does.
 
-## CLI 2.0.0-alpha.8 - 2026-11-25
+</Update>
+
+<Update label="CLI 2.0.0-alpha.8" description="November 25, 2026">
 
 ```bash
 npx codemod@2.0.0-alpha.8 --version   # codemod 2.0.0-alpha.8
 ```
 
-### Highlights
+### ✨ Highlights
 
 - `run_finished` carries the workflow's return value and each step's result, dry runs too.
 - `fail()` ends a run as failed and keeps its report as the output (exit code `2`).
 - A run that only reads is no longer stopped by uncommitted changes.
 - `workflow status` and `workflow list` print JSON with `--format json`.
 
-### Breaking changes
+### 💥 Breaking changes
 
 - **The uncommitted-changes check happens at the first write** ([#2521](https://github.com/codemod/codemod/pull/2521), [#2523](https://github.com/codemod/codemod/pull/2523)). Before, `workflow run` and `codemod <package>` refused to start on a target with uncommitted changes (or outside a git repository) without `--allow-dirty`. Now the run starts and checks just before it first changes the target: a step that writes, renames or deletes a file, a `shell`, `agent` or `installSkill` step, a git step with `--managed-git`, or a step whose code gets `fs` or `child_process`. A run that only reads (a check, a report) never stops at it.
 
@@ -218,7 +224,7 @@ npx codemod@2.0.0-alpha.8 --version   # codemod 2.0.0-alpha.8
    "steps":[{"position":0,"label":"Count","status":"succeeded","result":2}],"seq":7,"ts":"…"}
   ```
 
-### New
+### ✨ New
 
 - **`fail(message, { output?, exitCode? })`** ([#2521](https://github.com/codemod/codemod/pull/2521)) from `codemod/workflow`: end the run as `failed` and keep a report. Before, throwing lost the output and catching the failure exited `0`. The run's error is `message`, its output is `output` (in `run_finished.output`, `workflow status --format json` and `runWorkflow(...).output`), and the CLI exits `2`, or `exitCode` (1 to 125). A plain `throw` still exits `1`. Call it from the workflow body.
 
@@ -237,13 +243,13 @@ npx codemod@2.0.0-alpha.8 --version   # codemod 2.0.0-alpha.8
 - **`workflow status --format json`** and **`workflow list --format json`** ([#2521](https://github.com/codemod/codemod/pull/2521)): a run's status, params, timings, error, `output`, `exitCode` and steps with their results and durations.
 - **A repo health workflow in CI** ([#2522](https://github.com/codemod/codemod/pull/2522)): the codemod repo checks itself with `.codemod/workflows/health.ts` (one crossterm in the binary, no `@latest` pins in docs and CLI messages), which reports with `fail()`.
 
-### Fixes
+### 🐛 Fixes
 
 - The no-command next steps (`npx codemod ai`, `init`, `<package>`) and `codemod ai`'s "no coding agent detected" warning pin the version you are running instead of `codemod@latest`, which is 1.x.
 - The MCP setup, troubleshooting, publish-from-CI and Codemod Studio docs no longer point at the `latest` tag, which is 1.x.
 - The test that guards CLI messages against `@latest` pins read only up to a file's first `#[cfg(test)]`; it now skips only test code.
 
-### Known gaps
+### ⚠️ Known gaps
 
 - With `--allow-fs` or `--allow-child-process`, every `forEachFile`, function and `dependencyGraph` step counts as a write.
 - Dry runs are not saved, so `workflow status` can't show them; their output is in `run_finished` and the text output.
@@ -252,20 +258,22 @@ npx codemod@2.0.0-alpha.8 --version   # codemod 2.0.0-alpha.8
 - `codemod/assess` has no free-text question type.
 - Values interpolated into shell commands (`${{ }}` in a translated `run:`, or `${x}` in `shell(...)`) are not shell-quoted. Quote them yourself, or use the `` shell`...` `` tagged template, which does.
 
-## CLI 2.0.0-alpha.7 - 2026-11-25
+</Update>
+
+<Update label="CLI 2.0.0-alpha.7" description="November 25, 2026">
 
 ```bash
 npx codemod@2.0.0-alpha.7 --version   # codemod 2.0.0-alpha.7
 ```
 
-### Highlights
+### ✨ Highlights
 
 - An interactive launcher for runs in a terminal.
 - `codemod/assess`: ask an AI decision model typed questions about a file.
 - A run where some files failed now exits with code `2`.
 - `workflow upgrade` writes plain, typed `forEachFile` callbacks.
 
-### Breaking changes
+### 💥 Breaking changes
 
 - **A run with failed files exits 2** ([#2516](https://github.com/codemod/codemod/pull/2516)). A step where some files failed is `partial`. Before, `workflow run`, `codemod <package>` and `workflow resume` still exited 0. Now they exit `2` when the run finished but files failed (`1` is still a hard failure or a cancel, `0` is success or waiting for an approval). If your CI treated exit 0 as "all good", it now sees failed files.
 
@@ -312,7 +320,7 @@ npx codemod@2.0.0-alpha.7 --version   # codemod 2.0.0-alpha.7
 
   The adapter is kept only where a plain callback can't do the job (`root.rename()`, `jssgTransform`, a `dry_run` step, a templated `base_path`), and `upgrade` says which transform and why.
 
-### New
+### ✨ New
 
 - **`codemod/assess`** ([#2517](https://github.com/codemod/codemod/pull/2517)): ask a decision model (System One by default, or OpenAI) typed questions about a file from a `forEachFile` callback or a function step. Answers are recorded with the step, so a resume doesn't ask again.
 
@@ -334,7 +342,7 @@ npx codemod@2.0.0-alpha.7 --version   # codemod 2.0.0-alpha.7
 - **More lockfiles** ([#2515](https://github.com/codemod/codemod/pull/2515)): `dependencyGraph` reads Yarn 1 `yarn.lock`, `bun.lock`, `package-lock.json` v1 and `npm-shrinkwrap.json`.
 - **`codemod <package> --approve --managed-git`** ([#2515](https://github.com/codemod/codemod/pull/2515)): registry runs take the same start flags as `workflow run`.
 
-### Fixes
+### 🐛 Fixes
 
 - `dependencyGraph` on a target with no lockfile runs the callback on an empty graph instead of failing the step.
 - `codemod publish` respects `.gitignore` files (nested too) and never packs `node_modules` or `.git`.
@@ -345,27 +353,29 @@ npx codemod@2.0.0-alpha.7 --version   # codemod 2.0.0-alpha.7
 - `jssg test` checks `data.json` once per case, and `--filter` and `--fail-fast` respect it.
 - Poetry path dependencies outside the repo are plain nodes, not repo packages.
 
-### Known gaps
+### ⚠️ Known gaps
 
 - The docs still show `npx codemod@latest` in places, which is 1.x.
 - `npx codemod ai` and `npx codemod init` hints are not version-pinned yet.
 - `codemod/assess` has no free-text question type.
 - Values interpolated into shell commands (`${{ }}` in a translated `run:`, or `${x}` in `shell(...)`) are not shell-quoted. Quote them yourself, or use the `` shell`...` `` tagged template, which does.
 
-## CLI 2.0.0-alpha.6 - 2026-11-24
+</Update>
+
+<Update label="CLI 2.0.0-alpha.6" description="November 24, 2026">
 
 ```bash
 npx codemod@2.0.0-alpha.6 --version
 ```
 
-### Highlights
+### ✨ Highlights
 
 - Dry runs keep each step's changes in memory, so later steps see them, and end with the diff of the whole run.
 - `forEachFile` takes a reducer.
 - A simpler `codemod/deps` graph API.
 - Git steps moved to `codemod/git`.
 
-### Breaking changes
+### 💥 Breaking changes
 
 - **`codemod/deps` renames** ([#2506](https://github.com/codemod/codemod/pull/2506)). `dependencyGraph(callback)` no longer needs an options object. `node.workspace` → `node.dir`, `node.isWorkspace` → `node.local`, `node.dependents()` → `node.installedBy()`. `node.workspacesReaching()` is gone: use `g.chains({ to })`. `g.node(name)` throws when several versions are installed: use `g.nodes(name)`.
 
@@ -403,7 +413,7 @@ npx codemod@2.0.0-alpha.6 --version
 - **`definition()` resolves through barrel files** ([#2509](https://github.com/codemod/codemod/pull/2509)). It follows re-exports and tsconfig `paths` to where the symbol is declared. Code that expected the barrel's `export { x } from "./x"` line now gets the original file.
 - **`deps.dependencyGraph` through a namespace import is a build error** ([#2513](https://github.com/codemod/codemod/pull/2513)). Import `dependencyGraph` by name. `import * as deps` still works for `semver` and `registry`.
 
-### New
+### ✨ New
 
 - **Reducer for `forEachFile`** ([#2508](https://github.com/codemod/codemod/pull/2508)): folds each file's output into one value, in path order, without holding every output in memory.
 
@@ -420,7 +430,7 @@ npx codemod@2.0.0-alpha.6 --version
 - **`shard` takes every file by default** ([#2507](https://github.com/codemod/codemod/pull/2507)) when you give no `files` or `filter`.
 - **Docs**: a [Build your first workflow](https://docs.codemod.com/community/workflows/getting-started) tutorial ([#2490](https://github.com/codemod/codemod/pull/2490)).
 
-### Fixes
+### 🐛 Fixes
 
 - An `astGrep` rule with `language: "typescript"` also runs on `.js`, `.mjs` and `.cjs` files (and `"tsx"` on `.jsx`).
 - `definition()` and `references()` follow re-export chains and tsconfig `paths`.
@@ -438,20 +448,22 @@ npx codemod@2.0.0-alpha.6 --version
 - `codemod <package>` has no `--approve` or `--managed-git`.
 - In a dry run, `shard` reads files from disk, not earlier steps' changes.
 
-## CLI 2.0.0-alpha.5 - 2026-11-22
+</Update>
+
+<Update label="CLI 2.0.0-alpha.5" description="November 22, 2026">
 
 ```bash
 npx codemod@2.0.0-alpha.5 --version
 ```
 
-### Highlights
+### ✨ Highlights
 
 - Per-file logic is a `forEachFile` callback, written inline or imported from its own file. `jssg(...)` and file paths are gone from the workflow API.
 - The dependency API moved to `codemod/deps`, and reads Python lockfiles.
 - Fixes from the review of the v2 engine: safer file writes, agent cancel on Windows, and more.
 - `--version` prints the real version. Earlier alphas print `1.18.7`.
 
-### Breaking changes
+### 💥 Breaking changes
 
 Each of these is a build error that says what to write instead. `workflow.yaml` files need no change: the translation handles them.
 
@@ -494,14 +506,14 @@ Each of these is a build error that says what to write instead. `workflow.yaml` 
 - **Shell steps run in the target directory by default** ([#2496](https://github.com/codemod/codemod/pull/2496)). Pass `cwd` to run somewhere else.
 - **Managed git steps can't run alongside other steps** ([#2496](https://github.com/codemod/codemod/pull/2496)). `branch`, `commit` and `pullRequest` fail when started while other steps run, including in parallel shards. Sequential shards still work.
 
-### New
+### ✨ New
 
 - **`astGrep(rules, { repeat: true })`** ([#2498](https://github.com/codemod/codemod/pull/2498)) runs the rules again on their own output until nothing changes, so nested matches such as `console.log(console.log(x))` are all fixed in one step.
 - **Python lockfiles** ([#2494](https://github.com/codemod/codemod/pull/2494)): `dependencyGraph` reads `uv.lock`, `poetry.lock` and `Pipfile.lock`. `semver` follows PEP 440 with `{ ecosystem: "pypi" }`, and `registry.pypi(name)` reads PyPI.
 - **Cross-file `jssgTransform` in translated `workflow.yaml`** ([#2504](https://github.com/codemod/codemod/pull/2504), [#2505](https://github.com/codemod/codemod/pull/2505)): a 1.x transform that edits other files keeps working, and concurrent edits to the same file are no longer lost.
 - **Faster `forEachFile`** ([#2500](https://github.com/codemod/codemod/pull/2500)): files are read lazily and in parallel, with much lower memory on large targets.
 
-### Fixes
+### 🐛 Fixes
 
 - Overlapping ast-grep matches no longer corrupt files ([#2499](https://github.com/codemod/codemod/pull/2499)). The outer match wins; use `repeat` to fix the inner ones too.
 - `--version` prints the npm version, not `1.18.7` ([#2502](https://github.com/codemod/codemod/pull/2502)).
@@ -514,13 +526,15 @@ Each of these is a build error that says what to write instead. `workflow.yaml` 
   - Registry packages with only a `workflow.ts` validate and cache.
   - `import { sep, delimiter } from "node:path"` works.
 
-### Known gaps
+### ⚠️ Known gaps
 
 - Semantic analysis (`definition()`, `references()`) in callbacks doesn't work on the Node.js host.
 - Imports in a workflow need the real file extension (`./migrate.ts`).
 - Several bugs found in this alpha are fixed in alpha.6, including TypeScript rules not running on `.js` files and `[object Object]` in translated `${{ }}` values.
 
-## CLI 2.0.0-alpha.4 - 2026-11-19
+</Update>
+
+<Update label="CLI 2.0.0-alpha.4" description="November 19, 2026">
 
 ```bash
 npx codemod@2.0.0-alpha.4 workflow run -w workflow.ts --target .
@@ -528,14 +542,14 @@ npx codemod@2.0.0-alpha.4 workflow run -w workflow.ts --target .
 
 Shipped with the blog post [Your migration workflow is a program, so we made it one](https://codemod.com/blog/migration-workflows-as-code).
 
-### Highlights
+### ✨ Highlights
 
 - Workflow state is gone. Steps get values from the workflow and return what they found.
 - Shell steps return `{ stdout, stderr, exitCode }`.
 - Transforms return data, and metrics are removed.
 - A dependency graph step: query the target's lockfiles and the npm and crates.io registries.
 
-### Breaking changes
+### 💥 Breaking changes
 
 - **No workflow state** ([#2489](https://github.com/codemod/codemod/pull/2489)). `getState`, `setState`, `unsetState`, `acquireLock` and the step-output functions were removed; importing one is a build error. Give a step what it needs (captured variables, shell `env`) and read what it found from its result.
 
@@ -570,40 +584,42 @@ Shipped with the blog post [Your migration workflow is a program, so we made it 
   });
   ```
 
-### New
+### ✨ New
 
 - **`dependencyGraph`, `registry` and `semver`** ([#2486](https://github.com/codemod/codemod/pull/2486)): a step reads the target's lockfiles (Yarn Berry, pnpm, package-lock, Cargo) into a graph, and its callback queries the graph and the npm and crates.io registries. Registry answers are recorded with the step, so a resume doesn't ask again. These moved to `codemod/deps` in alpha.5.
 
-### Fixes
+### 🐛 Fixes
 
 - `workflow validate -w src/workflow.ts` resolves local imports when the path is relative ([#2488](https://github.com/codemod/codemod/pull/2488)).
 - Shell redirects such as `2>&1` work in Windows batch scripts.
 
-### Known gaps
+### ⚠️ Known gaps
 
 - `--version` prints `1.18.7` (fixed in alpha.5).
 - `dependencyGraph` fails on Yarn 1 lockfiles, and reads no Python, Go or bun lockfiles.
 - A translated `workflow.yaml` step that writes `$STATE_OUTPUTS` needs a POSIX shell; on Windows it loses the state.
 
-## CLI 2.0.0-alpha.3 - 2026-11-16
+</Update>
+
+<Update label="CLI 2.0.0-alpha.3" description="November 16, 2026">
 
 ```bash
 npx codemod@2.0.0-alpha.3 workflow run -w workflow.ts --target .
 ```
 
-### Highlights
+### ✨ Highlights
 
 - Step retries, timeouts, `sleep` and `waitForEvent`.
 - A step where some files fail is `partial`, and the run goes on.
 - `codemod init` scaffolds `src/workflow.ts` and a `tests/workflow.test.ts`.
 
-### Breaking changes
+### 💥 Breaking changes
 
 - **`codemod workflow test` was removed.** New packages get a `tests/workflow.test.ts` that runs the workflow on each fixture with `node:test` and `codemod/testing`.
 - **`codemod init` no longer asks to add an agent skill**, and `--with-skill` is gone. `--skill` still makes a skill-only package. Angular was dropped from the `init` templates.
 - **A step is matched on resume by its label and content**, not by the order steps ran in. `NondeterminismError` is gone: a changed step runs again. Runs recorded by alpha.2 replay nothing.
 
-### New
+### ✨ New
 
 - **Step options** `retries`, `retryDelay` and `timeout`: `step(label, task, { retries: 2, timeout: "10m" })`.
 - **`sleep(duration)` and `waitForEvent(name, { timeout })`** steps, and `codemod workflow send <event> --id <run>` to deliver an event to a run.
@@ -612,23 +628,25 @@ npx codemod@2.0.0-alpha.3 workflow run -w workflow.ts --target .
 - **`import.meta.dirname`, `filename` and `url`** in workflows, steps and callbacks.
 - **`codemod init`** writes `src/workflow.ts`, with transforms inline as `forEachFile` callbacks, scripts in `src/scripts/` and rules in `src/rules/`.
 
-### Fixes
+### 🐛 Fixes
 
 - Shell commands started at the same time no longer wait for each other's output pipes.
 - Language types import as types in ES module projects.
 - The C and Python `init` templates.
 
-### Known gaps
+### ⚠️ Known gaps
 
 - `--version` prints `1.18.7` (fixed in alpha.5).
 
-## CLI 2.0.0-alpha.2 - 2026-11-13
+</Update>
+
+<Update label="CLI 2.0.0-alpha.2" description="November 13, 2026">
 
 ```bash
 npx codemod@2.0.0-alpha.2 workflow run -w workflow.ts --target .
 ```
 
-### Highlights
+### ✨ Highlights
 
 The first build with the v2 engine ([#2485](https://github.com/codemod/codemod/pull/2485)).
 
@@ -658,165 +676,211 @@ export default async function main() {
 - Git steps (`branch`, `commit`, `pullRequest`) need `--managed-git`.
 - `runtime: docker` and `runtime: podman` are not supported; those steps run on the machine.
 
-### Known gaps
+### ⚠️ Known gaps
 
 - `--version` prints `1.18.7` (fixed in alpha.5).
 - `codemod:llm` doesn't work inside transforms run by `jssg` steps.
 - Not yet checked on Windows.
 
-## CLI 2.0.0-alpha.1 - 2026-11-13
+</Update>
+
+<Update label="CLI 2.0.0-alpha.1" description="November 13, 2026">
 
 This version was built from `main`, not from the v2 branch. It is the 1.18.7 CLI plus the `sdk-migration` agent skill, under a 2.0 version number, and has no v2 engine. Use alpha.2 or later.
 
-## CLI 1.0.0-rc.22 - 2025-08-09
+</Update>
 
-### New
+<Update label="CLI 1.0.0-rc.22" description="August 9, 2025">
+
+### ✨ New
 
 - Validate config_file and js_file existence in workflow.yaml steps [CDMD-4290] ([#1673](https://github.com/codemod/codemod/pull/1673))
 
-### Fixes
+### 🐛 Fixes
 
 - Fix ast-grep import and fixture in boilerplate ([#1674](https://github.com/codemod/codemod/pull/1674))
 - Fix ast-grep yaml codemod target path resolution bug ([#1687](https://github.com/codemod/codemod/pull/1687))
 - Update workflow templates to use dynamic language and improve next steps messaging ([#1688](https://github.com/codemod/codemod/pull/1688))
 
-## CLI 1.0.0-rc.21 - 2025-08-02
+</Update>
 
-### Fixes
+<Update label="CLI 1.0.0-rc.21" description="August 2, 2025">
+
+### 🐛 Fixes
 
 - Prevent publishing codemods when jssg module resolution fails ([#1663](https://github.com/codemod/codemod/pull/1663))
 - Fix show `@` for scope name in search result ([#1672](https://github.com/codemod/codemod/pull/1672))
 - Update JavaScript and TypeScript templates and language handling
 
-## CLI 1.0.0-rc.20 - 2025-07-27
+</Update>
 
-### Fixes
+<Update label="CLI 1.0.0-rc.20" description="July 27, 2025">
+
+### 🐛 Fixes
 
 - Fix package specification parsing to handle scoped packages correctly ([#1660](https://github.com/codemod/codemod/pull/1660))
 
-## CLI 1.0.0-rc.19 - 2025-07-27
+</Update>
 
-### Fixes
+<Update label="CLI 1.0.0-rc.19" description="July 27, 2025">
+
+### 🐛 Fixes
 
 - Replace row with line in JsPosition ([#1655](https://github.com/codemod/codemod/pull/1655))
 
-## CLI 1.0.0-rc.18 - 2025-07-26
+</Update>
 
-### Fixes
+<Update label="CLI 1.0.0-rc.18" description="July 26, 2025">
+
+### 🐛 Fixes
 
 - Fix package name validation in publish command to support scoped packages ([#1652](https://github.com/codemod/codemod/pull/1652))
 
-## CLI 1.0.0-rc.17 - 2025-07-22
+</Update>
 
-### New
+<Update label="CLI 1.0.0-rc.17" description="July 22, 2025">
+
+### ✨ New
 
 - Add API key authentication to login command ([#1642](https://github.com/codemod/codemod/pull/1642))
 
-## CLI 1.0.0-rc.16 - 2025-07-22
+</Update>
 
-### New
+<Update label="CLI 1.0.0-rc.16" description="July 22, 2025">
+
+### ✨ New
 
 - Bundle jssg codemods pre-publish ([#1639](https://github.com/codemod/codemod/pull/1639))
 
-## CLI 1.0.0-rc.15 - 2025-07-20
+</Update>
 
-### New
+<Update label="CLI 1.0.0-rc.15" description="July 20, 2025">
+
+### ✨ New
 
 - Integrate OxcResolver for module resolution ([#1627](https://github.com/codemod/codemod/pull/1627))
 
-## CLI 1.0.0-rc.14 - 2025-07-19
+</Update>
 
-### New
+<Update label="CLI 1.0.0-rc.14" description="July 19, 2025">
+
+### ✨ New
 
 - Switch to swc_ts_fast_strip ([#1624](https://github.com/codemod/codemod/pull/1624))
 
-## CLI 1.0.0-rc.13 - 2025-07-19
+</Update>
 
-### New
+<Update label="CLI 1.0.0-rc.13" description="July 19, 2025">
+
+### ✨ New
 
 - Add git dirty check for `run` commands ([#1618](https://github.com/codemod/codemod/pull/1618))
 - Add unpublish command to remove packages from the registry
 - Add non-interactive mode for init command ([#1619](https://github.com/codemod/codemod/pull/1619))
 - Add PostHog event tracking to publish and run commands ([#1607](https://github.com/codemod/codemod/pull/1607))
 
-## CLI 1.0.0-rc.12 - 2025-07-15
+</Update>
 
-### New
+<Update label="CLI 1.0.0-rc.12" description="July 15, 2025">
+
+### ✨ New
 
 - Add id method to SgNodeRjs for node identification
 
-### Fixes
+### 🐛 Fixes
 
 - Improve test case filtering and error handling
 
-## CLI 1.0.0-rc.11 - 2025-07-15
+</Update>
+
+<Update label="CLI 1.0.0-rc.11" description="July 15, 2025">
 
 No user-facing changes.
 
-## CLI 1.0.0-rc.10 - 2025-07-11
+</Update>
 
-### Fixes
+<Update label="CLI 1.0.0-rc.10" description="July 11, 2025">
+
+### 🐛 Fixes
 
 - Fix onboarding steps ([#1598](https://github.com/codemod/codemod/pull/1598))
 
-## CLI 1.0.0-rc.9 - 2025-07-09
+</Update>
 
-### New
+<Update label="CLI 1.0.0-rc.9" description="July 9, 2025">
+
+### ✨ New
 
 - Allow triggering tasks in terminal states (Completed, Failed) in addition to AwaitingTrigger
 
-## CLI 1.0.0-rc.8 - 2025-07-09
+</Update>
 
-### New
+<Update label="CLI 1.0.0-rc.8" description="July 9, 2025">
+
+### ✨ New
 
 - Initialize environment variables from parent process
 
-## CLI 1.0.0-rc.7 - 2025-07-09
+</Update>
 
-### New
+<Update label="CLI 1.0.0-rc.7" description="July 9, 2025">
+
+### ✨ New
 
 - Add Codemod name ASCII art to CLI commands ([#1566](https://github.com/codemod/codemod/pull/1566))
 
-### Fixes
+### 🐛 Fixes
 
 - Fix relative path detection for codemod ([#1584](https://github.com/codemod/codemod/pull/1584))
 - Hidden files can be relative too ([#1583](https://github.com/codemod/codemod/pull/1583))
 - Improve language selection and clean up init templates ([#1579](https://github.com/codemod/codemod/pull/1579))
 - Refactor code generation and improve TypeScript types ([#1587](https://github.com/codemod/codemod/pull/1587))
 
-## CLI 1.0.0-rc.6 - 2025-07-02
+</Update>
 
-### New
+<Update label="CLI 1.0.0-rc.6" description="July 2, 2025">
+
+### ✨ New
 
 - Add windows-x86 and linux-arm64 support; remove unused wasm dir ([#1567](https://github.com/codemod/codemod/pull/1567))
 - Handle legacy packages
 
-## CLI 1.0.0-rc.5 - 2025-06-26
+</Update>
 
-### New
+<Update label="CLI 1.0.0-rc.5" description="June 26, 2025">
+
+### ✨ New
 
 - Add TypeScript configuration to the jssg template
 
-## CLI 1.0.0-rc.4 - 2025-06-25
+</Update>
+
+<Update label="CLI 1.0.0-rc.4" description="June 25, 2025">
 
 No user-facing changes.
 
-## CLI 1.0.0-rc.3 - 2025-06-24
+</Update>
 
-### New
+<Update label="CLI 1.0.0-rc.3" description="June 24, 2025">
+
+### ✨ New
 
 - ast-grep step type for workflows ([#1548](https://github.com/codemod/codemod/pull/1548))
 - Add JavaScript AST grep functionality/step action to workflows ([#1550](https://github.com/codemod/codemod/pull/1550))
 - Codemod CLI registry ([#1551](https://github.com/codemod/codemod/pull/1551))
 
-## CLI 1.0.0-rc.1 - 2025-06-14
+</Update>
 
-### New
+<Update label="CLI 1.0.0-rc.1" description="June 14, 2025">
+
+### ✨ New
 
 - Add testing framework to codemod CLI ([#1536](https://github.com/codemod/codemod/pull/1536))
 - Merge butterflow into codemod ([#1535](https://github.com/codemod/codemod/pull/1535))
 
-### Fixes
+### 🐛 Fixes
 
 - Fix namespace resolution and add Content-Type header ([#1521](https://github.com/codemod/codemod/pull/1521))
 - Move types export from ts file into cts file ([#1506](https://github.com/codemod/codemod/pull/1506))
+
+</Update>

@@ -12,7 +12,26 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 const CHANGELOG = "docs/changelog.mdx";
 const PULLS = "https://github.com/codemod/codemod/pull";
-const HEADINGS = { breaking: "Breaking changes", feature: "New", fix: "Fixes" };
+const HEADINGS = { breaking: "💥 Breaking changes", feature: "✨ New", fix: "🐛 Fixes" };
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+const formatDate = (iso) => {
+  const [year, month, day] = iso.split("-").map(Number);
+  return `${MONTHS[month - 1]} ${day}, ${year}`;
+};
 
 const fail = (message) => {
   console.error(`::error::${message}`);
@@ -56,17 +75,19 @@ export function describe(range) {
 }
 
 function newNotes(changelog, version) {
-  const previous = changelog.match(/^## CLI (\S+)/m)?.[1];
+  const previous = changelog.match(/<Update label="CLI ([^"]+)"/)?.[1];
   const from = previous && tagOf(previous);
   return from ? describe(`${from}..${tagOf(version) || "HEAD"}`) : null;
 }
 
 function findEntry(changelog, version) {
-  const [heading] =
-    changelog.match(new RegExp(`^## CLI ${version.replaceAll(".", "\\.")} .*$`, "m")) ?? [];
-  if (!heading) return null;
-  const rest = changelog.slice(changelog.indexOf(heading) + heading.length);
-  return rest.split(/^## /m)[0].trim();
+  const open = changelog.match(
+    new RegExp(`<Update label="CLI ${version.replaceAll(".", "\\.")}"[^>]*>`),
+  );
+  if (!open) return null;
+  const rest = changelog.slice(open.index + open[0].length);
+  const end = rest.indexOf("</Update>");
+  return (end === -1 ? rest : rest.slice(0, end)).trim();
 }
 
 function main([command, version, date = new Date().toISOString().slice(0, 10)]) {
@@ -83,10 +104,11 @@ function main([command, version, date = new Date().toISOString().slice(0, 10)]) 
     if (entry !== null) return;
     const notes = newNotes(changelog, version);
     if (notes === null) fail(`${CHANGELOG} lists no released CLI version to start from`);
-    const at = changelog.search(/^## /m);
+    const at = changelog.search(/^<Update /m);
+    if (at === -1) fail(`${CHANGELOG} has no changelog entries to insert above`);
     writeFileSync(
       CHANGELOG,
-      `${changelog.slice(0, at)}## CLI ${version} - ${date}\n\n${notes}\n\n${changelog.slice(at)}`,
+      `${changelog.slice(0, at)}<Update label="CLI ${version}" description="${formatDate(date)}">\n\n${notes}\n\n</Update>\n\n${changelog.slice(at)}`,
     );
   } else fail("usage: cli-changelog.mjs add <version> [YYYY-MM-DD] | notes <version>");
 }

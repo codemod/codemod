@@ -3,21 +3,24 @@ title: "Changelog"
 description: "What changed in the Codemod CLI and the Codemod platform, newest first."
 icon: "scroll"
 mode: "center"
+updatesPerPage: 200
 ---
 
 CLI entries are named after the version on npm and dated in UTC. Platform entries cover a month. Breaking changes follow the [API stability tiers](https://docs.codemod.com/community/api-stability). To move from 1.x, see [Upgrade from 1.x](https://docs.codemod.com/community/workflows/upgrade-from-1x). 2.0 alphas and 1.0 release candidates are in the [prerelease changelog](https://docs.codemod.com/community/cli/prereleases).
 
-## CLI 2.2.3 - 2026-12-30
+<Update label="CLI 2.2.3" description="December 30, 2026">
 
-### Fixes
+### 🐛 Fixes
 
 - **Telemetry names the coding agent, and the run.** Events say which coding agent ran the command, whether it was a CI job, and the run id the CLI prints. A local workflow's event says how the run ended, and a run stopped by uncommitted changes has its own failure category. See [what a run sends](https://docs.codemod.com/community/cli/telemetry#what-a-run-sends).
 - **The run summary says when its file counts are incomplete.** `Modified 0` after a package that changes files with a shell command now comes with a note that those files are not counted.
 - **The MCP server's general docs leave out the telemetry page.** The CLI, troubleshooting and codemod creation instructions no longer include it. It is still in the [published docs](https://docs.codemod.com/community/cli/telemetry).
 
-## CLI 2.2.2 - 2026-12-30
+</Update>
 
-### Fixes
+<Update label="CLI 2.2.2" description="December 30, 2026">
+
+### 🐛 Fixes
 
 - **A registry package that needs permission says so before it runs.** An unattended `npx codemod <package>` (CI, an agent, `--no-interactive`) whose workflow always runs shell, HTTP or agent steps (outside any branch), run without `--approve` for those kinds, no longer starts and then fails at its first such step with `Error: the shell command was not approved`. It stops before any step runs, changes nothing, exits `1`, and ends with what the package needs, why it could not ask, a link to review the package, and the command to run, such as `npx codemod <package> --approve=shell`. With `--format jsonl`, it prints one `run_refused` line with `needs` and `rerun`. A step refused mid-run, such as one in a branch or in a nested registry package, prints the `workflow resume --id <id> --approve <kind>` command that continues from it. What runs without `--approve` is unchanged: see [Trust and approvals](https://docs.codemod.com/community/workflows/trust).
 - **An unapproved pull request step says why it was skipped.** In an unattended registry run, a `pullRequest(...)` step without `--approve=pull-request` is still skipped, and now logs that it needs that permission.
@@ -26,15 +29,19 @@ CLI entries are named after the version on npm and dated in UTC. Platform entrie
 - **Runs that wait for an approval count once they finish.** A package run that stopped at an `approval(...)` counted as a successful run, and `codemod workflow resume` reported nothing. The run now counts when it is resumed and succeeds.
 - **A long filename with a multibyte character no longer panics the progress bar.** Truncating a name such as one containing `ø` used to slice it by byte offset and crash. The bar now counts characters.
 
-## CLI 2.2.1 - 2026-12-11
+</Update>
 
-### Fixes
+<Update label="CLI 2.2.1" description="December 11, 2026">
+
+### 🐛 Fixes
 
 - **No `workflow upgrade` hint for registry packages.** Running a registry package written before 2.2 (`npx codemod @org/package`) no longer prints `Running … in 2.1 compatibility mode. Run 'codemod workflow upgrade' …`: only the package's author can upgrade it. Your own packages (a local path) still print it, and `--format jsonl` still has the `compat` event for both. `codemod workflow upgrade` no longer runs its own workflow in compatibility mode, so it stops suggesting you upgrade it.
 
-## CLI 2.2.0 - 2026-12-10
+</Update>
 
-### Breaking changes
+<Update label="CLI 2.2.0" description="December 10, 2026">
+
+### 💥 Breaking changes
 
 Older packages keep running: a package that doesn't declare `engine: "2.2"` in its `codemod.yaml`, every `workflow.yaml`, and a transform `codemod jssg run` or `jssg test` finds no 2.2 package for run in 2.1 compatibility mode, where the changes to edits, `definition()`/`references()` and analysis scope below don't apply. `codemod workflow upgrade` moves a package to the 2.2 API. See [Compatibility mode](https://docs.codemod.com/community/workflows/upgrade-from-1x#compatibility-mode).
 
@@ -100,7 +107,7 @@ Older packages keep running: a package that doesn't declare `engine: "2.2"` in i
   `runCallback` from `codemod/testing` no longer takes `semanticAnalysis`: it was ignored the same
   way. Drop it from the options.
 
-### New
+### ✨ New
 
 - **Compatibility mode for packages written before 2.2.** A package runs on the 2.2 API when its `codemod.yaml` says `engine: "2.2"` (`codemod init` writes it). Any other package, every `workflow.yaml`, and a transform `jssg run` or `jssg test` finds no 2.2 package for, runs as 2.1 ran it: overlapping edits keep the first, writes aren't checked for syntax errors, nodes have `definition()` and `references()`, and lookups stay in the file unless the step asks for the workspace. For your own package (a local path), the run says so once per package, `Running <package> in 2.1 compatibility mode. Run 'codemod workflow upgrade' to move it to the 2.2 API.` on stderr; a registry package's run doesn't, since only its author can upgrade it. `--format jsonl` has a `compat` event for both (`{ "event": "compat", "package" }`). `--compat 2.1` or `--compat off` on `workflow run`, `codemod <package>`, `jssg run` and `jssg test` overrides it.
 
@@ -127,7 +134,7 @@ Older packages keep running: a package that doesn't declare `engine: "2.2"` in i
 - **Walk the workspace: `lookup()`, `join()` and `crawl()` (experimental)**: `lookup(edges)` makes a lookup from edges you know, `join({ from, to })` from two patterns joined on a captured name (tRPC procedures, event names, routes), and `crawl(lookups, start, { stopAt })` follows them. Across steps a node is its key: a step can return nodes, lookups and crawl results, and `lookup(result)` makes them lookups again in a later step. See [Walk the workspace](https://docs.codemod.com/community/jssg/semantic/joins#walk-the-workspace-lookups-join-and-crawl).
 - **Semantic answers describe the workspace when the step started**: a step sees earlier steps' edits, the same in a dry run as in a real run (types included), and never its own. Querying a root parsed from text the step produced throws instead of answering about the wrong code. See [the rule](https://docs.codemod.com/community/jssg/semantic/overview#answers-describe-the-workspace-when-the-step-started).
 
-### Fixes
+### 🐛 Fixes
 
 - Of a replace and an insert at the same place, the one made first comes first, as in 2.1: an insert made after the replace overlaps it (dropped with `{ overlaps: "first-wins" }`, an error otherwise). Before, both landed, so `mocha-to-node-test-runner` wrote `function (t, t, done)`.
 - `forEachFile({ include: [] })` selected every file of the language; an empty `include` now selects none, so a step given a list an earlier step found empty does nothing.
@@ -143,30 +150,38 @@ Older packages keep running: a package that doesn't declare `engine: "2.2"` in i
 - A callback that captured a lookup from `main` failed with `captures.x is a Object, which is not JSON`. A captured lookup or crawl result now crosses like a step's result (edges, nodes as keys; `lookup(x)` in the callback makes it a lookup again), and a captured node is its key. Capturing a built-in lookup such as `callGraph(lang).callers` fails with a message that says to ask for it inside the callback; the [Turn it on](https://docs.codemod.com/community/jssg/semantic/overview#turn-it-on) example did this and now does.
 - A value assigned to a type-annotated variable (`const x: string[] = [...]`) now reaches the variable's name in `dataflow(lang).uses`; before, the edge landed on the declaration and `crawl()` threw there.
 
-## CLI 2.1.2 - 2026-12-08
+</Update>
 
-### New
+<Update label="CLI 2.1.2" description="December 8, 2026">
+
+### ✨ New
 
 - Stream search output page by page ([#2548](https://github.com/codemod/codemod/pull/2548))
 
-## CLI 2.1.1 - 2026-12-08
+</Update>
 
-### New
+<Update label="CLI 2.1.1" description="December 8, 2026">
+
+### ✨ New
 
 - Codemod proxy and agent hooks, to search and read Grep-indexed repositories without cloning ([#2543](https://github.com/codemod/codemod/pull/2543))
 - Install script and self-update ([#2544](https://github.com/codemod/codemod/pull/2544))
 
-## CLI 2.1.0 - 2026-12-06
+</Update>
 
-### New
+<Update label="CLI 2.1.0" description="December 6, 2026">
+
+### ✨ New
 
 - Add root.builder, node builders that print in the file's style ([#2536](https://github.com/codemod/codemod/pull/2536))
 
-### Fixes
+### 🐛 Fixes
 
 - Treat declining the skill overwrite prompt as a choice, not an error ([#2534](https://github.com/codemod/codemod/pull/2534))
 
-## CLI 2.0.0 - 2026-12-01
+</Update>
+
+<Update label="CLI 2.0.0" description="December 1, 2026">
 
 ```bash
 npx codemod@2.0.0 --version   # codemod 2.0.0
@@ -174,7 +189,7 @@ npx codemod@2.0.0 --version   # codemod 2.0.0
 
 The first stable 2.0 release. These are the changes since 2.0.0-alpha.11.
 
-### Breaking changes
+### 💥 Breaking changes
 
 - **`astGrep` moved to `codemod/ast-grep`**, next to `parse`. Importing it from `codemod/workflow` (also under another name, or re-exported) is a build error that names the new module. What it does is unchanged: `forEachFile(selector, astGrep(rules))` takes the same rules and options, and runs and resumes as before. `codemod workflow upgrade` writes the new import, and `workflow.yaml` packages run as before.
 
@@ -242,14 +257,14 @@ The first stable 2.0 release. These are the changes since 2.0.0-alpha.11.
 - **A plain terminal asks manual approvals as the launcher does:** Decide later (the default), Approve or Reject. Before, "No" meant "decide later" in a terminal and "reject" in the launcher.
 - **`DECISION_API_KEY`, `DECISION_BASE_URL`, `DECISION_PATH` and `DECISION_AUTH_HEADER` without `DECISION_PROVIDER` belong only to the provider you chose** (`--model`, your saved model, or System One), never to one a package's `codemod.yaml` or an `ask()` call picks. Before, a key you set for one provider was sent to whichever provider a package named. Set the provider's own key variable (`OPENAI_API_KEY`, ...) or `DECISION_PROVIDER` to use another one. The consent question names the key variable that is sent.
 
-### New
+### ✨ New
 
 - **`astGrep` results count per rule, and per file on request.** `matchesByRule` gives each rule that matched or fixed something its totals: `{ [ruleId]: { matched, fixed } }`. With `astGrep(rules, { byFile: true })`, `matchesByFile` also lists, in path order, each file a rule matched or fixed: `{ path, rules: { [ruleId]: { matched, fixed } } }`. Per-file counts are opt-in so a large target doesn't record an entry per file; a reducer still gets each file's counts. `matched` is the first pass's matches, `fixed` the fixes applied over every pass that changed the file (planned, in a dry run). `matches`, `changes` and `failures` are unchanged. Two rules with the same `id` are refused, and rules with `severity: off` don't run. Results of steps recorded before this replay as they were recorded, without these fields: a resumed run should check for them (or start a new run). See [Counts per file and rule](https://docs.codemod.com/community/workflows/reference#counts-per-file-and-rule).
 - **`astGrep(rules, { findings: true })`** lists the matches as `findings.records`: path, rule, pass, language, byte range, and whether each was fixed, detected (no fix) or skipped (`reason: "overlapping-edit"`). At most 1000 records, with the rest counted in `omitted`. See [Findings](https://docs.codemod.com/community/workflows/reference#findings).
 - **Secret parameters.** Mark a parameter `@secret` in `workflow.ts` (`secret: true` in `workflow.yaml`) and the run stores `[redacted:param.<name>]` in its place: in run and step records, events (`--format jsonl`, the journal), approval questions and the report. Values of credential-like environment variables, `http()` credential headers, recorded `set-cookie` and an agent's `apiKey` are left out the same way. The workflow still gets the real values. `workflow resume` needs a secret parameter again (`--param <name>=...`) and refuses, saying which, when it is missing. A resume fills in only values the run recorded replacing (text that looks like a marker stays text), and refuses rather than guess or run a finished step again. See [Secret parameters](https://docs.codemod.com/community/workflows/reference#secret-parameters).
 - **`dependencies()` from `codemod/deps`** (experimental), inside a step: the repository's packages, declarations and catalogs read from `package.json`, `pnpm-workspace.yaml` and `.yarnrc.yml`, with no lockfile needed; `bump`, `add`, `remove` and `rename` edit the manifests as the step's file changes (shown, not written, in a dry run); `installed`, `chains`, `dependents` and `needsInstall` read the lockfiles only when first asked. `dependencyGraph` is unchanged. `semver` also has `gte`, `lte`, `minVersion`, `major`, `coerce`, `maxSatisfying` and `validRange`. See [Dependencies](https://docs.codemod.com/community/workflows/dependencies).
 
-### Fixes
+### 🐛 Fixes
 
 - Registry downloads whose size or SHA-256 doesn't match what the registry advertises are refused before anything is extracted or cached. Before, the CDN's gzip encoding was decoded before the check, so the mismatch was only logged. Packages cached by earlier versions are downloaded again once.
 - The local report server (`--report`) needs a per-server token, sent by the page it opens, on every API request, and only accepts a loopback `Host` and the page's own `Origin`. The URL printed in the terminal no longer includes the token unless the browser could not be opened.
@@ -287,40 +302,50 @@ The first stable 2.0 release. These are the changes since 2.0.0-alpha.11.
 - `workflow resume` waits up to two seconds for a run's locks when it finds the run busy just after another process let go of it.
 - The telemetry notice isn't shown when telemetry is off. Failure telemetry sends a category instead of error text, and runs of local packages and `jssg test` send "local package" or "local file" instead of a path.
 
-## CLI 1.18.7 - 2026-11-09
+</Update>
 
-### New
+<Update label="CLI 1.18.7" description="November 9, 2026">
+
+### ✨ New
 
 - Send PostHog person traits for logged-in users ([#2466](https://github.com/codemod/codemod/pull/2466))
 - Slim the codemod skill to CLI commands, send platform work to the hosted MCP ([#2470](https://github.com/codemod/codemod/pull/2470))
 
-### Fixes
+### 🐛 Fixes
 
 - getAllImports typescript edge case ([#2444](https://github.com/codemod/codemod/pull/2444))
 - Correct import lookup, insert, and rename gaps ([#2464](https://github.com/codemod/codemod/pull/2464))
 - Preserve leading bytes in root commitEdits so no-op codemods don't modify files ([#2453](https://github.com/codemod/codemod/pull/2453))
 - Make project MCP launchers and Claude update hooks portable, and fix `npx codemod ai` first run ([#2456](https://github.com/codemod/codemod/pull/2456))
 
-## CLI 1.18.6 - 2026-10-19
+</Update>
 
-### Fixes
+<Update label="CLI 1.18.6" description="October 19, 2026">
+
+### 🐛 Fixes
 
 - Codemod ai install fixes (OpenCode detection, Codex notify, duplicate list, skill/init docs) ([#2440](https://github.com/codemod/codemod/pull/2440))
 - Resolve local nested codemod sources from the declaring package ([#2447](https://github.com/codemod/codemod/pull/2447))
 
-## CLI 1.18.5 - 2026-10-14
+</Update>
 
-### Fixes
+<Update label="CLI 1.18.5" description="October 14, 2026">
+
+### 🐛 Fixes
 
 - Run Windows run steps as a batch file ([#2438](https://github.com/codemod/codemod/pull/2438))
 
-## CLI 1.18.4 - 2026-10-14
+</Update>
 
-### Fixes
+<Update label="CLI 1.18.4" description="October 14, 2026">
+
+### 🐛 Fixes
 
 - Refresh state before nested workflow steps ([#2443](https://github.com/codemod/codemod/pull/2443))
 
-## Platform - September 2026
+</Update>
+
+<Update label="September 2026">
 
 ### Highlights
 
@@ -340,17 +365,23 @@ The first stable 2.0 release. These are the changes since 2.0.0-alpha.11.
 
 - **JSSG authoring and execution**: The new `updateImport` helper in `@jssg/utils/javascript/imports` renames named import specifiers in place while preserving aliases and avoiding duplicates. Selector discovery now uses the same runtime as JSSG execution, reducing unnecessary broad file scans. Timeouts and cancellation also stop runs more reliably while they wait on workflow state or asynchronous operations.
 
-## CLI 1.18.3 - 2026-09-11
+</Update>
+
+<Update label="CLI 1.18.3" description="September 11, 2026">
 
 No user-facing changes.
 
-## CLI 1.17.3 - 2026-09-02
+</Update>
 
-### Fixes
+<Update label="CLI 1.17.3" description="September 2, 2026">
+
+### 🐛 Fixes
 
 - Align selector extraction with runtime ([#2407](https://github.com/codemod/codemod/pull/2407))
 
-## Platform - August 2026
+</Update>
+
+<Update label="August 2026">
 
 - **Private repository Grep**: Codemod Grep now searches encrypted snapshots of private and organization repositories you have granted access to. Index repositories, filter by language and path, browse grouped results with syntax highlighting, and hand off a completed search into an Insights dashboard. [Learn more →](https://docs.codemod.com/enterprise/grep)
 
@@ -371,56 +402,74 @@ No user-facing changes.
 
 - **Theme and onboarding polish**: Theme selection lives in the user menu, GitHub App setup during organization creation shows clearer permissions and verification steps, and registry hero copy/layout were simplified.
 
-## CLI 1.16.3 - 2026-08-31
+</Update>
 
-### Fixes
+<Update label="CLI 1.16.3" description="August 31, 2026">
+
+### 🐛 Fixes
 
 - Make nested JSSG execution cancellable ([#2402](https://github.com/codemod/codemod/pull/2402))
 
-## CLI 1.15.3 - 2026-08-25
+</Update>
 
-### Fixes
+<Update label="CLI 1.15.3" description="August 25, 2026">
+
+### 🐛 Fixes
 
 - Fall back to builder tag (CDMD-4903) ([#2396](https://github.com/codemod/codemod/pull/2396))
 - Expose runtime module in memory ([#2400](https://github.com/codemod/codemod/pull/2400))
 
-## CLI 1.15.2 - 2026-08-19
+</Update>
 
-### Fixes
+<Update label="CLI 1.15.2" description="August 19, 2026">
+
+### 🐛 Fixes
 
 - Publish musl native packages ([#2393](https://github.com/codemod/codemod/pull/2393))
 
-## CLI 1.15.1 - 2026-08-18
+</Update>
 
-### New
+<Update label="CLI 1.15.1" description="August 18, 2026">
+
+### ✨ New
 
 - Add Builder stable publish workflow ([#2386](https://github.com/codemod/codemod/pull/2386))
 - Add repository manifest command ([#2385](https://github.com/codemod/codemod/pull/2385))
 
-## CLI 1.14.1 - 2026-08-13
+</Update>
+
+<Update label="CLI 1.14.1" description="August 13, 2026">
 
 No user-facing changes.
 
-## CLI 1.14.0 - 2026-08-11
+</Update>
 
-### New
+<Update label="CLI 1.14.0" description="August 11, 2026">
+
+### ✨ New
 
 - Truncate error messages to a maximum length and improve error display formatting ([#2380](https://github.com/codemod/codemod/pull/2380))
 - Interactive capability approval ([#2381](https://github.com/codemod/codemod/pull/2381))
 
-## CLI 1.13.19 - 2026-08-08
+</Update>
 
-### New
+<Update label="CLI 1.13.19" description="August 8, 2026">
+
+### ✨ New
 
 - Implement composite telemetry sender and integrate Scarf gateway ([#2376](https://github.com/codemod/codemod/pull/2376))
 
-## CLI 1.13.18 - 2026-08-03
+</Update>
 
-### Fixes
+<Update label="CLI 1.13.18" description="August 3, 2026">
+
+### 🐛 Fixes
 
 - Secure auth token file permissions ([#2237](https://github.com/codemod/codemod/pull/2237))
 
-## Platform - July 2026
+</Update>
+
+<Update label="July 2026">
 
 - **Registry Insights dashboard templates**: Publishing a package with JSSG steps now attaches a ready-to-use Insights dashboard template. Starting Insights from a registry package loads that template with your repository preselected. You can also save a live dashboard back as the package template, and Wish can apply preset widgets when generating templates. [Learn more →](https://docs.codemod.com/enterprise/insights#dashboard-templates)
 
@@ -439,77 +488,101 @@ No user-facing changes.
   - Nested JSSG/codemod capabilities and dry-run sandbox writes behave more reliably
   - Nested codemod LLM usage is metered, and JSSG runtime events emit clearer structured logs
 
-## CLI 1.13.17 - 2026-07-31
+</Update>
 
-### Fixes
+<Update label="CLI 1.13.17" description="July 31, 2026">
+
+### 🐛 Fixes
 
 - Count nested codemod runs ([#2364](https://github.com/codemod/codemod/pull/2364))
 
-## CLI 1.13.16 - 2026-07-31
+</Update>
 
-### Fixes
+<Update label="CLI 1.13.16" description="July 31, 2026">
+
+### 🐛 Fixes
 
 - Allow publishing codemod llm imports ([#2358](https://github.com/codemod/codemod/pull/2358))
 
-## CLI 1.13.15 - 2026-07-30
+</Update>
 
-### New
+<Update label="CLI 1.13.15" description="July 30, 2026">
+
+### ✨ New
 
 - Meter nested codemod LLM usage ([#2351](https://github.com/codemod/codemod/pull/2351))
 
-## CLI 1.12.15 - 2026-07-29
+</Update>
 
-### Fixes
+<Update label="CLI 1.12.15" description="July 29, 2026">
+
+### 🐛 Fixes
 
 - Make codemod run telemetry reliable ([#2339](https://github.com/codemod/codemod/pull/2339))
 
-## CLI 1.12.14 - 2026-07-17
+</Update>
+
+<Update label="CLI 1.12.14" description="July 17, 2026">
 
 No user-facing changes.
 
-## CLI 1.12.13 - 2026-07-16
+</Update>
 
-### New
+<Update label="CLI 1.12.13" description="July 16, 2026">
+
+### ✨ New
 
 - Add Registry button to report UI ([#2286](https://github.com/codemod/codemod/pull/2286))
 
-### Fixes
+### 🐛 Fixes
 
 - Honor withFileTypes Dirents in curated fs ([#2330](https://github.com/codemod/codemod/pull/2330))
 
-## CLI 1.12.12 - 2026-07-11
+</Update>
 
-### Fixes
+<Update label="CLI 1.12.12" description="July 11, 2026">
+
+### 🐛 Fixes
 
 - Nested codemod capabilities ([#2315](https://github.com/codemod/codemod/pull/2315))
 
-## CLI 1.12.11 - 2026-07-10
+</Update>
 
-### New
+<Update label="CLI 1.12.11" description="July 10, 2026">
+
+### ✨ New
 
 - Enhance JSSG execution service to emit structured logs for runtime events ([#2317](https://github.com/codemod/codemod/pull/2317))
 
-## CLI 1.12.10 - 2026-07-09
+</Update>
 
-### Fixes
+<Update label="CLI 1.12.10" description="July 9, 2026">
+
+### 🐛 Fixes
 
 - Resolve target directory expr in sharding workflow steps ([#2311](https://github.com/codemod/codemod/pull/2311))
 
-## CLI 1.12.9 - 2026-07-09
+</Update>
+
+<Update label="CLI 1.12.9" description="July 9, 2026">
 
 No user-facing changes.
 
-## CLI 1.12.8 - 2026-07-09
+</Update>
 
-### New
+<Update label="CLI 1.12.8" description="July 9, 2026">
+
+### ✨ New
 
 - Add agent icons and enhance feedback button UI ([#2294](https://github.com/codemod/codemod/pull/2294))
 
-### Fixes
+### 🐛 Fixes
 
 - Dry run sandbox fs writes ([#2278](https://github.com/codemod/codemod/pull/2278))
 
-## Platform - June 2026
+</Update>
+
+<Update label="June 2026">
 
 - **Global Chat follow-ups are smoother**: Global Chat now offers concise next-action choices after codemod generation, so you can continue into an Insights dashboard, migration campaign, or another follow-up without being routed through registry pages. Client-side tool output handling is also more reliable, especially when a conversation triggers navigation, code execution, or multiple tool results in sequence.
 
@@ -539,44 +612,58 @@ No user-facing changes.
 
 - **Admin generation and website polish**: ARC gained prompt-driven idea generation, prompt-to-implementation flow, SonarCloud as a scrape source, mining/reporting codemod support, and more resilient implementation jobs. The website home animation copy, Clients section, CTA links, logo loading, and responsive layout were also refined.
 
-## CLI 1.12.7 - 2026-06-27
+</Update>
 
-### Fixes
+<Update label="CLI 1.12.7" description="June 27, 2026">
+
+### 🐛 Fixes
 
 - Harden workflow shell execution ([#2287](https://github.com/codemod/codemod/pull/2287))
 
-## CLI 1.12.6 - 2026-06-26
+</Update>
 
-### New
+<Update label="CLI 1.12.6" description="June 26, 2026">
+
+### ✨ New
 
 - Add support to dynamic imports with cb ([#2162](https://github.com/codemod/codemod/pull/2162))
 - Support feedback in report UI ([#2281](https://github.com/codemod/codemod/pull/2281))
 
-## CLI 1.12.5 - 2026-06-19
+</Update>
 
-### New
+<Update label="CLI 1.12.5" description="June 19, 2026">
+
+### ✨ New
 
 - Enforce pro/dry-run semantics for bundled child codemods ([#2266](https://github.com/codemod/codemod/pull/2266))
 
-## CLI 1.12.4 - 2026-06-10
+</Update>
 
-### New
+<Update label="CLI 1.12.4" description="June 10, 2026">
+
+### ✨ New
 
 - Add anonymous AI feedback ([#2260](https://github.com/codemod/codemod/pull/2260))
 
-## CLI 1.12.3 - 2026-06-04
+</Update>
 
-### New
+<Update label="CLI 1.12.3" description="June 4, 2026">
+
+### ✨ New
 
 - Python enhancements ([#2253](https://github.com/codemod/codemod/pull/2253))
 
-## CLI 1.11.3 - 2026-06-03
+</Update>
 
-### Fixes
+<Update label="CLI 1.11.3" description="June 3, 2026">
+
+### 🐛 Fixes
 
 - Reject unresolved publish dependencies ([#2246](https://github.com/codemod/codemod/pull/2246))
 
-## Platform - May 2026
+</Update>
+
+<Update label="May 2026">
 
 - **Codemod Builder in Global Chat**: Global Chat can now help turn repeatable migration requests into generated codemod packages, publish to the registry, iterate on source-available generated packages, and hand off to campaign creation when appropriate. It also gained page-aware suggestions, repository mentions, directive chips, chat history improvements, and codebase tools for file search, AST search, dependency lookup, and indexed repository context.
 
@@ -609,56 +696,74 @@ No user-facing changes.
   - Repository selectors now use a cleaner modal flow
   - The app shell, login experience, sidebar, user menu, dashboards, website landing pages, and mobile styling received broad polish
 
-## CLI 1.11.2 - 2026-05-26
+</Update>
 
-### Fixes
+<Update label="CLI 1.11.2" description="May 26, 2026">
+
+### 🐛 Fixes
 
 - Windows rolldown verbatim path ([#2238](https://github.com/codemod/codemod/pull/2238))
 
-## CLI 1.11.1 - 2026-05-20
+</Update>
 
-### New
+<Update label="CLI 1.11.1" description="May 20, 2026">
+
+### ✨ New
 
 - Add Codemod skill documentation and command structure ([#2226](https://github.com/codemod/codemod/pull/2226))
 - Data consolidation ([#2227](https://github.com/codemod/codemod/pull/2227))
 - Implement runtime event buffering and logging in handler functions ([#2214](https://github.com/codemod/codemod/pull/2214))
 
-## CLI 1.11.0 - 2026-05-19
+</Update>
 
-### New
+<Update label="CLI 1.11.0" description="May 19, 2026">
+
+### ✨ New
 
 - Enhance ShareButton component with authentication and dialog support ([#2177](https://github.com/codemod/codemod/pull/2177))
 
-## CLI 1.10.5 - 2026-05-13
+</Update>
 
-### New
+<Update label="CLI 1.10.5" description="May 13, 2026">
+
+### ✨ New
 
 - Add xml support ([#2198](https://github.com/codemod/codemod/pull/2198))
 
-## CLI 1.9.5 - 2026-05-13
+</Update>
 
-### Fixes
+<Update label="CLI 1.9.5" description="May 13, 2026">
+
+### 🐛 Fixes
 
 - Fix the scoped package resolution issue
 
-## CLI 1.9.4 - 2026-05-13
+</Update>
 
-### Fixes
+<Update label="CLI 1.9.4" description="May 13, 2026">
+
+### 🐛 Fixes
 
 - Fix addImport output format ([#2190](https://github.com/codemod/codemod/pull/2190))
 - Resolve package spec before downloading in RegistryClient ([#2191](https://github.com/codemod/codemod/pull/2191))
 
-## CLI 1.9.3 - 2026-05-07
+</Update>
 
-### Fixes
+<Update label="CLI 1.9.3" description="May 7, 2026">
+
+### 🐛 Fixes
 
 - Enhance structured logging with parsed log line support ([#2178](https://github.com/codemod/codemod/pull/2178))
 
-## CLI 1.9.2 - 2026-05-06
+</Update>
+
+<Update label="CLI 1.9.2" description="May 6, 2026">
 
 No user-facing changes.
 
-## Platform - April 2026
+</Update>
+
+<Update label="April 2026">
 
 - **Automations are now more powerful**: Automations can start from scheduled or incoming webhook triggers, scan codebases with ast-grep or JSSG queries, create campaigns, and pass action outputs into downstream steps. The editor now starts from a blank canvas, has clearer node insertion/configuration flows, shows action output fields, supports action-to-action chaining, and can use Handlebars templates for looping over array values.
 
@@ -694,98 +799,124 @@ No user-facing changes.
   - Managed update manifest failures now return an actionable 503 response instead of a generic server error
   - Select menus, dialogs over resizable panels, SAML setup docs, and the Studio banner received usability fixes
 
-## CLI 1.9.1 - 2026-04-29
+</Update>
+
+<Update label="CLI 1.9.1" description="April 29, 2026">
 
 No user-facing changes.
 
-## CLI 1.9.0 - 2026-04-28
+</Update>
 
-### New
+<Update label="CLI 1.9.0" description="April 28, 2026">
+
+### ✨ New
 
 - Multi workflow and fix opencode agent handoff ([#2158](https://github.com/codemod/codemod/pull/2158))
 
-### Fixes
+### 🐛 Fixes
 
 - Multiple fixes ([#2157](https://github.com/codemod/codemod/pull/2157))
 
-## CLI 1.8.4 - 2026-04-27
+</Update>
 
-### Fixes
+<Update label="CLI 1.8.4" description="April 27, 2026">
+
+### 🐛 Fixes
 
 - Route sandbox failures to task logs ([#2138](https://github.com/codemod/codemod/pull/2138))
 
-## CLI 1.8.3 - 2026-04-24
+</Update>
 
-### New
+<Update label="CLI 1.8.3" description="April 24, 2026">
+
+### ✨ New
 
 - Implement FetchingMemoryFs for lazy loading in-memory file system ([#2118](https://github.com/codemod/codemod/pull/2118))
 - relativeFilename and fix handling metrics in jssg tests ([#2133](https://github.com/codemod/codemod/pull/2133))
 
-### Fixes
+### 🐛 Fixes
 
 - Optimize file processing by early-out for cached content ([#2129](https://github.com/codemod/codemod/pull/2129))
 
-## CLI 1.8.2 - 2026-04-22
+</Update>
 
-### Fixes
+<Update label="CLI 1.8.2" description="April 22, 2026">
+
+### 🐛 Fixes
 
 - Remove task read/right from step exec
 
-## CLI 1.8.1 - 2026-04-22
+</Update>
 
-### Fixes
+<Update label="CLI 1.8.1" description="April 22, 2026">
+
+### 🐛 Fixes
 
 - Fix perfromance issue on cloud ([#2113](https://github.com/codemod/codemod/pull/2113))
 
-## CLI 1.8.0 - 2026-04-21
+</Update>
 
-### New
+<Update label="CLI 1.8.0" description="April 21, 2026">
+
+### ✨ New
 
 - Replace Pro codemod login prompt with free-preview notice ([#2107](https://github.com/codemod/codemod/pull/2107))
 - Sandboxed file system module ([#2110](https://github.com/codemod/codemod/pull/2110))
 
-## CLI 1.7.16 - 2026-04-21
+</Update>
 
-### New
+<Update label="CLI 1.7.16" description="April 21, 2026">
+
+### ✨ New
 
 - Ensure new imports are added on separate lines and respect source position ([#2097](https://github.com/codemod/codemod/pull/2097))
 
-### Fixes
+### 🐛 Fixes
 
 - Preserve default imports when removing named imports ([#2102](https://github.com/codemod/codemod/pull/2102))
 - Shards scanning and local git ([#2081](https://github.com/codemod/codemod/pull/2081))
 - Fix jssg codemod runs performance issue removing polling ([#2106](https://github.com/codemod/codemod/pull/2106))
 
-## CLI 1.7.15 - 2026-04-17
+</Update>
 
-### New
+<Update label="CLI 1.7.15" description="April 17, 2026">
+
+### ✨ New
 
 - Add customizable shard size support with expression resolution ([#2096](https://github.com/codemod/codemod/pull/2096))
 
-## CLI 1.7.14 - 2026-04-16
+</Update>
 
-### New
+<Update label="CLI 1.7.14" description="April 16, 2026">
+
+### ✨ New
 
 - Extend removeImport for var require and side-effect forms ([#2084](https://github.com/codemod/codemod/pull/2084))
 - Automatically pick up sharding files for js-ast-grep runs ([#2090](https://github.com/codemod/codemod/pull/2090))
 
-### Fixes
+### 🐛 Fixes
 
 - Fix release workflow ([#2091](https://github.com/codemod/codemod/pull/2091))
 
-## CLI 1.7.13 - 2026-04-10
+</Update>
 
-### New
+<Update label="CLI 1.7.13" description="April 10, 2026">
+
+### ✨ New
 
 - Workflow TUI rewrite ([#2069](https://github.com/codemod/codemod/pull/2069))
 
-## CLI 1.7.12 - 2026-04-08
+</Update>
 
-### New
+<Update label="CLI 1.7.12" description="April 8, 2026">
+
+### ✨ New
 
 - Enhance variable resolution with task context and new string list resolver ([#2063](https://github.com/codemod/codemod/pull/2063))
 
-## Platform - March 2026
+</Update>
+
+<Update label="March 2026">
 
 - **AI-native CLI & agent skills**: `npx codemod ai` now installs Codemod MCP and the `/codemod` command across Claude, Goose, OpenCode, Cursor, and Codex, with signed managed updates for installed components. Registry packages can now include installable skills, and bare `npx codemod` opens an interactive launcher for creating a package or running one from the registry.
 
@@ -819,99 +950,129 @@ No user-facing changes.
   - Empty runs no longer prompt you to open a report
   - `jssg` semantic analysis behaves better when `node_modules` is missing
 
-## CLI 1.7.11 - 2026-03-27
+</Update>
 
-### Fixes
+<Update label="CLI 1.7.11" description="March 27, 2026">
+
+### 🐛 Fixes
 
 - Remove auto harness detection ([#2059](https://github.com/codemod/codemod/pull/2059))
 - Fix semantic oxc issue when node_modules not installed + upgrade rquickjs ([#2060](https://github.com/codemod/codemod/pull/2060))
 
-## CLI 1.7.10 - 2026-03-25
+</Update>
 
-### New
+<Update label="CLI 1.7.10" description="March 25, 2026">
+
+### ✨ New
 
 - Implement deferred file deletion for renamed files in engine and test runner ([#2055](https://github.com/codemod/codemod/pull/2055))
 
-## CLI 1.7.9 - 2026-03-25
+</Update>
 
-### New
+<Update label="CLI 1.7.9" description="March 25, 2026">
+
+### ✨ New
 
 - Semantic analysis with workspace support and language handling ([#2052](https://github.com/codemod/codemod/pull/2052))
 
-## CLI 1.7.8 - 2026-03-24
+</Update>
 
-### New
+<Update label="CLI 1.7.8" description="March 24, 2026">
+
+### ✨ New
 
 - Ai native cli enhancements ([#2020](https://github.com/codemod/codemod/pull/2020))
 - Add dry run support for pro codemods ([#2044](https://github.com/codemod/codemod/pull/2044))
 
-## CLI 1.7.7 - 2026-03-19
+</Update>
 
-### New
+<Update label="CLI 1.7.7" description="March 19, 2026">
+
+### ✨ New
 
 - Remove @latest from npx codemod ([#2041](https://github.com/codemod/codemod/pull/2041))
 
-## CLI 1.7.6 - 2026-03-18
+</Update>
 
-### New
+<Update label="CLI 1.7.6" description="March 18, 2026">
+
+### ✨ New
 
 - Bash command prompt ([#2037](https://github.com/codemod/codemod/pull/2037))
 - Add shard step action for file migration and grouping ([#2036](https://github.com/codemod/codemod/pull/2036))
 
-## CLI 1.7.5 - 2026-03-13
+</Update>
 
-### New
+<Update label="CLI 1.7.5" description="March 13, 2026">
+
+### ✨ New
 
 - Add support for directory snapshot testing ([#2029](https://github.com/codemod/codemod/pull/2029))
 
-### Fixes
+### 🐛 Fixes
 
 - Update agentic steps to enhance sandbox handling for codex
 
-## CLI 1.7.4 - 2026-03-13
+</Update>
 
-### New
+<Update label="CLI 1.7.4" description="March 13, 2026">
+
+### ✨ New
 
 - Update resolve_expressions to support matrix context in expressions
 
-## CLI 1.7.3 - 2026-03-12
+</Update>
 
-### New
+<Update label="CLI 1.7.3" description="March 12, 2026">
+
+### ✨ New
 
 - Add support for commit checkpoints and pull request configurations in workflow nodes ([#2027](https://github.com/codemod/codemod/pull/2027))
 
-## CLI 1.7.2 - 2026-03-12
+</Update>
 
-### New
+<Update label="CLI 1.7.2" description="March 12, 2026">
+
+### ✨ New
 
 - Set RUST_LOG environment variable to error in build_agent_command
 - Implement retry logic for HTTP requests in CloudStateAdapter
 
-## CLI 1.7.1 - 2026-03-11
+</Update>
 
-### New
+<Update label="CLI 1.7.1" description="March 11, 2026">
+
+### ✨ New
 
 - Enhance TUI event handling and logging ([#2021](https://github.com/codemod/codemod/pull/2021))
 
-## CLI 1.7.0 - 2026-03-10
+</Update>
 
-### New
+<Update label="CLI 1.7.0" description="March 10, 2026">
+
+### ✨ New
 
 - Add TUI for managing workflow runs ([#2003](https://github.com/codemod/codemod/pull/2003))
 
-## CLI 1.5.6 - 2026-03-06
+</Update>
 
-### Fixes
+<Update label="CLI 1.5.6" description="March 6, 2026">
+
+### 🐛 Fixes
 
 - General fixes and improvements ([#2010](https://github.com/codemod/codemod/pull/2010))
 
-## CLI 1.5.5 - 2026-03-04
+</Update>
 
-### New
+<Update label="CLI 1.5.5" description="March 4, 2026">
+
+### ✨ New
 
 - Add support for Codex agent execution via LLM_AGENT env var ([#2004](https://github.com/codemod/codemod/pull/2004))
 
-## Platform - February 2026
+</Update>
+
+<Update label="February 2026">
 
 - **Shareable reports**: Codemod execution reports can now be shared via URL, complete with metrics, file lists, and diff viewers — with Open Graph previews for social sharing. The CLI now also supports a `--report` flag to open reports locally in the browser.
 
@@ -963,67 +1124,85 @@ No user-facing changes.
   - Large widget payloads offloaded to Redis for snappier dashboards
   - Database query planner optimizations for improved query performance
 
-## CLI 1.5.4 - 2026-02-26
+</Update>
 
-### New
+<Update label="CLI 1.5.4" description="February 26, 2026">
+
+### ✨ New
 
 - Add output format option for structured logging support
 
-## CLI 1.5.3 - 2026-02-26
+</Update>
 
-### New
+<Update label="CLI 1.5.3" description="February 26, 2026">
+
+### ✨ New
 
 - Implement structured logging with JSONL support ([#1997](https://github.com/codemod/codemod/pull/1997))
 
-### Fixes
+### 🐛 Fixes
 
 - Line ending normalization ([#1996](https://github.com/codemod/codemod/pull/1996))
 
-## CLI 1.5.2 - 2026-02-25
+</Update>
 
-### Fixes
+<Update label="CLI 1.5.2" description="February 25, 2026">
+
+### 🐛 Fixes
 
 - Handle module evaluation promise and surface errors
 
-## CLI 1.5.1 - 2026-02-25
+</Update>
 
-### New
+<Update label="CLI 1.5.1" description="February 25, 2026">
+
+### ✨ New
 
 - Support LESS in wasm builds
 - cross-thread state management in jssg apis ([#1988](https://github.com/codemod/codemod/pull/1988))
 
-## CLI 1.5.0 - 2026-02-19
+</Update>
 
-### New
+<Update label="CLI 1.5.0" description="February 19, 2026">
+
+### ✨ New
 
 - Add web based report UI ([#1980](https://github.com/codemod/codemod/pull/1980))
 
-### Fixes
+### 🐛 Fixes
 
 - Normalize entry path slashes on Windows ([#1981](https://github.com/codemod/codemod/pull/1981))
 - Improve JS code extraction from rolldown bundler output ([#1983](https://github.com/codemod/codemod/pull/1983))
 
-## CLI 1.4.2 - 2026-02-13
+</Update>
 
-### Fixes
+<Update label="CLI 1.4.2" description="February 13, 2026">
+
+### 🐛 Fixes
 
 - Support metrics in jssg test ([#1975](https://github.com/codemod/codemod/pull/1975))
 
-## CLI 1.4.1 - 2026-02-12
+</Update>
 
-### New
+<Update label="CLI 1.4.1" description="February 12, 2026">
+
+### ✨ New
 
 - Add php, c#, c++, c, angular, ruby, elixir, css, html, and kotlin templates ([#1859](https://github.com/codemod/codemod/pull/1859))
 
-## CLI 1.4.0 - 2026-02-11
+</Update>
 
-### New
+<Update label="CLI 1.4.0" description="February 11, 2026">
+
+### ✨ New
 
 - Add SHA256 hashing support for content modification detection in in-memory execution ([#1960](https://github.com/codemod/codemod/pull/1960))
 - Add jssg metrics instructions ([#1965](https://github.com/codemod/codemod/pull/1965))
 - Dynamic linking and jssgTransform ([#1966](https://github.com/codemod/codemod/pull/1966))
 
-## Platform - January 2026
+</Update>
+
+<Update label="January 2026">
 
 - **Multi-repo insights**: Select multiple repositories in the Insights dashboard to analyze patterns across your entire codebase at once. Template variables are now always visible and editable.
 
@@ -1045,92 +1224,120 @@ No user-facing changes.
   - Cleaner footer with updated links
   - Removed counter badge from registry header for a cleaner look
 
-## CLI 1.3.14 - 2026-01-29
+</Update>
 
-### New
+<Update label="CLI 1.3.14" description="January 29, 2026">
+
+### ✨ New
 
 - Ignore comments order for loose strictness ([#1948](https://github.com/codemod/codemod/pull/1948))
 
-### Fixes
+### 🐛 Fixes
 
 - Avoid sending failure kind of event when cdmd succeeds ([#1950](https://github.com/codemod/codemod/pull/1950))
 
-## CLI 1.3.13 - 2026-01-26
+</Update>
 
-### New
+<Update label="CLI 1.3.13" description="January 26, 2026">
+
+### ✨ New
 
 - Add MetricsModule for metrics tracking
 
-## CLI 1.3.12 - 2026-01-23
+</Update>
 
-### New
+<Update label="CLI 1.3.12" description="January 23, 2026">
+
+### ✨ New
 
 - Introduce metrics tracking for codemod executions ([#1936](https://github.com/codemod/codemod/pull/1936))
 - Semantic testing ([#1937](https://github.com/codemod/codemod/pull/1937))
 - Add cardinality to jssg codemods + jssg execution timeout ([#1938](https://github.com/codemod/codemod/pull/1938))
 - agent-friendly-cli-enhacments ([#1939](https://github.com/codemod/codemod/pull/1939))
 
-## CLI 1.3.11 - 2026-01-04
+</Update>
 
-### Fixes
+<Update label="CLI 1.3.11" description="January 4, 2026">
+
+### 🐛 Fixes
 
 - Fix codemod steps running codemod from the registry
 
-## CLI 1.3.10 - 2025-12-22
+</Update>
 
-### New
+<Update label="CLI 1.3.10" description="December 22, 2025">
+
+### ✨ New
 
 - Add options for GitHub Actions workflow and monorepo workspace structure in codemod init
 
-## CLI 1.3.9 - 2025-12-21
+</Update>
 
-### Fixes
+<Update label="CLI 1.3.9" description="December 21, 2025">
+
+### 🐛 Fixes
 
 - Fix clippy and unit tests
 
-## CLI 1.3.8 - 2025-12-21
+</Update>
+
+<Update label="CLI 1.3.8" description="December 21, 2025">
 
 No user-facing changes.
 
-## CLI 1.3.7 - 2025-12-21
+</Update>
 
-### New
+<Update label="CLI 1.3.7" description="December 21, 2025">
+
+### ✨ New
 
 - Add optional semantic provider to InMemoryExecutionOptions
 - Integrate virtual filesystem support across language providers
 - Allow publishing packages using a custom bearer token
 
-## CLI 1.3.6 - 2025-12-17
+</Update>
 
-### New
+<Update label="CLI 1.3.6" description="December 17, 2025">
+
+### ✨ New
 
 - Add jssg-utils package with import manipulation utilities
 
-## CLI 1.3.5 - 2025-12-12
+</Update>
 
-### Fixes
+<Update label="CLI 1.3.5" description="December 12, 2025">
+
+### 🐛 Fixes
 
 - Fix issues
 
-## CLI 1.3.4 - 2025-12-11
+</Update>
 
-### Fixes
+<Update label="CLI 1.3.4" description="December 11, 2025">
+
+### 🐛 Fixes
 
 - Fix workflow global package bug for insert or update ([#1889](https://github.com/codemod/codemod/pull/1889))
 
-## CLI 1.3.3 - 2025-12-02
+</Update>
 
-### New
+<Update label="CLI 1.3.3" description="December 2, 2025">
+
+### ✨ New
 
 - Add functionality to reset failed tasks to pending on state change
 
-## CLI 1.3.2 - 2025-12-02
+</Update>
 
-### Fixes
+<Update label="CLI 1.3.2" description="December 2, 2025">
+
+### 🐛 Fixes
 
 - Update task status check to exclude 'Failed' from terminal states
 
-## Platform - November 2025
+</Update>
+
+<Update label="November 2025">
 
 - **Semantic analysis for codemods**: JS/TS and Python now support workspace-wide definitions and references, enabling cross-file aware codemods powered by semantic providers. ([Learn more ->](https://docs.codemod.com/community/jssg/semantic/overview))
 - **Campaign creation streamlined**: The campaign creation UI is now cleaner, and when launching from “apply to repository,” the associated codemod is pre-selected to accelerate setup.
@@ -1147,22 +1354,26 @@ No user-facing changes.
   - Next.js build process is more stable, with refreshed dependencies.
   - UI fixes, including code editor indentation and ARC/UI touch-ups, keep the app consistent and polished.
 
-## CLI 1.3.1 - 2025-11-29
+</Update>
 
-### New
+<Update label="CLI 1.3.1" description="November 29, 2025">
+
+### ✨ New
 
 - Update jssg and Codemod CLI documentation, remove ast-grep instructions, and enhance semantic analysis details
 - Enhance project initialization by adding support for 'bun' package manager and updating codemod command in package.json
 - Format AST dump output for improved readability
 - Switch python semantics to ruff's ty_ide
 
-### Fixes
+### 🐛 Fixes
 
 - Fix package manager selection
 
-## CLI 1.3.0 - 2025-11-28
+</Update>
 
-### New
+<Update label="CLI 1.3.0" description="November 28, 2025">
+
+### ✨ New
 
 - Replace swc with oxc
 - Semantic analysis for js
@@ -1171,27 +1382,33 @@ No user-facing changes.
 - Allow optionally getting import statement as definition instead of resolving external
 - Invalidate semantic cache after file modification
 
-### Fixes
+### 🐛 Fixes
 
 - Revert to swc for transpilation
 
-## CLI 1.2.1 - 2025-11-11
+</Update>
 
-### New
+<Update label="CLI 1.2.1" description="November 11, 2025">
+
+### ✨ New
 
 - Add workflow-global package for sharing variables across workflow steps ([#1836](https://github.com/codemod/codemod/pull/1836))
 
-## CLI 1.2.0 - 2025-11-06
+</Update>
 
-### New
+<Update label="CLI 1.2.0" description="November 6, 2025">
+
+### ✨ New
 
 - Add in-memory execution support for jssg codemods
 
-### Fixes
+### 🐛 Fixes
 
 - Move codemod binary resolution to runtime from installation time
 
-## Platform - October 2025
+</Update>
+
+<Update label="October 2025">
 
 ![October update highlights](https://raw.githubusercontent.com/codemod/codemod/main/docs/images/product-updates/october-update-highlights.jpg)
 
@@ -1226,24 +1443,30 @@ No user-facing changes.
 - Streamlined repository selection with search and infinite scroll
 - Cleaner task cards and status indicators
 
-## CLI 1.1.2 - 2025-10-24
+</Update>
 
-### Fixes
+<Update label="CLI 1.1.2" description="October 24, 2025">
+
+### 🐛 Fixes
 
 - Change capabilities from Vec to HashSet and fix issues with capabilities
 
-## CLI 1.1.1 - 2025-10-24
+</Update>
+
+<Update label="CLI 1.1.1" description="October 24, 2025">
 
 No user-facing changes.
 
-## CLI 1.1.0 - 2025-10-23
+</Update>
 
-### New
+<Update label="CLI 1.1.0" description="October 23, 2025">
+
+### ✨ New
 
 - Create llrt-capabilities crate
 - Add capabilities into codemod.yaml template
 
-### Fixes
+### 🐛 Fixes
 
 - Fix unused result variable in json_edit.rs file ([#1834](https://github.com/codemod/codemod/pull/1834))
 - Fix tests
@@ -1254,17 +1477,21 @@ No user-facing changes.
 - Fix refactor errors
 - Correct command syntax in init for target
 
-## CLI 1.0.18 - 2025-10-10
+</Update>
 
-### New
+<Update label="CLI 1.0.18" description="October 10, 2025">
+
+### ✨ New
 
 - Add repository choice into init ([#1780](https://github.com/codemod/codemod/pull/1780))
 
-### Fixes
+### 🐛 Fixes
 
 - Fix jsonpath parsing and manipulation function
 
-## Platform - September 2025
+</Update>
+
+<Update label="September 2025">
 
 - **Studio Multi-File Model**: Introduces a faster, more reliable state with persistent sessions and seamless migration of older workspaces.
 - **Explorer Performance & UX**: Virtualized tree with rename, reorder, create, and delete actions plus hotkeys. Actions are transactional and consistent.
@@ -1281,33 +1508,43 @@ No user-facing changes.
 - **Docs & Templates**: Adds a pull request template and improves registry search suggestions.
 - **Polish & Fixes**: Build compliance improvements, safer multi-host headers, pagination correctness, stable editor updates, UI interaction refinements, and many under-the-hood improvements.
 
-## CLI 1.0.17 - 2025-09-25
+</Update>
 
-### New
+<Update label="CLI 1.0.17" description="September 25, 2025">
+
+### ✨ New
 
 - Implement command execution with streaming output
 
-## CLI 1.0.16 - 2025-09-25
+</Update>
 
-### New
+<Update label="CLI 1.0.16" description="September 25, 2025">
+
+### ✨ New
 
 - Add number fields and multi-line strings to params schema
 
-## CLI 1.0.15 - 2025-09-25
+</Update>
 
-### Fixes
+<Update label="CLI 1.0.15" description="September 25, 2025">
+
+### 🐛 Fixes
 
 - Fix the issue with jssg tests finding expected files
 
-## CLI 1.0.14 - 2025-09-24
+</Update>
 
-### Fixes
+<Update label="CLI 1.0.14" description="September 24, 2025">
+
+### 🐛 Fixes
 
 - Remove redundant task completion notification after task failure
 
-## CLI 1.0.13 - 2025-09-19
+</Update>
 
-### New
+<Update label="CLI 1.0.13" description="September 19, 2025">
+
+### ✨ New
 
 - Powerful expression evaluation and conditional steps
 - Introduce AI agent step capabilities with configurable prompts and environment settings
@@ -1315,126 +1552,152 @@ No user-facing changes.
 - Add boolean params type support
 - Add name and description to property types
 
-### Fixes
+### 🐛 Fixes
 
 - Fix hanging task execution notifications
 - Fix disable analytic flag bug ([#1781](https://github.com/codemod/codemod/pull/1781))
 - Fix matrix_value omitting non-string values in scheduler)
 
-## CLI 1.0.12 - 2025-09-15
+</Update>
 
-### New
+<Update label="CLI 1.0.12" description="September 15, 2025">
+
+### ✨ New
 
 - Add support for matrix values and thread configuration in jssg commands
 - Improved schema system for params and states
 
-### Fixes
+### 🐛 Fixes
 
 - Fix variable resolution escaping whitespaces
 
-## CLI 1.0.11 - 2025-09-14
+</Update>
 
-### Fixes
+<Update label="CLI 1.0.11" description="September 14, 2025">
+
+### 🐛 Fixes
 
 - Fix extraction to handle gzip uncompressing by reqwest
 
-## CLI 1.0.10 - 2025-09-13
+</Update>
 
-### New
+<Update label="CLI 1.0.10" description="September 13, 2025">
+
+### ✨ New
 
 - Enhance jssg configuration system with hierarchical support
 - Add parameters support to jssg configuration
 
-### Fixes
+### 🐛 Fixes
 
 - Convert input/expected tests to hashmap
 - Improve logic to just replace the input by expected once
 
-## CLI 1.0.9 - 2025-09-13
+</Update>
 
-### New
+<Update label="CLI 1.0.9" description="September 13, 2025">
+
+### ✨ New
 
 - Switch bundler to rolldown
 - Handle matrix task matching based on matrix input values
 
-### Fixes
+### 🐛 Fixes
 
 - Remove download URL from publish command output
 
-## CLI 1.0.8 - 2025-09-10
+</Update>
 
-### New
+<Update label="CLI 1.0.8" description="September 10, 2025">
+
+### ✨ New
 
 - Dot notation resolution for state paths
 - Add applicability selector to jssg
 
-## CLI 1.0.7 - 2025-09-10
+</Update>
 
-### New
+<Update label="CLI 1.0.7" description="September 10, 2025">
+
+### ✨ New
 
 - Add events for jssg local and workflow local runs, and cli panics and add disable analytics feature [CDMD-4429] [CDMD-4423] ([#1727](https://github.com/codemod/codemod/pull/1727))
 
-### Fixes
+### 🐛 Fixes
 
 - Extend jssg module resolution options
 
-## CLI 1.0.6 - 2025-09-06
+</Update>
 
-### New
+<Update label="CLI 1.0.6" description="September 6, 2025">
+
+### ✨ New
 
 - Add codemod mcp
 - Improve the prompts
 
-## CLI 1.0.5 - 2025-09-05
+</Update>
 
-### New
+<Update label="CLI 1.0.5" description="September 5, 2025">
+
+### ✨ New
 
 - Better compatibility with ast-grep/napi
 
-### Fixes
+### 🐛 Fixes
 
 - Only add language patterns if include_globs is not set
 - Fix support for 'fs/promises' module path conversion
 
-## CLI 1.0.4 - 2025-09-04
+</Update>
 
-### Fixes
+<Update label="CLI 1.0.4" description="September 4, 2025">
+
+### 🐛 Fixes
 
 - Respect gitignore
 
-## CLI 1.0.3 - 2025-09-02
+</Update>
 
-### New
+<Update label="CLI 1.0.3" description="September 2, 2025">
+
+### ✨ New
 
 - Add os and arch for posthug report ([#1713](https://github.com/codemod/codemod/pull/1713))
 - Fix matrix strategy from state and add tests for state-derived matrix
 - Enhance matrix task recompilation logic and update tests for manual trigger workflows
 
-### Fixes
+### 🐛 Fixes
 
 - Add shorthand for --update-snapshot arg
 - Fix WASM byte offset handling
 
-## CLI 1.0.2 - 2025-08-16
+</Update>
 
-### Fixes
+<Update label="CLI 1.0.2" description="August 16, 2025">
+
+### 🐛 Fixes
 
 - Adjust command execution for Windows compatibility in legacy codemod
 
-## CLI 1.0.1 - 2025-08-13
+</Update>
 
-### New
+<Update label="CLI 1.0.1" description="August 13, 2025">
+
+### ✨ New
 
 - Optimize scanned files with ast-grep rules
 - Improve OIDC callback HTML response
 
-### Fixes
+### 🐛 Fixes
 
 - Fix the download process
 
-## CLI 1.0.0 - 2025-08-12
+</Update>
 
-### New
+<Update label="CLI 1.0.0" description="August 12, 2025">
+
+### ✨ New
 
 - Improve CLI UX with better prints, progress bars, and cleaned legacy logs [CDMD-4385] ([#1686](https://github.com/codemod/codemod/pull/1686))
 - Finish the refactor!
@@ -1443,7 +1706,7 @@ No user-facing changes.
 - Add version
 - Implement default constructor for AsyncFileWriter
 
-### Fixes
+### 🐛 Fixes
 
 - Fix login logic in CLI ([#1690](https://github.com/codemod/codemod/pull/1690))
 - Resolve npm publication issues in cargo-release workflow
@@ -1452,7 +1715,9 @@ No user-facing changes.
 - Update target path argument description for consistency across commands
 - Optimize Arc::clone s
 
-## Platform - July 2025
+</Update>
+
+<Update label="July 2025">
 
 - **API Keys Management**: Generate, rotate, and revoke keys with per-user/org permissions and automatic expiry.
 - **Package Registry Overhaul**: Publish, search, and download codemods with version pinning, download stats, and scoped visibility.
@@ -1462,7 +1727,9 @@ No user-facing changes.
 - **Security Improvements**: Enhanced security measures to keep your projects and data safe.
 - **Under-the-hood Improvements**: bug fixes, dependency upgrades, and refactors for better stability.
 
-## Platform - June 2025
+</Update>
+
+<Update label="June 2025">
 
 - **Faster, lighter Codemod Studio**: the underlying runtime was rebuilt, cutting load times when you switch languages and adding support for several new languages.
 - **GitLab integration reliability**: improved token handling makes CI workflows and branch pushes smoother.
@@ -1472,7 +1739,9 @@ No user-facing changes.
 - **Design polish**: refreshed 404 page with subtle animations plus button, colour, and spacing tweaks across the app.
 - **Various bug fixes & minor enhancements**: ongoing quality-of-life improvements.
 
-## Platform - May 2025
+</Update>
+
+<Update label="May 2025">
 
 ![May update highlights](https://raw.githubusercontent.com/codemod/codemod/main/docs/images/product-updates/may-update-highlights.jpg)
 
@@ -1486,7 +1755,9 @@ No user-facing changes.
 - **Under the hood**: General performance enhancements across the platform for a faster, more reliable experience.
 - **Enterprise experience**: New pro codemods and enterprise features for [enterprise customers](https://codemod.com/pricing).
 
-## Platform - April 2025
+</Update>
+
+<Update label="April 2025">
 
 We're excited to announce a new feature, [Codemod Insights](https://app.codemod.com/insights)! 🚀
 
@@ -1521,3 +1792,5 @@ What's new:
 [Try Codemod Studio now →](https://app.codemod.com/studio)
 
 As we continue to roll out even more features, your feedback (via email or [Slack](https://go.codemod.com/community)) helps us improve your experience. Thank you for being a valued part of our community!
+
+</Update>
