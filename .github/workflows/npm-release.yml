@@ -5,10 +5,13 @@ on:
     branches:
       - main
     # Changesets acts on a new changeset or on a version npm doesn't have yet.
+    # The packages' sources are here so that a fix for a failed publish retries it.
     paths:
       - ".changeset/**"
-      - "packages/*/package.json"
-      - "crates/codemod-sandbox/package.json"
+      - "packages/**"
+      - "crates/codemod-sandbox/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
       - ".github/workflows/npm-release.yml"
 
 concurrency: ${{ github.workflow }}-${{ github.ref }}

@@ -6,42 +6,44 @@ name: Repo health
 on:
   push:
     branches: ["main"]
-    paths:
-      # Health workflow + its fixture tests
-      - ".codemod/**"
-      - ".github/workflows/maintenance.yml"
-      # single-version-crates reads Cargo.lock / workspace manifests
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "crates/**/Cargo.toml"
-      - "rust-toolchain.toml"
-      - ".github/actions/setup-rust/**"
-      # latest-pins surfaces (see .codemod/workflows/health.ts USER_FACING)
-      - "docs/**/*.mdx"
-      - "crates/cli/src/**"
-      - "crates/mcp/src/**"
-      - "crates/cli/npm/README.md"
   pull_request:
     branches: ["main"]
-    paths:
-      - ".codemod/**"
-      - ".github/workflows/maintenance.yml"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "crates/**/Cargo.toml"
-      - "rust-toolchain.toml"
-      - ".github/actions/setup-rust/**"
-      - "docs/**/*.mdx"
-      - "crates/cli/src/**"
-      - "crates/mcp/src/**"
-      - "crates/cli/npm/README.md"
-
 permissions:
   contents: read
 
 jobs:
+  # Not `on.paths`: GitHub checks only the first 300 files of a diff there.
+  changes:
+    name: Detect Changes
+    runs-on: ubuntu-latest
+    outputs:
+      health: ${{ steps.filter.outputs.health }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            health:
+              # Health workflow + its fixture tests
+              - '.codemod/**'
+              - '.github/workflows/maintenance.yml'
+              # single-version-crates reads Cargo.lock / workspace manifests
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'crates/**/Cargo.toml'
+              - 'rust-toolchain.toml'
+              - '.github/actions/setup-rust/**'
+              # latest-pins surfaces (see .codemod/workflows/health.ts USER_FACING)
+              - 'docs/**/*.mdx'
+              - 'crates/cli/src/**'
+              - 'crates/mcp/src/**'
+              - 'crates/cli/npm/README.md'
+
   repo-health:
     name: Repo health
+    needs: changes
+    if: needs.changes.outputs.health == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:

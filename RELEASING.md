@@ -5,8 +5,8 @@ GitHub. The root `README.md` and `CONTRIBUTING.md` point here. Agents should
 follow this file rather than inventing a release PR title.
 
 The **Auto: publish other npm packages** workflow is Changesets for packages
-such as `@jssg/utils`. It runs when a `main` push changes a changeset or one of
-those packages' `package.json`. It does **not** publish `codemod` or the
+such as `@jssg/utils`. It runs when a `main` push changes a changeset, one of
+those packages or the root dependencies. It does **not** publish `codemod` or the
 `@codemod.com/cli-*` platform packages. Those names are ignored in
 `.changeset/config.json`.
 
@@ -68,12 +68,15 @@ bash .github/scripts/promote-cli.sh "$version" # only if npm's latest is this ve
   files, so if they are gone, replace the `gh run download` line with:
 
 ```bash
+# A failed download removes artifacts/, so the next command stops too.
+(
+set -o pipefail
 while read -r platform target binary; do
   file=codemod
   [[ "$platform" == win32-* ]] && file=codemod.exe
   mkdir -p "artifacts/$target"
   curl -fsSL "https://registry.npmjs.org/@codemod.com/cli-$platform/-/cli-$platform-$version.tgz" |
-    tar -xzO "package/$file" > "artifacts/$target/$binary"
+    tar -xzO "package/$file" > "artifacts/$target/$binary" || exit 1
 done <<'EOF'
 darwin-arm64 aarch64-apple-darwin codemod-darwin-aarch64
 darwin-x64 x86_64-apple-darwin codemod-darwin-x86_64
@@ -83,6 +86,7 @@ linux-x64-gnu x86_64-unknown-linux-gnu codemod-linux-x86_64-gnu
 linux-x64-musl x86_64-unknown-linux-musl codemod-linux-x86_64-musl
 win32-x64-msvc x86_64-pc-windows-msvc codemod-windows-x86_64.exe
 EOF
+) || rm -rf artifacts
 ```
 
 ## Versions and npm tags
