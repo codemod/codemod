@@ -33,9 +33,9 @@ and publishes all eight npm packages. Once npm has them, it:
 ### Changelog
 
 There is one changelog, `docs/changelog.mdx`. The docs site shows it, and
-`CHANGELOG.md` only links to it, because GitHub shows a symlink as a bare path. An entry lists the `feat`, `fix` and `perf`
-commits that touch `crates/` since the last release in the changelog, by title,
-so write PR titles for CLI users. Use full `https://` links in it: relative ones
+`CHANGELOG.md` only links to it, because GitHub shows a symlink as a bare path.
+An entry lists the `feat`, `fix` and `perf` commits that touch `crates/` since
+the last release in the changelog, by title, so write PR titles for CLI users. Use full `https://` links in it: relative ones
 work in only one of the two places.
 
 ### When a run fails
