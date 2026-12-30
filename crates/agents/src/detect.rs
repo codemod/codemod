@@ -57,6 +57,12 @@ fn from_env(is_set: impl Fn(&str) -> bool) -> Option<ParentAgent> {
     })
 }
 
+/// The agent whose own variable is set, without looking at processes: cheap
+/// enough for every invocation. An editor's terminal does not count.
+pub fn agent_in_env(is_set: impl Fn(&str) -> bool) -> Option<&'static dyn Adapter> {
+    from_env(is_set).map(|parent| parent.adapter)
+}
+
 /// The agents the environment points at, the surest first: those whose own
 /// variable is set, then those whose editor's variable is, which says only
 /// that this runs in that editor's terminal. For callers that ask which

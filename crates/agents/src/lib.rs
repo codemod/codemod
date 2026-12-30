@@ -42,7 +42,7 @@ mod which;
 use std::path::PathBuf;
 
 pub use adapter::{Adapter, Autonomy, ReadOnly, Task};
-pub use detect::{agents_in_env, parent_agent, Evidence, ParentAgent};
+pub use detect::{agent_in_env, agents_in_env, parent_agent, Evidence, ParentAgent};
 pub use event::{AgentEvent, FileChange, FileChangeKind, Stream, Usage};
 pub use run::{Outcome, Run, RunError};
 

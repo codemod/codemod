@@ -225,22 +225,24 @@ pub async fn handler(args: &Command, telemetry: TelemetrySenderMutex) -> Result<
         crate::report_server::serve_report(report).await?;
     }
 
+    let mut properties = crate::commands::run_telemetry::ending_properties(&outcome);
+    properties.extend([
+        ("executionId".to_string(), execution_id),
+        (
+            "runTimeSeconds".to_string(),
+            outcome.duration.as_secs_f64().to_string(),
+        ),
+        ("dirtyRun".to_string(), args.allow_dirty.to_string()),
+        ("dryRun".to_string(), dry_run.to_string()),
+        ("cliVersion".to_string(), CLI_VERSION.to_string()),
+        ("os".to_string(), std::env::consts::OS.to_string()),
+        ("arch".to_string(), std::env::consts::ARCH.to_string()),
+    ]);
     telemetry
         .send_event_logged(
             BaseEvent {
                 kind: "localWorkflowExecuted".to_string(),
-                properties: HashMap::from([
-                    ("executionId".to_string(), execution_id),
-                    (
-                        "runTimeSeconds".to_string(),
-                        outcome.duration.as_secs_f64().to_string(),
-                    ),
-                    ("dirtyRun".to_string(), args.allow_dirty.to_string()),
-                    ("dryRun".to_string(), dry_run.to_string()),
-                    ("cliVersion".to_string(), CLI_VERSION.to_string()),
-                    ("os".to_string(), std::env::consts::OS.to_string()),
-                    ("arch".to_string(), std::env::consts::ARCH.to_string()),
-                ]),
+                properties,
             },
             None,
         )

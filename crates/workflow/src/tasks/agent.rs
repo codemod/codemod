@@ -91,6 +91,9 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
     }
 
     if let Some(parent) = parent_agent() {
+        if autonomy == Autonomy::Full {
+            run.services.summary.mark_partial();
+        }
         instructions(task, &request);
         task.log(format!(
             "handed to {}, which runs this workflow",
@@ -152,7 +155,12 @@ fn approve(
         endpoint: endpoint.map(str::to_string),
     };
     match task.approve(&approval) {
-        Decision::Approved => Ok(()),
+        Decision::Approved => {
+            if autonomy == Autonomy::Full {
+                task.run.services.summary.mark_partial();
+            }
+            Ok(())
+        }
         Decision::Denied => Err(TaskError::Failed(not_approved(
             task,
             &format!("running {label}"),

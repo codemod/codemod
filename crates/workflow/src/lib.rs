@@ -8,7 +8,7 @@
 //! translates it into the same TypeScript.
 
 use std::collections::HashSet;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use butterflow_core::config::InstallSkillExecutor;
@@ -103,11 +103,23 @@ pub struct Services {
 pub struct Summary {
     diffs: Mutex<Vec<FileDiff>>,
     pub stats: ExecutionStats,
+    /// A command or agent ran: what it changed is not in `stats` or `diffs`.
+    ran_uncounted: AtomicBool,
 }
 
 impl Summary {
     pub fn diffs(&self) -> Vec<FileDiff> {
         self.diffs.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Whether a shell command or coding agent ran, whose file changes are
+    /// not counted.
+    pub fn is_partial(&self) -> bool {
+        self.ran_uncounted.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn mark_partial(&self) {
+        self.ran_uncounted.store(true, Ordering::Relaxed);
     }
 
     pub(crate) fn add_diff(&self, diff: FileDiff) {

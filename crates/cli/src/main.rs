@@ -35,6 +35,7 @@ use crate::auth::TokenStorage;
 use ascii_art::print_ascii_art;
 use codemod_telemetry::{
     send_composite::CompositeSender,
+    send_context::ContextSender,
     send_event::{PostHogSender, TelemetrySender, TelemetrySenderOptions},
     send_null::NullSender,
     send_scarf::ScarfSender,
@@ -334,6 +335,30 @@ fn do_not_track(value: Option<&str>) -> bool {
     })
 }
 
+/// Where this invocation runs, on every event it sends: the coding agent
+/// that started it (an id from a fixed list), whether it is a CI job, and
+/// whether a person can answer in a terminal.
+fn invocation_properties(
+    no_interactive: bool,
+    env: impl Fn(&str) -> Option<String>,
+) -> std::collections::HashMap<String, String> {
+    let mut properties = std::collections::HashMap::from([
+        (
+            "ci".to_string(),
+            utils::interactive::in_ci(env("CI").as_deref()).to_string(),
+        ),
+        (
+            "interactive".to_string(),
+            utils::interactive::is_interactive(no_interactive).to_string(),
+        ),
+    ]);
+    let is_set = |name: &str| env(name).is_some_and(|value| !value.trim().is_empty());
+    if let Some(agent) = codemod_agents::agent_in_env(is_set) {
+        properties.insert("agent".to_string(), agent.id().to_string());
+    }
+    properties
+}
+
 const PERSON_TRAITS_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 
 async fn await_person_traits_sync(handle: Option<tokio::task::JoinHandle<()>>) {
@@ -601,17 +626,28 @@ async fn run_cli() -> Result<()> {
             // PostHog is the primary backend; Scarf is best-effort alongside it.
             // If PostHog fails to initialize, Scarf can still carry telemetry
             // on its own rather than disabling telemetry entirely.
-            match (posthog, scarf) {
+            let sender: Option<Arc<dyn TelemetrySender>> = match (posthog, scarf) {
                 (Some(posthog), scarf) => {
                     let mut sender = CompositeSender::new(Arc::new(posthog));
                     if let Some(scarf) = scarf {
                         sender = sender.with_secondary(Arc::new(scarf));
                     }
-                    let sender: Box<dyn TelemetrySender + Send + Sync> = Box::new(sender);
-                    Arc::new(sender)
+                    Some(Arc::new(sender))
                 }
-                (None, Some(scarf)) => Arc::new(Box::new(scarf)),
-                (None, None) => Arc::new(Box::new(NullSender {})),
+                (None, Some(scarf)) => Some(Arc::new(scarf)),
+                (None, None) => None,
+            };
+            match sender {
+                Some(sender) => {
+                    let no_interactive = std::env::args_os()
+                        .skip(1)
+                        .take_while(|arg| arg != "--")
+                        .any(|arg| arg == "--no-interactive");
+                    let context =
+                        invocation_properties(no_interactive, |name| std::env::var(name).ok());
+                    Arc::new(Box::new(ContextSender::new(sender, context)))
+                }
+                None => Arc::new(Box::new(NullSender {})),
             }
         } else {
             Arc::new(Box::new(NullSender {}))
@@ -976,6 +1012,26 @@ mod tests {
         let trailing_args = vec!["jest-to-vitest".to_string(), "--dry-run".to_string()];
         let route = classify_implicit_route(&trailing_args);
         assert!(matches!(route, Some(ImplicitRoute::Run(_))));
+    }
+
+    #[test]
+    fn events_name_the_coding_agent_and_ci_but_not_an_editors_terminal() {
+        let properties = |set: &'static [(&'static str, &'static str)]| {
+            invocation_properties(true, move |name| {
+                set.iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.to_string())
+            })
+        };
+
+        let claude = properties(&[("CLAUDECODE", "1"), ("CI", "true")]);
+        assert_eq!(claude["agent"], "claude-code");
+        assert_eq!(claude["ci"], "true");
+        assert_eq!(claude["interactive"], "false");
+
+        let editor = properties(&[("CURSOR_TRACE_ID", "x")]);
+        assert!(!editor.contains_key("agent"));
+        assert_eq!(editor["ci"], "false");
     }
 
     #[test]

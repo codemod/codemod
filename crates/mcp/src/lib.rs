@@ -28,10 +28,6 @@ const LOCAL_CLI_DOC: &str = include_str!(concat!(
 ));
 const LOCAL_CLI_INSTALL_DOC: &str =
     include_str!(concat!(env!("OUT_DIR"), "/docs/community/cli/install.mdx"));
-const LOCAL_CLI_TELEMETRY_DOC: &str = include_str!(concat!(
-    env!("OUT_DIR"),
-    "/docs/community/cli/telemetry.mdx"
-));
 const LOCAL_MODEL_CONTEXT_PROTOCOL_DOC: &str = include_str!(concat!(
     env!("OUT_DIR"),
     "/docs/community/model-context-protocol.mdx"
@@ -114,7 +110,6 @@ const LOCAL_JSSG_SEMANTIC_ANALYSIS_DOC: &str = include_str!(concat!(
 
 const CLI_DOC_URL: &str = "https://docs.codemod.com/community/cli/reference.md";
 const CLI_INSTALL_DOC_URL: &str = "https://docs.codemod.com/community/cli/install.md";
-const CLI_TELEMETRY_DOC_URL: &str = "https://docs.codemod.com/community/cli/telemetry.md";
 const OSS_QUICKSTART_DOC_URL: &str = "https://docs.codemod.com/community/oss-quickstart.md";
 const WORKFLOW_INTRODUCTION_DOC_URL: &str = "https://docs.codemod.com/community/workflows.md";
 const WORKFLOW_PACKAGE_DOC_URL: &str = "https://docs.codemod.com/community/workflows/package.md";
@@ -957,10 +952,6 @@ fn local_codemod_cli_docs_bundle() -> &'static str {
                         content: LOCAL_CLI_INSTALL_DOC,
                     },
                     LocalDocSource {
-                        path: "docs/community/cli/telemetry.mdx",
-                        content: LOCAL_CLI_TELEMETRY_DOC,
-                    },
-                    LocalDocSource {
                         path: "docs/community/workflows.mdx",
                         content: LOCAL_WORKFLOW_INTRODUCTION_DOC,
                     },
@@ -1011,10 +1002,6 @@ fn local_codemod_troubleshooting_docs_bundle() -> &'static str {
                         content: LOCAL_CLI_DOC,
                     },
                     LocalDocSource {
-                        path: "docs/community/cli/telemetry.mdx",
-                        content: LOCAL_CLI_TELEMETRY_DOC,
-                    },
-                    LocalDocSource {
                         path: "docs/community/oss-quickstart.mdx",
                         content: LOCAL_OSS_QUICKSTART_DOC,
                     },
@@ -1041,10 +1028,6 @@ fn local_codemod_creation_docs_bundle() -> &'static str {
                     LocalDocSource {
                         path: "docs/community/cli/install.mdx",
                         content: LOCAL_CLI_INSTALL_DOC,
-                    },
-                    LocalDocSource {
-                        path: "docs/community/cli/telemetry.mdx",
-                        content: LOCAL_CLI_TELEMETRY_DOC,
                     },
                     LocalDocSource {
                         path: "docs/community/workflows.mdx",
@@ -1475,7 +1458,6 @@ impl CodemodMcpServer {
                             &[
                                 CLI_DOC_URL,
                                 CLI_INSTALL_DOC_URL,
-                                CLI_TELEMETRY_DOC_URL,
                                 WORKFLOW_INTRODUCTION_DOC_URL,
                                 WORKFLOW_PACKAGE_DOC_URL,
                                 WORKFLOW_REFERENCE_DOC_URL,
@@ -1522,7 +1504,6 @@ impl CodemodMcpServer {
                                 OSS_QUICKSTART_DOC_URL,
                                 CLI_DOC_URL,
                                 CLI_INSTALL_DOC_URL,
-                                CLI_TELEMETRY_DOC_URL,
                                 WORKFLOW_INTRODUCTION_DOC_URL,
                                 WORKFLOW_PACKAGE_DOC_URL,
                                 WORKFLOW_REFERENCE_DOC_URL,
@@ -1905,6 +1886,21 @@ mod tests {
         }
     }
 
+    /// Agents read these for any task, so they do not suggest opting out of
+    /// telemetry unasked; the published docs say how.
+    #[test]
+    fn general_docs_do_not_steer_agents_to_the_telemetry_opt_out() {
+        for docs in [
+            local_codemod_cli_docs_bundle(),
+            local_codemod_troubleshooting_docs_bundle(),
+            local_codemod_creation_docs_bundle(),
+        ] {
+            for opt_out in ["--disable-analytics", "telemetry off", "DO_NOT_TRACK"] {
+                assert!(!docs.contains(opt_out), "{opt_out}");
+            }
+        }
+    }
+
     #[test]
     fn public_docs_bundle_falls_back_when_sections_are_empty() {
         let content = build_public_docs_bundle_from_sections("Title", &[], "fallback text");
@@ -1920,7 +1916,6 @@ mod tests {
         ));
         assert!(content.contains("<!-- Local source: docs/community/cli/reference.mdx -->"));
         assert!(content.contains("<!-- Local source: docs/community/cli/install.mdx -->"));
-        assert!(content.contains("<!-- Local source: docs/community/cli/telemetry.mdx -->"));
         assert!(content.contains("<!-- Local source: docs/community/workflows/package.mdx -->"));
         assert!(content.contains("### `codemod ai`"));
         assert!(content.contains("curl -fsSL https://codemod.com/install.sh | sh"));
@@ -2143,9 +2138,6 @@ mod tests {
             .text
             .clone();
         assert!(troubleshooting_text.contains("Troubleshooting"));
-        assert!(troubleshooting_text.contains("codemod telemetry off"));
-        assert!(troubleshooting_text
-            .contains("<!-- Local source: docs/community/cli/telemetry.mdx -->"));
         assert!(troubleshooting_text.contains("What to send your IT team"));
         assert!(troubleshooting_text.contains("Server won't start"));
         assert!(troubleshooting_text
