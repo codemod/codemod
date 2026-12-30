@@ -118,7 +118,10 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          shared-key: release-${{ matrix.target }}-workspace
+          cache-workspace-crates: true
+          # Tags cannot restore another tag's cache. Main seeds these keys.
+          save-if: false
 
       - name: Ensure target is installed
         run: rustup target add ${{ matrix.target }}
@@ -187,24 +190,15 @@ jobs:
           fi
           echo "Building version $VERSION"
 
+      # One cargo invocation unifies features for the CLI and Node addon.
+      # musl keeps a second addon build so the CLI stays statically linked.
       - name: Build
-        run: |
-          cargo build --release -p codemod --target ${{ matrix.target }}
+        shell: bash
+        run: bash .github/scripts/release-build.sh ${{ matrix.target }}
         env:
           POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
           # Optional override; falls back to the default Scarf gateway when unset.
           SCARF_GATEWAY_URL: ${{ vars.SCARF_GATEWAY_URL }}
-
-      # The Node.js addon behind `codemod/host` and `codemod/testing`. Node on
-      # musl loads addons dynamically, so musl builds link the C runtime
-      # dynamically here.
-      - name: Build Node.js addon
-        shell: bash
-        run: |
-          if [[ "${{ matrix.target }}" == *-musl ]]; then
-            export RUSTFLAGS="-C target-feature=-crt-static"
-          fi
-          cargo build --release -p codemod-node --target ${{ matrix.target }}
 
       - name: Chmod binary
         shell: bash

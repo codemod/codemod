@@ -1,0 +1,114 @@
+name: Release cache
+
+# Tag workflows can restore caches from main, not from another tag. Seed the
+# seven Cargo Release targets on main so the next tag does not compile cold.
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - ".github/workflows/release-cache.yml"
+      - ".github/workflows/cargo-release.yml"
+      - ".github/scripts/release-build.sh"
+      - ".github/actions/setup-rust/**"
+  pull_request:
+    paths:
+      - ".github/workflows/release-cache.yml"
+      - ".github/workflows/cargo-release.yml"
+      - ".github/scripts/release-build.sh"
+      - ".github/scripts/release-cache-keys.test.sh"
+      - ".github/actions/setup-rust/**"
+  schedule:
+    - cron: "11 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Check release cache keys
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash .github/scripts/release-cache-keys.test.sh
+
+  seed:
+    name: Seed ${{ matrix.target }} release cache
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-musl
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-musl
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-latest
+            target: x86_64-apple-darwin
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Setup pinned Rust
+        uses: ./.github/actions/setup-rust
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-${{ matrix.target }}-workspace
+          cache-workspace-crates: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # An exact key hit is never saved again, so a partial cache from a failed
+          # build would stay until the key changes.
+          cache-on-failure: false
+
+      - name: Ensure target is installed
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Install dependencies (Linux only)
+        if: startsWith(matrix.target, 'x86_64-unknown-linux') || startsWith(matrix.target, 'aarch64-unknown-linux')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config build-essential libssl-dev
+
+      - name: Install musl toolchain (Linux musl only)
+        if: endsWith(matrix.target, '-musl')
+        run: sudo apt-get install -y musl-tools
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - uses: pnpm/action-setup@v6
+
+      - name: Install report UI dependencies
+        run: pnpm install --frozen-lockfile --filter codemod-report-ui...
+
+      - name: Build report UI
+        run: pnpm --filter codemod-report-ui build
+
+      - name: Build
+        shell: bash
+        run: bash .github/scripts/release-build.sh ${{ matrix.target }}
+        env:
+          POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
+          SCARF_GATEWAY_URL: ${{ vars.SCARF_GATEWAY_URL }}

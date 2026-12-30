@@ -20,6 +20,15 @@ is_superseded() {
     v0-rust-dynamic-parser-*) return 0 ;;
     v0-rust-perf-release-cli-workspace-*) return 1 ;;
     v0-rust-perf-release-cli-*) return 0 ;;
+    v0-rust-release-*-workspace-*) return 1 ;;
+    # Tag-scoped Cargo Release caches. The next tag cannot restore them.
+    v0-rust-x86_64-unknown-linux-gnu-build-*) return 0 ;;
+    v0-rust-x86_64-unknown-linux-musl-build-*) return 0 ;;
+    v0-rust-aarch64-unknown-linux-gnu-build-*) return 0 ;;
+    v0-rust-aarch64-unknown-linux-musl-build-*) return 0 ;;
+    v0-rust-aarch64-apple-darwin-build-*) return 0 ;;
+    v0-rust-x86_64-apple-darwin-build-*) return 0 ;;
+    v0-rust-x86_64-pc-windows-msvc-build-*) return 0 ;;
     # Pre-pin rustc hashes. Current jobs restore the pinned hashes only.
     v0-rust-*-169dcb6f-*) return 0 ;;
     v0-rust-*-408358bf-*) return 0 ;;

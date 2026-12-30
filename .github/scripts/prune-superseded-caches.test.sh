@@ -37,7 +37,11 @@ expect superseded v0-rust-windows-runners-Windows_NT-x64-a9cac15b-1dadd209
 expect superseded v0-rust-rust-test-Linux-x64-09f32a93-4388b97c
 expect keep v0-rust-rust-format-Linux-x64-e8b3ee54-4388b97c
 expect superseded v0-rust-rust-format-Linux-x64-169dcb6f-4388b97c
-expect keep v0-rust-x86_64-unknown-linux-gnu-build-Linux-x64-a5909f1c-4388b97c
+expect superseded v0-rust-x86_64-unknown-linux-gnu-build-Linux-x64-a5909f1c-4388b97c
+expect superseded v0-rust-x86_64-apple-darwin-build-Darwin-arm64-8e22847a-4388b97c
+expect superseded v0-rust-x86_64-pc-windows-msvc-build-Windows_NT-x64-95163b7f-1dadd209
+expect keep v0-rust-release-x86_64-unknown-linux-gnu-workspace-Linux-x64-e8b3ee54-4388b97c
+expect keep v0-rust-release-x86_64-apple-darwin-workspace-Darwin-arm64-8e22847a-4388b97c
 expect keep node-cache-Linux-x64-pnpm-deadbeef
 
 check() {
