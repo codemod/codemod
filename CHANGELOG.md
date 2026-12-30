@@ -19,7 +19,7 @@ All notable changes to this project will be documented in this file.
 
 All notable changes to this project will be documented in this file.
 
-## [2.2.3] - Unreleased
+## [2.2.3] - 2026-12-30
 
 - *(cli)* Telemetry events say which coding agent ran the command, whether it was a CI job, and the run id the CLI prints. A local workflow's event says how the run ended, and a run stopped by uncommitted changes has its own failure category. The run summary says when its file counts are incomplete because files changed by shell commands or coding agents are not counted.
 - *(mcp)* The CLI, troubleshooting and codemod creation instructions no longer include the telemetry page. It is still in the published docs.
