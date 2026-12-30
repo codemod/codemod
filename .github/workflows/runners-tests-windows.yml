@@ -16,6 +16,7 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/runners-tests-windows.yml"
+      - ".github/actions/setup-rust/**"
   pull_request:
     branches: [main]
     paths:
@@ -31,6 +32,7 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/runners-tests-windows.yml"
+      - ".github/actions/setup-rust/**"
   workflow_dispatch:
 
 permissions:
@@ -53,42 +55,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # dtolnay/rust-toolchain@stable installs floating stable beside the repo pin.
-      # rust-cache hashes every installed rustc, so a stable bump misses a cache
-      # that cargo never used (builds still follow rust-toolchain.toml).
-      - name: Read pinned Rust toolchain
-        id: rust-toolchain
-        shell: bash
-        run: |
-          channel="$(sed -nE 's/^channel[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' rust-toolchain.toml | head -n1)"
-          if [[ -z "$channel" ]]; then
-            echo "rust-toolchain.toml is missing a channel" >&2
-            exit 1
-          fi
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-
-      # rust-cache hashes every installed rustc via `rustup toolchain list`.
-      # The windows-2022 image currently also has stable 1.100.1.
-      - name: Drop unused Rust toolchains
-        shell: bash
-        run: |
-          set -euo pipefail
-          pinned="${{ steps.rust-toolchain.outputs.channel }}"
-          rustup default "$pinned"
-          rustup toolchain list
-          while read -r toolchain; do
-            [[ -z "$toolchain" ]] && continue
-            case "$toolchain" in
-              "$pinned"|"$pinned"-*) continue ;;
-            esac
-            rustup toolchain uninstall "$toolchain"
-          done < <(rustup toolchain list --quiet)
-          rustup toolchain list
+      - name: Setup pinned Rust
+        uses: ./.github/actions/setup-rust
 
       # Seeded on main; PRs restore from base/default and must not write
       # PR-scoped caches (those thrash the 10GB repo limit and evict Windows).

@@ -5,6 +5,7 @@ on:
     branches: ["main", "engine/code-first"]
     paths:
       - ".github/workflows/performance.yml"
+      - ".github/actions/setup-rust/**"
       - "scripts/perf/**"
       - "crates/**"
       - "Cargo.toml"
@@ -15,6 +16,7 @@ on:
     branches: ["main"]
     paths:
       - ".github/workflows/performance.yml"
+      - ".github/actions/setup-rust/**"
       - "scripts/perf/**"
       - "crates/**"
       - "Cargo.toml"
@@ -42,9 +44,11 @@ jobs:
       DO_NOT_TRACK: "1"
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: perf-release-cli
+          shared-key: perf-release-cli-workspace
+          cache-workspace-crates: true
           cache-on-failure: true
       - name: Install build dependencies
         run: |
@@ -72,9 +76,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: perf-release-cli
+          shared-key: perf-release-cli-workspace
+          cache-workspace-crates: true
           # Only the main warm job writes; PR saves create duplicates that
           # crowd out Windows caches under the repo limit.
           save-if: false

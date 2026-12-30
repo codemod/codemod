@@ -13,7 +13,9 @@ on:
       - "crates/cli/Cargo.toml"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "rust-toolchain.toml"
       - ".github/workflows/jssg-tests-windows.yml"
+      - ".github/actions/setup-rust/**"
   pull_request:
     branches:
       - main
@@ -26,7 +28,9 @@ on:
       - "crates/cli/Cargo.toml"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "rust-toolchain.toml"
       - ".github/workflows/jssg-tests-windows.yml"
+      - ".github/actions/setup-rust/**"
   workflow_dispatch:
 
 permissions:
@@ -44,24 +48,29 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup pinned Rust
+        uses: ./.github/actions/setup-rust
 
       # Seeded on main; PRs restore from base/default and must not write
       # PR-scoped caches (those thrash the 10GB repo limit and evict Windows).
+      # Workspace crates are cached here: this job rebuilds them on every warm
+      # run otherwise. New shared-key so main saves the larger artifact set.
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: windows-jssg
+          shared-key: windows-jssg-workspace
+          cache-workspace-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
 
+      # `--bin codemod` builds the CLI unit tests only. Default `-p codemod`
+      # also compiles every CLI integration test, which this filter never runs.
       - name: Run Windows CLI bundling tests
         shell: pwsh
         run: |
-          cargo test -p codemod commands::jssg::test::tests -- --nocapture *>&1 | Tee-Object -FilePath jssg-test.log
+          cargo test -p codemod --bin codemod commands::jssg::test::tests -- --nocapture *>&1 | Tee-Object -FilePath jssg-test.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test -p codemod utils::rolldown_bundler::tests -- --nocapture *>&1 | Tee-Object -Append -FilePath jssg-test.log
+          cargo test -p codemod --bin codemod utils::rolldown_bundler::tests -- --nocapture *>&1 | Tee-Object -Append -FilePath jssg-test.log
           exit $LASTEXITCODE
 
       - name: Upload test log
