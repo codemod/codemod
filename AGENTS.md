@@ -91,7 +91,7 @@ Mintlify beyond a short human Wish overview.
 
 ## CLI releases
 
-Publish the CLI by running the **Release CLI** workflow with the new version; see
+Publish the CLI by running the **Run: Release CLI** workflow with the new version; see
 [`RELEASING.md`](RELEASING.md). **Auto: publish other npm packages** is Changesets.
 
 Release CLI writes the changelog entry from PR titles (`feat`, `fix`, `perf` under
@@ -100,9 +100,12 @@ to the published docs changelog; don't add release entries by hand.
 
 ## CI workflows
 
-- **CI** runs each job only when its path filter in `.github/workflows/ci.yml` matches. If a job starts
+- Workflow names start with how they are used: **Run:** a person starts it, **Test:** an automatic
+  check, **Auto:** automatic upkeep such as caches and publishing. Some **Test:** and **Auto:** workflows
+  also have a **Run workflow** button, for re-running them by hand.
+- **Test: CI** runs each job only when its path filter in `.github/workflows/ci.yml` matches. If a job starts
   reading a new file, add that file to its filter.
-- `.github/scripts/*` tests run in CI's **CI Scripts** job. Editing those scripts doesn't start the Rust
+- `.github/scripts/*` tests run in its **CI Scripts** job. Editing those scripts doesn't start the Rust
   jobs, except for the two that choose which Rust packages to test.
 - Deleting or renaming a workflow file leaves its old entry Active on GitHub. Disable the entry with
   `gh workflow disable`, unless another branch still has the file.
@@ -112,7 +115,7 @@ to the published docs changelog; don't add release entries by hand.
 - Rust formatting: `cargo fmt --check`
 - Rust lint: `cargo clippy --tests --no-deps -- -D warnings`
 - Rust tests: `cargo test` or `cargo test -p <crate>`
-- Repo health (one crossterm in `codemod`, no `codemod@latest` in docs and messages): `cargo run -p codemod -- workflow run -w .codemod/workflows/health.ts --target . --no-interactive` (CI: **Repo health**, `.github/workflows/maintenance.yml`)
+- Repo health (one crossterm in `codemod`, no `codemod@latest` in docs and messages): `cargo run -p codemod -- workflow run -w .codemod/workflows/health.ts --target . --no-interactive` (CI: **Test: repo health**, `.github/workflows/maintenance.yml`)
 - Runtime TypeScript (engine and npm package) and public types: `pnpm --filter codemod typecheck`
 - npm package tests, on both hosts (build `codemod` and `codemod-node` first):
   `pnpm --filter codemod test`

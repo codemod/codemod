@@ -1,4 +1,4 @@
-name: Dynamic parser tests
+name: "Test: dynamic parsers"
 
 on:
   push:

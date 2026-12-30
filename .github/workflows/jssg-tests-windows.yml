@@ -1,4 +1,4 @@
-name: Codemod JSSG tests (windows-2022)
+name: "Test: JSSG (Windows)"
 
 on:
   push:

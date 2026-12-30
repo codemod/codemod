@@ -1,5 +1,5 @@
 # npm's trusted publishing names this file: keep the filename.
-name: Release CLI
+name: "Run: Release CLI"
 
 on:
   workflow_dispatch:

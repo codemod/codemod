@@ -12,12 +12,12 @@ those packages or the root dependencies. It does **not** publish `codemod` or th
 
 ## Release
 
-**Release CLI** is the only workflow to run. The ones named **Auto: …** run by
-themselves. **CLI smoke test** runs inside Release CLI; run it by hand only to
-re-check a version that is already on npm.
+**Run: Release CLI** is the only workflow to run. The ones named **Test: …** and
+**Auto: …** run by themselves. **Test: published CLI** runs inside Release CLI; run
+it by hand only to re-check a version that is already on npm.
 
 1. Check that CI is green on `main`.
-2. Open [**Release CLI**](https://github.com/codemod/codemod/actions/workflows/cargo-release.yml),
+2. Open [**Run: Release CLI**](https://github.com/codemod/codemod/actions/workflows/cargo-release.yml),
    click **Run workflow** and enter the new version, such as `2.2.4`. Or:
 
 ```bash
