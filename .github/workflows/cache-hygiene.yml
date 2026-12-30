@@ -1,0 +1,100 @@
+name: Cache hygiene
+
+# GitHub deletes a cache that nobody restores for 7 days, and evicts the least
+# recently used entries when the repo is over its quota. Drop keys left behind
+# by the *-workspace rename, and refresh Linux CI caches that PRs restore.
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  push:
+    branches: ["main"]
+    paths:
+      - ".github/workflows/cache-hygiene.yml"
+      - ".github/scripts/prune-superseded-caches.sh"
+      - ".github/scripts/prune-superseded-caches.test.sh"
+      - ".github/actions/setup-rust/**"
+  pull_request:
+    paths:
+      - ".github/workflows/cache-hygiene.yml"
+      - ".github/scripts/prune-superseded-caches.sh"
+      - ".github/scripts/prune-superseded-caches.test.sh"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  test:
+    name: Check cache prune rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash .github/scripts/prune-superseded-caches.test.sh
+
+  prune:
+    name: Delete superseded caches
+    if: github.event_name != 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Delete superseded caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/prune-superseded-caches.sh
+
+  warm-rust-test:
+    name: Restore Linux Rust Test cache
+    # Refresh caches even when pruning fails, so an API error cannot let them expire.
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    needs: prune
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=lld
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-test-lld-line-tables-workspace
+          cache-workspace-crates: true
+          save-if: false
+
+  warm-linux:
+    name: Restore Linux ${{ matrix.cache }} cache
+    # Refresh caches even when pruning fails, so an API error cannot let them expire.
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    needs: prune
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            cache: rust-lint-workspace
+          - os: ubuntu-latest
+            cache: repo-health-workspace
+          - os: ubuntu-latest
+            cache: rust-format
+          - os: ubuntu-24.04
+            cache: perf-release-cli-workspace
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.cache }}
+          cache-workspace-crates: ${{ matrix.cache != 'rust-format' }}
+          save-if: false

@@ -33,6 +33,8 @@ on:
       - "rust-toolchain.toml"
       - ".github/workflows/runners-tests-windows.yml"
       - ".github/actions/setup-rust/**"
+  schedule:
+    - cron: "41 6 * * *"
   workflow_dispatch:
 
 permissions:

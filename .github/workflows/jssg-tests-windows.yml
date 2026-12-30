@@ -31,6 +31,10 @@ on:
       - "rust-toolchain.toml"
       - ".github/workflows/jssg-tests-windows.yml"
       - ".github/actions/setup-rust/**"
+  # Path filters skip most main merges, so a daily run reseeds and refreshes
+  # the Windows cache before GitHub's 7-day unused eviction.
+  schedule:
+    - cron: "23 6 * * *"
   workflow_dispatch:
 
 permissions:
