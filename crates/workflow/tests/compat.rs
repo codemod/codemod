@@ -69,6 +69,37 @@ nodes:
     assert!(report.steps.is_empty(), "{:?}", report.steps);
 }
 
+/// The translation can't see what an expression adds, so the step is refused.
+#[cfg(windows)]
+#[test]
+fn posix_shell_state_from_an_expression_fails_the_step_on_windows() {
+    let h = Harness::new();
+    let workflow = h.workflow_file(
+        "workflow.yaml",
+        r#"
+version: "1"
+params:
+  schema:
+    record:
+      type: string
+      default: echo seen=true >> "$STATE_OUTPUTS"
+nodes:
+  - id: stateful
+    name: Stateful
+    steps:
+      - name: Record
+        run: ${{ params.record }}
+      - name: Read
+        if: state.seen == true
+        run: echo seen
+"#,
+    );
+    let report = h.start_loaded(workflow, Value::Null, false);
+    let error = output(&report).unwrap_err();
+    assert!(error.contains("its state would be lost"), "{error}");
+    assert!(!h.target.path().join("$STATE_OUTPUTS").exists());
+}
+
 /// The state a step writes itself before it ends its shell, and through
 /// scripts the YAML only names, in the target and in the package.
 #[cfg(windows)]

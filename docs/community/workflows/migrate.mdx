@@ -253,7 +253,7 @@ On Windows, `run:` steps run in `cmd`. They can write workflow state to the file
 
 Keep the quotes, because the path can contain spaces. With `echo`, put the redirection first, as above: `cmd` reads a digit right before `>>`, as in `echo count=1>> file`, as a stream number and leaves it out of the text. With other commands, such as `npx`, put it last: lines after a command that starts with a redirection may not run.
 
-The file must be UTF-8 text. `>>` in Windows PowerShell writes UTF-16, which fails the step; use `Add-Content` there. A step that starts the `bash` of WSL doesn't pass `STATE_OUTPUTS` on to it, so state written there can be lost.
+The file must be UTF-8 text. `>>` in Windows PowerShell writes UTF-16, which fails the step; use `Add-Content -Encoding UTF8` there. A step that starts the `bash` of WSL doesn't pass `STATE_OUTPUTS` on to it, so state written there can be lost.
 
 A command that contains `$STATE_OUTPUTS` or `${STATE_OUTPUTS}` would lose its state in `cmd`, and a script that starts with `#!` can't run. When its steps share state, a workflow with such a step fails on Windows before any step runs, except that a `#!` step with an `if:` only fails when it runs. A `#!` step in any other workflow also fails when it runs, so earlier steps may already have changed files. Run the workflow on macOS or Linux, or port it so steps pass results directly.
 

@@ -1842,9 +1842,13 @@ pub(crate) const STATE_MARKER: &str = "::codemod-state-outputs::";
 /// (`%STATE_OUTPUTS%`, `process.env.STATE_OUTPUTS`, or a script that reads it)
 /// work there.
 fn needs_posix(command: &str, conditional: bool) -> bool {
-    command.contains("$STATE_OUTPUTS")
-        || command.contains("${STATE_OUTPUTS")
-        || (command.starts_with("#!") && !conditional)
+    names_posix_state(command) || (command.starts_with("#!") && !conditional)
+}
+
+/// Whether `command` names the state file as only a POSIX shell reads it. The
+/// shell task checks this again, because a `${{ }}` expression can add it.
+pub(crate) fn names_posix_state(command: &str) -> bool {
+    command.contains("$STATE_OUTPUTS") || command.contains("${STATE_OUTPUTS")
 }
 
 const STATE_WRAPPER_START: &str = "CODEMOD_STATE_DIR=\"$(mktemp -d)\" || exit 1\nexport STATE_OUTPUTS=\"$CODEMOD_STATE_DIR/outputs\"\n: > \"$STATE_OUTPUTS\"\n";
@@ -1853,7 +1857,7 @@ const STATE_WRAPPER_END: &str = "\ncodemod_status=$?\nprintf '\\n%s\\n' '::codem
 /// `command` with `$STATE_OUTPUTS` set to a file, as the YAML engine ran it.
 /// What the command writes there is printed after [`STATE_MARKER`], last,
 /// for `applyStateOutputs` to read; the exit code is the command's.
-fn with_state_outputs(command: &str) -> String {
+pub(crate) fn with_state_outputs(command: &str) -> String {
     let run = if command.starts_with("#!") {
         // A script naming its interpreter runs from a file, as it did. The
         // heredoc ends at the first line equal to its delimiter, so the

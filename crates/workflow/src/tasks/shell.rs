@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::{block_on, child_env, not_approved, TaskContext, TaskError, TaskOutcome, TaskResult};
-use crate::compat::{state_command, StateCommand, STATE_MARKER};
+use crate::compat::{names_posix_state, state_command, StateCommand, STATE_MARKER};
 use crate::interaction::{Approval, Decision};
 
 #[derive(Deserialize)]
@@ -35,11 +35,16 @@ pub(crate) struct Request {
 
 /// Why a command cannot run where it would: substitutions in a tagged
 /// `shell\`…\`` are quoted for a POSIX shell, and on Windows commands run
-/// in cmd, which reads that quoting differently and runs no `#!` scripts.
+/// in cmd, which reads that quoting differently, runs no `#!` scripts and
+/// would lose state written to `$STATE_OUTPUTS`.
 /// `windows`: whether commands run in cmd here.
 fn refused(request: &Request, windows: bool) -> Option<String> {
-    if windows && state_command(&request.command) == Some(StateCommand::Script) {
-        return Some("this step is a script that names its interpreter (`#!`), which cannot run on Windows. Run the workflow on macOS or Linux, or have the step call the interpreter with a script file".to_string());
+    if windows {
+        match state_command(&request.command) {
+            Some(StateCommand::Script) => return Some("this step is a script that names its interpreter (`#!`), which cannot run on Windows. Run the workflow on macOS or Linux, or have the step call the interpreter with a script file".to_string()),
+            Some(StateCommand::Command(command)) if names_posix_state(command) => return Some("this step writes to `$STATE_OUTPUTS`, which commands on Windows cannot read, so its state would be lost. Run the workflow on macOS or Linux, or write to \"%STATE_OUTPUTS%\"".to_string()),
+            _ => {}
+        }
     }
     (request.interpolated && windows).then(|| {
         "shell`…${value}`: substitutions in a shell template are quoted for a POSIX shell, and in codemod 2.0 commands on Windows run in cmd, so this command is refused rather than run with the wrong quoting. Build the command yourself and pass it as a string, shell(command), which runs on Windows as written".to_string()
@@ -223,6 +228,7 @@ fn last_lines(text: &str, count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compat::with_state_outputs;
 
     fn request(content: serde_json::Value) -> Request {
         serde_json::from_value(content).unwrap()
@@ -274,5 +280,16 @@ mod tests {
         );
         assert!(refused(&tagged, false).is_none(), "POSIX shells run it");
         assert!(refused(&plain, false).is_none());
+    }
+
+    #[test]
+    fn a_state_command_that_only_posix_reads_is_refused_in_cmd() {
+        let wrapped = |command| request(json!({ "command": with_state_outputs(command) }));
+        let posix = wrapped("echo seen=true >> \"$STATE_OUTPUTS\"");
+        assert!(refused(&posix, true)
+            .unwrap()
+            .contains("its state would be lost"));
+        assert!(refused(&posix, false).is_none());
+        assert!(refused(&wrapped(">>\"%STATE_OUTPUTS%\" echo seen=true"), true).is_none());
     }
 }
