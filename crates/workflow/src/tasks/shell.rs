@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::{block_on, child_env, not_approved, TaskContext, TaskError, TaskOutcome, TaskResult};
+use crate::compat::{state_command, StateCommand, STATE_MARKER};
 use crate::interaction::{Approval, Decision};
 
 #[derive(Deserialize)]
@@ -34,12 +35,42 @@ pub(crate) struct Request {
 
 /// Why a command cannot run where it would: substitutions in a tagged
 /// `shell\`…\`` are quoted for a POSIX shell, and on Windows commands run
-/// in cmd, which reads that quoting differently. `windows`: whether commands
-/// run in cmd here.
+/// in cmd, which reads that quoting differently and runs no `#!` scripts.
+/// `windows`: whether commands run in cmd here.
 fn refused(request: &Request, windows: bool) -> Option<String> {
+    if windows && state_command(&request.command) == Some(StateCommand::Script) {
+        return Some("this step is a script that names its interpreter (`#!`), which cannot run on Windows. Run the workflow on macOS or Linux, or have the step call the interpreter with a script file".to_string());
+    }
     (request.interpolated && windows).then(|| {
         "shell`…${value}`: substitutions in a shell template are quoted for a POSIX shell, and in codemod 2.0 commands on Windows run in cmd, so this command is refused rather than run with the wrong quoting. Build the command yourself and pass it as a string, shell(command), which runs on Windows as written".to_string()
     })
+}
+
+/// The file a translated workflow.yaml step writes its state to on Windows,
+/// where cmd cannot run the wrapper that makes it elsewhere.
+struct StateFile(tempfile::TempPath);
+
+impl StateFile {
+    fn create() -> std::io::Result<Self> {
+        // Closed, so the command can open or replace it.
+        Ok(Self(tempfile::NamedTempFile::new()?.into_temp_path()))
+    }
+
+    /// What the step wrote, with the line endings a POSIX step has.
+    fn read(&self) -> Result<String, String> {
+        let unreadable = |e: std::io::Error| {
+            format!(
+                "cannot read what the step wrote to STATE_OUTPUTS, which must be UTF-8 text: {e}"
+            )
+        };
+        if std::fs::metadata(&self.0).map_err(unreadable)?.len() > KEPT_OUTPUT as u64 {
+            return Err("the step wrote more than 1 MiB to STATE_OUTPUTS".to_string());
+        }
+        let text = std::fs::read_to_string(&self.0).map_err(unreadable)?;
+        // PowerShell starts a UTF-8 file with a byte order mark.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        Ok(text.replace("\r\n", "\n"))
+    }
 }
 
 pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
@@ -51,15 +82,23 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
     if let Some(reason) = refused(&request, cfg!(windows)) {
         return Err(TaskError::Failed(reason));
     }
+    let (command, state_file) = match state_command(&request.command) {
+        Some(StateCommand::Command(command)) if cfg!(windows) => {
+            let file = StateFile::create().map_err(|e| {
+                TaskError::Failed(format!("cannot create a file for STATE_OUTPUTS: {e}"))
+            })?;
+            (command, Some(file))
+        }
+        _ => (request.command.as_str(), None),
+    };
     match task.approve(&Approval::ShellCommand {
-        command: request.command.clone(),
+        command: command.to_string(),
     }) {
         Decision::Approved => {}
         Decision::Denied => return Err(TaskError::Failed(not_approved(task, "the shell command"))),
         Decision::Deferred => {
             return Err(TaskError::AwaitingApproval(format!(
-                "approve running: {}",
-                request.command
+                "approve running: {command}"
             )))
         }
     }
@@ -67,13 +106,21 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
     run.services.summary.mark_partial();
     let mut env = child_env(task);
     env.extend(request.env.clone());
+    if let Some(file) = &state_file {
+        env.insert(
+            "STATE_OUTPUTS".into(),
+            file.0.to_string_lossy().into_owned(),
+        );
+    }
 
     let target_dir = if run.target.is_file() {
         run.target.parent().unwrap_or(&run.target)
     } else {
         &run.target
     };
-    let cwd = target_dir.join(request.cwd.as_deref().unwrap_or(""));
+    // cmd cannot start in the `\\?\` form canonical paths have on Windows: it
+    // runs the command in the Windows directory instead.
+    let cwd = dunce::simplified(target_dir).join(request.cwd.as_deref().unwrap_or(""));
 
     let events = Arc::clone(&run.events);
     let at = task.at();
@@ -91,12 +138,11 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
     let runner = DirectRunner::with_quiet(true)
         .with_cancel(Arc::clone(&task.cancel))
         .with_cwd(cwd);
-    let output = block_on(runner.run_command(&request.command, &env, Some(on_line))).map_err(
-        |e| match e {
+    let output =
+        block_on(runner.run_command(command, &env, Some(on_line))).map_err(|e| match e {
             butterflow_models::Error::Canceled => TaskError::Canceled,
             other => TaskError::Failed(other.to_string()),
-        },
-    )?;
+        })?;
 
     let (mut stdout, mut stderr) = (output.stdout.as_str(), output.stderr.as_str());
     if output.cut {
@@ -122,6 +168,16 @@ pub(crate) fn run(task: &TaskContext<'_>, request: Request) -> TaskResult {
             output.exit_code,
             last_lines(&run.redactor.text(printed), 20)
         )));
+    }
+    // The end of stdout is where the workflow reads the state from.
+    let with_state;
+    if let Some(file) = &state_file {
+        let state = file.read().map_err(TaskError::Failed)?;
+        for line in state.lines() {
+            task.log(line);
+        }
+        with_state = format!("{stdout}\n{STATE_MARKER}\n{state}");
+        stdout = &with_state;
     }
     Ok(TaskOutcome::new(json!({
         "stdout": stdout,
@@ -161,6 +217,26 @@ mod tests {
 
     fn request(content: serde_json::Value) -> Request {
         serde_json::from_value(content).unwrap()
+    }
+
+    #[test]
+    fn state_a_windows_command_wrote_reads_like_a_posix_commands() {
+        let file = StateFile::create().unwrap();
+        assert_eq!(file.read().unwrap(), "");
+
+        std::fs::write(&file.0, "\u{feff}seen=true\r\nname=é\r\n").unwrap();
+        assert_eq!(file.read().unwrap(), "seen=true\nname=é\n");
+    }
+
+    #[test]
+    fn state_a_windows_command_wrote_is_not_dropped_when_it_cannot_be_read() {
+        let file = StateFile::create().unwrap();
+        // What `>>` writes in Windows PowerShell: UTF-16.
+        std::fs::write(&file.0, b"\xff\xfea\0=\x001\0").unwrap();
+        assert!(file.read().unwrap_err().contains("UTF-8"));
+
+        std::fs::write(&file.0, "a".repeat(KEPT_OUTPUT + 1)).unwrap();
+        assert!(file.read().unwrap_err().contains("more than 1 MiB"));
     }
 
     /// The request as the orchestrator sends it for a tagged template with a

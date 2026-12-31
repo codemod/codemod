@@ -18,8 +18,12 @@
 //! - workflow state is a plain object local to the run, `state`. A shell
 //!   step gets it as `CODEMOD_STATE_<KEY>` variables, and the lines it writes
 //!   to `$STATE_OUTPUTS` are printed at the end of its stdout, from where
-//!   `applyStateOutputs` copies them into `state`. This shell transport
-//!   requires POSIX; workflows that use it fail before starting on Windows.
+//!   `applyStateOutputs` copies them into `state`. A POSIX wrapper around the
+//!   command does that ([`with_state_outputs`]); on Windows the shell task
+//!   does it for the command inside ([`state_command`]). A command that names
+//!   the variable as only a POSIX shell reads it (`$STATE_OUTPUTS`) would
+//!   lose its state in cmd, so such a workflow fails before starting there
+//!   ([`needs_posix`]).
 //!   The engine has no workflow state; a jssg transform
 //!   can neither read nor set it, so the YAML engine's `getState`/`setState`
 //!   in a transform cannot be translated;
@@ -236,8 +240,9 @@ struct Generator {
     /// the workflow reads state, or has more than one step that could set it.
     plumb_state: bool,
     uses_state_env: bool,
-    /// Whether a generated command needs the POSIX `$STATE_OUTPUTS` wrapper.
-    uses_posix_state_outputs: bool,
+    /// Whether a step that can write state cannot do so on Windows (see
+    /// [`needs_posix`]).
+    needs_posix: bool,
     /// Whether the source calls `applyStateOutputs`.
     uses_state_outputs: bool,
     /// Tasks get the run's params anyway; pass `params` explicitly only when
@@ -950,11 +955,7 @@ impl Generator {
             || nodes.iter().any(|node| node.uses_params);
         let uses_state = !workflow.templates.is_empty() || nodes.iter().any(|node| node.uses_state);
         let mut main = String::new();
-        let platform_field = if self.uses_posix_state_outputs {
-            ", platform"
-        } else {
-            ""
-        };
+        let platform_field = if self.needs_posix { ", platform" } else { "" };
         let target_field = if nodes.iter().any(|node| node.uses_target) {
             ", target"
         } else {
@@ -967,7 +968,7 @@ impl Generator {
         } else if uses_params {
             self.uses_context = true;
             let _ = writeln!(main, "export default async function main({{ params{target_field}{platform_field} }}: WorkflowContext<Params>) {{");
-        } else if self.uses_posix_state_outputs || !target_field.is_empty() {
+        } else if self.needs_posix || !target_field.is_empty() {
             self.uses_context = true;
             let fields = format!("{target_field}{platform_field}");
             let _ = writeln!(
@@ -978,9 +979,9 @@ impl Generator {
         } else {
             main.push_str("export default async function main() {\n");
         }
-        if self.uses_posix_state_outputs {
+        if self.needs_posix {
             // Check the execution host, not the host that ran `workflow upgrade`.
-            // An external script may use STATE_OUTPUTS without naming it in YAML.
+            // The CLI suggests `--v1` for this error by its text.
             main.push_str(concat!(
                 "  if (platform === \"win32\") {\n",
                 "    throw new Error(\"This translated YAML workflow requires POSIX shell state ",
@@ -1313,7 +1314,7 @@ impl Generator {
                 let capture_outputs = !literal_echo
                     && (self.plumb_state || command.to_ascii_uppercase().contains("STATE_OUTPUTS"));
                 let command = if capture_outputs {
-                    self.uses_posix_state_outputs = true;
+                    self.needs_posix |= needs_posix(command, step.condition.is_some());
                     template(&with_state_outputs(command))
                 } else {
                     template(command)
@@ -1832,7 +1833,23 @@ fn is_literal_echo(command: &str) -> bool {
 }
 
 /// Marks where a translated step's `$STATE_OUTPUTS` lines start in its stdout.
-const STATE_MARKER: &str = "::codemod-state-outputs::";
+pub(crate) const STATE_MARKER: &str = "::codemod-state-outputs::";
+
+/// Whether a step's `command` must not be started on Windows. cmd keeps
+/// `$STATE_OUTPUTS` as text, so `echo a=1 >> "$STATE_OUTPUTS"` would succeed
+/// and lose the state. It cannot run a `#!` script either; that one fails
+/// without losing anything, so when the step is `conditional`, and may be
+/// skipped, it is left to fail if it runs. Other ways to name the variable
+/// (`%STATE_OUTPUTS%`, `process.env.STATE_OUTPUTS`, or a script that reads it)
+/// work there.
+fn needs_posix(command: &str, conditional: bool) -> bool {
+    command.contains("$STATE_OUTPUTS")
+        || command.contains("${STATE_OUTPUTS")
+        || (command.starts_with("#!") && !conditional)
+}
+
+const STATE_WRAPPER_START: &str = "CODEMOD_STATE_DIR=\"$(mktemp -d)\" || exit 1\nexport STATE_OUTPUTS=\"$CODEMOD_STATE_DIR/outputs\"\n: > \"$STATE_OUTPUTS\"\n";
+const STATE_WRAPPER_END: &str = "\ncodemod_status=$?\nprintf '\\n%s\\n' '::codemod-state-outputs::'\ncat \"$STATE_OUTPUTS\"\nrm -rf \"$CODEMOD_STATE_DIR\"\nexit $codemod_status";
 
 /// `command` with `$STATE_OUTPUTS` set to a file, as the YAML engine ran it.
 /// What the command writes there is printed after [`STATE_MARKER`], last,
@@ -1853,8 +1870,34 @@ fn with_state_outputs(command: &str) -> String {
         // A subshell, so an `exit` in the command still prints the lines.
         format!("(\n{command}\n)")
     };
-    format!(
-        "CODEMOD_STATE_DIR=\"$(mktemp -d)\" || exit 1\nexport STATE_OUTPUTS=\"$CODEMOD_STATE_DIR/outputs\"\n: > \"$STATE_OUTPUTS\"\n{run}\ncodemod_status=$?\nprintf '\\n%s\\n' '{STATE_MARKER}'\ncat \"$STATE_OUTPUTS\"\nrm -rf \"$CODEMOD_STATE_DIR\"\nexit $codemod_status"
+    format!("{STATE_WRAPPER_START}{run}{STATE_WRAPPER_END}")
+}
+
+/// A command in the wrapper of [`with_state_outputs`].
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum StateCommand<'a> {
+    /// The command as the workflow.yaml has it.
+    Command(&'a str),
+    /// A script that names its interpreter (`#!`), which only POSIX runs.
+    Script,
+}
+
+/// The command `with_state_outputs` wrapped, for Windows, where cmd cannot run
+/// the wrapper. `None` when `command` is not wrapped. The wrapper is matched as
+/// text because it is all a workflow.ts that `codemod workflow upgrade` wrote
+/// has, and because it leaves POSIX commands, and so their steps' keys, alone.
+pub(crate) fn state_command(command: &str) -> Option<StateCommand<'_>> {
+    let run = command
+        .strip_prefix(STATE_WRAPPER_START)?
+        .strip_suffix(STATE_WRAPPER_END)?;
+    Some(
+        match run
+            .strip_prefix("(\n")
+            .and_then(|run| run.strip_suffix("\n)"))
+        {
+            Some(command) => StateCommand::Command(command),
+            None => StateCommand::Script,
+        },
     )
 }
 

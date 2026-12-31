@@ -46,7 +46,7 @@ nodes:
 
 #[cfg(windows)]
 #[test]
-fn yaml_shell_state_is_rejected_before_any_step_runs_on_windows() {
+fn yaml_shell_state_for_a_posix_shell_is_rejected_before_any_step_runs_on_windows() {
     let h = Harness::new();
     let workflow = h.workflow_file(
         "workflow.yaml",
@@ -59,7 +59,7 @@ nodes:
       - name: First
         run: echo first
       - name: Record
-        run: echo seen=true >> "%STATE_OUTPUTS%"
+        run: echo seen=true >> "$STATE_OUTPUTS"
 "#,
     );
     let report = h.start_loaded(workflow, Value::Null, false);
@@ -67,6 +67,115 @@ nodes:
     assert!(error.contains("not supported on Windows"), "{error}");
     assert!(error.contains("$STATE_OUTPUTS"), "{error}");
     assert!(report.steps.is_empty(), "{:?}", report.steps);
+}
+
+/// The state a step writes itself before it ends its shell, and through
+/// scripts the YAML only names, in the target and in the package.
+#[cfg(windows)]
+#[test]
+fn state_yaml_shell_steps_write_in_cmd_reaches_later_steps_on_windows() {
+    let h = Harness::new();
+    h.write(
+        "record.cmd",
+        "@echo off\r\n>>\"%STATE_OUTPUTS%\" echo version=19\r\n",
+    );
+    h.bundle_file(
+        "scripts/record.cmd",
+        "@echo off\r\n>>\"%STATE_OUTPUTS%\" echo packaged=true\r\n",
+    );
+    let workflow = h.workflow_file(
+        "workflow.yaml",
+        r#"
+version: "1"
+nodes:
+  - id: stateful
+    name: Stateful
+    steps:
+      - name: Inline
+        run: |
+          >>"%STATE_OUTPUTS%" echo name=NEW
+          exit /b 0
+      - name: Script
+        run: record.cmd
+      - name: Package script
+        run: call "%CODEMOD_PATH%/scripts/record.cmd"
+      - name: Read
+        if: state.version == 19 && state.packaged == true
+        run: echo %CODEMOD_STATE_NAME% %CODEMOD_STATE_VERSION%
+"#,
+    );
+    let report = h.start_loaded(workflow, Value::Null, false);
+    assert!(output(&report).is_ok(), "{:?}", report.ending);
+    let read = report.steps[3].result.as_ref().unwrap()["stdout"]
+        .as_str()
+        .unwrap();
+    assert!(read.starts_with("\"NEW\" 19"), "{read}");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_yaml_shell_step_that_can_write_state_still_fails_with_its_exit_code_on_windows() {
+    let h = Harness::new();
+    let workflow = h.workflow_file(
+        "workflow.yaml",
+        r#"
+version: "1"
+nodes:
+  - id: only
+    name: Only
+    steps:
+      - name: First
+        run: ver
+      - name: Fails
+        run: exit 3
+"#,
+    );
+    let report = h.start_loaded(workflow, Value::Null, false);
+    let error = output(&report).unwrap_err();
+    assert!(error.contains("exited with code 3"), "{error}");
+}
+
+/// Transforms that share state don't need a shell that can write it, and a
+/// shell step after them still runs.
+#[test]
+fn transforms_that_share_state_run_next_to_a_shell_step_on_every_system() {
+    let h = Harness::new();
+    h.write("src/a.ts", "const a = 'OLD';\n");
+    h.bundle_file(
+        "scripts/codemod.ts",
+        r#"
+import { setState } from "codemod:workflow";
+export default function transform(root: any) {
+  setState("seen", 1);
+  return root.root().text().replace("OLD", "NEW");
+}
+"#,
+    );
+    let workflow = h.workflow_file(
+        "workflow.yaml",
+        r#"
+version: "1"
+nodes:
+  - id: only
+    name: Only
+    steps:
+      - name: Apply
+        js-ast-grep:
+          js_file: scripts/codemod.ts
+          include: ["src/**/*.ts"]
+      - name: Skipped
+        if: params.format == true
+        run: npx prettier --write .
+      - name: After
+        if: state.seen == 1
+        run: git --version
+"#,
+    );
+    let report = h.start_loaded(workflow, Value::Null, false);
+    assert!(output(&report).is_ok(), "{:?}", report.ending);
+    assert_eq!(h.read("src/a.ts"), "const a = 'NEW';\n");
+    let labels: Vec<&str> = report.steps.iter().map(|s| s.label.as_str()).collect();
+    assert_eq!(labels, ["Apply", "After"]);
 }
 
 #[cfg(not(windows))]
