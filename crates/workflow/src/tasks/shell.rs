@@ -58,15 +58,24 @@ impl StateFile {
 
     /// What the step wrote, with the line endings a POSIX step has.
     fn read(&self) -> Result<String, String> {
-        let unreadable = |e: std::io::Error| {
+        let unreadable = |e: &dyn std::fmt::Display| {
             format!(
                 "cannot read what the step wrote to STATE_OUTPUTS, which must be UTF-8 text: {e}"
             )
         };
-        if std::fs::metadata(&self.0).map_err(unreadable)?.len() > KEPT_OUTPUT as u64 {
+        if std::fs::metadata(&self.0)
+            .map_err(|e| unreadable(&e))?
+            .len()
+            > KEPT_OUTPUT as u64
+        {
             return Err("the step wrote more than 1 MiB to STATE_OUTPUTS".to_string());
         }
-        let text = std::fs::read_to_string(&self.0).map_err(unreadable)?;
+        let text = std::fs::read_to_string(&self.0).map_err(|e| unreadable(&e))?;
+        // UTF-16 that Windows PowerShell appended to existing text has no byte
+        // order mark, so its ASCII characters are valid UTF-8 with NULs between.
+        if text.contains('\0') {
+            return Err(unreadable(&"it contains NUL characters, as UTF-16 does"));
+        }
         // PowerShell starts a UTF-8 file with a byte order mark.
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         Ok(text.replace("\r\n", "\n"))
@@ -231,9 +240,15 @@ mod tests {
     #[test]
     fn state_a_windows_command_wrote_is_not_dropped_when_it_cannot_be_read() {
         let file = StateFile::create().unwrap();
-        // What `>>` writes in Windows PowerShell: UTF-16.
-        std::fs::write(&file.0, b"\xff\xfea\0=\x001\0").unwrap();
-        assert!(file.read().unwrap_err().contains("UTF-8"));
+        // What `>>` writes in Windows PowerShell: UTF-16, with a byte order
+        // mark only when it starts the file.
+        for written in [
+            b"\xff\xfea\0=\x001\0".as_slice(),
+            b"first=1\r\na\0=\x001\0\r\0\n\0",
+        ] {
+            std::fs::write(&file.0, written).unwrap();
+            assert!(file.read().unwrap_err().contains("UTF-8"), "{written:?}");
+        }
 
         std::fs::write(&file.0, "a".repeat(KEPT_OUTPUT + 1)).unwrap();
         assert!(file.read().unwrap_err().contains("more than 1 MiB"));

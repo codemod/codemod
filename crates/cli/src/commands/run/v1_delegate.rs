@@ -76,7 +76,6 @@ fn compatibility_refusal(message: &str) -> bool {
         "is not available in workflow callbacks (function steps, forEachFile callbacks and reducers)",
         "process.env cannot be changed in workflow callbacks",
         "was removed, and codemod 1.x compatibility does not provide it",
-        "This translated YAML workflow requires POSIX shell state",
         // The 1.x fs shim: a write it can't make as 1.x did.
         "Workflow fs writes replace or create a file",
     ]
@@ -770,6 +769,14 @@ mod tests {
             "Could not find export 'x' in module './a.ts'"
         ));
         assert!(!compatibility_refusal("TypeError: cannot read property"));
+    }
+
+    /// 1.x runs these steps in cmd too, where they lose their state silently.
+    #[test]
+    fn posix_shell_state_on_windows_does_not_point_to_v1() {
+        assert!(!compatibility_refusal(
+            "Error: This translated YAML workflow requires POSIX shell state output ($STATE_OUTPUTS), which is not supported on Windows."
+        ));
     }
 
     #[test]

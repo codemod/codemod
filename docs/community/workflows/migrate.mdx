@@ -247,10 +247,13 @@ On Windows, `run:` steps run in `cmd`. They can write workflow state to the file
 - name: Detect the version
   run: node "%CODEMOD_PATH%/scripts/detect.js" # writes to process.env.STATE_OUTPUTS
 - name: Remember it
-  run: echo detected=true>> "%STATE_OUTPUTS%"
+  run: |
+    >>"%STATE_OUTPUTS%" echo detected=true
 ```
 
-The file must be UTF-8 text. `>>` in Windows PowerShell writes UTF-16, which fails the step; use `Add-Content` there.
+Put the redirection first, as above: `cmd` reads a digit right before `>>`, as in `echo count=1>> file`, as a stream number and leaves it out of the text.
+
+The file must be UTF-8 text. `>>` in Windows PowerShell writes UTF-16, which fails the step; use `Add-Content` there. A step that starts the `bash` of WSL doesn't pass `STATE_OUTPUTS` on to it, so state written there can be lost.
 
 A command that contains `$STATE_OUTPUTS` or `${STATE_OUTPUTS}` would lose its state in `cmd`, and a script that starts with `#!` can't run. A workflow with such a step fails on Windows before any step runs, except that a `#!` step with an `if:` only fails when it runs. Run the workflow on macOS or Linux, or port it so steps pass results directly.
 

@@ -82,7 +82,6 @@ fn a_step_that_needs_a_posix_shell_to_write_state_stops_the_run_on_windows_only(
     ] {
         let steps = format!("{FIRST}      - name: Record\n        {step}\n");
         let error = ending_on("win32", &steps);
-        // The CLI suggests `--v1` for this text (`compatibility_refusal`).
         assert!(
             error.contains("This translated YAML workflow requires POSIX shell state"),
             "{step}: {error}"

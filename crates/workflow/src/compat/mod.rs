@@ -981,7 +981,6 @@ impl Generator {
         }
         if self.needs_posix {
             // Check the execution host, not the host that ran `workflow upgrade`.
-            // The CLI suggests `--v1` for this error by its text.
             main.push_str(concat!(
                 "  if (platform === \"win32\") {\n",
                 "    throw new Error(\"This translated YAML workflow requires POSIX shell state ",
