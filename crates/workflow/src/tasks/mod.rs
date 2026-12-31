@@ -430,9 +430,13 @@ pub(crate) fn child_env(task: &TaskContext<'_>) -> std::collections::HashMap<Str
     if !task.run.interaction.is_interactive() {
         env.insert("npm_config_yes".into(), "true".into());
     }
+    // Commands add `/scripts/...` to it, which the `\\?\` form canonical paths
+    // have on Windows does not allow.
     env.insert(
         "CODEMOD_PATH".into(),
-        task.run.bundle_dir.to_string_lossy().into_owned(),
+        dunce::simplified(&task.run.bundle_dir)
+            .to_string_lossy()
+            .into_owned(),
     );
     env.insert("CODEMOD_WORKFLOW_RUN_ID".into(), task.run.run_id.clone());
     env.insert(

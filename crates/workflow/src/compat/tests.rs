@@ -32,24 +32,15 @@ fn translated(yaml: &str) -> Translated {
     result
 }
 
-#[test]
-fn shell_state_guard_uses_the_platform_passed_to_main() {
+/// How `main` of the workflow with these YAML steps ends on `platform`, where
+/// starting a step throws `started <label>`.
+fn ending_on(platform: &str, steps: &str) -> String {
     use rquickjs::loader::{BuiltinLoader, BuiltinResolver};
     use rquickjs::{CatchResultExt, Context, Function, Module, Promise, Runtime};
 
-    let source = translated(
-        r#"
-version: "1"
-nodes:
-  - id: stateful
-    name: Stateful
-    steps:
-      - name: First
-        run: echo first
-      - name: Record
-        run: echo seen=true >> "$STATE_OUTPUTS"
-"#,
-    )
+    let source = translated(&format!(
+        "version: \"1\"\nnodes:\n  - id: only\n    name: Only\n    steps:\n{steps}"
+    ))
     .source;
     let built = build("workflow.ts", &source).unwrap();
     let runtime = Runtime::new().unwrap();
@@ -59,6 +50,7 @@ nodes:
         BuiltinLoader::default().with_module(
             workflow,
             "export const shell = command => command;\n\
+             export const __evaluate = () => false;\n\
              export const step = label => { throw new Error(`started ${label}`); };",
         ),
     );
@@ -69,21 +61,64 @@ nodes:
             .unwrap();
         ready.finish::<()>().unwrap();
         let main: Function = module.get("default").unwrap();
-        for (platform, expected) in [
-            (
-                "win32",
-                "$STATE_OUTPUTS), which is not supported on Windows",
-            ),
-            ("linux", "started First"),
-        ] {
-            let input = ctx
-                .json_parse(format!(r#"{{"platform":"{platform}"}}"#))
-                .unwrap();
-            let result: Promise = main.call((input,)).unwrap();
-            let error = result.finish::<()>().catch(&ctx).unwrap_err().to_string();
-            assert!(error.contains(expected), "{error}");
-        }
-    });
+        let input = ctx
+            .json_parse(format!(r#"{{"platform":"{platform}"}}"#))
+            .unwrap();
+        let result: Promise = main.call((input,)).unwrap();
+        result.finish::<()>().catch(&ctx).unwrap_err().to_string()
+    })
+}
+
+const FIRST: &str = "      - name: First\n        run: echo first\n";
+
+#[test]
+fn a_step_that_needs_a_posix_shell_to_write_state_stops_the_run_on_windows_only() {
+    for step in [
+        r#"run: echo seen=true >> "$STATE_OUTPUTS""#,
+        r#"run: echo seen=true >> "${STATE_OUTPUTS}""#,
+        // It would lose its state silently if its condition were true.
+        "if: params.record == true\n        run: echo seen=true >> $STATE_OUTPUTS",
+        "run: \"#!/bin/sh\\n./record\"",
+    ] {
+        let steps = format!("{FIRST}      - name: Record\n        {step}\n");
+        let error = ending_on("win32", &steps);
+        assert!(
+            error.contains("This translated YAML workflow requires POSIX shell state"),
+            "{step}: {error}"
+        );
+        let error = ending_on("linux", &steps);
+        assert!(error.contains("started First"), "{step}: {error}");
+    }
+}
+
+#[test]
+fn a_step_that_can_write_state_in_cmd_or_may_be_skipped_starts_on_windows() {
+    for step in [
+        "run: npm --version",
+        "run: record-version.cmd",
+        r#"run: echo seen=true >> "%STATE_OUTPUTS%""#,
+        r#"run: powershell -c "Add-Content $env:STATE_OUTPUTS seen=true""#,
+        "if: params.format == true\n        run: \"#!/bin/sh\\n./format\"",
+    ] {
+        let steps = format!("{FIRST}      - name: Other\n        {step}\n");
+        let error = ending_on("win32", &steps);
+        assert!(error.contains("started First"), "{step}: {error}");
+    }
+}
+
+#[test]
+fn the_command_in_a_state_wrapper_is_found_again() {
+    for command in ["npm --version", "echo a\n(echo b\n)\n", "exit 1"] {
+        assert_eq!(
+            state_command(&with_state_outputs(command)),
+            Some(StateCommand::Command(command))
+        );
+    }
+    assert_eq!(
+        state_command(&with_state_outputs("#!/bin/sh\necho a")),
+        Some(StateCommand::Script)
+    );
+    assert_eq!(state_command("npm --version"), None);
 }
 
 fn fill_template(text: &str) -> String {
@@ -780,10 +815,6 @@ nodes:
         ),
         "{source}"
     );
-    // A script can use STATE_OUTPUTS even if the YAML does not mention it.
-    let guard = source.find("not supported on Windows").unwrap();
-    let first_step = source.find(r#"await step("Announce","#).unwrap();
-    assert!(guard < first_step, "{source}");
 }
 
 #[test]

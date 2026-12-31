@@ -233,11 +233,29 @@ Most codemods run exactly as before. These are the differences, for both `workfl
 - **Files that aren't UTF-8 text are left out.** A selected file that can't be read as UTF-8 (a binary, or a Latin-1 source file) is skipped, and the step's log names it. 1.x reported each one as an error.
 - **A step `if:` that fails to evaluate is reported.** The step is still skipped, as before, and the run's log says why.
 - **`runtime: docker` and `runtime: podman` are not supported.** Runs and upgrades refuse the whole workflow before any steps run. Use the [opt-in 1.x fallback](#running-a-package-with-codemod-1x) for packages that still need these runtimes.
-- **Shell state output requires a POSIX shell.** On Windows, a translated workflow that needs `$STATE_OUTPUTS` fails before any step runs. Run it on a POSIX system, or port the workflow so steps pass results directly.
+- **Shell state written in POSIX syntax is refused on Windows.** See [Shell state on Windows](#shell-state-on-windows).
 - **Transforms only change files through recorded edits.** YAML packages, and workflows `upgrade` wrote, keep their supported target-local `fs` operations through the 1.x compatibility layer, including writing a new file. In a `workflow.ts` you write and its transforms, import `codemod/files` instead. Move network requests to `http()` and commands to `shell()` steps; `--allow-*` flags do not grant callbacks those capabilities. See [Callbacks are pure](/community/workflows/reference#callbacks-are-pure).
 - **`state.schema` is accepted but not checked.**
 - **Runs are resumed by id:** `codemod workflow resume --id <run-id>`. A manual node waits as an approval step; resume it with `--approve`. 2.0 cannot resume 1.x runs. See [Resuming runs](/community/workflows/upgrade-from-1x#resuming-runs) for changes across 2.0 versions.
 - **`codemod workflow tui` was removed.** Runs show their progress in the terminal.
+
+### Shell state on Windows
+
+On Windows, `run:` steps run in `cmd`. They can write workflow state to the file that `STATE_OUTPUTS` names, as long as they read the variable in a way that works there:
+
+```yaml
+- name: Detect the version
+  run: node "%CODEMOD_PATH%/scripts/detect.js" # writes to process.env.STATE_OUTPUTS
+- name: Remember it
+  run: |
+    >>"%STATE_OUTPUTS%" echo detected=true
+```
+
+Keep the quotes, because the path can contain spaces. With `echo`, put the redirection first, as above: `cmd` reads a digit right before `>>`, as in `echo count=1>> file`, as a stream number and leaves it out of the text. With other commands, such as `npx`, put it last: lines after a command that starts with a redirection may not run.
+
+The file must be UTF-8 text. `>>` in Windows PowerShell writes UTF-16, which fails the step; use `Add-Content -Encoding UTF8` there. A step that starts the `bash` of WSL doesn't pass `STATE_OUTPUTS` on to it, so state written there can be lost.
+
+A command that contains `$STATE_OUTPUTS` or `${STATE_OUTPUTS}` would lose its state in `cmd`, and a script that starts with `#!` can't run. When its steps share state, a workflow with such a step fails on Windows before any step runs, except that a `#!` step with an `if:` only fails when it runs. A `#!` step in any other workflow also fails when it runs, so earlier steps may already have changed files. Run the workflow on macOS or Linux, or port it so steps pass results directly.
 
 ## Publishing workflow.ts codemods
 
