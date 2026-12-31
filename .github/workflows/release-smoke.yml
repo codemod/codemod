@@ -45,7 +45,6 @@ jobs:
     name: Smoke (${{ matrix.platform }})
     needs: npm
     runs-on: ${{ matrix.runner }}
-    continue-on-error: ${{ matrix.platform == 'win32-x64-msvc' }}
     timeout-minutes: 15
     strategy:
       fail-fast: false

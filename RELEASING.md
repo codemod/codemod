@@ -182,8 +182,7 @@ gh workflow run release-smoke.yml --ref "$ref" -f version=2.0.0
 
 - Confirm `next` is 2.0.0, `latest` is still the recorded 1.18.x, and all seven
   optional dependencies are pinned to 2.0.0.
-- Review all seven smoke jobs. The six Linux and macOS jobs must pass;
-  log any Windows failure separately, but don't block on it.
+- Review the smoke jobs. All seven must pass.
 - Try the documented 1.x upgrade and a representative 2.0 workflow on a clean
   install. Check install and runtime reports, support issues, and migration feedback
   for release-blocking regressions. Fix and resoak a replacement if necessary;
