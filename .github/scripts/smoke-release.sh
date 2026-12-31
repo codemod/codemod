@@ -20,7 +20,9 @@ fi
 start=$PWD
 scratch=$(mktemp -d)
 trap 'cd "$start"; rm -rf "$scratch"' EXIT
-mkdir -p "$scratch/home/appdata" "$scratch/home/localappdata" "$scratch/tmp" "$scratch/repo"
+# Windows finds the config directory at this path under the profile, whatever
+# APPDATA says, and only if it exists.
+mkdir -p "$scratch/home/AppData/Roaming" "$scratch/home/AppData/Local" "$scratch/tmp" "$scratch/repo"
 touch "$scratch/home/user.npmrc" "$scratch/home/global.npmrc"
 
 # Git Bash paths must be native for npm and the CLI on Windows.
@@ -32,7 +34,7 @@ native_path() {
   fi
 }
 export HOME="$(native_path "$scratch/home")"
-export USERPROFILE="$HOME" APPDATA="$HOME/appdata" LOCALAPPDATA="$HOME/localappdata"
+export USERPROFILE="$HOME" APPDATA="$HOME/AppData/Roaming" LOCALAPPDATA="$HOME/AppData/Local"
 export XDG_CONFIG_HOME="$HOME/config" XDG_CACHE_HOME="$HOME/cache" XDG_DATA_HOME="$HOME/data"
 export XDG_STATE_HOME="$HOME/state" GIT_CONFIG_NOSYSTEM=1
 export TMPDIR="$(native_path "$scratch/tmp")"
