@@ -24,10 +24,12 @@ pub(crate) async fn replace_dir(from: &Path, to: &Path) -> io::Result<()> {
     let parent = to.parent().expect("the directory has a parent");
     let old = TempDir::new_in(parent)?;
     let mut moved_old = false;
-    retry_while(is_in_use, GIVE_UP_AFTER, || {
+    retry_while(may_pass, GIVE_UP_AFTER, || {
         if !moved_old {
-            if to.exists() {
-                fs::rename(to, old.path().join("old"))?;
+            match fs::rename(to, old.path().join("old")) {
+                // Nothing was there, or another process moved it away first.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                result => result?,
             }
             moved_old = true;
         }
@@ -37,6 +39,16 @@ pub(crate) async fn replace_dir(from: &Path, to: &Path) -> io::Result<()> {
         }
     })
     .await
+}
+
+fn may_pass(error: &io::Error) -> bool {
+    // Another process put its directory there, and a third one moved that away
+    // again before we looked.
+    let was_taken = matches!(
+        error.kind(),
+        io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::AlreadyExists
+    );
+    was_taken || is_in_use(error)
 }
 
 fn is_in_use(error: &io::Error) -> bool {
@@ -99,6 +111,31 @@ mod tests {
         assert_eq!(names_in(&to), ["file"]);
         assert_eq!(fs::read_to_string(to.join("file")).unwrap(), "new");
         assert_eq!(names_in(root.path()), ["to"]);
+    }
+
+    #[test]
+    fn two_at_once_both_succeed_when_an_old_directory_is_there() {
+        let root = tempfile::tempdir().unwrap();
+        let to = dir_with(root.path(), "to", "same");
+        for _ in 0..100 {
+            let start = std::sync::Barrier::new(2);
+            std::thread::scope(|scope| {
+                for name in ["first", "second"] {
+                    let from = dir_with(root.path(), name, "same");
+                    let (to, start) = (&to, &start);
+                    scope.spawn(move || {
+                        let runtime = tokio::runtime::Builder::new_current_thread()
+                            .enable_time()
+                            .build()
+                            .unwrap();
+                        start.wait();
+                        runtime.block_on(replace_dir(&from, to)).unwrap();
+                        let _ = fs::remove_dir_all(&from);
+                    });
+                }
+            });
+            assert_eq!(fs::read_to_string(to.join("file")).unwrap(), "same");
+        }
     }
 
     #[tokio::test]
@@ -181,6 +218,23 @@ mod tests {
             let held = hold(&from);
             assert!(is_in_use(&fs::rename(&from, &to).unwrap_err()));
             let release = release_later(held);
+
+            replace_dir(&from, &to).await.unwrap();
+
+            assert_eq!(fs::read_to_string(to.join("file")).unwrap(), "new");
+            release.join().unwrap();
+        }
+
+        /// The case this module is for. It fails on Wine, which moves a
+        /// directory even while a file in it is open.
+        #[tokio::test]
+        async fn a_new_directory_with_an_open_file_is_moved_once_the_file_is_closed() {
+            let root = tempfile::tempdir().unwrap();
+            let from = dir_with(root.path(), "from", "new");
+            let to = root.path().join("to");
+            let open = File::open(from.join("file")).unwrap();
+            assert!(is_in_use(&fs::rename(&from, &to).unwrap_err()));
+            let release = release_later(open);
 
             replace_dir(&from, &to).await.unwrap();
 
