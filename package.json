@@ -24,7 +24,7 @@
   "license": "Apache License, Version 2.0",
   "type": "module",
   "scripts": {
-    "release": "pnpm changeset publish",
+    "release": "node scripts/changeset-publish.mjs",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "format:fix": "oxfmt --write",
