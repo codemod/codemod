@@ -207,6 +207,15 @@ impl PendingFiles {
         self.read_base(&key(path))
     }
 
+    /// Whether a file was at `path` as the step started, text or not.
+    pub fn exists_at_step_start(&self, path: &Path) -> bool {
+        let key = key(path);
+        match self.base.as_ref().and_then(|base| (base.0)(&key)) {
+            Some(text) => text.is_ok(),
+            None => key.is_file(),
+        }
+    }
+
     /// Paths not already on disk that the base view contains.
     pub fn with_base_paths(
         mut self,

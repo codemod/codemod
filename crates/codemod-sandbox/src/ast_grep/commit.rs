@@ -122,6 +122,7 @@ fn commit_rjs<'js>(ctx: Ctx<'js>, changes: Value<'js>, options: Opt<Value<'js>>)
     let workspace = Workspace {
         target: &target,
         base: &|path: &Path| pending.text_at_step_start(path),
+        exists: &|path: &Path| pending.exists_at_step_start(path),
     };
     let request = read_request(&ctx, items, &workspace).map_err(&throw)?;
     let committed = request.check(&workspace, overlaps, check).map_err(&throw)?;
@@ -136,6 +137,7 @@ fn commit_rjs<'js>(ctx: Ctx<'js>, changes: Value<'js>, options: Opt<Value<'js>>)
 struct Workspace<'a> {
     target: &'a Path,
     base: &'a dyn Fn(&Path) -> std::io::Result<String>,
+    exists: &'a dyn Fn(&Path) -> bool,
 }
 
 impl Workspace<'_> {
@@ -177,12 +179,21 @@ impl Workspace<'_> {
         Ok(parts.join("/"))
     }
 
-    /// The file's text as the step started; `None` when there is no file.
-    fn text(&self, relative: &str) -> Option<String> {
-        let path = relative
+    fn full(&self, relative: &str) -> PathBuf {
+        relative
             .split('/')
-            .fold(self.target.to_path_buf(), |path, part| path.join(part));
-        (self.base)(&path).ok()
+            .fold(self.target.to_path_buf(), |path, part| path.join(part))
+    }
+
+    /// The file's text as the step started; `None` when there is no file,
+    /// or it is not UTF-8 text.
+    fn text(&self, relative: &str) -> Option<String> {
+        (self.base)(&self.full(relative)).ok()
+    }
+
+    /// Whether the file was there as the step started, text or not.
+    fn exists(&self, relative: &str) -> bool {
+        (self.exists)(&self.full(relative))
     }
 }
 
@@ -282,7 +293,7 @@ impl Request {
         };
         for path in &self.deletes {
             once(&touched, path, "deleted")?;
-            if workspace.text(path).is_none() {
+            if !workspace.exists(path) {
                 return Err(format!("deleteFile('{path}'): there is no such file"));
             }
             touched.push(path);
@@ -290,10 +301,15 @@ impl Request {
         for (from, to) in &self.moves {
             once(&touched, from, "moved")?;
             once(&touched, to, "a move's destination")?;
-            if workspace.text(from).is_none() {
+            if !workspace.exists(from) {
                 return Err(format!("moveFile('{from}', '{to}'): there is no such file"));
             }
-            if workspace.text(to).is_some() && !self.deletes.contains(to) {
+            if workspace.text(from).is_none() {
+                return Err(format!(
+                    "moveFile('{from}', '{to}'): '{from}' is not UTF-8 text; moving such files is not supported yet"
+                ));
+            }
+            if workspace.exists(to) && !self.deletes.contains(to) {
                 return Err(format!("moveFile('{from}', '{to}'): '{to}' exists"));
             }
             touched.push(from);
@@ -301,7 +317,7 @@ impl Request {
         }
         for (path, _) in &self.creates {
             once(&touched, path, "created")?;
-            if workspace.text(path).is_some() && !self.deletes.contains(path) {
+            if workspace.exists(path) && !self.deletes.contains(path) {
                 return Err(format!(
                     "createFile('{path}'): the file exists; edit it, or delete it in the same commit"
                 ));
@@ -313,7 +329,11 @@ impl Request {
                 return Err(format!("'{path}' is edited and deleted in the same commit"));
             }
             let Some(base) = workspace.text(&path) else {
-                return Err(format!("'{path}' is not a file of the target"));
+                return Err(if workspace.exists(&path) {
+                    format!("'{path}' is not UTF-8 text, so it cannot be edited")
+                } else {
+                    format!("'{path}' is not a file of the target")
+                });
             };
             let expected = super::sg_node::text_id_of(&base);
             if let Some(edit) = edits

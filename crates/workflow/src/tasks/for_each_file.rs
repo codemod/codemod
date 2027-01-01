@@ -1459,14 +1459,14 @@ fn fold(
     if deleted {
         return Ok(Some(PlannedChange {
             path,
-            original,
+            original: original.into_bytes(),
             change: Change::Delete,
         }));
     }
     let text = text.unwrap_or_else(|| original.clone());
     let plan = PlannedChange::moved(path, original, text, rename_to);
     Ok(match &plan.change {
-        Change::Edit(text) if *text == plan.original => None,
+        Change::Edit(text) if text.as_bytes() == plan.original => None,
         _ => Some(plan),
     })
 }
