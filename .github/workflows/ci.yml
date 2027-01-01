@@ -39,8 +39,10 @@ jobs:
               - 'rust-toolchain.toml'
               - '.cargo/**'
               - '.github/workflows/ci.yml'
+              - '.github/rust-test-profile.toml'
               - '.github/scripts/affected-packages.py'
               - '.github/scripts/cargo-affected.sh'
+              - '.github/scripts/skip-unaffected.sh'
               - '.github/actions/setup-rust/**'
             js:
               - 'packages/**'
@@ -255,9 +257,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake build-essential libssl-dev pkg-config clang lld python3
       - uses: ./.github/actions/setup-rust
+      - name: Optimize rust-analyzer in test builds
+        run: cat .github/rust-test-profile.toml >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: rust-test-lld-line-tables-workspace
+          shared-key: rust-test-lld-line-tables-workspace-${{ hashFiles('.github/rust-test-profile.toml') }}
           cache-workspace-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@v4

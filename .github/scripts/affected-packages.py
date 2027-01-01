@@ -23,8 +23,10 @@ ROOT_AFFECTS_ALL = {
     "Cargo.lock",
     "rust-toolchain.toml",
     ".github/workflows/ci.yml",
+    ".github/rust-test-profile.toml",
     ".github/scripts/affected-packages.py",
     ".github/scripts/cargo-affected.sh",
+    ".github/scripts/skip-unaffected.sh",
 }
 ROOT_PREFIXES_AFFECT_ALL = (
     ".cargo/",

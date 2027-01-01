@@ -1,0 +1,35 @@
+# Cargo config for the Rust Test job in ci.yml, appended to CARGO_HOME.
+#
+# The Rust semantic tests load the standard library through rust-analyzer, which
+# is about 8 times slower unoptimized. Only the crates that do that work are
+# listed: optimizing every dependency took a build without a cache from 7 to 20
+# minutes. Cargo warns about a name that is no longer in Cargo.lock.
+
+[profile.dev.package]
+ra-ap-rustc_index = { opt-level = 1 }
+ra-ap-rustc_lexer = { opt-level = 1 }
+ra-ap-rustc_next_trait_solver = { opt-level = 1 }
+ra-ap-rustc_pattern_analysis = { opt-level = 1 }
+ra-ap-rustc_type_ir = { opt-level = 1 }
+ra_ap_base_db = { opt-level = 1 }
+ra_ap_cfg = { opt-level = 1 }
+ra_ap_hir = { opt-level = 1 }
+ra_ap_hir_def = { opt-level = 1 }
+ra_ap_hir_expand = { opt-level = 1 }
+ra_ap_hir_ty = { opt-level = 1 }
+ra_ap_ide = { opt-level = 1 }
+ra_ap_ide_db = { opt-level = 1 }
+ra_ap_intern = { opt-level = 1 }
+ra_ap_load-cargo = { opt-level = 1 }
+ra_ap_mbe = { opt-level = 1 }
+ra_ap_parser = { opt-level = 1 }
+ra_ap_paths = { opt-level = 1 }
+ra_ap_project_model = { opt-level = 1 }
+ra_ap_span = { opt-level = 1 }
+ra_ap_stdx = { opt-level = 1 }
+ra_ap_syntax = { opt-level = 1 }
+ra_ap_syntax-bridge = { opt-level = 1 }
+ra_ap_tt = { opt-level = 1 }
+ra_ap_vfs = { opt-level = 1 }
+rowan = { opt-level = 1 }
+"salsa@0.28.2" = { opt-level = 1 }

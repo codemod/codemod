@@ -106,7 +106,7 @@ to the published docs changelog; don't add release entries by hand.
 - **Test: CI** runs each job only when its path filter in `.github/workflows/ci.yml` matches. If a job starts
   reading a new file, add that file to its filter.
 - `.github/scripts/*` tests run in its **CI Scripts** job. Editing those scripts doesn't start the Rust
-  jobs, except for the two that choose which Rust packages to test.
+  jobs, except for the ones that choose and run the affected Rust packages.
 - Deleting or renaming a workflow file leaves its old entry Active on GitHub. Disable the entry with
   `gh workflow disable`, unless another branch still has the file.
 

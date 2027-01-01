@@ -27,7 +27,7 @@ jobs:
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: rust-test-lld-line-tables-workspace
+          shared-key: rust-test-lld-line-tables-workspace-${{ hashFiles('.github/rust-test-profile.toml') }}
           cache-workspace-crates: true
           save-if: false
 

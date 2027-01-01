@@ -6,6 +6,10 @@
 # Selection uses `--workspace --exclude` so Cargo keeps the same feature
 # unification as `cargo test` on main. After a full workspace build, `-p`
 # rebuilt 224 crates (71s locally); `--exclude` reused the existing artifacts.
+#
+# `test` cannot use `--exclude`: it drops features that only the excluded
+# packages enable, and more than 200 cached third-party crates are rebuilt. It
+# builds the workspace exactly as main does, and runs only the affected tests.
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then
@@ -95,12 +99,29 @@ fi
 echo "Running cargo $* for affected packages: ${pkgs[*]}"
 
 selected=" ${pkgs[*]} "
-extra=(--workspace)
+unaffected=()
 while IFS= read -r name; do
   [[ -z "$name" ]] && continue
   if [[ "$selected" != *" $name "* ]]; then
-    extra+=(--exclude "$name")
+    unaffected+=("$name")
   fi
 done < <(cargo metadata --format-version 1 --no-deps --offline | python3 -c 'import json,sys; print("\n".join(sorted(p["name"] for p in json.load(sys.stdin)["packages"])))')
 
-run_cargo "$@"
+if [[ "$1" != "test" ]]; then
+  extra=(--workspace)
+  for name in ${unaffected[@]+"${unaffected[@]}"}; do
+    extra+=(--exclude "$name")
+  done
+  run_cargo "$@"
+fi
+
+# Cargo starts every test binary and every rustdoc through this script, which
+# skips the unaffected packages. `--config` rather than Cargo's environment
+# variables, so that a cargo started by a test does not inherit it.
+skip="$ROOT/.github/scripts/skip-unaffected.sh"
+export UNAFFECTED_PACKAGES="${unaffected[*]-}"
+shift
+exec cargo \
+  --config "target.'cfg(all())'.runner = ['$skip', 'run']" \
+  --config "build.rustdoc = '$skip'" \
+  test --workspace "$@"
