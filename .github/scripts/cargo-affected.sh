@@ -6,6 +6,10 @@
 # Selection uses `--workspace --exclude` so Cargo keeps the same feature
 # unification as `cargo test` on main. After a full workspace build, `-p`
 # rebuilt 224 crates (71s locally); `--exclude` reused the existing artifacts.
+#
+# `test` cannot use `--exclude`: it drops features that only the excluded
+# packages enable, and more than 200 cached third-party crates are rebuilt. It
+# builds the workspace exactly as main does, and runs only the affected tests.
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then
@@ -95,12 +99,37 @@ fi
 echo "Running cargo $* for affected packages: ${pkgs[*]}"
 
 selected=" ${pkgs[*]} "
-extra=(--workspace)
+metadata="$(cargo metadata --format-version 1 --no-deps --offline)"
+unaffected=()
 while IFS= read -r name; do
   [[ -z "$name" ]] && continue
   if [[ "$selected" != *" $name "* ]]; then
-    extra+=(--exclude "$name")
+    unaffected+=("$name")
   fi
-done < <(cargo metadata --format-version 1 --no-deps --offline | python3 -c 'import json,sys; print("\n".join(sorted(p["name"] for p in json.load(sys.stdin)["packages"])))')
+done < <(python3 -c 'import json,sys; print("\n".join(sorted(p["name"] for p in json.load(sys.stdin)["packages"])))' <<< "$metadata")
 
-run_cargo "$@"
+if [[ "$1" != "test" ]]; then
+  extra=(--workspace)
+  for name in ${unaffected[@]+"${unaffected[@]}"}; do
+    extra+=(--exclude "$name")
+  done
+  run_cargo "$@"
+fi
+
+# Cargo starts every test binary through this runner, which skips the
+# unaffected packages. `--config` rather than an environment variable, so that
+# a cargo started by a test does not inherit it.
+runner="$ROOT/.github/scripts/run-affected-test.sh"
+runner_config="target.'cfg(all())'.runner = ['bash', '$runner', '${unaffected[*]-}']"
+shift
+cargo --config "$runner_config" test --workspace --lib --bins --tests --examples "$@"
+
+# Cargo builds doctests for every library, so only do it when an affected
+# package has a code block in its doc comments.
+affected_dirs=()
+while IFS= read -r dir; do
+  [[ -n "$dir" ]] && affected_dirs+=("$dir")
+done < <(SELECTED="$selected" python3 -c 'import json,os,sys; s=os.environ["SELECTED"].split(); print("\n".join(os.path.dirname(p["manifest_path"]) for p in json.load(sys.stdin)["packages"] if p["name"] in s and any(t["doctest"] for t in p["targets"])))' <<< "$metadata")
+if [[ ${#affected_dirs[@]} -gt 0 ]] && grep -rqE --include='*.rs' '^[[:space:]]*//[/!][[:space:]]*```' "${affected_dirs[@]}"; then
+  cargo --config "$runner_config" test --workspace --doc "$@"
+fi
