@@ -12,14 +12,16 @@ Convert a codemod to `workflow.ts` when you want what TypeScript workflows add: 
 
 ## Convert a codemod
 
+These commands need Codemod 2.x. In a package directory, `npx codemod` runs a local Codemod install when one is present. A project that still has Codemod 1.x installed therefore runs that older CLI, which has no `workflow upgrade`. `npx codemod@2` selects a 2.x release even when 1.x is installed locally.
+
 In the package directory, preview the result, then convert:
 
 ```bash
-npx codemod workflow upgrade --dry-run
-npx codemod workflow upgrade
+npx codemod@2 workflow upgrade --dry-run
+npx codemod@2 workflow upgrade
 ```
 
-You can also pass a single workflow file, for example `npx codemod workflow upgrade workflows/main.yaml`. If the package manifest points to that file, upgrade updates the entry to the new TypeScript file.
+You can also pass a single workflow file, for example `npx codemod@2 workflow upgrade workflows/main.yaml`. If the package manifest points to that file, upgrade updates the entry to the new TypeScript file.
 
 `upgrade` writes `workflow.ts` next to `workflow.yaml`, points `codemod.yaml` at it, and removes the YAML file. Keep the YAML file with `--keep-yaml`. In a repository with many packages, run it once at the root to convert them all.
 

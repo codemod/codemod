@@ -5,10 +5,10 @@ description: "The workflow.yaml format, which still runs through a compatibility
 ---
 
 <Warning>
-`workflow.yaml` is the legacy workflow format. It still runs: the CLI translates it into the equivalent [`workflow.ts`](/community/workflows/reference) before running it. New workflows should use TypeScript. Convert an existing package with:
+`workflow.yaml` is the legacy workflow format. It still runs: the CLI translates it into the equivalent [`workflow.ts`](/community/workflows/reference) before running it. New workflows should use TypeScript. Convert an existing package with Codemod 2.x. `npx codemod` runs a local Codemod install when one is present, so use `npx codemod@2` if this project still has Codemod 1.x installed:
 
 ```bash
-npx codemod workflow upgrade
+npx codemod@2 workflow upgrade
 ```
 
 In a repository with many packages, run it once at the root to upgrade them all. See [Migrate from workflow.yaml](/community/workflows/migrate).
