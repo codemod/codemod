@@ -35,13 +35,43 @@ const ALLOWED_ERROR_CLASSES: &[&str] = &[
 pub fn failure_from_ending(ending: &Ending, steps: &[StepRecord]) -> FailureReport {
     match ending {
         Ending::Failed(ending_message) => failed_step_report(steps, ending_message.as_str()),
-        Ending::FailedWithOutput { exit_code, .. } => FailureReport {
-            exit_code: Some(*exit_code),
-            ..FailureReport::failed(
-                "workflow_fail",
-                format!("failed by the workflow (exit code {exit_code})"),
-            )
-        },
+        Ending::FailedWithOutput { exit_code, .. } => {
+            let mut report = FailureReport {
+                exit_code: Some(*exit_code),
+                ..FailureReport::failed(
+                    "workflow_fail",
+                    format!("failed by the workflow (exit code {exit_code})"),
+                )
+            };
+            // A workflow can recover from a failed step before calling fail().
+            // Keep recorded evidence without claiming it caused the ending.
+            if let Some(step) = steps
+                .iter()
+                .filter(|step| step.status == StepStatus::Failed)
+                .max_by_key(|step| step.position)
+            {
+                let kind = step_kind(&step.key).unwrap_or_default();
+                let kind = match kind.as_str() {
+                    "forEachFile" | "function" | "dependencyGraph" | "shell" | "http"
+                    | "astGrep" | "shard" | "codemod" | "agent" | "installSkill" | "approval"
+                    | "choose" | "sleep" | "waitForEvent" | "branch" | "commit" | "pullRequest" => {
+                        kind.as_str()
+                    }
+                    _ => "unknown",
+                };
+                let error = step.error.as_deref().unwrap_or_default();
+                let reason = crate::write_gate::failure_kind(error)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| sanitize_reason(error));
+                report.message.push_str(&format!(
+                    "; last recorded failed step: {kind} (pos {}): {reason}; may have been handled by the workflow",
+                    step.position
+                ));
+                report.failed_step_kind = Some(kind.to_string());
+                report.failed_step_position = Some(step.position);
+            }
+            report
+        }
         Ending::Canceled => FailureReport::ended("canceled", "canceled"),
         Ending::Paused => FailureReport::ended("paused", "paused"),
         Ending::Rejected(_) => FailureReport::ended("rejected", "rejected"),
@@ -357,6 +387,121 @@ mod tests {
         );
         // Bare messages (legacy function-step recording) have no class.
         assert_eq!(sanitize_reason("x is not a function"), "error");
+    }
+
+    #[test]
+    fn workflow_fail_keeps_only_safe_recorded_evidence_without_assigning_a_cause() {
+        let cases = [
+            ("approval", Some("shell"), Some("Error: approval required (shell): step 'PRIVATE' needs permission"), "shell", "approval required (shell)"),
+            ("command", Some("shell"), Some("the command exited with code 1:\nPRIVATE"), "shell", "exit code 1"),
+            ("git guard", Some("shell"), Some("Error: You have uncommitted changes in /PRIVATE, and this step would change files there; nothing was written. Commit"), "shell", "uncommitted_changes"),
+            ("unknown kind", Some("PRIVATE"), Some("PRIVATE: /PRIVATE"), "unknown", "error"),
+            ("missing kind and error", None, None, "unknown", "unknown"),
+        ];
+        let actual: Vec<_> = cases
+            .iter()
+            .map(|(name, kind, error, _, _)| {
+                let report = failure_from_ending(
+                    &Ending::FailedWithOutput {
+                        error: "PRIVATE".into(),
+                        output: json!({"PRIVATE": "PRIVATE"}),
+                        exit_code: 2,
+                    },
+                    &[step("PRIVATE", *kind, *error)],
+                );
+                (*name, report)
+            })
+            .collect();
+
+        assert_eq!(actual, cases.iter().map(|(name, _, _, kind, reason)| (*name, FailureReport {
+            message: format!("failed by the workflow (exit code 2); last recorded failed step: {kind} (pos 2): {reason}; may have been handled by the workflow"),
+            outcome: "failed",
+            failure_kind: Some("workflow_fail"),
+            exit_code: Some(2),
+            failed_step_kind: Some((*kind).into()),
+            failed_step_position: Some(2),
+        })).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn workflow_fail_uses_the_last_failed_position_even_after_successful_checks() {
+        let mut earlier = step("PRIVATE", Some("function"), Some("PRIVATE"));
+        earlier.position = 1;
+        let mut check = step("PRIVATE", Some("http"), None);
+        check.position = 3;
+        check.status = StepStatus::Succeeded;
+        let ending = Ending::FailedWithOutput {
+            error: "PRIVATE".into(),
+            output: json!(null),
+            exit_code: 7,
+        };
+
+        let report = failure_from_ending(
+            &ending,
+            &[
+                check,
+                step(
+                    "PRIVATE",
+                    Some("shell"),
+                    Some("the command exited with code 1: PRIVATE"),
+                ),
+                earlier,
+            ],
+        );
+
+        assert_eq!(report, FailureReport {
+            message: "failed by the workflow (exit code 7); last recorded failed step: shell (pos 2): exit code 1; may have been handled by the workflow".into(),
+            outcome: "failed", failure_kind: Some("workflow_fail"), exit_code: Some(7),
+            failed_step_kind: Some("shell".into()), failed_step_position: Some(2),
+        });
+    }
+
+    #[test]
+    fn workflow_fail_without_failed_steps_does_not_use_successful_step_errors() {
+        let mut completed = step("PRIVATE", Some("shell"), Some("PRIVATE"));
+        completed.status = StepStatus::Succeeded;
+
+        let report = failure_from_ending(
+            &Ending::FailedWithOutput {
+                error: "PRIVATE".into(),
+                output: json!({"PRIVATE": "PRIVATE"}),
+                exit_code: 2,
+            },
+            &[completed],
+        );
+
+        assert_eq!(
+            report,
+            FailureReport {
+                exit_code: Some(2),
+                ..FailureReport::failed("workflow_fail", "failed by the workflow (exit code 2)")
+            }
+        );
+    }
+
+    #[test]
+    fn non_failure_endings_ignore_recorded_failed_steps() {
+        let actual: Vec<_> = [
+            Ending::Paused,
+            Ending::Canceled,
+            Ending::Rejected("PRIVATE".into()),
+            Ending::AwaitingApproval("PRIVATE".into()),
+        ]
+        .iter()
+        .map(|ending| {
+            failure_from_ending(ending, &[step("PRIVATE", Some("shell"), Some("PRIVATE"))])
+        })
+        .collect();
+
+        assert_eq!(
+            actual,
+            vec![
+                FailureReport::ended("paused", "paused"),
+                FailureReport::ended("canceled", "canceled"),
+                FailureReport::ended("rejected", "rejected"),
+                FailureReport::ended("awaiting_approval", "waiting for approval"),
+            ]
+        );
     }
 
     #[test]
