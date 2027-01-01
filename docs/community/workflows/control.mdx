@@ -9,9 +9,9 @@ import Experimental from "/snippets/experimental.mdx";
 A program that runs codemod for someone (a terminal UI, a coding agent, a CI wrapper) starts it as a child process with `--format jsonl --control stdio`. The run prints one JSON object per line on stdout, and reads commands, one JSON object per line, on stdin. When the workflow asks something (an `approval(...)` step, a shell command, a coding agent to pick), the run waits for the answer instead of exiting. `--control stdio` and the `codemod/protocol` v1 JSONL shapes are stable in 2.x.
 
 ```bash
-npx codemod@next workflow run -w workflow.ts --target . --format jsonl --control stdio
-npx codemod@next workflow resume --id <ID> --format jsonl --control stdio
-npx codemod@next @org/my-package --format jsonl --control stdio
+npx codemod workflow run -w workflow.ts --target . --format jsonl --control stdio
+npx codemod workflow resume --id <ID> --format jsonl --control stdio
+npx codemod @org/my-package --format jsonl --control stdio
 ```
 
 The TypeScript types for everything below are in the `codemod` npm package:
@@ -97,7 +97,7 @@ A dry run with a control channel waits at its questions like a real run, and `ap
 Every saved run keeps its events in the run store. `workflow attach` prints them, after a `hello` (with `"mode":"attach"` and no commands), and follows the run while another process executes it:
 
 ```bash
-npx codemod@next workflow attach --id <ID> --format jsonl [--from-seq <SEQ>]
+npx codemod workflow attach --id <ID> --format jsonl [--from-seq <SEQ>]
 ```
 
 It ends when the run stops executing. It only watches: the questions are answered by the process that has the control channel.

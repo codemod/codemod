@@ -4,7 +4,7 @@ sidebarTitle: "Hands-on: upgrade a package"
 description: "Run a workflow.yaml codemod on the 2.0 CLI as it is, then convert it to workflow.ts with codemod workflow upgrade and check that it does the same thing."
 ---
 
-You'll take a codemod package made with the 1.x CLI, run it on 2.0 unchanged, convert it to `workflow.ts`, and check that the result and its tests are the same. You need Node.js 22.18 or later and Git.
+You'll take a codemod package made with the 1.x CLI, run it on 2.0 unchanged, convert it to `workflow.ts`, and check that the result and its tests are the same. You need Node.js 22.18 or later, Git, and Codemod 2.x. `npx codemod` runs a local Codemod install when one is present, so these steps use `npx codemod@2`. That selects a 2.x release even if this project still has Codemod 1.x installed.
 
 ## 1. The 1.x package
 
@@ -65,7 +65,7 @@ export var name = "app";
 ## 2. Run it on 2.0 as it is
 
 ```bash
-npx codemod@next workflow run -w ./my-codemod --target ./app --no-interactive
+npx codemod@2 workflow run -w ./my-codemod --target ./app --no-interactive
 ```
 
 ```
@@ -83,7 +83,7 @@ Tip: to move this codemod to workflow.ts, run `codemod workflow upgrade my-codem
 +export const name = "app";
 ```
 
-The CLI translated `workflow.yaml` to TypeScript in memory and ran that. The package didn't change. Registry packages run the same way: `npx codemod@next @org/my-1x-package`. The compatibility path supports legacy metrics and workflow state without rewriting the source.
+The CLI translated `workflow.yaml` to TypeScript in memory and ran that. The package didn't change. Registry packages run the same way: `npx codemod@2 @org/my-1x-package`. The compatibility path supports legacy metrics and workflow state without rewriting the source.
 
 Undo the change: `(cd app && git checkout -- .)`.
 
@@ -93,7 +93,7 @@ In the package directory:
 
 ```bash
 cd my-codemod
-npx codemod@next workflow upgrade --dry-run
+npx codemod@2 workflow upgrade --dry-run
 ```
 
 It shows every change it would make as a diff, and writes nothing:
@@ -101,12 +101,24 @@ It shows every change it would make as a diff, and writes nothing:
 ```diff
 --- [before] codemod.yaml
 +++ [after]  codemod.yaml
-@@ -6,4 +6,4 @@
+@@ -6,4 +6,5 @@
  workflows:
    - name: main
      default: true
 -    path: workflow.yaml
 +    path: workflow.ts
++engine: "2.2"
+--- [before] scripts/codemod.ts
++++ [after]  scripts/codemod.ts
+@@ -10,7 +10,7 @@
+     return node.replace(`const ${varName} = ${value};`);
+   });
+   if (edits.length === 0) return null;
+-  return rootNode.commitEdits(edits);
++  return rootNode.commitEdits(edits, { overlaps: "first-wins" });
+ };
+ 
+ export default codemod;
 --- [before] workflow.ts
 +++ [after]  workflow.ts
 @@ -0,0 +1,32 @@
@@ -149,12 +161,12 @@ It shows every change it would make as a diff, and writes nothing:
 -…
 ```
 
-The node became a `step`, the `js-ast-grep` step became `forEachFile` with the same files, and the transform is imported and called for each file. Your transform doesn't change.
+The node became a `step`, the `js-ast-grep` step became `forEachFile` with the same files, and the transform is imported and called for each file. The transform's `commitEdits` call keeps 2.1's first-wins overlap behavior, and `codemod.yaml` gets `engine: "2.2"`.
 
 ## 4. Convert
 
 ```bash
-npx codemod@next workflow upgrade
+npx codemod@2 workflow upgrade
 ```
 
 ```
@@ -164,22 +176,30 @@ npx codemod@next workflow upgrade
 ✓ Check (0.0s)
 ▸ Upgrade
 ✓ Upgrade (0.0s)
+▸ Read packages
+✓ Read packages (0.0s)
+▸ Update codemod imports
+✓ Update codemod imports (0.0s)
+▸ Set engine
+✓ Set engine (0.0s)
 Done
 ✓ workflow.yaml -> workflow.ts
 ✓ updated codemod.yaml
+✓ scripts/codemod.ts: a commitEdits call keeps 2.1's { overlaps: "first-wins" }
+✓ .: engine "2.2" in codemod.yaml, so it runs on the 2.2 API
 
 Check the result with: codemod workflow validate -w /…/my-codemod
-i Add codemod to package.json, so its scripts run that CLI and editors get the workflow types: npm install --save-dev codemod@2.0.0
+i Add codemod to package.json, so its scripts run that CLI and editors get the workflow types: npm install --save-dev codemod@2.2.4
 ```
 
-The upgrade checks every package before it writes anything: if one can't be converted, nothing is written. The hint names the CLI version you ran, so the package gets 2.0 and not the `latest` tag, which is 1.x.
+The upgrade checks every package before it writes anything: if one can't be converted, nothing is written. The hint names the CLI version you ran, so the package depends on that 2.x release.
 
-`git status` shows what it did: `workflow.ts` added, `workflow.yaml` removed (keep it with `--keep-yaml`), and `codemod.yaml` now says `path: workflow.ts`.
+`git status` shows what it did: `workflow.ts` added, `workflow.yaml` removed (keep it with `--keep-yaml`), `codemod.yaml` now says `path: workflow.ts` and `engine: "2.2"`, and `scripts/codemod.ts` has the `commitEdits` overlap option.
 
 ## 5. Check it
 
 ```bash
-npx codemod@next workflow validate -w .
+npx codemod@2 workflow validate -w .
 ```
 
 ```
@@ -193,7 +213,7 @@ Run it on the project again. The diff is the same as in step 2:
 
 ```bash
 cd ..
-npx codemod@next workflow run -w ./my-codemod --target ./app --no-interactive
+npx codemod@2 workflow run -w ./my-codemod --target ./app --no-interactive
 (cd app && git diff --stat)
 ```
 
@@ -206,7 +226,7 @@ The transform's fixture test runs as before:
 
 ```bash
 cd my-codemod
-npx codemod@next jssg test -l typescript ./scripts/codemod.ts
+npx codemod@2 jssg test -l typescript ./scripts/codemod.ts
 ```
 
 ```
@@ -216,7 +236,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 Commit the conversion. From here you can edit `workflow.ts` like any workflow: add steps, return a report, or [test the whole workflow](/community/workflows/testing).
 
 <Note>
-1.x's `codemod init` writes `npx codemod@latest jssg test` in `package.json`, and `@latest` is the 1.x CLI. Change it to `codemod jssg test`, and add `codemod` as a dev dependency, so the tests run with the CLI the package uses.
+1.x's `codemod init` writes `npx codemod@latest jssg test` in `package.json`. Change it to `codemod jssg test`, and add `codemod` as a dev dependency, so the tests run with the CLI the package uses.
 </Note>
 
 ## Transforms that read files

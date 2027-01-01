@@ -291,13 +291,13 @@ You can also enable capabilities via CLI flags when running a codemod:
 
 ```bash
 # Upgrade fs to unrestricted (otherwise the default sandboxed fs is used)
-npx codemod@next jssg run path/to/codemod.ts --language tsx --allow-fs
+npx codemod jssg run path/to/codemod.ts --language tsx --allow-fs
 
 # Enable network + unrestricted fs
-npx codemod@next jssg run path/to/codemod.ts --language tsx --allow-fetch --allow-fs
+npx codemod jssg run path/to/codemod.ts --language tsx --allow-fetch --allow-fs
 
 # Enable all capabilities (use with caution!)
-npx codemod@next jssg run path/to/codemod.ts --language tsx --allow-fs --allow-fetch --allow-child-process
+npx codemod jssg run path/to/codemod.ts --language tsx --allow-fs --allow-fetch --allow-child-process
 
 ```
 
