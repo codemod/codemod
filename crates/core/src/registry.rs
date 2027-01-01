@@ -18,6 +18,61 @@ use crate::utils::get_cache_dir;
 
 pub type ProgressBarCallback = Arc<Box<dyn Fn(u64, u64) + Send + Sync>>;
 
+/// What arrived instead of the archive that the registry published. Security
+/// tools and proxies can unpack a download or answer with a page of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnexpectedArchive {
+    Unpacked,
+    WebPage,
+    WrongSize,
+    WrongChecksum,
+    NotAnArchive,
+}
+
+impl UnexpectedArchive {
+    /// Where a tar archive has its `ustar` magic.
+    const TAR_MAGIC: std::ops::Range<usize> = 257..262;
+
+    fn of(bytes: &[u8], expected_size: usize) -> Self {
+        if bytes.starts_with(&[0x1f, 0x8b]) {
+            if bytes.len() == expected_size {
+                Self::WrongChecksum
+            } else {
+                Self::WrongSize
+            }
+        } else if bytes.get(Self::TAR_MAGIC) == Some(b"ustar") {
+            Self::Unpacked
+        } else if bytes.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'<') {
+            Self::WebPage
+        } else {
+            Self::NotAnArchive
+        }
+    }
+
+    /// A fixed name, for telemetry.
+    pub fn kind(self) -> &'static str {
+        match self {
+            Self::Unpacked => "unpacked",
+            Self::WebPage => "web_page",
+            Self::WrongSize => "wrong_size",
+            Self::WrongChecksum => "wrong_checksum",
+            Self::NotAnArchive => "not_an_archive",
+        }
+    }
+}
+
+impl std::fmt::Display for UnexpectedArchive {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Unpacked => "it was unpacked on the way",
+            Self::WebPage => "a web page arrived instead",
+            Self::WrongSize => "its size is different",
+            Self::WrongChecksum => "its SHA-256 checksum is different",
+            Self::NotAnArchive => "what arrived is not a package archive",
+        })
+    }
+}
+
 /// What failed while a package was saved in the cache.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveStep {
@@ -36,6 +91,8 @@ impl SaveStep {
         }
     }
 }
+
+const CHANGED_DOWNLOAD_HELP: &str = "A proxy, VPN or security tool may be changing downloads: try another network, or see https://docs.codemod.com/community/troubleshooting#corporate-proxy-or-firewall-blocks-the-download";
 
 #[derive(Error, Debug)]
 pub enum RegistryError {
@@ -60,8 +117,8 @@ pub enum RegistryError {
     #[error("Invalid package cache component")]
     InvalidComponent,
 
-    #[error("Registry package does not match the advertised size or SHA-256 checksum")]
-    Integrity,
+    #[error("The downloaded package is not the one the registry published: {received}. {CHANGED_DOWNLOAD_HELP}")]
+    Integrity { received: UnexpectedArchive },
 
     #[error("Registry archive may contain only regular files and directories within the package")]
     InvalidArchiveEntry,
@@ -87,8 +144,8 @@ pub enum RegistryError {
     #[error("Downloaded data is not a valid gzip file. Expected magic bytes 1f 8b, got {magic}")]
     InvalidGzipFile { magic: String },
 
-    #[error("Downloaded data is not a valid gzip file and not a JSON redirect. Expected gzip magic bytes 1f 8b, got {magic}")]
-    InvalidDownloadData { magic: String },
+    #[error("The registry's answer is not a package: {received}. {CHANGED_DOWNLOAD_HELP}")]
+    InvalidDownloadData { received: UnexpectedArchive },
 
     /// The archive is the published one, but it can't be read.
     #[error("The published package archive cannot be unpacked: {message}")]
@@ -137,7 +194,7 @@ impl RegistryError {
             Self::AccessDenied { .. } => "registry_access_denied",
             Self::FetchPackageInfoFailed { .. } => "registry_package_info_failed",
             Self::InvalidComponent => "registry_invalid_component",
-            Self::Integrity => "registry_integrity",
+            Self::Integrity { .. } => "registry_integrity",
             Self::InvalidArchiveEntry => "registry_invalid_archive_entry",
             Self::InvalidScopedPackageName { .. } => "registry_invalid_package_name",
             Self::VersionNotFound { .. } => "registry_version_not_found",
@@ -178,6 +235,9 @@ impl RegistryError {
         let mut details = Vec::new();
         if let Some(status) = self.http_status() {
             details.push(("httpStatus", status.to_string()));
+        }
+        if let Self::Integrity { received } | Self::InvalidDownloadData { received } = self {
+            details.push(("downloadProblem", received.kind().to_string()));
         }
         if let Self::SaveFailed { step, source, .. } = self {
             details.push(("saveStep", step.kind().to_string()));
@@ -768,7 +828,7 @@ impl RegistryClient {
 
                 // If we get here, it's not a valid gzip file and not a JSON redirect
                 return Err(RegistryError::InvalidDownloadData {
-                    magic: format!("{:02x} {:02x}", magic[0], magic[1]),
+                    received: UnexpectedArchive::of(&package_data, artifact.size as usize),
                 });
             }
         }
@@ -932,7 +992,9 @@ impl PackageVersion {
         if bytes.len() != self.size as usize
             || !format!("{:x}", Sha256::digest(bytes)).eq_ignore_ascii_case(expected)
         {
-            return Err(RegistryError::Integrity);
+            return Err(RegistryError::Integrity {
+                received: UnexpectedArchive::of(bytes, self.size as usize),
+            });
         }
         Ok(())
     }
@@ -1815,9 +1877,17 @@ mod tests {
         let good = package_archive();
         let mut same_length = good.clone();
         *same_length.last_mut().unwrap() ^= 0xff;
+        let mut unpacked = Vec::new();
+        flate2::read::GzDecoder::new(good.as_slice())
+            .read_to_end(&mut unpacked)
+            .unwrap();
+        let page = b"\n<!doctype html><title>Blocked</title>".to_vec();
         let cases = [
-            ("different bytes", same_length, good.len()),
-            ("wrong size", good.clone(), good.len() + 1),
+            ("wrong_checksum", same_length, good.len()),
+            ("wrong_size", good.clone(), good.len() + 1),
+            ("unpacked", unpacked, good.len()),
+            ("web_page", page, good.len()),
+            ("not_an_archive", b"blocked".to_vec(), good.len()),
         ];
         for signed_url in [false, true] {
             for (case, served, advertised_size) in &cases {
@@ -1831,9 +1901,18 @@ mod tests {
 
                 let result = resolve_from(&url, cache.path()).await;
 
-                assert!(
-                    matches!(result, Err(RegistryError::Integrity)),
-                    "{case}, signed url {signed_url}: {result:?}"
+                let error = result.expect_err(case);
+                // Without an envelope, what isn't gzip is refused before the checksum.
+                let compared = signed_url || served.starts_with(&[0x1f, 0x8b]);
+                let kind = if compared {
+                    "registry_integrity"
+                } else {
+                    "registry_invalid_download"
+                };
+                assert_eq!(
+                    (error.kind(), error.details()),
+                    (kind, vec![("downloadProblem", case.to_string())]),
+                    "signed url {signed_url}: {error:?}"
                 );
                 assert_eq!(
                     cached_files(cache.path()),
