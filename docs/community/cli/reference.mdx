@@ -637,7 +637,7 @@ Run it in a directory that holds several packages, such as a monorepo of recipes
 npx codemod workflow upgrade .        # every package under the current directory
 ```
 
-Transform files and their tests are not changed: `codemod jssg test` keeps working on them as before. To run fixtures through the whole workflow, add a [test file](/community/workflows/testing). The generated `workflow.ts` references the `codemod/workflow` types, so `tsc` checks it in any project that depends on `codemod`. If the nearest `package.json` does not, `upgrade` suggests adding it.
+`upgrade` can rewrite a transform so it keeps 2.1 behavior, for example by passing `{ overlaps: "first-wins" }` to `commitEdits`. When no migration work remains, it also adds `engine: "2.2"` to `codemod.yaml`. The same writes happen for every package when you run it across a monorepo. Fixture tests stay in place: `codemod jssg test` keeps working on them. To run fixtures through the whole workflow, add a [test file](/community/workflows/testing). The generated `workflow.ts` references the `codemod/workflow` types, so `tsc` checks it in any project that depends on `codemod`. If the nearest `package.json` does not, `upgrade` suggests adding it. Preview the writes with `--dry-run` before you convert.
 
 <ResponseField name="--keep-yaml" type="boolean">
   Keep the YAML files.

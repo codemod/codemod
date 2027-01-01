@@ -44,13 +44,13 @@ This is the main setup path for the AI-native CLI experience. It installs Codemo
     "mcpServers": {
       "codemod": {
         "command": "npx",
-        "args": ["codemod", "mcp"]
+        "args": ["-y", "codemod@<installing CLI version>", "mcp"]
       }
     }
   }
   ```
 
-  `npx codemod ai` writes this entry for you, pinned to the version that ran it.
+  Replace `<installing CLI version>` with the Codemod version you want the server to run, such as `2.2.5`. `-y` lets `npx` install that version without a prompt. `npx codemod ai` writes this entry for you, pinned to the version that ran it.
 
   For Cursor IDE:
   - Open Cursor Settings
