@@ -19,7 +19,7 @@ The codemod CLI runs workflows in its own sandboxed JavaScript runtime. To run a
 `codemod/testing` uses this host for TypeScript workflows. See [Testing workflows](/community/workflows/testing).
 
 <Warning>
-  This host holds the workflow's code to the CLI's rules (no network, commands, writes or timers in callbacks; a replayed clock in the body), so tests fail where the CLI would. It does that by checking Node.js's own functions while a run's code runs; it is not a sandbox. Run packages you did not write with the CLI (`npx codemod@next <package>`).
+  This host holds the workflow's code to the CLI's rules (no network, commands, writes or timers in callbacks; a replayed clock in the body), so tests fail where the CLI would. It does that by checking Node.js's own functions while a run's code runs; it is not a sandbox. Run packages you did not write with the CLI (`npx codemod <package>`).
 </Warning>
 
 ## Run a workflow
@@ -27,7 +27,7 @@ The codemod CLI runs workflows in its own sandboxed JavaScript runtime. To run a
 `codemod/host` ships with the `codemod` package:
 
 ```bash
-npm install codemod@next
+npm install codemod
 ```
 
 ```ts scripts/migrate.ts

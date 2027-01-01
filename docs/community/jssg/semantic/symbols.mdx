@@ -406,7 +406,7 @@ export default async function main() {
 **Run the workflow:**
 
 ```bash
-npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t ./src
+npx codemod workflow run -w /path/to/codemod/workflow.ts -t ./src
 ```
 
 **Result:**
@@ -568,7 +568,7 @@ export default async function main() {
 **Run the workflow:**
 
 ```bash
-npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t ./
+npx codemod workflow run -w /path/to/codemod/workflow.ts -t ./
 ```
 
 **Output:**
@@ -690,7 +690,7 @@ export default async function main() {
 **Run the workflow:**
 
 ```bash
-npx codemod@next workflow run -w /path/to/codemod/workflow.ts -t ./src
+npx codemod workflow run -w /path/to/codemod/workflow.ts -t ./src
 ```
 
 **Output:**
@@ -794,7 +794,7 @@ export default function transform(root) {
 **Run it** with workspace-wide semantic analysis:
 
 ```bash
-npx codemod@next jssg run scripts/rename-constant.ts ./src --language typescript --semantic-workspace ./src
+npx codemod jssg run scripts/rename-constant.ts ./src --language typescript --semantic-workspace ./src
 ```
 
 **Result:**

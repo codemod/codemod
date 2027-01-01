@@ -7,10 +7,6 @@ import Experimental from "/snippets/experimental.mdx";
 
 This guide walks you through setting up Codemod in your agent, building a JSSG codemod, and testing and publishing it to the registry. It assumes you are familiar with codemods. If not, check out this [intro to codemods](https://codemod.com/blog/what-are-codemods).
 
-<Note>
-Codemod 2.0 is published on npm under the `next` tag, and `latest` is still 1.x. That is why the commands in these docs run `npx codemod@next`: a plain `npx codemod` runs 1.x.
-</Note>
-
 ## 1. Set up Codemod in your coding agent
 
 <Experimental />
@@ -18,7 +14,7 @@ Codemod 2.0 is published on npm under the `next` tag, and `latest` is still 1.x.
 Start by installing Codemod Master Skill and Codemod MCP for your preferred coding agent:
 
 ```bash
-npx codemod@next ai
+npx codemod ai
 ```
 
 This is the main setup path for Codemod's AI-native CLI. It installs Codemod Master Skill and Codemod MCP so your agent can use Codemod CLI with built-in best practices for building, running, testing, and publishing codemods.
@@ -28,7 +24,7 @@ This is the main setup path for Codemod's AI-native CLI. It installs Codemod Mas
 Create a dedicated folder or repo for your codemod work, then scaffold a starter package:
 
 ```bash
-npx codemod@next init
+npx codemod init
 ```
 
 The starter package gives your agent a concrete structure to refine or replace while keeping the workflow, tests, and publishing flow in place.
@@ -155,7 +151,7 @@ From your scaffolded codemod package directory, validate the workflow and run th
 Validate the workflow schema:
 
 ```bash
-npx codemod@next workflow validate -w src/workflow.ts
+npx codemod workflow validate -w src/workflow.ts
 ```
 
 Run the tests, which run the workflow against your input/expected fixtures:
@@ -173,7 +169,7 @@ For test structure, CI integration, and debugging strategies, see [Testing workf
 From the same package directory, run your codemod on a target codebase:
 
 ```bash
-npx codemod@next workflow run -w . -t /path/to/your/project
+npx codemod workflow run -w . -t /path/to/your/project
 ```
 
 For all CLI options, see [CLI reference](/community/cli/reference#codemod-workflow).
@@ -185,11 +181,11 @@ When you're happy with the result, publish from the package directory:
 Share your codemod with your team or the community:
 
 ```bash
-npx codemod@next login
-npx codemod@next publish
+npx codemod login
+npx codemod publish
 ```
 
-Your codemod is now in the [Codemod Registry](https://go.codemod.com/registry) and runnable by anyone via `npx codemod@next @your-scope/codemod-name`.
+Your codemod is now in the [Codemod Registry](https://go.codemod.com/registry) and runnable by anyone via `npx codemod @your-scope/codemod-name`.
 
 For CI/CD automation, trusted publishers, and API keys, see the [Publishing guide](/community/publishing).
 
