@@ -26,7 +26,7 @@ ROOT_AFFECTS_ALL = {
     ".github/rust-test-profile.toml",
     ".github/scripts/affected-packages.py",
     ".github/scripts/cargo-affected.sh",
-    ".github/scripts/run-affected-test.sh",
+    ".github/scripts/skip-unaffected.sh",
 }
 ROOT_PREFIXES_AFFECT_ALL = (
     ".cargo/",

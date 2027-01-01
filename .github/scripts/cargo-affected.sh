@@ -99,14 +99,13 @@ fi
 echo "Running cargo $* for affected packages: ${pkgs[*]}"
 
 selected=" ${pkgs[*]} "
-metadata="$(cargo metadata --format-version 1 --no-deps --offline)"
 unaffected=()
 while IFS= read -r name; do
   [[ -z "$name" ]] && continue
   if [[ "$selected" != *" $name "* ]]; then
     unaffected+=("$name")
   fi
-done < <(python3 -c 'import json,sys; print("\n".join(sorted(p["name"] for p in json.load(sys.stdin)["packages"])))' <<< "$metadata")
+done < <(cargo metadata --format-version 1 --no-deps --offline | python3 -c 'import json,sys; print("\n".join(sorted(p["name"] for p in json.load(sys.stdin)["packages"])))')
 
 if [[ "$1" != "test" ]]; then
   extra=(--workspace)
@@ -116,20 +115,13 @@ if [[ "$1" != "test" ]]; then
   run_cargo "$@"
 fi
 
-# Cargo starts every test binary through this runner, which skips the
-# unaffected packages. `--config` rather than an environment variable, so that
-# a cargo started by a test does not inherit it.
-runner="$ROOT/.github/scripts/run-affected-test.sh"
-runner_config="target.'cfg(all())'.runner = ['bash', '$runner', '${unaffected[*]-}']"
+# Cargo starts every test binary and every rustdoc through this script, which
+# skips the unaffected packages. `--config` rather than Cargo's environment
+# variables, so that a cargo started by a test does not inherit it.
+skip="$ROOT/.github/scripts/skip-unaffected.sh"
+export UNAFFECTED_PACKAGES="${unaffected[*]-}"
 shift
-cargo --config "$runner_config" test --workspace --lib --bins --tests --examples "$@"
-
-# Cargo builds doctests for every library, so only do it when an affected
-# package has a code block in its doc comments.
-affected_dirs=()
-while IFS= read -r dir; do
-  [[ -n "$dir" ]] && affected_dirs+=("$dir")
-done < <(SELECTED="$selected" python3 -c 'import json,os,sys; s=os.environ["SELECTED"].split(); print("\n".join(os.path.dirname(p["manifest_path"]) for p in json.load(sys.stdin)["packages"] if p["name"] in s and any(t["doctest"] for t in p["targets"])))' <<< "$metadata")
-if [[ ${#affected_dirs[@]} -gt 0 ]] && grep -rqE --include='*.rs' '^[[:space:]]*//[/!][[:space:]]*```' "${affected_dirs[@]}"; then
-  cargo --config "$runner_config" test --workspace --doc "$@"
-fi
+exec cargo \
+  --config "target.'cfg(all())'.runner = ['$skip', 'run']" \
+  --config "build.rustdoc = '$skip'" \
+  test --workspace "$@"

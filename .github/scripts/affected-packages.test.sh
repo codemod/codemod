@@ -33,7 +33,7 @@ expect "ALL" crates/cli/src/main.rs .github/workflows/ci.yml
 expect "ALL" crates/cli/src/main.rs .github/rust-test-profile.toml
 expect "ALL" crates/cli/src/main.rs .github/actions/setup-rust/action.yml
 expect "ALL" crates/cli/src/main.rs .github/scripts/cargo-affected.sh
-expect "ALL" crates/cli/src/main.rs .github/scripts/run-affected-test.sh
+expect "ALL" crates/cli/src/main.rs .github/scripts/skip-unaffected.sh
 expect "codemod" crates/cli/src/main.rs .github/scripts/smoke-release.sh
 expect "codemod" crates/cli/src/main.rs .github/scripts/affected-packages.test.sh
 expect "" .github/scripts/cli-changelog.mjs
@@ -146,11 +146,16 @@ for name in a b c; do
   printf '#[test]\nfn %s_runs() {}\n' "$name" > "$affected_repo/$name/src/lib.rs"
 done
 printf '/// ```\n/// assert!(true);\n/// ```\npub fn documented() {}\n' >> "$affected_repo/a/src/lib.rs"
+printf '#[doc = "~~~\\nassert!(true);\\n~~~"]\npub fn attribute() {}\n' >> "$affected_repo/a/src/lib.rs"
+# Fails when its executable is skipped but rustdoc is not.
+printf '/// ```should_panic\n/// panic!();\n/// ```\npub fn panics() {}\n' >> "$affected_repo/c/src/lib.rs"
 cargo generate-lockfile --offline --manifest-path "$affected_repo/Cargo.toml" 2>/dev/null
 
 run_affected() {
+  local files=$1
+  shift
   (cd "$affected_repo" && env -u CARGO_TARGET_DIR GITHUB_EVENT_NAME=pull_request BASE_SHA=dummy \
-    AFFECTED_FILES="$1" bash .github/scripts/cargo-affected.sh test 2>&1)
+    AFFECTED_FILES="$files" bash .github/scripts/cargo-affected.sh test "$@" 2>&1)
 }
 expect_output() {
   local label=$1 output=$2 want=$3 unwanted=$4
@@ -163,9 +168,19 @@ expect_output() {
 }
 got="$(run_affected b/src/lib.rs)"
 expect_output "a change in b runs b's tests and not a's" "$got" "b_runs ... ok" "a_runs"
-expect_output "a change in b builds no doctests" "$got" "b_runs ... ok" "Doc-tests"
+expect_output "a change in b runs no doctests of a" "$got" "b_runs ... ok" "documented"
 got="$(run_affected a/src/lib.rs)"
 expect_output "a change in a runs its doctests" "$got" "documented (line 3) ... ok" "b_runs"
+expect_output "doctests in attributes run too" "$got" "attribute (line 7) ... ok" "panics"
+expect_output "an unaffected should_panic doctest cannot fail the run" "$got" "test result: ok" "FAILED"
+got="$(run_affected a/src/lib.rs --lib)"
+expect_output "cargo test options are passed through" "$got" "a_runs ... ok" "documented"
+if run_affected a/src/lib.rs --no-run >/dev/null; then
+  echo "ok   --no-run is passed through"
+else
+  echo "FAIL --no-run is passed through"
+  failures=$((failures + 1))
+fi
 echo '#[test] fn broken() { panic!() }' >> "$affected_repo/b/src/lib.rs"
 if run_affected b/src/lib.rs >/dev/null; then
   echo "FAIL a failing affected test fails the run"
