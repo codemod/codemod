@@ -11,6 +11,7 @@ pub(crate) mod nested_codemod_service;
 pub mod package_workflows;
 pub mod registry;
 pub mod registry_link;
+mod replace_dir;
 pub mod report;
 pub mod shard;
 pub mod structured_log;

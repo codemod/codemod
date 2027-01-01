@@ -67,6 +67,14 @@ Related: [Running packages from the Registry](/enterprise/registry#running-packa
   </Accordion>
 </AccordionGroup>
 
+### A package can't be saved
+
+Use this when a run stops with `Registry error: Could not save the package in <folder>`. The download is fine, but the CLI couldn't store it on your machine. The message names the folder and the reason.
+
+- **Permission or access denied:** check that your user can write to the folder. On Windows, another program can also cause this: virus scanners and search indexers open new files for a moment. The CLI keeps trying for 10 seconds, so run the command again. If it keeps failing, ask your IT team to exclude the folder from real-time scanning.
+- **No space left:** free some disk space and run the command again.
+- **File name or path too long:** the package has a path that your system doesn't allow in this folder. On Windows, [enable long paths](https://learn.microsoft.com/windows/win32/fileio/maximum-file-path-limitation).
+
 ### A package "wants to run shell commands" in CI or an agent
 
 Use this when `npx codemod <package>` stops with `✖ <package> wants to run shell commands. Nothing was run.` (or wants to send HTTP requests, start an AI agent, or open a pull request).

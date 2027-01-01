@@ -7,14 +7,35 @@ use serde_json;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use tempfile::TempDir;
 use thiserror::Error;
 
+use crate::replace_dir::replace_dir;
 use crate::utils::get_cache_dir;
 
 pub type ProgressBarCallback = Arc<Box<dyn Fn(u64, u64) + Send + Sync>>;
+
+/// What failed while a package was saved in the cache.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveStep {
+    CreateFolder,
+    Unpack,
+    Move,
+}
+
+impl SaveStep {
+    /// A fixed name, for telemetry.
+    pub fn kind(self) -> &'static str {
+        match self {
+            Self::CreateFolder => "create_folder",
+            Self::Unpack => "unpack",
+            Self::Move => "move",
+        }
+    }
+}
 
 #[derive(Error, Debug)]
 pub enum RegistryError {
@@ -66,11 +87,21 @@ pub enum RegistryError {
     #[error("Downloaded data is not a valid gzip file. Expected magic bytes 1f 8b, got {magic}")]
     InvalidGzipFile { magic: String },
 
-    #[error("CDN file is not a valid gzip file. Expected magic bytes 1f 8b, got {magic}")]
-    InvalidCdnGzipFile { magic: String },
-
     #[error("Downloaded data is not a valid gzip file and not a JSON redirect. Expected gzip magic bytes 1f 8b, got {magic}")]
     InvalidDownloadData { magic: String },
+
+    /// The archive is the published one, but it can't be read.
+    #[error("The published package archive cannot be unpacked: {message}")]
+    UnreadableArchive { message: String },
+
+    /// This machine couldn't store the package. Nothing is wrong with the
+    /// package or its download.
+    #[error("Could not save the package in {}: {}. Check that you can write to this folder and that the disk has free space. If another program, such as a virus scanner, was using the folder, run the command again", path.display(), with_causes(source))]
+    SaveFailed {
+        step: SaveStep,
+        path: PathBuf,
+        source: std::io::Error,
+    },
 
     #[error("Invalid package: missing {file} in {path}")]
     MissingPackageFile { file: String, path: String },
@@ -114,9 +145,11 @@ impl RegistryError {
             Self::DownloadFailed { .. } => "registry_download_failed",
             Self::DownloadRequestFailed { .. } => "registry_download_request_failed",
             Self::CdnDownloadFailed { .. } => "registry_cdn_download_failed",
-            Self::InvalidGzipFile { .. }
-            | Self::InvalidCdnGzipFile { .. }
-            | Self::InvalidDownloadData { .. } => "registry_invalid_download",
+            Self::InvalidGzipFile { .. } | Self::InvalidDownloadData { .. } => {
+                "registry_invalid_download"
+            }
+            Self::UnreadableArchive { .. } => "registry_unreadable_archive",
+            Self::SaveFailed { .. } => "registry_save_failed",
             Self::MissingPackageFile { .. } => "package_file_missing",
             Self::InvalidPackageWorkflow(_) => "package_workflow_invalid",
             Self::HttpError(_) => "registry_request_failed",
@@ -138,6 +171,45 @@ impl RegistryError {
             _ => None,
         }
     }
+
+    /// More about the error, for telemetry: property names and their values,
+    /// which are fixed names and numbers as in [`Self::kind`].
+    pub fn details(&self) -> Vec<(&'static str, String)> {
+        let mut details = Vec::new();
+        if let Some(status) = self.http_status() {
+            details.push(("httpStatus", status.to_string()));
+        }
+        if let Self::SaveFailed { step, source, .. } = self {
+            details.push(("saveStep", step.kind().to_string()));
+            if let Some(code) = os_error_code(source) {
+                details.push(("osErrorCode", code.to_string()));
+            }
+        }
+        details
+    }
+
+    fn save_failed(step: SaveStep, path: &Path) -> impl FnOnce(std::io::Error) -> Self + '_ {
+        move |source| Self::SaveFailed {
+            step,
+            path: path.to_path_buf(),
+            source,
+        }
+    }
+}
+
+/// An error's message with those of its causes, which many errors leave out.
+fn with_causes(error: &(dyn std::error::Error + 'static)) -> String {
+    std::iter::successors(Some(error), |error| error.source())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
+}
+
+/// The operating system's number for the error. `tar` wraps the original.
+fn os_error_code(error: &(dyn std::error::Error + 'static)) -> Option<i32> {
+    std::iter::successors(Some(error), |error| error.source())
+        .filter_map(|error| error.downcast_ref::<std::io::Error>())
+        .find_map(std::io::Error::raw_os_error)
 }
 
 pub type Result<T> = std::result::Result<T, RegistryError>;
@@ -251,14 +323,9 @@ pub fn registry_http_client() -> reqwest::ClientBuilder {
 /// reqwest's own message is only `error sending request for url (…)`; the
 /// cause (refused, DNS, TLS, reset by a proxy) is in its source chain.
 fn download_request_failed(error: reqwest::Error) -> RegistryError {
-    let mut message = error.to_string();
-    let mut source = std::error::Error::source(&error);
-    while let Some(cause) = source {
-        message.push_str(": ");
-        message.push_str(&cause.to_string());
-        source = cause.source();
+    RegistryError::DownloadRequestFailed {
+        message: with_causes(&error),
     }
-    RegistryError::DownloadRequestFailed { message }
 }
 
 #[derive(Clone)]
@@ -612,7 +679,9 @@ impl RegistryClient {
                 return Err(RegistryError::InvalidComponent);
             }
         }
-        fs::create_dir_all(package_dir.parent().expect("cache entry has a parent"))?;
+        let parent = package_dir.parent().expect("cache entry has a parent");
+        fs::create_dir_all(parent)
+            .map_err(RegistryError::save_failed(SaveStep::CreateFolder, parent))?;
         Ok(package_dir)
     }
 
@@ -690,29 +759,7 @@ impl RegistryClient {
                                 .await?;
 
                             artifact.verify(&actual_package_data)?;
-                            // Check if this is a gzip file or uncompressed tar
-                            if actual_package_data.len() >= 2 {
-                                let actual_magic = &actual_package_data[0..2];
-                                if actual_magic == [0x1f, 0x8b] {
-                                    // It's a gzip file, extract as usual
-                                    self.extract_package(&actual_package_data, cache_dir)
-                                        .await
-                                        .map_err(|e| RegistryError::InvalidCdnGzipFile {
-                                            magic: e.to_string(),
-                                        })?;
-                                } else {
-                                    // It might be an uncompressed tar file, try to extract it directly
-                                    self.extract_uncompressed_tar(&actual_package_data, cache_dir)
-                                        .await
-                                        .map_err(|e| RegistryError::InvalidCdnGzipFile {
-                                            magic: e.to_string(),
-                                        })?;
-                                }
-                            } else {
-                                return Err(RegistryError::InvalidCdnGzipFile {
-                                    magic: "empty file".to_string(),
-                                });
-                            }
+                            install_archive(&actual_package_data, cache_dir).await?;
                             info!("Package cached to: {}", cache_dir.display());
                             return Ok((cache_dir.to_path_buf(), dry_run_only));
                         }
@@ -728,7 +775,7 @@ impl RegistryClient {
 
         // If we get here, it's a direct gzip file (public package)
         artifact.verify(&package_data)?;
-        self.extract_package(&package_data, cache_dir).await?;
+        install_archive(&package_data, cache_dir).await?;
         info!("Package cached to: {}", cache_dir.display());
         Ok((cache_dir.to_path_buf(), false))
     }
@@ -791,14 +838,6 @@ impl RegistryClient {
         }
 
         Ok(package_data)
-    }
-
-    async fn extract_package(&self, package_data: &[u8], cache_dir: &Path) -> Result<()> {
-        install_archive(flate2::read::GzDecoder::new(package_data), cache_dir)
-    }
-
-    async fn extract_uncompressed_tar(&self, package_data: &[u8], cache_dir: &Path) -> Result<()> {
-        install_archive(package_data, cache_dir)
     }
 }
 
@@ -1004,21 +1043,66 @@ fn validate_package_structure(package_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn install_archive(reader: impl std::io::Read, dst: &Path) -> Result<()> {
-    let staging = TempDir::new_in(dst.parent().expect("cache entry has a parent"))?;
-    for entry in tar::Archive::new(reader).entries()? {
-        let mut entry = entry?;
-        let kind = entry.header().entry_type();
-        if !(kind.is_dir() || kind.is_file()) || !entry.unpack_in(staging.path())? {
+/// Unpacks a verified `.tar.gz` or `.tar` next to `dst`, and moves it there
+/// once it is complete.
+async fn install_archive(archive: &[u8], dst: &Path) -> Result<()> {
+    let parent = dst.parent().expect("cache entry has a parent");
+    let mut decompressed = Vec::new();
+    let tar = if archive.starts_with(&[0x1f, 0x8b]) {
+        flate2::read::GzDecoder::new(archive)
+            .read_to_end(&mut decompressed)
+            .map_err(unreadable_archive)?;
+        decompressed.as_slice()
+    } else {
+        archive
+    };
+    // Errors while unpacking don't say if reading or writing failed. Read
+    // everything first, so that those can only come from writing.
+    check_archive(tar)?;
+
+    let staging = TempDir::new_in(parent)
+        .map_err(RegistryError::save_failed(SaveStep::CreateFolder, parent))?;
+    for entry in tar::Archive::new(tar)
+        .entries()
+        .map_err(unreadable_archive)?
+    {
+        let unpacked = entry
+            .map_err(unreadable_archive)?
+            .unpack_in(staging.path())
+            .map_err(RegistryError::save_failed(SaveStep::Unpack, parent))?;
+        if !unpacked {
             return Err(RegistryError::InvalidArchiveEntry);
         }
     }
     validate_package_structure(staging.path())?;
-    if dst.exists() {
-        fs::remove_dir_all(dst)?;
+    replace_dir(staging.path(), dst)
+        .await
+        .map_err(RegistryError::save_failed(SaveStep::Move, parent))
+}
+
+fn check_archive(tar: &[u8]) -> Result<()> {
+    for entry in tar::Archive::new(tar)
+        .entries()
+        .map_err(unreadable_archive)?
+    {
+        let mut entry = entry.map_err(unreadable_archive)?;
+        let kind = entry.header().entry_type();
+        if !(kind.is_dir() || kind.is_file()) {
+            return Err(RegistryError::InvalidArchiveEntry);
+        }
+        entry.path().map_err(unreadable_archive)?;
+        let size = entry.size();
+        if std::io::copy(&mut entry, &mut std::io::sink()).map_err(unreadable_archive)? != size {
+            return Err(unreadable_archive(std::io::ErrorKind::UnexpectedEof.into()));
+        }
     }
-    fs::rename(staging.path(), dst)?;
     Ok(())
+}
+
+fn unreadable_archive(error: std::io::Error) -> RegistryError {
+    RegistryError::UnreadableArchive {
+        message: with_causes(&error),
+    }
 }
 
 #[cfg(test)]
@@ -1761,6 +1845,141 @@ mod tests {
         }
     }
 
+    /// Resolves a package whose published archive is `archive`, for each way
+    /// to download it.
+    async fn resolve_published(archive: Vec<u8>, cache_dir: &Path) -> Vec<Result<ResolvedPackage>> {
+        let mut results = Vec::new();
+        for signed_url in [false, true] {
+            let (url, _, server) = spawn_routes(|url| {
+                let mut routes = vec![info_route(&archive, archive.len())];
+                routes.extend(package_routes(url, signed_url, archive.clone()));
+                routes
+            })
+            .await;
+            results.push(resolve_from(&url, cache_dir).await);
+            server.abort();
+        }
+        results
+    }
+
+    #[tokio::test]
+    async fn a_package_that_cannot_be_saved_is_not_reported_as_a_bad_download() {
+        let cache = tempfile::tempdir().unwrap();
+        fs::write(cache.path().join("@codemod"), "not a folder").unwrap();
+
+        for result in resolve_published(package_archive(), cache.path()).await {
+            let error = result.unwrap_err();
+            assert_eq!(error.kind(), "registry_save_failed");
+            assert_eq!(error.details()[0], ("saveStep", "create_folder".into()));
+            let message = error.to_string();
+            assert!(
+                message.contains(&cache.path().join("@codemod").display().to_string()),
+                "{message}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_that_cannot_be_written_is_reported_with_its_cause_and_leaves_nothing_behind() {
+        let too_long = "x".repeat(300);
+        let archive = archive_of(&[
+            ("codemod.yaml", b"name: test\n"),
+            ("workflow.yaml", b"version: '1'\n"),
+            (&too_long, b""),
+        ]);
+        let cache = tempfile::tempdir().unwrap();
+
+        for result in resolve_published(archive, cache.path()).await {
+            let error = result.unwrap_err();
+            let RegistryError::SaveFailed { source, .. } = &error else {
+                panic!("unexpected error: {error:?}");
+            };
+            let code = os_error_code(source).expect("the system's error");
+            assert_eq!(
+                error.details(),
+                [
+                    ("saveStep", "unpack".to_string()),
+                    ("osErrorCode", code.to_string())
+                ]
+            );
+            let cause = std::io::Error::from_raw_os_error(code).to_string();
+            assert!(error.to_string().contains(&cause), "{error}");
+        }
+        assert_eq!(cached_files(cache.path()), Vec::<PathBuf>::new());
+    }
+
+    #[tokio::test]
+    async fn a_published_archive_with_a_problem_is_reported_as_that_problem() {
+        let complete = package_archive();
+        let mut truncated_tar = Vec::new();
+        flate2::read::GzDecoder::new(complete.as_slice())
+            .read_to_end(&mut truncated_tar)
+            .unwrap();
+        truncated_tar.truncate(515);
+        let cases = [
+            (
+                complete[..complete.len() / 2].to_vec(),
+                "registry_unreadable_archive",
+            ),
+            (truncated_tar, "registry_unreadable_archive"),
+            (
+                archive_of(&[("workflow.yaml", b"version: '1'\n")]),
+                "package_file_missing",
+            ),
+            (
+                archive_of(&[("codemod.yaml", b"name: test\n")]),
+                "package_workflow_invalid",
+            ),
+        ];
+        for (archive, expected) in cases {
+            let gzip = archive.starts_with(&[0x1f, 0x8b]);
+            let cache = tempfile::tempdir().unwrap();
+            let results = resolve_published(archive, cache.path()).await;
+            // Only a signed URL may answer with an archive that isn't gzip.
+            for result in results.into_iter().skip(usize::from(!gzip)) {
+                assert_eq!(result.unwrap_err().kind(), expected);
+            }
+            assert_eq!(
+                cached_files(cache.path()),
+                Vec::<PathBuf>::new(),
+                "{expected}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_forced_download_replaces_a_damaged_cached_package() {
+        let archive = package_archive();
+        let (url, _, server) = spawn_routes(|url| {
+            let mut routes = vec![info_route(&archive, archive.len())];
+            routes.extend(package_routes(url, true, archive.clone()));
+            routes
+        })
+        .await;
+        let cache = tempfile::tempdir().unwrap();
+        let package = resolve_from(&url, cache.path()).await.unwrap().package_dir;
+        fs::write(package.join("workflow.yaml"), "damaged").unwrap();
+
+        let client = RegistryClient::new(
+            RegistryConfig {
+                default_registry: url.clone(),
+                cache_dir: cache.path().to_path_buf(),
+            },
+            None,
+        );
+        client
+            .resolve_package("@codemod/example@1.0.0", Some(&url), true, None)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            fs::read_to_string(package.join("workflow.yaml")).unwrap(),
+            "version: '1'\n"
+        );
+        assert_eq!(cached_files(cache.path()).len(), 2);
+        server.abort();
+    }
+
     async fn assert_resolve_package_downloads_from_resolved_path(
         source: &str,
         info_path: &str,
@@ -1951,11 +2170,19 @@ mod tests {
     }
 
     fn package_archive() -> Vec<u8> {
+        archive_of(&[
+            ("codemod.yaml", b"name: test\n"),
+            ("workflow.yaml", b"version: '1'\n"),
+        ])
+    }
+
+    fn archive_of(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut tar_buffer = Vec::new();
         {
             let mut archive = tar::Builder::new(&mut tar_buffer);
-            append_tar_file(&mut archive, "codemod.yaml", b"name: test\n");
-            append_tar_file(&mut archive, "workflow.yaml", b"version: '1'\n");
+            for (path, contents) in files {
+                append_tar_file(&mut archive, path, contents);
+            }
             archive.finish().expect("finish tar");
         }
 
@@ -1966,11 +2193,9 @@ mod tests {
 
     fn append_tar_file(archive: &mut tar::Builder<&mut Vec<u8>>, path: &str, contents: &[u8]) {
         let mut header = tar::Header::new_gnu();
-        header.set_path(path).expect("set tar path");
         header.set_size(contents.len() as u64);
-        header.set_cksum();
         archive
-            .append(&header, Cursor::new(contents))
+            .append_data(&mut header, path, Cursor::new(contents))
             .expect("append tar file");
     }
 }
