@@ -5,7 +5,7 @@ use oxc_resolver::{
     TsconfigReferences,
 };
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::Mutex;
 
 /// Node.js-style module resolver using oxc_resolver
 ///
@@ -16,7 +16,10 @@ use std::sync::Arc;
 /// - Alias configuration
 /// - ESM/CJS condition names
 pub struct OxcResolver {
-    resolver: Arc<Resolver>,
+    // oxc_resolver 11.13.1 can replace a cold cache entry while another
+    // lookup still has a weak link to it, cutting the ancestor search short.
+    // Share the cache but serialize lookups until we upgrade the resolver.
+    resolver: Mutex<Resolver>,
     base_dir: PathBuf,
     /// See [`OxcResolver::data_within`].
     data_root: Option<PathBuf>,
@@ -63,7 +66,7 @@ impl OxcResolver {
 
         let resolver = ResolverGeneric::new(options);
         Ok(Self {
-            resolver: Arc::new(resolver),
+            resolver: Mutex::new(resolver),
             base_dir,
             data_root: None,
         })
@@ -116,7 +119,12 @@ impl ModuleResolver for OxcResolver {
         };
 
         // Use oxc_resolver to resolve the module
-        match self.resolver.resolve(&absolute_context, name) {
+        let resolution = self
+            .resolver
+            .lock()
+            .unwrap()
+            .resolve(&absolute_context, name);
+        match resolution {
             Ok(resolution) => {
                 let path = resolution.full_path();
                 if let Some(root) = self.data_root.as_ref().filter(|_| !is_script(&path)) {
@@ -180,6 +188,43 @@ mod tests {
         let base_dir = PathBuf::from("/tmp");
         let resolver = OxcResolver::new(base_dir, None).unwrap();
         assert_eq!(resolver.base_dir, PathBuf::from("/tmp"));
+    }
+
+    #[test]
+    fn shared_cold_resolver_finds_hoisted_package_in_every_worker() {
+        const WORKERS: usize = 6;
+        let root = TempDir::new().unwrap();
+        let root_path = dunce::canonicalize(root.path()).unwrap();
+        let importer = (0..48).fold(root_path.clone(), |dir, _| dir.join("d"));
+        fs::create_dir_all(&importer).unwrap();
+        let package = root_path.join("node_modules").join("fixture-package");
+        fs::create_dir_all(&package).unwrap();
+        fs::write(
+            package.join("package.json"),
+            r#"{"type":"module","exports":{"./adapter":"./adapter.js"}}"#,
+        )
+        .unwrap();
+        let adapter = package.join("adapter.js");
+        fs::write(&adapter, "export const tag = 1;").unwrap();
+        let entry = importer.join("__callback.js");
+        let entry = entry.to_str().unwrap();
+
+        // Each file step gets a cold cache which its workers share. Line up
+        // their first import and repeat because thread scheduling can vary.
+        for _ in 0..16 {
+            let resolver = OxcResolver::new(importer.clone(), None).unwrap();
+            let ready = std::sync::Barrier::new(WORKERS);
+            std::thread::scope(|scope| {
+                for _ in 0..WORKERS {
+                    let (resolver, ready, adapter) = (&resolver, &ready, &adapter);
+                    scope.spawn(move || {
+                        ready.wait();
+                        let path = resolver.resolve(entry, "fixture-package/adapter").unwrap();
+                        assert_eq!(Path::new(&path), adapter);
+                    });
+                }
+            });
+        }
     }
 
     #[test]
