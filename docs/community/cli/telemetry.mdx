@@ -28,7 +28,9 @@ run ended. The events hold:
   are not counted, nor are those changed before a run was resumed; `fileCountPartial` says when the
   count may be missing some.
 - For a failure, a category from a fixed list, the kind and position of the step that failed, the
-  workflow's exit code, and the HTTP status the registry answered with.
+  workflow's exit code, and the HTTP status the registry answered with. When a download was changed on
+  the way, what arrived instead, such as `web_page`. When a package couldn't be saved, the step that
+  failed, such as `unpack`, and the operating system's error number.
 - The CLI version, operating system and architecture.
 
 A command refused before its run starts, such as one without the needed `--approve`, sends only

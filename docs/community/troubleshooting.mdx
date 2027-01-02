@@ -40,6 +40,7 @@ Related: [Running packages from the Registry](/enterprise/registry#running-packa
   <Accordion title="Typical symptoms">
     - `Registry error: Failed to download package (…)` with HTML that mentions your company proxy, Zscaler, Akamai, or “Invalid URL”
     - `Could not download package: error sending request for url …` followed by a connection, DNS, or TLS error. Older CLI versions show this as `Failed to download package (500)`, but the request never reached Codemod
+    - `The downloaded package is not the one the registry published`, which means that something changed the download on its way to you
     - The run stops at `Resolving package from registry` and never starts the workflow
     - The same command works on a personal network or phone hotspot
   </Accordion>
@@ -66,6 +67,14 @@ Related: [Running packages from the Registry](/enterprise/registry#running-packa
     ```
   </Accordion>
 </AccordionGroup>
+
+### A package can't be saved
+
+Use this when a run stops with `Registry error: Could not save the package in <folder>`. The download is fine, but the CLI couldn't store it on your machine. The message names the folder and the reason.
+
+- **Permission or access denied:** check that your user can write to the folder. On Windows, another program can also cause this: virus scanners and search indexers open new files for a moment. The CLI keeps trying for 10 seconds, so run the command again. If it keeps failing, ask your IT team to exclude the folder from real-time scanning.
+- **No space left:** free some disk space and run the command again.
+- **File name or path too long:** the package has a path that your system doesn't allow in this folder. On Windows, [enable long paths](https://learn.microsoft.com/windows/win32/fileio/maximum-file-path-limitation).
 
 ### A package "wants to run shell commands" in CI or an agent
 

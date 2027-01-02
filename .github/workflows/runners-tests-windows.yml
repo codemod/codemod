@@ -94,6 +94,7 @@ jobs:
             -p codemod-agents --test agents --test live \
             -p butterflow-runners --test direct_runner --test direct_runner_temp_dir \
             -p butterflow-state \
+            -p butterflow-core \
             -p codemod-workflow --test compat --test outcome --test assess --test tasks --test engine \
             -p codemod --test control_e2e \
             2>&1 | tee "$build_log"
@@ -129,6 +130,7 @@ jobs:
           run_bin direct_runner
           run_bin direct_runner_temp_dir
           run_bin butterflow_state
+          run_bin butterflow_core replace_dir registry::
           run_bin compat
           run_bin outcome
           run_bin assess

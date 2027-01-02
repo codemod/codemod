@@ -164,15 +164,15 @@ impl Command {
 }
 
 /// `failure` and `kind` are fixed descriptions of the kind of failure, never
-/// an error's text (it quotes paths, responses and parameters); a local
-/// package is sent without its path.
+/// an error's text (it quotes paths, responses and parameters), and so are the
+/// properties in `details`; a local package is sent without its path.
 async fn send_failure_event(
     telemetry: &TelemetrySenderMutex,
     codemod_name: &str,
     package_version: Option<&str>,
     kind: &'static str,
     failure: &str,
-    http_status: Option<u16>,
+    details: Vec<(&'static str, String)>,
 ) {
     let mut properties = HashMap::from([
         (
@@ -192,8 +192,8 @@ async fn send_failure_event(
     if let Some(version) = package_version {
         properties.insert("packageVersion".to_string(), version.to_string());
     }
-    if let Some(status) = http_status {
-        properties.insert("httpStatus".to_string(), status.to_string());
+    for (name, value) in details {
+        properties.insert(name.to_string(), value);
     }
     send_telemetry_event(
         telemetry,
@@ -221,7 +221,7 @@ async fn reported<T>(
             Some(package_version),
             kind,
             failure,
-            None,
+            Vec::new(),
         )
         .await;
     }
@@ -294,7 +294,7 @@ pub async fn handler(
                 None,
                 e.kind(),
                 "registry error",
-                e.http_status(),
+                e.details(),
             )
             .await;
             return Err(anyhow::anyhow!("{}", error_msg));
@@ -344,7 +344,7 @@ pub async fn handler(
                 Some(&resolved_package.version),
                 "no_workflow_selected",
                 "no workflow selected",
-                None,
+                Vec::new(),
             )
             .await;
             return Err(error);
@@ -358,7 +358,7 @@ pub async fn handler(
             Some(&resolved_package.version),
             "missing_workflow_file",
             "missing workflow file",
-            None,
+            Vec::new(),
         )
         .await;
         return Err(error);
@@ -382,7 +382,7 @@ pub async fn handler(
                 Some(&resolved_package.version),
                 "unknown_engine",
                 "could not tell the package's engine",
-                None,
+                Vec::new(),
             )
             .await;
             return Err(error);
@@ -484,7 +484,7 @@ pub async fn handler(
                 Some(&resolved_package.version),
                 "approval_not_given",
                 &format!("approval required ({}) before start", missing.join(",")),
-                None,
+                Vec::new(),
             )
             .await;
             return Err(crate::workflow_exec::WorkflowFailureAlreadyReported.into());
@@ -599,7 +599,7 @@ pub async fn handler(
                     Some(&resolved_package.version),
                     kind,
                     &error_msg,
-                    None,
+                    Vec::new(),
                 )
                 .await;
             }
@@ -623,7 +623,7 @@ pub async fn handler(
             Some(&resolved_package.version),
             USAGE_WRITE_FAILED,
             &error_msg,
-            None,
+            Vec::new(),
         )
         .await;
         return Err(anyhow!("{error_msg}: {usage_error}"));
