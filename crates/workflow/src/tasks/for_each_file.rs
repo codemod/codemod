@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -411,7 +412,6 @@ fn hard_file_failure(message: String, total: usize) -> TaskError {
 enum Done {
     /// Without the selector's `containing` text: not one of the step's files.
     Skipped,
-    /// Not UTF-8 text (or unreadable): left out, and named in the step's log.
     NotText,
     /// The callback ran. `original` is the text it was given, kept only when
     /// it asked for changes. With a reducer, its output went to the fold.
@@ -868,13 +868,20 @@ pub(crate) fn include_globs(
     Ok(globs)
 }
 
-/// A selected file's text: the dry run's view of it when there is one, else
-/// what is on disk. `None` when it is not UTF-8 or cannot be read.
-fn read_text(selected: &Selected, overlay: Option<&Overlay>) -> Option<String> {
+const UNREADABLE: &str = "cannot read the file";
+
+fn read_text(selected: &Selected, overlay: Option<&Overlay>) -> io::Result<String> {
     match overlay {
-        Some(overlay) => overlay.read(&selected.path, &selected.file).ok(),
-        None => fs::read_to_string(&selected.file).ok(),
+        Some(overlay) => overlay.read(&selected.path, &selected.file),
+        None => fs::read_to_string(&selected.file),
     }
+}
+
+fn is_left_out(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::InvalidData | io::ErrorKind::NotFound
+    )
 }
 
 /// The text of a selected file, or `None` when it is not one of the step's
@@ -885,7 +892,7 @@ fn read_selected_file(
     containing: Option<&str>,
     overlay: Option<&Overlay>,
 ) -> Option<String> {
-    let text = read_text(selected, overlay)?;
+    let text = read_text(selected, overlay).ok()?;
     match containing {
         Some(needle) if !text.contains(needle) => None,
         _ => Some(text),
@@ -1044,20 +1051,20 @@ fn worker(job: Job<'_>, progress: &(dyn Fn() + Sync)) -> WorkerResult {
                 let mut indices = Vec::with_capacity(range.len());
                 let mut texts = Vec::with_capacity(range.len());
                 for index in range {
-                    let read = read_text(&files[index], overlay);
-                    let done = match read {
-                        None => Done::NotText,
-                        Some(text) if containing.is_none_or(|needle| text.contains(needle)) => {
+                    let done = match read_text(&files[index], overlay) {
+                        Ok(text) if containing.is_none_or(|needle| text.contains(needle)) => {
                             indices.push(index);
                             texts.push(text);
                             continue;
                         }
-                        Some(_) => Done::Skipped,
+                        Ok(_) => Ok(Done::Skipped),
+                        Err(error) if is_left_out(&error) => Ok(Done::NotText),
+                        Err(error) => Err(format!("{UNREADABLE}: {error}")),
                     };
                     if let Some(in_order) = in_order {
                         in_order.put(index, None);
                     }
-                    results.push((index, Ok(done)));
+                    results.push((index, done));
                     progress();
                 }
                 if indices.is_empty() {
