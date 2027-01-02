@@ -4089,6 +4089,69 @@ export default async function main() {
     assert_eq!(h.summary.stats.files_unmodified.load(Ordering::Relaxed), 2);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_selected_file_that_cannot_be_read_is_a_failed_file() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let h = Harness::new();
+    h.write("a.ts", "ok\n");
+    h.write("locked.ts", "ok\n");
+    let locked = h.target.path().join("locked.ts");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&locked).is_ok() {
+        return;
+    }
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  const result = await step(forEachFile("**/*.ts", (file) => file.path));
+  return result.failures;
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(report.failed_files(), 1);
+    let failures = output(&report).unwrap();
+    assert_eq!(failures[0]["path"], "locked.ts");
+    let error = failures[0]["error"].as_str().unwrap();
+    assert!(error.starts_with("cannot read the file: "), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_written_fails_the_step_and_the_run() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let h = Harness::new();
+    h.write("a.ts", "before\n");
+    h.write("locked.ts", "before\n");
+    let locked = h.target.path().join("locked.ts");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o444)).unwrap();
+    if std::fs::OpenOptions::new()
+        .write(true)
+        .open(&locked)
+        .is_ok()
+    {
+        return;
+    }
+    let report = h.start(
+        r#"
+import { step, forEachFile } from "codemod/workflow";
+export default async function main() {
+  await step(forEachFile("**/*.ts", (file) => { file.write("after\n"); }));
+}
+"#,
+        Value::Null,
+    );
+    assert_eq!(report.run.status, RunStatus::Failed);
+    let error = report.run.error.clone().unwrap();
+    assert!(error.contains("locked.ts"), "{error}");
+    assert_eq!(h.read("a.ts"), "before\n");
+    assert_eq!(h.read("locked.ts"), "before\n");
+}
+
 /// A selected file that is not UTF-8 is left out, and the step's log says
 /// which (1.x reported each as an error).
 #[test]
