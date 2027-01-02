@@ -15,30 +15,53 @@ const GIVE_UP_AFTER: Duration = Duration::from_secs(10);
 ///
 /// Windows refuses to move a directory while another program has a file in it
 /// open, as virus scanners and search indexers do with new files for a
-/// moment. There, this tries again until they are done.
+/// moment. There, this tries again until they are done. What was at `to` stays
+/// there meanwhile, and also when this fails or is cancelled.
 ///
 /// Another process may put its own directory at `to` meanwhile. That one
 /// stays, because it may be in use already: call this only when everything
 /// that is ever moved to `to` has the same contents.
 pub(crate) async fn replace_dir(from: &Path, to: &Path) -> io::Result<()> {
+    replace_dir_within(GIVE_UP_AFTER, from, to).await
+}
+
+async fn replace_dir_within(give_up_after: Duration, from: &Path, to: &Path) -> io::Result<()> {
     let parent = to.parent().expect("the directory has a parent");
-    let old = TempDir::new_in(parent)?;
-    let mut moved_old = false;
-    retry_while(may_pass, GIVE_UP_AFTER, || {
-        if !moved_old {
-            match fs::rename(to, old.path().join("old")) {
-                // Nothing was there, or another process moved it away first.
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                result => result?,
-            }
-            moved_old = true;
-        }
-        match fs::rename(from, to) {
-            Err(_) if to.exists() => Ok(()),
-            result => result,
-        }
+    let aside = TempDir::new_in(parent)?;
+    let mut new = from.to_path_buf();
+    let mut attempts = 0;
+    retry_while(may_pass, give_up_after, || {
+        // Only a directory that isn't in use can be moved. Find that out with
+        // a move that doesn't need the place of the old one.
+        attempts += 1;
+        let free = aside.path().join(format!("new-{attempts}"));
+        fs::rename(&new, &free)?;
+        new = free;
+        // A new name each time: when another process puts its directory at `to`
+        // before the old one is back, the old one stays where it is.
+        swap_in(&new, to, &aside.path().join(format!("old-{attempts}")))
     })
     .await
+}
+
+/// Moves `to` to `old` and `new` to `to`. If the second move fails, the old
+/// directory goes back to its place.
+fn swap_in(new: &Path, to: &Path, old: &Path) -> io::Result<()> {
+    match fs::rename(to, old) {
+        // Nothing was there, or another process moved it away first.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        result => result?,
+    }
+    match fs::rename(new, to) {
+        Err(_) if to.exists() => Ok(()),
+        Err(error) => {
+            // Fails when nothing was there, or when another process has put its
+            // directory there. Nothing is missing then.
+            let _ = fs::rename(old, to);
+            Err(error)
+        }
+        Ok(()) => Ok(()),
+    }
 }
 
 fn may_pass(error: &io::Error) -> bool {
@@ -110,6 +133,37 @@ mod tests {
 
         assert_eq!(names_in(&to), ["file"]);
         assert_eq!(fs::read_to_string(to.join("file")).unwrap(), "new");
+        assert_eq!(names_in(root.path()), ["to"]);
+    }
+
+    #[tokio::test]
+    async fn the_old_directory_stays_when_the_new_one_cannot_be_moved() {
+        let root = tempfile::tempdir().unwrap();
+        let to = dir_with(root.path(), "to", "old");
+
+        let error = replace_dir(&root.path().join("missing"), &to)
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert_eq!(fs::read_to_string(to.join("file")).unwrap(), "old");
+        assert_eq!(names_in(root.path()), ["to"]);
+    }
+
+    #[test]
+    fn the_old_directory_goes_back_when_the_second_move_fails() {
+        let root = tempfile::tempdir().unwrap();
+        let to = dir_with(root.path(), "to", "old");
+
+        let error = swap_in(
+            &root.path().join("missing"),
+            &to,
+            &root.path().join("aside"),
+        )
+        .unwrap_err();
+
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert_eq!(fs::read_to_string(to.join("file")).unwrap(), "old");
         assert_eq!(names_in(root.path()), ["to"]);
     }
 
@@ -253,6 +307,47 @@ mod tests {
 
             assert_eq!(fs::read_to_string(to.join("file")).unwrap(), "new");
             release.join().unwrap();
+        }
+
+        /// Fails on Wine at the first check, like the one above.
+        #[tokio::test]
+        async fn the_old_directory_can_be_read_until_an_open_file_in_the_new_one_is_closed() {
+            let root = tempfile::tempdir().unwrap();
+            let from = dir_with(root.path(), "from", "new");
+            let to = dir_with(root.path(), "to", "old");
+            let open = File::open(from.join("file")).unwrap();
+            assert!(is_in_use(
+                &fs::rename(&from, root.path().join("elsewhere")).unwrap_err()
+            ));
+
+            let replacing = replace_dir(&from, &to);
+            tokio::pin!(replacing);
+            for _ in 0..30 {
+                let waited =
+                    tokio::time::timeout(Duration::from_millis(10), replacing.as_mut()).await;
+                assert!(waited.is_err(), "ended while the file was open: {waited:?}");
+                assert_eq!(fs::read_to_string(to.join("file")).unwrap(), "old");
+            }
+            drop(open);
+            replacing.await.unwrap();
+
+            assert_eq!(fs::read_to_string(to.join("file")).unwrap(), "new");
+        }
+
+        #[tokio::test]
+        async fn the_old_directory_stays_when_the_new_one_is_in_use_for_too_long() {
+            let root = tempfile::tempdir().unwrap();
+            let from = dir_with(root.path(), "from", "new");
+            let to = dir_with(root.path(), "to", "old");
+            let held = hold(&from);
+
+            let error = replace_dir_within(Duration::from_millis(100), &from, &to)
+                .await
+                .unwrap_err();
+
+            assert!(is_in_use(&error), "{error}");
+            assert_eq!(fs::read_to_string(to.join("file")).unwrap(), "old");
+            drop(held);
         }
     }
 }

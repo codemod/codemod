@@ -1109,22 +1109,14 @@ fn validate_package_structure(package_dir: &Path) -> Result<()> {
 /// once it is complete.
 async fn install_archive(archive: &[u8], dst: &Path) -> Result<()> {
     let parent = dst.parent().expect("cache entry has a parent");
-    let mut decompressed = Vec::new();
-    let tar = if archive.starts_with(&[0x1f, 0x8b]) {
-        flate2::read::GzDecoder::new(archive)
-            .read_to_end(&mut decompressed)
-            .map_err(unreadable_archive)?;
-        decompressed.as_slice()
-    } else {
-        archive
-    };
     // Errors while unpacking don't say if reading or writing failed. Read
-    // everything first, so that those can only come from writing.
-    check_archive(tar)?;
+    // everything first, so that those can only come from writing. Both passes
+    // decompress as they go: a small archive can hold more than fits in memory.
+    check_archive(tar_in(archive))?;
 
     let staging = TempDir::new_in(parent)
         .map_err(RegistryError::save_failed(SaveStep::CreateFolder, parent))?;
-    for entry in tar::Archive::new(tar)
+    for entry in tar::Archive::new(tar_in(archive))
         .entries()
         .map_err(unreadable_archive)?
     {
@@ -1142,7 +1134,15 @@ async fn install_archive(archive: &[u8], dst: &Path) -> Result<()> {
         .map_err(RegistryError::save_failed(SaveStep::Move, parent))
 }
 
-fn check_archive(tar: &[u8]) -> Result<()> {
+fn tar_in(archive: &[u8]) -> Box<dyn Read + '_> {
+    if archive.starts_with(&[0x1f, 0x8b]) {
+        Box::new(flate2::read::GzDecoder::new(archive))
+    } else {
+        Box::new(archive)
+    }
+}
+
+fn check_archive(tar: impl Read) -> Result<()> {
     for entry in tar::Archive::new(tar)
         .entries()
         .map_err(unreadable_archive)?
@@ -2023,6 +2023,26 @@ mod tests {
                 Vec::<PathBuf>::new(),
                 "{expected}"
             );
+        }
+    }
+
+    /// The padding is cut off, so reading all of it would fail. That shows that
+    /// a small archive can't make the CLI decompress a lot of it.
+    #[tokio::test]
+    async fn nothing_after_the_end_of_the_tar_archive_is_decompressed() {
+        let mut tar = Vec::new();
+        flate2::read::GzDecoder::new(package_archive().as_slice())
+            .read_to_end(&mut tar)
+            .unwrap();
+        tar.resize(tar.len() + 8 * 1024 * 1024, 0);
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(&tar).unwrap();
+        let mut archive = encoder.finish().unwrap();
+        archive.truncate(archive.len() / 2);
+        let cache = tempfile::tempdir().unwrap();
+
+        for result in resolve_published(archive, cache.path()).await {
+            result.unwrap();
         }
     }
 
